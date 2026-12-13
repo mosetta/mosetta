@@ -113,6 +113,7 @@ export function projectConfigFor(
   return {
     providers,
     providerOrigin: codeBase,
+    forgeAssetFetch: ports.catalogFetch,
     publicOrigin: project.publicOrigin ?? `${scheme}://${host}`,
     sessionSecret: platform.sessionSecret,
     authOrigin: platform.authOrigin,

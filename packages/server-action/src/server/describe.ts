@@ -122,6 +122,18 @@ function assertActionMethods(
   });
 }
 
+function mcpOffer(marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>): Pick<IDescribedAction, 'mcp'> {
+  const { name, about } = marked;
+  const mcp = about?.mcp;
+  if (mcp === undefined) return {};
+  if (!mcp || typeof mcp.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(mcp.name)
+    || typeof mcp.description !== 'string' || !mcp.description.trim() || mcp.description.length > 2000
+    || (mcp.readOnly !== undefined && typeof mcp.readOnly !== 'boolean')) {
+    throw new ServerActionInvariantError('INVALID_MCP_TOOL', `Invalid MCP declaration for "${name}"`, { status: 400 });
+  }
+  return { mcp: { name: mcp.name, description: mcp.description, ...(mcp.readOnly !== undefined ? { readOnly: mcp.readOnly } : {}) } };
+}
+
 function describeActionEntry(
   service: unknown,
   marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>,
@@ -134,6 +146,7 @@ function describeActionEntry(
     .filter((cap) => !capabilities.includes(cap));
   validateBlockSettingsParity(marked, capabilities, optionalCapabilities);
   const base = {
+    ...mcpOffer(marked),
     name: marked.name,
     description: about?.description ?? '',
     input,

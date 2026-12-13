@@ -40,11 +40,24 @@ class McpEndpoint extends ServerEndpoint {
     if (!caller && settings.signIn !== 'optional') return signInFirst(request);
     const only = settings.tools ?? null;
     const name = settings.title?.trim() || new URL(request.url).hostname;
-    const actions = new SiteActionToolsServer(this.site, { name, only });
+    let denied = false;
+    const actions = new SiteActionToolsServer({
+      ...this.site,
+      fetch: async (path, init) => {
+        const response = await this.site.fetch(path === '/api/server-action/' ? '/api/server-action/?mcp=1' : path, init);
+        if (response.status === 403) denied = true;
+        return response;
+      },
+    }, { name, only });
     const palettes = this.bridge.paletteTools(only);
     const rules = this.bridge.contentRulesServer(actions, palettes);
     // the site's actions first: a tool a palette serves under the same name is the action's here
-    return McpRpcDispatcher.serve(request, new JoinedMcpServer(name, [actions, palettes, rules], settings.instructions?.trim() || undefined));
+    const response = await McpRpcDispatcher.serve(request, new JoinedMcpServer(name, [actions, palettes, rules], settings.instructions?.trim() || undefined));
+    if (response.status !== 200) return response;
+    const reply = await response.json() as { error?: { code?: number } };
+    // A disconnected or revoked action is indistinguishable from an unavailable name.
+    const unavailable = reply.error?.code === -32602;
+    return Response.json(reply, { status: denied || unavailable ? 403 : 200, headers: response.headers });
   }
 }
 

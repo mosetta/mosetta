@@ -1,3 +1,4 @@
+import { requiresPaletteConsent } from '../host/paletteMcp';
 import { parseReleaseManifestKey, releaseManifestKeyOf } from '@mosetta/core/catalog';
 import { isValidPackageName } from '@mosetta/core/naming';
 import { ACTION_CAPABILITIES } from '@mosetta/server-action/core';
@@ -24,7 +25,7 @@ function decisionsOf(release: TAvailableRelease, policy?: IPaletteCapabilityPoli
   const sameRelease = policy?.version === release.version;
   return ACTION_CAPABILITIES.filter((name) => required.has(name) || optional.has(name)).map((name) => {
     const needsConsent = required.has(name) && (
-      external && !sameRelease || Boolean(policy && !policy.required.includes(name))
+      external && !sameRelease || !policy && requiresPaletteConsent(release.palette) || Boolean(policy && !policy.required.includes(name))
     );
     const previouslyGranted = policy ? policy.granted.includes(name) : !external;
     return { name, required: required.has(name), granted: previouslyGranted && !needsConsent && (!external || sameRelease), needsConsent };

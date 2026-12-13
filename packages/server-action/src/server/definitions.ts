@@ -68,6 +68,8 @@ export function __createSyntheticServerActionToken<TIn extends {}, TOut>(
 
 export interface IServerActionAbout {
   readonly description?: string;
+  /** Publish this action in the project's MCP catalog using its input schema and host grants. */
+  readonly mcp?: { readonly name: string; readonly description: string; readonly readOnly?: boolean };
   readonly tool?: boolean | { readonly name?: string };
   readonly readOnly?: boolean;
   readonly address?: boolean | { readonly route?: string };
@@ -120,7 +122,7 @@ export function DiServerAction<TIn extends {}, TOut>(
 /** A streaming action of this module, by its token's name. */
 export function DiServerStreamAction<TIn extends {}, TEvent>(
   token: ServerActionStreamToken<TIn, TEvent>,
-  about?: Pick<IServerActionAbout, 'description' | 'permission' | 'capabilities' | 'optionalCapabilities'>,
+  about?: Pick<IServerActionAbout, 'description' | 'mcp' | 'permission' | 'capabilities' | 'optionalCapabilities'>,
 ): (target: TConstructable<ServerStreamAction<TIn, TEvent>>) => void {
   return function DiServerStreamActionDecorator(target: TConstructable<ServerStreamAction<TIn, TEvent>>): void {
     DiService(__createSyntheticServerActionToken(token.actionName))(target as unknown as TConstructable<ServerAction<TIn, unknown>>);
@@ -128,6 +130,7 @@ export function DiServerStreamAction<TIn extends {}, TEvent>(
       name: token.actionName,
       about: about
         ? {
+          ...(about.mcp !== undefined ? { mcp: about.mcp } : {}),
           ...(about.description !== undefined ? { description: about.description } : {}),
           ...(about.permission ? { permission: about.permission } : {}),
           ...(about.capabilities ? { capabilities: about.capabilities } : {}),

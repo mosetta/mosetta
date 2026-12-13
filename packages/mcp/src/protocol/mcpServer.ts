@@ -4,6 +4,8 @@ import { ErrorGate } from '@mosetta/core/internal';
 import type { IPerson } from '@mosetta/tenancy';
 import { IdentityError } from '@mosetta/identity';
 import { apiIdentityFailure } from '@mosetta/auth-service/consumer';
+import { ProjectTools } from './projectTools';
+import type { IMcpCatalog } from './projectTools';
 import { McpToolError } from '../errors';
 
 // THE PLATFORM AS AN ASSISTANT'S TOOLBOX: the Model Context Protocol over Streamable HTTP, as much
@@ -57,7 +59,7 @@ export interface IMcpServer {
   /** A request-local, bearer-only consumer; no cookie or legacy registry fallback. */
   authenticate(request: Request): Promise<IPerson>;
   /** The tools, bound to the person the token stands for and the request that carried it. */
-  tools(caller: IPerson, request: Request): readonly IMcpTool[];
+  tools(caller: IPerson, request: Request): readonly IMcpTool[] | IMcpCatalog;
 }
 
 export type TMcpToolContent
@@ -182,7 +184,7 @@ export class McpProtocolServer {
   }
 
   /** Answers a single JSON-RPC 2.0 message, or returns `null` for notifications and client responses. */
-  async answer(message: unknown, tools: readonly IMcpTool[]): Promise<IMcpRpcAnswer | null> {
+  async answer(message: unknown, tools: readonly IMcpTool[] | ProjectTools): Promise<IMcpRpcAnswer | null> {
     if (!isRecord(message) || message.jsonrpc !== '2.0') {
       const id = isRecord(message) ? (rpcIdOf(message.id) ?? null) : null;
       return rpcFailure(id, INVALID_REQUEST, 'not a JSON-RPC 2.0 message');
@@ -191,7 +193,7 @@ export class McpProtocolServer {
     const id = rpcIdOf(message.id);
     if (id === undefined) return null;
     const params = isRecord(message.params) ? message.params : {};
-    return this.dispatchMethod({ id, method: message.method, params }, tools);
+    return this.dispatchMethod({ id, method: message.method, params }, tools instanceof ProjectTools ? await tools.resolve(message.method, params) : tools);
   }
 
   private async serveAuthenticated(request: Request): Promise<Response> {
@@ -216,7 +218,8 @@ export class McpProtocolServer {
     }
 
     if (messages.length > MAX_BATCH_MESSAGES) return jsonResponse(413, rpcFailure(null, INVALID_REQUEST, 'MCP batch exceeds 32 messages'));
-    const tools = this.server.tools(caller, request);
+    const catalog = this.server.tools(caller, request);
+    const tools = 'palettes' in catalog ? new ProjectTools(catalog, new URL(request.url).searchParams.get('site')) : catalog;
     const results: (IMcpRpcAnswer | null)[] = Array.from({ length: messages.length }, () => null);
     let next = 0;
     const run = async (): Promise<void> => {

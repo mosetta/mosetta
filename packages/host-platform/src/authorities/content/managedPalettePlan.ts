@@ -13,6 +13,8 @@ export interface IManagedPaletteRelease {
   readonly version: string;
   readonly bytes: Uint8Array;
   readonly assetBase?: string;
+  /** Resolved by the host from its own providers, never from a bundle. */
+  readonly source?: string;
 }
 
 export interface IManagedEntrySelection {
@@ -112,11 +114,11 @@ function placementChanges(placement: IPlacement, refs: Parameters<typeof rebindP
   return { blob, endpoint, existing, incoming, locked: true, operation, paletteOrigin, pattern, type };
 }
 
-function assertFreePlacements(placements: readonly IPlacement[], entities: readonly IContentEntityRecord[]): void {
+function assertFreePlacements(placements: readonly IPlacement[], entities: readonly IContentEntityRecord[], release: IManagedPaletteRelease): void {
   const updatedResources = new Set(placements.map(({ existing }) => existing?.ownership.resourceId));
   const otherEntities = entities.filter((entity) => !updatedResources.has(entity.ownership.resourceId));
   const occupiedNames = new Set(otherEntities.map(managedEntryKey));
-  const routeConflicts = managedRouteConflicts(otherEntities);
+  const routeConflicts = managedRouteConflicts(otherEntities, release);
   const occupiedRoutes = new Set<string>();
   for (const { entry, pattern } of placements) {
     const key = managedEntryKey(entry);
@@ -148,7 +150,7 @@ export function makeManagedPaletteChanges(input: {
     if (!declared) throw new SystemPageError('INVALID_SELECTION', `No managed document ${key} in this release`);
     return reservePlacement({ item, declared, existing: origins.get(key), release, retry: selection !== undefined });
   });
-  assertFreePlacements(placements, entities);
+  assertFreePlacements(placements, entities, release);
   const declaredPrefabs = new Set(entries.filter((entry) => entry.kind === 'prefabs').map((entry) => entry.name));
   const placedPrefabs = new Map<string, string>();
   for (const entity of entities) {

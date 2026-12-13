@@ -46,7 +46,7 @@ const ACTION_RE = /^[A-Za-z][A-Za-z0-9]*$/;
 const decoder = new TextDecoder();
 
 /**
- * MCP toolset for checking, drafting, releasing, and testing a site's tile palette,
+ * MCP toolset for editing and testing a site's tile palette,
  * composed with `McpCodeEditToolset` for source reading, search, and edits.
  */
 export class McpCodeToolset {
@@ -62,96 +62,9 @@ export class McpCodeToolset {
   tools(): IMcpTool[] {
     return [
       ...this.editor.tools(),
-      this.checkCodeTool(),
-      this.buildDraftTool(),
-      this.releaseCodeTool(),
       this.readPackageTool(),
       this.callActionTool(),
     ];
-  }
-
-  private checkCodeTool(): IMcpTool {
-    return {
-      name: 'check_code',
-      title: 'Check that the code builds',
-      description: 'Builds the latest snapshot of the site\'s palette exactly as a release would — its packages installed, its types checked, its tiles built — and keeps nothing. Answers ok, or where the build stopped (install, typecheck, build) and what it said: a type error names its file and line.',
-      inputSchema: codeSchema({ site: CODE_SITE_PROP }, ['site']),
-      annotations: { readOnlyHint: true },
-      call: async (args) => {
-        const { status, answer } = await this.palette.onPalette(parseCodeSiteArg(args), 'check', {});
-        return status === 422 ? { ok: false, stage: answer.stage, output: answer.output, times: answer.times } : answer;
-      },
-    };
-  }
-
-  private buildDraftTool(): IMcpTool {
-    return {
-      name: 'build_draft',
-      title: 'Build a draft',
-      description: 'Builds the latest snapshot as a DRAFT of the site\'s palette into a named channel: built as a release would be, at the version the next release will take, but kept apart from the palette\'s versions — the site does not change and no version is spent. Say in `note` what it is for, in a few words: the person picks drafts by it. A look at any page with blocks taken from it: look_at_page with `override`; `look` is a link to give the person — it works for anybody who has it, for a week, no sign-in, and its corner menu switches drafts (share_preview with `override` makes one for another page). Run check_code first.',
-      inputSchema: codeSchema({
-        site: CODE_SITE_PROP,
-        note: { type: 'string', maxLength: 140, description: 'what this draft is for, a few words: "green booking title"' },
-        channel: { type: 'string', maxLength: 48, description: 'optional draft channel slug (defaults to agent-<user>)' },
-      }, ['site']),
-      call: (args) => this.buildDraft(args),
-    };
-  }
-
-  private async buildDraft(args: TCodeArgs): Promise<unknown> {
-    const site = parseCodeSiteArg(args);
-    const body: Record<string, string> = {};
-    if (typeof args.note === 'string' && args.note.trim()) body.note = args.note.trim().slice(0, 140);
-    if (typeof args.channel === 'string' && args.channel.trim()) body.channel = args.channel.trim().slice(0, 48);
-    const { status, answer } = await this.palette.onPalette(site, 'draft', body);
-    if (status === 422) {
-      return { ok: false, stage: answer.stage, output: answer.output, times: answer.times };
-    }
-    const draft = answer.draft as {
-      id?: unknown;
-      channel?: unknown;
-      revision?: unknown;
-      version?: unknown;
-      blocks?: unknown;
-    } | undefined;
-    if (typeof draft?.id !== 'string' || !draft.id) {
-      return { ok: false, ...(answer.refused ? { refused: answer.refused } : { answer }) };
-    }
-    const override = `${await this.palette.brandOf(site)}:${draft.id}`;
-    return {
-      ok: true,
-      draft: draft.id,
-      channel: draft.channel,
-      revision: draft.revision,
-      version: draft.version,
-      blocks: draft.blocks,
-      override,
-      ...(typeof answer.look === 'string' ? { look: answer.look } : {}),
-      ...(Array.isArray(answer.evicted) && answer.evicted.length ? { evicted: answer.evicted } : {}),
-    };
-  }
-
-  private releaseCodeTool(): IMcpTool {
-    return {
-      name: 'release_code',
-      title: 'Release the code',
-      description: 'Builds the latest snapshot and releases it as the next version of the site\'s palette — its blocks appear in list_blocks at that version. A page keeps the version it names: change its blocks with edit_draft (op "reference") to take the new one. Run check_code first.',
-      inputSchema: codeSchema({ site: CODE_SITE_PROP }, ['site']),
-      call: async (args) => {
-        const { status, answer } = await this.palette.onPalette(parseCodeSiteArg(args), 'release', {});
-        if (status === 422) {
-          return { ok: false, stage: answer.stage, output: answer.output, times: answer.times };
-        }
-        const release = answer.release as { fresh?: unknown } | undefined;
-        return {
-          ok: answer.ok === true,
-          version: answer.version,
-          snapshot: answer.snapshot,
-          released: release?.fresh ?? [],
-          ...(answer.refused ? { refused: answer.refused } : {}),
-        };
-      },
-    };
   }
 
   private readPackageTool(): IMcpTool {

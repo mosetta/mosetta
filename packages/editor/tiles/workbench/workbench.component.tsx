@@ -216,8 +216,7 @@ function Shell(): ReactElement {
                        nav={nav}>
               <TelemetryWorkbenchContent view={view}
                                          project={project}
-                                         location={{ base, scopeId: selectedScope }}
-                                         search={searchParams}>{children}</TelemetryWorkbenchContent>
+                                         location={{ base, scopeId: selectedScope }}>{children}</TelemetryWorkbenchContent>
             </ShellMain>
           </RolePalettesContext.Provide>
         </ProvideDiScope>

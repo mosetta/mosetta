@@ -20,7 +20,6 @@
     "@mosetta/server-action": "workspace:*",
     "@mosetta/settings": "workspace:*",
     "@mosetta/tar": "workspace:*",
-    "@mosetta/telemetry": "workspace:*",
     "@mosetta/tenancy": "workspace:*",
     "@mosetta/web-scout": "workspace:*"
   },

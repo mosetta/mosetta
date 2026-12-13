@@ -20,9 +20,14 @@ export function usesScaffoldWorkbench(template: IWorkbenchTemplate): boolean {
     && template.templateEntities.some((entry) => isLockedPage(entry, 'workbenchEditor'));
 }
 
+// Optional applications supply their own locked pages after installation.
+const OMITTED_TEMPLATE_PAGES = new Set([
+  'workbench', 'workbenchTelemetry', 'workbenchTelemetryEvents', 'workbenchTelemetryMetrics', 'workbenchTelemetryCatalog',
+]);
+
 export function workbenchTemplateEntries(template: IWorkbenchTemplate): readonly IProjectTemplateEntry[] {
   return usesScaffoldWorkbench(template)
-    ? template.templateEntities.filter((entry) => !isLockedPage(entry, 'workbench'))
+    ? template.templateEntities.filter((entry) => !(entry.kind === 'pages' && entry.locked && OMITTED_TEMPLATE_PAGES.has(entry.name)))
     : template.templateEntities;
 }
 

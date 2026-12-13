@@ -187,7 +187,7 @@ describe('McpCodeToolset', () => {
     return { tools, byName, state };
   }
 
-  it('exposes the exact CODE_TOOL_NAMES set and handles read/search/edit/check/draft/release', async () => {
+  it('exposes the exact CODE_TOOL_NAMES set and handles read/search/edit without an installed builder', async () => {
     const { tools, byName } = await createHarness();
     expect(new Set(tools.map((tool) => tool.name))).toEqual(CODE_TOOL_NAMES);
 
@@ -204,17 +204,12 @@ describe('McpCodeToolset', () => {
 
     await expect(byName('edit_code').call({ site: 'acme', base: 'bad' })).rejects.toThrow(/base:/);
 
-    const check = await byName('check_code').call({ site: 'acme' });
-    expect(check).toEqual({ ok: true, times: { build: 2 } });
-
-    const draft = await byName('build_draft').call({ site: 'acme', note: 'test', channel: 'dev' });
-    expect(draft).toMatchObject({ ok: true, draft: 'agent-1', override: 'acme-brand:agent-1' });
-
-    const release = await byName('release_code').call({ site: 'acme' });
-    expect(release).toMatchObject({ ok: true, version: '0.1.1', released: ['acme-brand@0.1.1'] });
+    for (const name of ['check_code', 'build_draft', 'release_code']) {
+      expect(tools.some((tool) => tool.name === name)).toBe(false);
+    }
   });
 
-  it('handles new palette note, 422 build/release/draft responses, registry latest, and plain-text action replies', async () => {
+  it('handles new palette note, registry latest, and plain-text action replies', async () => {
     const { byName } = await createHarness({
       snapshot: null,
       files: { 'package.json': '{}' },
@@ -227,10 +222,6 @@ describe('McpCodeToolset', () => {
     const list = await byName('read_code').call({ site: 'acme' }) as { snapshot: null; note: string };
     expect(list.snapshot).toBeNull();
     expect(list.note).toContain('base null');
-
-    expect(await byName('check_code').call({ site: 'acme' })).toMatchObject({ ok: false, stage: 'typecheck' });
-    expect(await byName('release_code').call({ site: 'acme' })).toMatchObject({ ok: false, stage: 'build' });
-    expect(await byName('build_draft').call({ site: 'acme' })).toEqual({ ok: false, refused: 'empty' });
 
     const latestPkg = await byName('read_package').call({ package: 'zod', path: 'AUTHORING.md' }) as { version: string; text: string };
     expect(latestPkg.version).toBe('3.24.0');

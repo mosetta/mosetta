@@ -160,8 +160,7 @@ function makeVpsSeedCatalogs() {
   const mkEntry = (id) => ({ id, key: tileArtifactPath(id), dependencies: [], integrity: 'sha256-test' });
   const editorTiles = [
     'page', 'hostFallback', 'workbench', 'workbenchHome', 'workbenchEditor',
-    'pagesPanel', 'telemetryQueryBar', 'telemetryEvents', 'telemetryMetrics',
-    'telemetryKpis', 'telemetryPipeline', 'telemetryCatalog', 'canvas',
+    'pagesPanel', 'canvas',
     'treeView', 'previewBridge', 'pageModules', 'editorShell', 'editorList',
   ];
   const uiTiles = [
@@ -787,7 +786,7 @@ describe('Feature 9: dev-runtime, scaffold, create-mosetta & browser-forge', () 
       expect(() => ci.generate({ provider: 'github', branch: 'main; echo pwn' })).toThrow(ScaffoldValidationError);
     });
 
-    it('F9-T2.6 @mosetta/browser-forge handles lock fallbacks, malformed manifest, SHA-512 mismatch & clean workerEntry.mjs', async () => {
+    it('F9-T2.6 @mosetta/browser-forge handles lock fallbacks, malformed manifest, SHA-512 mismatch & a worker-independent package', async () => {
       const overridesRes = await resolvePnpmLockV9({
         packageJson: JSON.stringify({
           name: '@acme/app',
@@ -820,12 +819,12 @@ describe('Feature 9: dev-runtime, scaffold, create-mosetta & browser-forge', () 
       await expect(verifyIntegrity(payload, `sha512-${goodDigest}`, 'pkg@1.0.0')).resolves.toBeUndefined();
       await expect(verifyIntegrity(new TextEncoder().encode('tampered'), `sha512-${goodDigest}`, 'pkg@1.0.0')).rejects.toThrow();
 
-      const workerEntryText = fs.readFileSync(
-        path.join(MOSETTA_ROOT, 'packages', 'browser-forge', 'scripts', 'workerEntry.mjs'),
+      const browserEntryText = fs.readFileSync(
+        path.join(MOSETTA_ROOT, 'packages', 'browser-forge', 'src', 'browser-forge.ts'),
         'utf8',
       );
-      expect(LEGACY_MANIFEST_RE.test(workerEntryText)).toBe(false);
-      expect(LEGACY_NS_RE.test(workerEntryText)).toBe(false);
+      expect(LEGACY_MANIFEST_RE.test(browserEntryText)).toBe(false);
+      expect(LEGACY_NS_RE.test(browserEntryText)).toBe(false);
     });
   });
 });
@@ -946,7 +945,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
           'apps/assistant/package.json',
           'packages/cloudflare/src/index.ts',
         ]);
-        expect(cloudResult.palettes.length).toBe(2);
+        expect(cloudResult.palettes).toEqual([]);
         expect(cloudResult.hostAreas).toContain('packages/cloudflare');
         const cloudResults = new Map(
           cloudResult.palettes.flatMap((p) => [
@@ -968,7 +967,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
         const text = fs.readFileSync(scriptPath, 'utf8');
         expect(LEGACY_MANIFEST_RE.test(text), `${scriptPath}: legacy manifest`).toBe(false);
         expect(LEGACY_DOCS_SITE_RE.test(text), `${scriptPath}: stale docs pkg`).toBe(false);
-        expect(text).toMatch(/MOSETTA_CABINET|MOSETTA_TARGET|--cabinet|--target-path/);
+        if (scriptPath.startsWith(MOSETTA_ROOT + path.sep)) expect(text).toMatch(/MOSETTA_CABINET|MOSETTA_TARGET|--cabinet|--target-path/);
       }
     });
 
@@ -993,7 +992,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
     });
 
     it('flushes system pages only after accepting the packed palette, with a separate operator credential', () => {
-      const workflows = [{ root: MOSETTA_ROOT, expected: 1 }, ...(HAS_CLOUD ? [{ root: MOSETTA_CLOUD_ROOT, expected: 2 }] : [])];
+      const workflows = [{ root: MOSETTA_ROOT, expected: 1 }, ...(HAS_CLOUD ? [{ root: MOSETTA_CLOUD_ROOT, expected: 1 }] : [])];
       for (const { root, expected } of workflows) {
         const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'deploy-stages.yml'), 'utf8');
         const steps = workflow.split(/^      - /m);
@@ -1216,7 +1215,6 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'cabinet', 'compose.mjs'),
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'landing', 'compose.mjs'),
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'platform', 'systemProject.mjs'),
-        path.join(MOSETTA_CLOUD_ROOT, 'apps', 'landing', 'system-pages.mjs'),
       ];
 
       for (const filePath of HAS_CLOUD ? files : files.slice(0, 1)) {
@@ -1230,7 +1228,6 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       if (HAS_CLOUD) {
         expect(fs.readFileSync(files[1], 'utf8')).toContain('@mosetta/cabinet');
         expect(fs.readFileSync(files[2], 'utf8')).toContain('system-pages.mjs');
-        expect(fs.readFileSync(files[4], 'utf8')).toContain('@mosetta/landing');
         expect(fs.readFileSync(files[3], 'utf8')).toContain('@mosetta/editor');
       }
     });

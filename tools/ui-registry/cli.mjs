@@ -26,6 +26,7 @@ function parseArgs(argv) {
     mode: 'mosetta',
     mosettaDir: DEFAULT_MOSETTA_DIR,
     cloudDir: null,
+    paletteDir: null,
     vitestReports: [],
     playwrightReports: [],
     jsonOut: null,
@@ -45,6 +46,9 @@ function parseArgs(argv) {
       i += 1;
     } else if (flag === '--mosetta' && next) {
       args.mosettaDir = path.resolve(next);
+      i += 1;
+    } else if (flag === '--palette' && next) {
+      args.paletteDir = path.resolve(next);
       i += 1;
     } else if (flag === '--cloud' && next) {
       args.cloudDir = path.resolve(next);
@@ -77,6 +81,9 @@ function parseArgs(argv) {
   if (args.mode === 'workspace' && !args.cloudDir) {
     args.cloudDir = path.resolve(args.mosettaDir, '../mosetta-cloud');
   }
+  if (args.paletteDir && !fs.statSync(path.join(args.paletteDir, 'tiles')).isDirectory()) {
+    throw new Error('Expected a palette with a tiles directory');
+  }
   return args;
 }
 
@@ -95,6 +102,7 @@ function main() {
   const scan = scanWorkspace({
     mosettaDir: args.mosettaDir,
     cloudDir,
+    paletteDir: args.paletteDir,
   });
 
   const vitestReports = args.vitestReports.filter((f) => fs.existsSync(f)).map(readJsonFile);

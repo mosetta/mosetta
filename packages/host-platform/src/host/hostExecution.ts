@@ -17,6 +17,7 @@ import type { ICallerDestination } from './callerOutbound';
 import { runUnmeasured } from './hostActionTelemetry';
 import type { TActionMeasure } from './hostActionTelemetry';
 import type { IHostConfig } from './hostConfigTypes';
+import { requiresPaletteConsent } from './paletteMcp';
 import { TELEMETRY_PATH } from './hostTelemetry';
 import { DOMAINS_PATH } from '../platform/projectDomainsHttp';
 import { EXTERNAL_CODE_PATH } from '../palettes/externalCodeStore';
@@ -192,7 +193,8 @@ async function resolveExecutionGrants(
 }> {
   if (!input.hasAllowances) return { store: undefined, content: null, child: null };
   const { measure } = input;
-  const policy = externalTarget(input.target) ? undefined : config.contentSourcePolicy;
+  const service = requiresPaletteConsent(parseTileId(input.target.moduleId)?.pkg ?? '');
+  const policy = externalTarget(input.target) || service ? undefined : config.contentSourcePolicy;
   const [store, content, child] = await Promise.all([
     input.skipStore ? Promise.resolve(undefined) : measure('callback.content-read', () => resolveStoreReadGrant(identity, config, { origin: input.origin, ctx: input.ctx })),
     !input.skipCallback && policy ? measure('callback.source', () => policy.bind(input.target, 'content')) : Promise.resolve(null),
@@ -209,8 +211,29 @@ interface IActionCallback {
   readonly child: IIdentityDelegatedAccess | null;
 }
 
+const forgeOperations = new Map([
+  ['readSources', ['GET', 'sources']], ['saveSources', ['POST', 'sources']],
+  ['checkCode', ['POST', 'check']], ['buildDraft', ['POST', 'draft']], ['releaseCode', ['POST', 'release']],
+]);
+
+function forgeDestination(code: ISiteCode | null | undefined, target: IExecutionTarget): ICallerDestination {
+  const operation = forgeOperations.get(target.actionName ?? '');
+  if (!code || !operation) throw new IdentityError('FORBIDDEN');
+  const [method, verb] = operation;
+  return { origin: code.api, paths: [{ path: `/v1/palettes/${code.palette}/${verb}`, methods: [method] }] };
+}
+
 function actionCallbackDestinations(config: IHostExecutionConfig, input: IActionCallback): readonly ICallerDestination[] {
   const ref = parseTileId(input.target.moduleId);
+  if (ref?.pkg === '@mosetta/forge' && !externalTarget(input.target)) return [forgeDestination(config.siteCode, input.target)];
+  if (ref?.pkg === '@mosetta/telemetry-app' && !externalTarget(input.target)) {
+    return [{ origin: input.origin, paths: [
+      ...TELEMETRY_CALLBACK_DOORS,
+      { path: `${TELEMETRY_PATH}/pipeline`, methods: ['GET'] },
+      { path: `${TELEMETRY_PATH}/alerts`, methods: ['GET', 'POST'] },
+      ...['dashboards', 'alerts'].map((area) => ({ path: `${TELEMETRY_PATH}/${area}/`, prefix: true, methods: ['PATCH', 'DELETE'] })),
+    ] }];
+  }
   if (!externalTarget(input.target)) return hostCallbackDestinations(input.origin, config.siteCode, {
     content: input.content !== null,
     domainMethod: config.domainsAvailable && input.target.actionName ? DOMAIN_ACTION_METHODS.get(input.target.actionName) : undefined,

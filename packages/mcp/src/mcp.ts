@@ -6,6 +6,10 @@
  * with PKCE and bounded by the intersection of the signed-in user's permissions and the program's
  * granted permission ceiling.
  *
+ * A single-site credential discovers that project's palette actions automatically. For multi-site
+ * credentials use `/mcp?site=<subdomain>` or select `params.site` on tools/list and tools/call.
+ * The site checks action grants on every call, including calls made after a grant was revoked.
+ *
  * Content tools enforce draft-only mutations (`create_draft`, `edit_draft`, `save_draft`) so
  * assistants never modify live pages directly; `publish_page` validates block settings against the
  * site's catalog schemas before publishing. Binary uploads follow the 3-stage managed media
@@ -73,7 +77,7 @@ export {
   MEMORY_INSTRUCTIONS,
   McpMemoryToolset,
 } from './tools/mcpMemory';
-export { McpTelemetryToolset } from './tools/mcpTelemetryToolset';
+export { McpPaletteToolset } from './tools/mcpPaletteToolset';
 export {
   EDIT_NOTES_DESCRIPTION,
   EDIT_NOTES_SCHEMA,

@@ -40,6 +40,7 @@ function parseAllowances(raw: unknown): readonly IProjectAllowanceSummary[] | nu
   ));
 }
 
+const PAGES_CHANGED = 'mosetta:project-pages-changed';
 const PROJECT_INFO_SYMBOL = Symbol.for('mosetta.workbench.projectInfo');
 type TProjectInfoHolder = { described: Promise<IProjectInfo | null> | null };
 
@@ -110,6 +111,12 @@ export class ProjectInfoStore {
     return holder.described;
   }
 
+  /** Share one refresh after publishing new managed routes across the mounted shell and panels. */
+  static pagesChanged(): void {
+    ProjectInfoStore.reset();
+    window.dispatchEvent(new Event(PAGES_CHANGED));
+  }
+
   /** Pre-seeds an offline null description so embedded sandboxes make zero `/__mosetta__/project` requests. */
   static setOffline(): void {
     ProjectInfoStore.holder().described = Promise.resolve(null);
@@ -159,14 +166,21 @@ export function useProjectInfo(): IProjectInfo {
   useEffect(() => {
     if (preview) return undefined;
     let alive = true;
-    void ProjectInfoStore.describe().then((found) => {
-      if (alive && found) setInfo(found);
-    });
+    let pending = 0;
+    const refresh = (): void => {
+      const current = ++pending;
+      void ProjectInfoStore.describe().then((found) => {
+        if (alive && current === pending && found) setInfo(found);
+      });
+    };
+    refresh();
+    window.addEventListener(PAGES_CHANGED, refresh);
     const changed = (event: Event): void => setInfo((was) => ({ ...was, icon: (event as CustomEvent<string | null>).detail ?? null }));
     window.addEventListener(PROJECT_ICON_EVENT, changed);
     return () => {
       alive = false;
       window.removeEventListener(PROJECT_ICON_EVENT, changed);
+      window.removeEventListener(PAGES_CHANGED, refresh);
     };
   }, [preview]);
   return preview ? PREVIEW_PROJECT_INFO : info;
@@ -206,4 +220,11 @@ export function useHostDescription(): { readonly info: IProjectInfo | null; read
     };
   }, [preview]);
   return preview ? { info: PREVIEW_PROJECT_INFO, known: true } : state;
+}
+
+/** The host may collect events before the project has installed the Workbench application. */
+export function telemetryEndpoint(project: IProjectInfo, base: string): string | undefined {
+  const pattern = `${base === '/' ? '' : base}/telemetry`;
+  return !project.disabledDistributions.includes('@mosetta/telemetry-app')
+    && project.pages.some((page) => page.pattern === pattern) ? project.capabilities.telemetry : undefined;
 }

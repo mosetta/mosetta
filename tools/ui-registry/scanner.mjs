@@ -244,7 +244,7 @@ export function scanUiRegistry({
   };
 }
 
-export function collectWorkspaceTargets({ mosettaDir, cloudDir = null }) {
+export function collectWorkspaceTargets({ mosettaDir, cloudDir = null, paletteDir = null }) {
   const requiredSurfaceFiles = [];
   const uiFiles = [];
   const testFiles = [];
@@ -252,6 +252,7 @@ export function collectWorkspaceTargets({ mosettaDir, cloudDir = null }) {
   const mosettaTileDirs = [
     path.join(mosettaDir, 'packages/editor/tiles'),
     path.join(mosettaDir, 'apps/cabinet/tiles'),
+    ...(paletteDir ? [path.join(paletteDir, 'tiles')] : []),
   ];
   for (const dir of mosettaTileDirs) {
     requiredSurfaceFiles.push(...walkFiles(dir, isComponentTileFile));
@@ -267,6 +268,7 @@ export function collectWorkspaceTargets({ mosettaDir, cloudDir = null }) {
     path.join(mosettaDir, 'packages/integration-tests/test'),
     path.join(mosettaDir, 'packages/unit-tests'),
     path.join(mosettaDir, 'packages/editor/test'),
+    ...(paletteDir ? [path.join(paletteDir, 'test')] : []),
   ]) {
     for (const file of walkFiles(dir, isTestFile)) {
       testFiles.push({ file, kind: 'jsdom' });
@@ -278,14 +280,6 @@ export function collectWorkspaceTargets({ mosettaDir, cloudDir = null }) {
   }
 
   if (cloudDir) {
-    const cloudTileDirs = [
-      path.join(cloudDir, 'apps/landing/tiles'),
-      path.join(cloudDir, 'apps/assistant/tiles'),
-    ];
-    for (const dir of cloudTileDirs) {
-      requiredSurfaceFiles.push(...walkFiles(dir, isComponentTileFile));
-      uiFiles.push(...walkFiles(dir, isUiSourceFile));
-    }
     for (const file of walkFiles(path.join(cloudDir, 'packages/unit-tests'), isTestFile)) {
       testFiles.push({ file, kind: 'jsdom' });
     }
@@ -294,21 +288,24 @@ export function collectWorkspaceTargets({ mosettaDir, cloudDir = null }) {
   return { requiredSurfaceFiles, uiFiles, testFiles };
 }
 
-const CLOUD_ONLY_UI_PREFIXES = ['landing.', 'workbench.assistant.'];
-
+/** @param {{ mosettaDir: string, cloudDir?: string | null, paletteDir?: string | null, requireBrowserCoverage?: boolean }} opts */
 export function scanWorkspace({
   mosettaDir,
   cloudDir = null,
+  paletteDir = null,
   requireBrowserCoverage = Boolean(cloudDir) || fs.existsSync(path.join(path.resolve(mosettaDir), 'tools/e2e-canary/tests')),
 }) {
   const resolvedMosetta = path.resolve(mosettaDir);
   const resolvedCloud = cloudDir ? path.resolve(cloudDir) : null;
   const baseDir = resolvedCloud ? path.dirname(resolvedMosetta) : resolvedMosetta;
-  const targets = collectWorkspaceTargets({ mosettaDir: resolvedMosetta, cloudDir: resolvedCloud });
+  const targets = collectWorkspaceTargets({ mosettaDir: resolvedMosetta, cloudDir: resolvedCloud, paletteDir });
   return scanUiRegistry({
     ...targets,
     requireBrowserCoverage,
-    ignoredExternalRefPrefixes: resolvedCloud ? [] : CLOUD_ONLY_UI_PREFIXES,
+    // The public canary exercises Landing even when its private checkout is absent.
+    ignoredExternalRefPrefixes: paletteDir && fs.existsSync(path.join(paletteDir, 'package.json'))
+      && JSON.parse(fs.readFileSync(path.join(paletteDir, 'package.json'), 'utf8')).name === '@mosetta/landing'
+      ? [] : ['landing.'],
     baseDir,
   });
 }

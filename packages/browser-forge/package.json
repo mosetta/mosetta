@@ -10,8 +10,7 @@
   "description": "Browser-side tile forge: in-worker Mosetta palette builder, warm TypeScript language service, Cache API tarball store, null-origin sandbox evaluator, and portable pnpm-lock v9 resolver.",
   "type": "module",
   "files": [
-    "src",
-    "scripts"
+    "src"
   ],
   "exports": {
     ".": "./src/browser-forge.ts",
@@ -29,7 +28,6 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "esbuild-wasm": "0.24.2",
     "typescript": "^5"
   },
   "scripts": {

@@ -777,23 +777,6 @@ select.wb-input {
   background: var(--nc-surface-2);
 }
 
-.wb-skel__telemetry {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-}
-
-.wb-skel__tel-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--nc-border);
-  border-radius: 8px;
-  background: var(--nc-surface);
-}
-
 @keyframes wb-skel-shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }

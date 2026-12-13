@@ -51,6 +51,28 @@ describe('tools/action-registry', () => {
     expect(formatActionMarkdown(report)).toContain('cabinet.demo.ping');
   });
 
+  it('checks private palette declarations against their own tests and the shared canary', () => {
+    const mosettaDir = makeFixture({
+      'tools/e2e-canary/scripts/turn.mjs': `// ${REF}assistant.turn`,
+    });
+    const paletteDir = makeFixture({
+      'package.json': '{"name":"@mosetta/assistant"}',
+      'tiles/chat/chat.server.ts': `
+        /** @action-case assistant.turn [auth,validation,happy,error,e2e] — Chat */
+        @DiServerAction(chatToken, {})
+        class Chat {}
+      `,
+      'test/chat.test.ts': `it('${REF}assistant.turn runs', () => {});`,
+    });
+    const cloudDir = makeFixture({});
+    expect(scanActionWorkspace({ mosettaDir, cloudDir }).ok).toBe(true);
+    const scan = scanActionWorkspace({ mosettaDir, paletteDir });
+    expect(scan.ok).toBe(true);
+    expect(scan.actions.levels).toMatchObject({ unit: 1, e2e: 1, e2eRequiredCovered: 1 });
+    fs.writeFileSync(path.join(paletteDir, 'tiles/chat/chat.server.ts'), '');
+    expect(scanActionWorkspace({ mosettaDir, paletteDir }).ok).toBe(false);
+  });
+
   it('fails with UNANNOTATED_ACTION when a new @DiServerAction lacks @action-case', () => {
     const root = makeFixture({
       'apps/cabinet/tiles/demo/demo.server.ts': `

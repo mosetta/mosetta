@@ -1,3 +1,4 @@
+import { requiresPaletteConsent } from './paletteMcp';
 import { parseTileId } from '@mosetta/core/naming';
 import type { IExecutionTarget, IRequestExecution, TRequestStoreGrant } from '@mosetta/server/factoryGate';
 import { PRIMARY_TILE_HOST } from '@mosetta/stores';
@@ -30,6 +31,10 @@ function externalApprovalFailure(
     ? deny('PALETTE_ACTION_UNDECLARED', 'External server actions must declare their host capabilities') : null;
 }
 
+function missingConsent(target: IExecutionTarget, source: string, stored?: IPaletteCapabilityPolicy): boolean {
+  return source !== PRIMARY_TILE_HOST || !stored || !target.capabilities?.includes('host.outbound');
+}
+
 /** Enforces grants for the real routed module and source on the project's action snapshot. */
 export function projectCapabilityAdmissionOf(readProject: () => Promise<IProjectRecord | null>): TProjectCapabilityAdmission {
   return async (target) => {
@@ -40,6 +45,10 @@ export function projectCapabilityAdmissionOf(readProject: () => Promise<IProject
     const source = target.source.provider ?? PRIMARY_TILE_HOST;
     const parsed = parseTileId(target.moduleId);
     const stored = project.paletteCapabilities?.find((row) => row.source === source && row.palette === parsed?.pkg);
+    if (parsed && (project.disabledDistributions?.includes(parsed.pkg)
+      || (requiresPaletteConsent(parsed.pkg) && missingConsent(target, source, stored)))) {
+      return deny('PALETTE_NOT_CONNECTED', 'The palette is not enabled for this project');
+    }
     const external = source.startsWith('ext/');
     if (external) {
       const failure = externalApprovalFailure(project, source, parsed, stored, target);

@@ -48,6 +48,10 @@
  * own — a request there comes to it as a call, the body its input, a GET's query its input — a
  * JSON API without a handler. `authorize` decides either way.
  *
+ * Both action decorators accept `mcp: { name: 'read_orders', description: 'List orders', readOnly: true }`.
+ * The build stores this declaration next to the Zod input schema and requested capabilities.
+ * Project discovery uses the caller's current allowances. A read-only hint never authorizes a call.
+ *
  * Host capabilities (`TActionCapability`):
  * - `'block.settings'` — reads the calling block's settings (`IBlock`) from the page/draft via
  *   `x-mosetta-block-origin`; requires `blockContext: true` on the matching `ServerActionToken`

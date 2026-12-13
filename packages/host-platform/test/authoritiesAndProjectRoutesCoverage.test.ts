@@ -300,8 +300,28 @@ describe('platformRoutes (project.ts)', () => {
     const cookieHeader = { cookie: `mosetta_session=${sessionToken}` };
     const siteFetch = vi.fn().mockImplementation(() => Promise.resolve(new Response('asset-data', { status: 200 })));
 
+    const assets: string[] = [];
+    const forgeAssetFetch = vi.fn<typeof fetch>((input) => {
+      const url = new Request(input).url;
+      assets.push(url);
+      if (url.endsWith('/manifest.json')) {
+        return Promise.resolve(Response.json({
+          version: 1, pkg: '@mosetta/forge', release: '1.2.3',
+          entities: [{
+            id: '@mosetta/forge@1.2.3/sandbox/component',
+            assets: ['worker.bundle_deadbeef.mjs', 'esbuild_01234567.wasm', 'typescript.esm_../../foreign.mjs'],
+          }],
+        }));
+      }
+      return Promise.resolve(new Response('asset-data'));
+    });
     const config: IProjectConfig = {
-      providers: [],
+      providers: [{ name: 'pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.test/' } }],
+      forgeAssetFetch,
+      paletteCapabilities: {
+        policy: () => ({ source: 'host', palette: '@mosetta/forge', version: '1.2.3', revision: 1, required: ['host.outbound'], granted: ['host.outbound'] }),
+        offers: vi.fn(), put: vi.fn(), external: vi.fn(),
+      },
       providerOrigin: 'https://cdn.test',
       publicOrigin: 'https://alpha.sites.test',
       sessionSecret: secret,
@@ -358,6 +378,26 @@ describe('platformRoutes (project.ts)', () => {
 
     const assetHead = await platformRoutes.serve(new Request(`https://alpha.sites.test${FORGE_PREFIX}/assets/esbuild.wasm`, { method: 'HEAD' }), config);
     expect(assetHead?.status).toBe(200);
+    expect(assetHead?.body).toBeNull();
+    const versioned = (hash: string) => new Request(`https://alpha.sites.test${FORGE_PREFIX}/assets/esbuild_${hash}.wasm`);
+    expect((await platformRoutes.serve(versioned('01234567'), config))?.status).toBe(200);
+    expect((await platformRoutes.serve(versioned('01234568'), config))?.status).toBe(404);
+    expect(assetGet?.headers.get('cache-control')).toBe('no-store');
+    expect(assets.map(decodeURIComponent)).toContain('https://cdn.test/@mosetta/forge@1.2.3/sandbox/worker.bundle_deadbeef.mjs');
+    expect(assets.map(decodeURIComponent)).toContain('https://cdn.test/@mosetta/forge@1.2.3/sandbox/esbuild_01234567.wasm');
+    const worker = new Request(`https://alpha.sites.test${FORGE_PREFIX}/assets/worker.bundle.mjs`);
+    for (const disconnected of [
+      { ...config, paletteCapabilities: null },
+      { ...config, disabledDistributions: ['@mosetta/forge'] },
+      { ...config, paletteCapabilities: { ...config.paletteCapabilities!, policy: () => ({ ...config.paletteCapabilities!.policy('host', '@mosetta/forge')!, granted: [] }) } },
+    ]) {
+      const before = assets.length;
+      expect((await platformRoutes.serve(worker, disconnected))?.status).toBe(404);
+      expect(platformRoutes.describe(disconnected)).not.toHaveProperty('forge');
+      expect((await platformRoutes.serve(new Request(`https://alpha.sites.test${FORGE_PREFIX}/sources`, { headers: cookieHeader }), disconnected))?.status).toBe(403);
+      expect(assets).toHaveLength(before);
+    }
+    expect((await platformRoutes.serve(new Request(`https://alpha.sites.test${FORGE_PREFIX}/assets/typescript.esm.mjs`), config))?.status).toBe(404);
 
     expect((await platformRoutes.serve(new Request(`https://alpha.sites.test${FORGE_PREFIX}/assets/nope.bin`), config))?.status).toBe(404);
     expect((await platformRoutes.serve(new Request(`https://alpha.sites.test${FORGE_PREFIX}/assets/esbuild.wasm`, { method: 'POST' }), config))?.status).toBe(404);

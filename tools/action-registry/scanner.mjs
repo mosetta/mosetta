@@ -25,7 +25,7 @@ function walk(dir, predicate, out = []) {
   return out;
 }
 
-function collectSourceFiles(mosettaDir, cloudDir) {
+function collectSourceFiles(mosettaDir, cloudDir, paletteDir) {
   const files = [];
   const roots = [
     { repo: 'mosetta', base: mosettaDir, dirs: ['apps', 'packages/editor/tiles'] },
@@ -33,6 +33,7 @@ function collectSourceFiles(mosettaDir, cloudDir) {
   if (cloudDir && fs.existsSync(cloudDir)) {
     roots.push({ repo: 'mosetta-cloud', base: cloudDir, dirs: ['apps'] });
   }
+  if (paletteDir) roots.push({ repo: path.basename(paletteDir), base: paletteDir, dirs: ['tiles'] });
   for (const { repo, base, dirs } of roots) {
     for (const sub of dirs) {
       const target = path.join(base, sub);
@@ -53,7 +54,7 @@ function collectSourceFiles(mosettaDir, cloudDir) {
   return files.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-function collectTestFiles(mosettaDir, cloudDir) {
+function collectTestFiles(mosettaDir, cloudDir, paletteDir) {
   const files = [];
   const addFrom = (repo, base, sub, kind) => {
     const dir = path.join(base, sub);
@@ -67,6 +68,7 @@ function collectTestFiles(mosettaDir, cloudDir) {
     }
   };
 
+  if (paletteDir) addFrom(path.basename(paletteDir), paletteDir, 'test', 'unit');
   addFrom('mosetta', mosettaDir, 'packages/unit-tests', 'unit');
   addFrom('mosetta', mosettaDir, 'packages/editor/test', 'unit');
   addFrom('mosetta', mosettaDir, 'packages/integration-tests/test', 'integration');
@@ -82,20 +84,21 @@ function collectTestFiles(mosettaDir, cloudDir) {
   return files.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-const CLOUD_ONLY_ACTION_PREFIXES = ['assistant.'];
-
 /**
- * @param {{ mosettaDir: string, cloudDir?: string | null, requireE2eCoverage?: boolean }} opts
+ * @param {{ mosettaDir: string, cloudDir?: string | null, paletteDir?: string | null, requireE2eCoverage?: boolean }} opts
  */
 export function scanActionWorkspace({
   mosettaDir,
   cloudDir = null,
+  paletteDir = null,
   requireE2eCoverage = Boolean(cloudDir && fs.existsSync(cloudDir)) || fs.existsSync(path.join(mosettaDir, 'tools/e2e-canary')),
 }) {
   const errors = [];
-  const sourceFiles = collectSourceFiles(mosettaDir, cloudDir);
-  const testFiles = collectTestFiles(mosettaDir, cloudDir);
+  const sourceFiles = collectSourceFiles(mosettaDir, cloudDir, paletteDir);
+  const testFiles = collectTestFiles(mosettaDir, cloudDir, paletteDir);
 
+  const includesAssistant = paletteDir && fs.existsSync(path.join(paletteDir, 'package.json'))
+    && JSON.parse(fs.readFileSync(path.join(paletteDir, 'package.json'), 'utf8')).name === '@mosetta/assistant';
   const actionsById = new Map();
   const declarations = [];
   const serverFiles = [];
@@ -186,9 +189,9 @@ export function scanActionWorkspace({
       const target = actionsById.get(ref.id);
       if (!target) {
         if (
-          !cloudDir
+          !includesAssistant
           && ref.kind === 'e2e'
-          && CLOUD_ONLY_ACTION_PREFIXES.some((prefix) => ref.id.startsWith(prefix))
+          && ref.id.startsWith('assistant.')
         ) {
           continue;
         }

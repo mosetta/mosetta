@@ -1342,10 +1342,8 @@ describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => 
       expect(calledUrls[0]).toBe('https://shop.projects.example.test/api/server-action/@acme/shop@1.0.0/forms/checkout/server/submit');
       expect(actionRes.tile).toBe('@acme/shop@1.0.0/forms/checkout/server');
 
-      const draftRes = await buildDraft.call({ site: 'shop', note: 'test' });
-      expect(draftRes.ok).toBe(true);
-      expect(draftRes.override).toBe('@acme/shop:pr-1');
-      expect(draftRes.look).toBe('https://shop.example.test');
+      expect(buildDraft).toBeUndefined();
+      expect(codeTools.map(({ name }) => name)).not.toContain('release_code');
 
       const fakeSiteCaller = {
         caller: { id: 'u_1', via: 'github', login: 'alice' },

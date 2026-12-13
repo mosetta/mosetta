@@ -27,6 +27,7 @@ import {
   McpCodeToolset,
   McpContentToolset,
   McpMemoryToolset,
+  McpPaletteToolset,
   McpProtocolServer,
   McpSiteCaller,
   SERVER_INSTRUCTIONS,
@@ -188,11 +189,14 @@ export class VpsApiGateway {
           new URL(toolReq.url).origin,
           reachOpts,
         );
-        return [
-          ...McpContentToolset.forReach(site, caller, {}).tools(),
-          ...new McpCodeToolset(codeReach, caller).tools(),
-          ...new McpMemoryToolset(new McpSiteCaller(site, caller, {}).asCallback(), site.contentModule).tools(),
-        ];
+        return {
+          palettes: new McpPaletteToolset(site, caller, scheme),
+          tools: [
+            ...McpContentToolset.forReach(site, caller, {}).tools(),
+            ...new McpCodeToolset(codeReach, caller).tools(),
+            ...new McpMemoryToolset(new McpSiteCaller(site, caller, {}).asCallback(), site.contentModule).tools(),
+          ],
+        };
       },
     }).serve(req);
   }

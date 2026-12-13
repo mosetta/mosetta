@@ -27,6 +27,12 @@ const CONTENT_TOOL_NAMES = new Set([
   'publish_page', 'discard_draft', 'share_preview', 'media_upload_url', 'upload_media_from_url',
 ]);
 
+// Previously installed assistant releases must not reintroduce a disabled service.
+const ACTION_ONLY = new Set([
+  'check_code', 'build_draft', 'release_code', 'telemetry_schema', 'telemetry_query',
+  'site_health', 'lookup_trace', 'list_dashboards', 'save_dashboard',
+]);
+
 /** Discovers palette-hosted MCP tool servers and fallback content instructions for a site call. */
 export class McpSiteToolBridge {
   constructor(private readonly site: ISiteOfCall) {}
@@ -89,8 +95,8 @@ export class McpSiteToolBridge {
         const { instructions } = await server();
         return typeof instructions === 'function' ? instructions() : instructions;
       },
-      tools: async () => (await server()).tools(),
-      call: async (name, args) => (await server()).call(name, args),
+      tools: async () => (await (await server()).tools()).filter((tool) => !ACTION_ONLY.has(tool.name)),
+      call: async (name, args) => ACTION_ONLY.has(name) ? textResult('Unavailable tool', true) : (await server()).call(name, args),
     };
   }
 

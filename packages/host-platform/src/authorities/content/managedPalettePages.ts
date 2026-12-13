@@ -89,6 +89,8 @@ export function parseManagedPageSelection(value: unknown): IManagedPageSelection
 export async function readManagedPaletteRelease(release: IManagedPaletteRelease, digest?: string): Promise<{
   readonly digest: string;
   readonly entries: readonly ISystemPageEntry[];
+  readonly palette: string;
+  readonly source?: string;
 }> {
   if (release.bytes.byteLength > MAX_BUNDLE_BYTES) throw new SystemPageError('INVALID_BUNDLE', 'The palette page bundle is too large');
   const bundle = await parsePalettePageBundle(release.bytes, {
@@ -111,14 +113,14 @@ export async function readManagedPaletteRelease(release: IManagedPaletteRelease,
     }
     return { ...prepared, document };
   });
-  return { digest: bundle.digest, entries };
+  return { digest: bundle.digest, entries, palette: release.palette, source: release.source };
 }
 
 export function managedPageOffers(
   bundle: Awaited<ReturnType<typeof readManagedPaletteRelease>>, entities: readonly IContentEntityRecord[],
 ): IManagedPageOffer {
   const occupiedNames = new Set(entities.map(managedEntryKey));
-  const routeConflicts = managedRouteConflicts(entities);
+  const routeConflicts = managedRouteConflicts(entities, bundle);
   return {
     digest: bundle.digest,
     entries: bundle.entries.map((entry) => {

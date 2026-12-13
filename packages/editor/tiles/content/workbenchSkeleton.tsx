@@ -1,8 +1,8 @@
-// Structural section skeletons mirroring real Workbench layouts (tables, palette cards, page lists, forms, telemetry).
+// Structural section skeletons mirroring real Workbench layouts (tables, palette cards, page lists, forms).
 import type { ReactElement } from 'react';
 import './workbenchPage.css';
 
-export type TWorkbenchSkeletonVariant = 'table' | 'cards' | 'pages' | 'form' | 'telemetry';
+export type TWorkbenchSkeletonVariant = 'table' | 'cards' | 'pages' | 'form';
 
 export interface IWorkbenchSkeletonProps {
   readonly variant: TWorkbenchSkeletonVariant;
@@ -90,21 +90,6 @@ function FormSkeleton(): ReactElement {
   );
 }
 
-function TelemetrySkeleton({ rows }: { readonly rows: number }): ReactElement {
-  return (
-    <div className="wb-skel__telemetry">
-      {Array.from({ length: rows }, (_, idx) => (
-        <div className="wb-skel__tel-row"
-             key={idx}>
-          <span className="wb-skel__bar wb-skel__bar--w24" />
-          <span className="wb-skel__bar wb-skel__bar--w65" />
-          <span className="wb-skel__bar wb-skel__bar--w18" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export function WorkbenchSkeleton({ variant, label, rows, testId = 'workbench-skeleton' }: IWorkbenchSkeletonProps): ReactElement {
   const count = rows ?? (variant === 'cards' ? 4 : variant === 'pages' ? 6 : 4);
   return (
@@ -117,7 +102,6 @@ export function WorkbenchSkeleton({ variant, label, rows, testId = 'workbench-sk
       {variant === 'cards' ? <CardsSkeleton rows={count} /> : null}
       {variant === 'pages' ? <PagesSkeleton rows={count} /> : null}
       {variant === 'form' ? <FormSkeleton /> : null}
-      {variant === 'telemetry' ? <TelemetrySkeleton rows={count} /> : null}
     </div>
   );
 }

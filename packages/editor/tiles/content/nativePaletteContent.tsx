@@ -8,6 +8,7 @@ import { tileScopeClass } from '@mosetta/react/internal';
 import { SERVER_DATA_MANAGER } from '@mosetta/server-action/client';
 import { Modal } from '@mosetta/ui';
 import '@mosetta/ui/dialog.css';
+import { ProjectInfoStore } from '../workbench/projectInfo';
 import { paletteRequest } from './paletteConsentClient';
 import type { IPaletteReleaseOffers } from './paletteConsentClient';
 import { choosePaletteContent, PaletteContentChoices, paletteContentChoiceOf } from './paletteContentChoices';
@@ -75,6 +76,7 @@ function useNativePaletteContent(selection: INativeContentSelection) {
       return;
     }
     if (di.hasByToken(SERVER_DATA_MANAGER)) di.getByToken(SERVER_DATA_MANAGER).invalidate(['pages']);
+    if (selected.some((entry) => entry.kind === 'pages')) ProjectInfoStore.pagesChanged();
     setOpen(false);
   };
 

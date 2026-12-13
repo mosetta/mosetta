@@ -1,6 +1,7 @@
 import { isReservedRoute } from '@mosetta/content/endpoints';
 import { underFrozenRoute } from '@mosetta/content/paths';
 import { parsePattern } from '@mosetta/core/internal';
+import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import type { IContentEntityRecord } from '@mosetta/tenancy';
 
 export function managedRouteKey(pattern: string): string {
@@ -28,15 +29,27 @@ export function isManagedRoute(pattern: unknown): pattern is string {
   }
 }
 
-export function managedRouteConflicts(entities: readonly IContentEntityRecord[]): (pattern: string) => boolean {
+// Only platform releases can occupy these literal slots inside the locked shell.
+// An exact route, draft, or any other locked parent still takes precedence.
+const WORKBENCH_SLOTS = new Map([
+  ['/workbench/forge', '@mosetta/forge'],
+  ...['', '/events', '/metrics', '/catalog'].map((suffix) => [`/workbench/telemetry${suffix}`, '@mosetta/telemetry-app'] as const),
+]);
+
+export function managedRouteConflicts(
+  entities: readonly IContentEntityRecord[],
+  release?: { readonly source?: string; readonly palette: string },
+): (pattern: string) => boolean {
   const keys = new Set<string>();
   const frozen: string[] = [];
+  let shell: string | undefined;
   for (const entity of entities) {
     if (entity.kind !== 'pages') continue;
     const live = entity.versions.find((release) => release.rev === entity.liveRev)?.pattern;
     if (live && entity.locked) {
       try {
-        frozen.push(pathOf(live));
+        if (entity.name === 'workbench' && !entity.paletteOrigin && live === '/workbench/{...rest}') shell = live;
+        else frozen.push(pathOf(live));
       } catch {
         // fallback: legacy invalid routes still reserve their original spelling.
         frozen.push(live);
@@ -53,5 +66,7 @@ export function managedRouteConflicts(entities: readonly IContentEntityRecord[])
     }
   }
   return (pattern) => keys.has(pattern) || keys.has(managedRouteKey(pattern))
-    || frozen.some((route) => underFrozenRoute(pathOf(pattern), route));
+    || frozen.some((route) => underFrozenRoute(pathOf(pattern), route))
+    || Boolean(shell && underFrozenRoute(pathOf(pattern), shell)
+      && (release?.source !== PRIMARY_TILE_HOST || WORKBENCH_SLOTS.get(pattern) !== release.palette));
 }

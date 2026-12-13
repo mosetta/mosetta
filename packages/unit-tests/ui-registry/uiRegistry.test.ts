@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { formatMarkdownReport } from '../../../tools/ui-registry/format.mjs';
 import { buildCoverageReport } from '../../../tools/ui-registry/results.mjs';
-import { scanUiRegistry } from '../../../tools/ui-registry/scanner.mjs';
+import { scanUiRegistry, scanWorkspace } from '../../../tools/ui-registry/scanner.mjs';
 
 const tempDirs: string[] = [];
 
@@ -33,6 +33,22 @@ afterEach(() => {
 });
 
 describe('tools/ui-registry', () => {
+  it('checks standalone palette surfaces using their local tests and the shared browser suite', () => {
+    const mosettaDir = makeTempDir();
+    const paletteDir = makeTempDir();
+    writeFixture(mosettaDir, 'tools/e2e-canary/tests/landing.spec.mjs', `// ${UI_REF}landing.workshop.open`);
+    writeFixture(paletteDir, 'package.json', '{"name":"@mosetta/landing"}');
+    writeFixture(paletteDir, 'tiles/workshop/workshop.component.tsx', `
+      /** ${UI_SURFACE} landing.workshop — Workshop */
+      /** ${UI_CASE} landing.workshop.open [browser] — Open the workshop */
+      /** ${UI_CASE} landing.workshop.close — Close the workshop */
+    `);
+    expect(scanWorkspace({ mosettaDir, cloudDir: makeTempDir() }).ok).toBe(true);
+    expect(scanWorkspace({ mosettaDir, paletteDir }).ok).toBe(false);
+    writeFixture(paletteDir, 'test/workshop.test.ts', `// ${UI_REF}landing.workshop.close`);
+    expect(scanWorkspace({ mosettaDir, paletteDir }).ok).toBe(true);
+  });
+
   it('fails gate when a first-party UI tile is missing @ui-surface', () => {
     const dir = makeTempDir();
     const tile = writeFixture(dir, 'tiles/panel/panel.component.tsx', 'export function Panel() { return null; }\n');

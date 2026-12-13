@@ -39,6 +39,7 @@ import { finishRunnerResponse, startHostActionTrace } from './hostActionTelemetr
 import { isExternalServerAction, startHostRequestTrace } from './hostTelemetry';
 import { asLooked, lookOf, withLook } from './previewOverride';
 import { withDefaultIcon } from './siteIcon';
+import { isPaletteMcpQuery, paletteMcpListing } from './paletteMcp';
 import { limitActionGrants } from './projectCapabilityAdmission';
 
 export {
@@ -169,6 +170,10 @@ function prepareRunnerInward(
   ), options.hasPreview), options.lookKey));
 }
 
+function keepActionAlive(request: Request, url: URL, config: IHostConfig): boolean {
+  return request.method === 'POST' && url.pathname.startsWith('/api/server-action/') && Boolean(config.platformExecution);
+}
+
 async function serveThroughRunner(
   input: {
     readonly request: Request;
@@ -207,10 +212,13 @@ async function serveThroughRunner(
   const actionExecution = actionTrace ? createHostExecution(config, actionTrace) : execution;
   const runWork = runner.fetch(inward, undefined, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
     secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution, traceSession.factoryTelemetry);
-  const keepAliveAction = request.method === 'POST' && url.pathname.startsWith('/api/server-action/') && Boolean(config.platformExecution);
+  const keepAliveAction = keepActionAlive(request, url, config);
   const response = await (keepAliveAction ? keepAlive(runWork) : runWork);
   const answered = finishRunnerResponse(response, traceSession, { actionTrace, waitUntil, shared: previewToken !== null });
   const finalResponse = look.on ? asLooked(request, answered, !isEditingSurface(url, config)) : answered;
+  if (isPaletteMcpQuery(request, url)) {
+    return withServerTiming(await paletteMcpListing(config, finalResponse), timing);
+  }
   return withServerTiming(finalResponse, timing);
 }
 

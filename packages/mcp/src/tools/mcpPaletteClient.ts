@@ -1,4 +1,4 @@
-import type { IMembership, IPerson, IUserRef } from '@mosetta/tenancy';
+import type { IPerson, IUserRef } from '@mosetta/tenancy';
 import { McpToolError } from '../errors';
 import { McpTextEditor } from './mcpTextEditor';
 
@@ -7,7 +7,7 @@ export interface ICodeReach {
   /** The domain shared sites live under: a site is `<site>.<domain>`. */
   readonly projectsDomain: string;
   /** The person's sites. */
-  sitesOf(user: IUserRef): Promise<readonly IMembership[]>;
+  sitesOf(user: IUserRef): Promise<readonly { readonly project: { readonly subdomain: string; readonly namespace: string } }[]>;
   /** A request to the API's own routes (`/v1/palettes/…`) — the person's token is added here. */
   api(request: Request): Promise<Response>;
   /** A request to a site's host. */
@@ -31,9 +31,6 @@ export const CODE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'read_code',
   'search_code',
   'edit_code',
-  'check_code',
-  'build_draft',
-  'release_code',
   'read_package',
   'call_action',
 ]);
@@ -43,7 +40,7 @@ export const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org';
 
 export const CODE_INSTRUCTIONS = `A site may have blocks of its own: its TILE PALETTE, whose sources the platform keeps. Write and change them with the code tools; the framework's guide comes first — read_package {"package":"@mosetta/react","path":"AUTHORING.md"} — and the UI kit's blocks (read_package "@mosetta/ui-kit-react", tiles/…) show how a real block is written. A package's docs.md (read_package {"package":"@mosetta/react","path":"docs.md"}) is its documentation: every module with how it works, recipes and pitfalls — read it before its sources. Document a tile you write the same way: a /** @doc Title */ comment at the top of its component side (AUTHORING.md, "Documenting a tile").
 
-The loop: read_code (no files: the list; files with ranges: the lines, numbered) → edit_code (exact-text edits, whole files, removals — one snapshot over the one you read) → check_code until it builds (a type error comes back as its file and line) → build_draft → look at the pages with the draft's blocks (look_at_page with override) and give the person the look link → release_code (the next version) when the person is happy with it. A draft changes nothing on the site and burns no version; a look overrides blocks by name, on any page, live or a draft. Pages name a block's version: after a release, change the block on a draft page to the new version (edit_draft, op "reference") and look at the draft. call_action calls a server action of the site as the person, to try its server side. Never release what check_code did not pass.`;
+Read the current snapshot with read_code before editing with edit_code. Use the project's available build tools to check changes and preview drafts. Only release a successful build after the person approves. Pages pin tile versions. After a release use edit_draft (op "reference") to try the new version. Use call_action to test the site's actions as the caller.`;
 
 export const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 export const CODE_SITE_PROP = { type: 'string', description: 'the site, as list_sites names it' };

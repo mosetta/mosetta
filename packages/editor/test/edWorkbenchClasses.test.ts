@@ -3,6 +3,7 @@ import { AppError } from '@mosetta/core';
 import { EditorRequestError } from '../src/errors';
 import { AssistantChatModel, EMPTY_CHAT } from '../tiles/workbench/assistantChat';
 import { AssistantTabStorage } from '../tiles/workbench/assistantTabStorage';
+import { WorkbenchForgeBridge } from '../tiles/workbench/browserForgeBridge';
 import { BrowserForgePacker } from '../tiles/workbench/browserForgePacker';
 import { PaletteRoleActions, TakenServicesStore } from '../tiles/workbench/paletteRoles';
 import { RecentDocumentsStore } from '../tiles/workbench/recent';
@@ -93,6 +94,16 @@ describe('edWorkbench OOP classes', () => {
     expect(AssistantTabStorage.taskTitleOf('https://www.example.com/about')).toBe('Moving example.com in');
     expect(AssistantTabStorage.taskTitleOf('not a url')).toBe('Moving not a url in');
     expect(AssistantTabStorage.taskTitleOf(null)).toBe('Building your site from your answers');
+  });
+
+  it('leaves revision-pinned Forge calls to the server even when the browser worker is ready', async () => {
+    const bridge = new WorkbenchForgeBridge();
+    vi.spyOn(bridge, 'available', 'get').mockReturnValue(true);
+    for (const name of ['check_code', 'build_draft']) {
+      expect(await bridge.run(name, { snapshot: 7 })).toEqual({
+        handled: false, reason: 'snapshot-pinned builds require the project builder',
+      });
+    }
   });
 
   it('BrowserForgePacker builds asset URLs, extracts draft args, and updates package versions', () => {

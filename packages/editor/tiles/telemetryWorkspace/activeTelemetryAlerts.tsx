@@ -8,7 +8,8 @@ import { ProvidedContext } from '@mosetta/react/internal';
 import { TELEMETRY_MANAGE_PERMISSION } from '@mosetta/telemetry/management';
 import type { IActiveTelemetryAlert } from '@mosetta/telemetry/management';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { TelemetryClient } from '../../src/telemetry/telemetryClient';
+import { AlertClient } from './alertClient';
+import './alerts.css';
 import type { IProjectInfo } from '../workbench/projectInfo';
 import { canvasHref, printableCell, telemetryHref, type ITelemetryLocation } from './telemetryWorkspaceModel';
 
@@ -33,7 +34,7 @@ export function useActiveTelemetryAlerts(endpoint?: string): IActiveTelemetrySta
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (!endpoint) return undefined;
-    const client = new TelemetryClient(endpoint);
+    const client = new AlertClient(endpoint);
     const ctrl = new AbortController();
     let fetching = false;
     const refresh = (): void => {
@@ -181,7 +182,7 @@ export function TelemetryAlertBanner({ active, endpoint, project, location }: {
     setError(null);
     const until = Date.now() + MUTE_DURATION_MS;
     try {
-      await new TelemetryClient(endpoint).saveAlert({ mutedUntilMs: until }, alert.rule.id);
+      await new AlertClient(endpoint).saveAlert({ mutedUntilMs: until }, alert.rule.id);
       setMuted({ id: alert.rule.id, until });
       active.refresh();
     } catch (reason) {

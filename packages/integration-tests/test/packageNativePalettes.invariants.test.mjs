@@ -46,8 +46,6 @@ const SYSTEM_PALETTE_PACKAGES = [
   ['mosetta/packages/editor/package.json', '@mosetta/editor'],
   ['mosetta/packages/framework/package.json', '@mosetta/framework'],
   ['mosetta/apps/cabinet/package.json', '@mosetta/cabinet'],
-  ['mosetta-cloud/apps/landing/package.json', '@mosetta/landing'],
-  ['mosetta-cloud/apps/assistant/package.json', '@mosetta/assistant'],
 ];
 
 const FORMER_PALETTE_ROOTS = [
@@ -72,9 +70,7 @@ const FORMER_PALETTE_ROOTS = [
   'mosetta/packages/integration-tests/test/fixtures/servicesites/shop',
   'mosetta/packages/integration-tests/test/fixtures/typecheck',
   'mosetta/packages/integration-tests/test/fixtures/vpssite',
-  'mosetta-cloud/apps/assistant',
   'mosetta-cloud/apps/lab',
-  'mosetta-cloud/apps/landing',
 ];
 
 const WORKSPACE_PALETTE_ROOTS = [
@@ -86,9 +82,7 @@ const WORKSPACE_PALETTE_ROOTS = [
   'mosetta/apps/platform',
   'mosetta/examples/merch-shop/merch-store',
   'mosetta/examples/merch-shop/shop-ui-kit',
-  'mosetta-cloud/apps/assistant',
   'mosetta-cloud/apps/lab',
-  'mosetta-cloud/apps/landing',
 ];
 
 const repositories = [['mosetta', MOSETTA_ROOT], ...(HAS_CLOUD ? [['mosetta-cloud', MOSETTA_CLOUD_ROOT]] : [])];
@@ -183,7 +177,7 @@ describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
       expect(hits).toEqual([]);
     });
 
-    it('preserves all 8 other system palette package names unchanged', () => {
+    it('preserves all 6 other system palette package names unchanged', () => {
       for (const [relPath, expectedName] of SYSTEM_PALETTE_PACKAGES.filter(([rel]) => belongsToCheckout(rel))) {
         const pkg = readJson(resolveWorkspaceRel(relPath));
         expect(pkg.name, relPath).toBe(expectedName);
@@ -244,7 +238,7 @@ describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
   });
 });
 
-describe('Feature 12: Repo-wide invariants across all 26 palettes, kits, apps, examples & fixtures', () => {
+describe('Feature 12: Repo-wide invariants across all 24 palettes, kits, apps, examples & fixtures', () => {
   describe('Tier 1: Zero legacy manifests, zero legacy ns tokens, zero host URLs, zero forbidden fields, gitignore hygiene', () => {
     it('has zero legacy manifest files across mosetta/ and mosetta-cloud/', async () => {
       const mosettaHits = walkRepoFiles(MOSETTA_ROOT, { excludeDirs: DEFAULT_EXCLUDED_DIRS })
@@ -276,7 +270,7 @@ describe('Feature 12: Repo-wide invariants across all 26 palettes, kits, apps, e
       expect(violations).toEqual([]);
     });
 
-    it('has zero forbidden legacy fields across all 26 palette/app/example/fixture package.json files', () => {
+    it('has zero forbidden legacy fields across all 24 palette/app/example/fixture package.json files', () => {
       for (const relRoot of FORMER_PALETTE_ROOTS.filter(belongsToCheckout)) {
         const pkgPath = path.join(resolveWorkspaceRel(relRoot), 'package.json');
         const pkg = readJson(pkgPath);
@@ -292,9 +286,9 @@ describe('Feature 12: Repo-wide invariants across all 26 palettes, kits, apps, e
     });
   });
 
-  describe('Tier 2: Structural validity across all 26 palette roots, blueprints, dependencies & lint gates', () => {
-    it('gives all 26 former palette roots valid semver X.Y.Z, mosetta/exports declarations, and string exports["."]', () => {
-      expect(FORMER_PALETTE_ROOTS).toHaveLength(26);
+  describe('Tier 2: Structural validity across all 24 palette roots, blueprints, dependencies & lint gates', () => {
+    it('gives all 24 former palette roots valid semver X.Y.Z, mosetta/exports declarations, and string exports["."]', () => {
+      expect(FORMER_PALETTE_ROOTS).toHaveLength(24);
       for (const relRoot of FORMER_PALETTE_ROOTS.filter(belongsToCheckout)) {
         const pkg = readJson(path.join(resolveWorkspaceRel(relRoot), 'package.json'));
         expect(SEMVER_RE.test(pkg.version ?? ''), `${relRoot}: non-X.Y.Z version "${pkg.version}"`).toBe(true);
@@ -425,7 +419,6 @@ describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession & private d
         ...KIT_ROOTS.map((dir) => `${dir}/README.md`),
         'mosetta/examples/merch-shop/README.md',
         'mosetta/apps/api/README.md',
-        'mosetta-cloud/apps/assistant/README.md',
       ];
       for (const rel of readmes.filter(belongsToCheckout)) {
         const text = fs.readFileSync(resolveWorkspaceRel(rel), 'utf8');

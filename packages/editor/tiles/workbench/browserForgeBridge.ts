@@ -105,6 +105,10 @@ export class WorkbenchForgeBridge {
     if (!this.available || !BROWSER_FORGE_TOOLS.includes(name)) {
       return { handled: false, reason: 'browser forge unavailable' };
     }
+    // A browser lock refresh can advance the source head. Let the server check a pinned revision atomically.
+    if (args && typeof args === 'object' && 'snapshot' in args) {
+      return { handled: false, reason: 'snapshot-pinned builds require the project builder' };
+    }
     try {
       const loaded = await this.loadInputs();
       if ('outcome' in loaded) return loaded.outcome;

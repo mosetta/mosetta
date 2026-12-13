@@ -124,17 +124,6 @@ describe('the tools', () => {
     expect(state.snapshot, 'the refused edits wrote nothing').toBe(4);
   });
 
-  it('a check that stops is an answer to read; a release names the version', async () => {
-    const { tool, calls } = await tools();
-    expect(await tool('check_code').call({ site: 'acme' })).toEqual({ ok: false, stage: 'typecheck', output: 'tiles/card/card.component.tsx(1,1): error TS2322', times: { install: 1 } });
-    expect(await tool('release_code').call({ site: 'acme' })).toEqual({ ok: true, version: '0.0.5', snapshot: 5, released: ['acme-shop@0.0.5'] });
-    // a draft: nothing released, a look at any page with its blocks
-    expect(await tool('build_draft').call({ site: 'acme', note: '  green title  ' })).toEqual({
-      ok: true, draft: 'agent-octo-v1', channel: 'agent-octo', revision: 1, version: '0.0.5', blocks: ['card'], override: 'acme-shop:agent-octo-v1', look: 'https://acme.mosetta.app/?previewOverride=acme-shop%3Aagent-octo-v1&previewOverrideGrant=g', evicted: ['pr-2-v1'],
-    });
-    expect(calls.at(-1)).toMatchObject({ url: '/v1/palettes/acme-shop/draft', body: { note: 'green title' } });
-  });
-
   it('reads a package at the version the palette names — its files, then one, numbered', async () => {
     const { tool, registry } = await tools();
     expect(await tool('read_package').call({ package: '@mosetta/react', site: 'acme' })).toEqual({

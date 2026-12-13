@@ -13,7 +13,7 @@ import { Link } from '@mosetta/react';
 import { Mosaic } from '@mosetta/ui';
 import type { TContentKind } from '@mosetta/content';
 import { ScopePicker } from '../content/scopesView';
-import type { IProjectInfo } from './projectInfo';
+import { telemetryEndpoint, type IProjectInfo } from './projectInfo';
 import type { IRecentEntry } from './recent';
 import { useSelectedScope } from './selectedScope';
 import { WorkbenchAddress } from './workbenchAddress';
@@ -110,9 +110,9 @@ function SidebarRecent({ recent, base, selectedScope }: { recent: readonly IRece
   );
 }
 
-function SidebarCapabilityLinks({ view, project, compact, assistant, pathTo, nav }: {
-  view: TWorkbenchView; project: IProjectInfo; compact: boolean; assistant: boolean; pathTo: (target: TNavTarget) => string; nav?: IWorkbenchNavigation;
-}): ReactElement {
+type TNavProps = Pick<ISidebarProps, 'view' | 'base' | 'project' | 'compact' | 'assistant' | 'nav'> & { pathTo: (target: TNavTarget) => string };
+
+function SidebarCapabilityLinks({ view, project, compact, assistant, pathTo, nav, base }: TNavProps): ReactElement {
   return (
     <>
       {project.capabilities.scopes ? <NavItem active={view.view === 'scopes'}
@@ -122,13 +122,13 @@ function SidebarCapabilityLinks({ view, project, compact, assistant, pathTo, nav
                                               icon={ScopesIcon}
                                               nav={nav}
                                               tooltip={compact ? 'Scopes' : undefined}>Scopes</NavItem> : null}
-      {project.capabilities.telemetry ? <NavItem active={view.view === 'telemetry'}
-                                                 target="telemetry"
-                                                 href={pathTo('telemetry')}
-                                                 testId="workbench-nav-telemetry"
-                                                 icon={TelemetryIcon}
-                                                 nav={nav}
-                                                 tooltip={compact ? 'Telemetry' : undefined}>Telemetry</NavItem> : null}
+      {telemetryEndpoint(project, base) ? <NavItem active={view.view === 'telemetry'}
+                                                   target="telemetry"
+                                                   href={pathTo('telemetry')}
+                                                   testId="workbench-nav-telemetry"
+                                                   icon={TelemetryIcon}
+                                                   nav={nav}
+                                                   tooltip={compact ? 'Telemetry' : undefined}>Telemetry</NavItem> : null}
       {project.capabilities.members ? (
         <>
           <NavItem active={view.view === 'people'}
@@ -160,9 +160,8 @@ function SidebarCapabilityLinks({ view, project, compact, assistant, pathTo, nav
   );
 }
 
-function SidebarNavLinks({ view, project, compact, assistant, pathTo, nav }: {
-  view: TWorkbenchView; project: IProjectInfo; compact: boolean; assistant: boolean; pathTo: (target: TNavTarget) => string; nav?: IWorkbenchNavigation;
-}): ReactElement {
+function SidebarNavLinks(props: TNavProps): ReactElement {
+  const { view, project, compact, pathTo, nav } = props;
   const listShown = (kind: TContentKind): boolean => (view.view === 'list' && view.kind === kind) || (view.view === 'editor' && view.kind === kind);
   return (
     <div className="workbench__nav">
@@ -212,12 +211,7 @@ function SidebarNavLinks({ view, project, compact, assistant, pathTo, nav }: {
                  nav={nav}
                  tooltip={compact ? title : undefined}>{title}</NavItem>
       ))}
-      <SidebarCapabilityLinks view={view}
-                              project={project}
-                              compact={compact}
-                              assistant={assistant}
-                              pathTo={pathTo}
-                              nav={nav} />
+      <SidebarCapabilityLinks {...props} />
     </div>
   );
 }
@@ -285,6 +279,7 @@ export function Sidebar({ view, base, compact, pinned, recent, project, assistan
                 onClick={() => onCompact(false)}>{UnfoldIcon}</button>
       ) : null}
       <SidebarNavLinks view={view}
+                       base={base}
                        project={project}
                        compact={compact}
                        assistant={assistant}

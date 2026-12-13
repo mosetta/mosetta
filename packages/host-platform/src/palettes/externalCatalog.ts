@@ -2,8 +2,8 @@ import { parseDepsIndex, parseReleaseManifest, parseReleaseManifestKey, parseSto
 import type { IReleaseManifest, IStoreIndex } from '@mosetta/core/catalog';
 import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import { entityArtifactPath, isDepId, parseTileId } from '@mosetta/core/naming';
-import { ACTION_CAPABILITIES } from '@mosetta/server-action/core';
-import type { IDescribedAction, IModuleDescription, TActionCapability } from '@mosetta/server-action/core';
+import { declaredAction } from './externalAction';
+import type { IModuleDescription } from '@mosetta/server-action/core';
 import type { IExternalCatalogPin } from '@mosetta/tenancy';
 import { HostPlatformError } from '../errors';
 import { ExternalTileHostPolicy } from './externalTileHostPolicy';
@@ -90,24 +90,6 @@ async function sri(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 
 function stringList(value: unknown): readonly string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(0, MAX_RELEASE_FILES) : [];
-}
-
-function declaredCapabilities(value: unknown): readonly TActionCapability[] | null {
-  if (!Array.isArray(value)) return null;
-  const known = ACTION_CAPABILITIES.filter((capability) => (value as readonly unknown[]).includes(capability));
-  return value.length === known.length ? known : null;
-}
-
-function declaredAction(value: unknown): IDescribedAction | null {
-  if (!value || typeof value !== 'object') return null;
-  const { name, description, capabilities, optionalCapabilities } = value as Record<string, unknown>;
-  if (typeof name !== 'string' || !/^[a-zA-Z0-9_.-]{1,100}$/.test(name)) return null;
-  const required = declaredCapabilities(capabilities);
-  const optional = declaredCapabilities(optionalCapabilities ?? []);
-  return required && optional ? {
-    name, description: typeof description === 'string' ? description.slice(0, 500) : '', input: {},
-    capabilities: required, optionalCapabilities: optional,
-  } : null;
 }
 
 function approvedOffers(raw: IExternalCatalogEntity['offers']): IModuleDescription {

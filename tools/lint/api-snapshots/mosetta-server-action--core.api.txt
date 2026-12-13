@@ -29,6 +29,7 @@ export interface IDescribedAction {
   readonly capabilities?: readonly TActionCapability[] | undefined;
   readonly description: string;
   readonly input: { readonly [x: string]: unknown; };
+  readonly mcp?: { readonly name: string; readonly description: string; readonly readOnly?: boolean; } | undefined;
   readonly name: string;
   readonly optionalCapabilities?: readonly TActionCapability[] | undefined;
   readonly permission?: IDescribedPermission | undefined;

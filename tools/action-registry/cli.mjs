@@ -25,6 +25,7 @@ function parseArgs(argv) {
     mode: 'mosetta',
     mosettaDir: DEFAULT_MOSETTA_DIR,
     cloudDir: null,
+    paletteDir: null,
     jsonOut: null,
     mdOut: null,
     sha: null,
@@ -41,6 +42,9 @@ function parseArgs(argv) {
       i += 1;
     } else if (flag === '--mosetta' && next) {
       args.mosettaDir = path.resolve(next);
+      i += 1;
+    } else if (flag === '--palette' && next) {
+      args.paletteDir = path.resolve(next);
       i += 1;
     } else if (flag === '--cloud' && next) {
       args.cloudDir = path.resolve(next);
@@ -64,6 +68,9 @@ function parseArgs(argv) {
   if (args.mode === 'workspace' && !args.cloudDir) {
     args.cloudDir = path.resolve(args.mosettaDir, '../mosetta-cloud');
   }
+  if (args.paletteDir && !fs.statSync(path.join(args.paletteDir, 'tiles')).isDirectory()) {
+    throw new Error('Expected a palette with a tiles directory');
+  }
   return args;
 }
 
@@ -75,7 +82,7 @@ function writeOut(filePath, content) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const cloudDir = args.mode === 'workspace' ? args.cloudDir : null;
-  const scan = scanActionWorkspace({ mosettaDir: args.mosettaDir, cloudDir });
+  const scan = scanActionWorkspace({ mosettaDir: args.mosettaDir, cloudDir, paletteDir: args.paletteDir });
   const sha = args.sha ?? readGitSha(cloudDir ?? args.mosettaDir);
   const report = buildActionReport(scan, { sha, mode: args.mode });
   const markdown = formatActionMarkdown(report);

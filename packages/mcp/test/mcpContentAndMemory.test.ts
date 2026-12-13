@@ -172,7 +172,8 @@ describe('McpContentToolset', () => {
   it('includes the browser tool only with a browser, and runs core tools end to end', async () => {
     const withoutBrowser = McpContentToolset.forReach(mockReach(false), ALICE, {}).tools();
     const withBrowser = McpContentToolset.forReach(mockReach(true), ALICE, {}).tools();
-    expect(withoutBrowser).toHaveLength(32);
+    expect(withoutBrowser).toHaveLength(26);
+    expect(withoutBrowser.some((tool) => tool.name === 'telemetry_schema')).toBe(false);
     expect(withBrowser).toHaveLength(withoutBrowser.length + 1);
     expect(withBrowser.some((tool) => tool.name === 'look_at_page')).toBe(true);
 

@@ -26,6 +26,9 @@ import {
   ResourceStoreCapability,
   RootProjectMemory,
 } from '../../host-platform/src/authorities';
+import { paletteMcpListing } from '../../host-platform/src/host/paletteMcp';
+import type { IHostConfig } from '../../host-platform/src/host/hostConfigTypes';
+import { projectCapabilityAdmissionOf } from '../../host-platform/src/host/projectCapabilityAdmission';
 import { readWorkbenchList } from '../../host-platform/src/authorities/resourceWorkbenchList';
 import { ProjectPermissionCatalogues } from '../../host-platform/src/permissions/projectPermissions';
 import { freshCoalescedRegistryFor } from '../../host-platform/src/wiring/platformWiringRegistry';
@@ -213,6 +216,38 @@ async function createPerfFixture(pageCount: number, memoryItemCount: number) {
 }
 
 describe('PM-0050 O(1) SQL authorization and security batch invariants', () => {
+  it('reads one project and one credential for a palette MCP listing regardless of action count', async () => {
+    const f = await createPerfFixture(2, 1);
+    const queryCount = async (count: number) => {
+      f.primaryCounter.reset();
+      const project = await f.registry.bySubdomain('perf-site');
+      if (!project) throw new Error('Missing fixture project');
+      const config = {
+        projectId: f.projectId,
+        providers: [],
+        identity: {
+          caller: async () => {
+            const proof = await f.verifier.verify(f.program.accessToken);
+            const current = await f.current.read(proof, f.projectId, { fresh: true });
+            return { person: f.person, current };
+          },
+        },
+        actionCapabilityAdmission: projectCapabilityAdmissionOf(() => Promise.resolve(project)),
+      } as unknown as IHostConfig;
+      const actions = Array.from({ length: count }, (_, index) => ({
+        name: 'read' + index, capabilities: ['content.read'], input: { type: 'object' },
+        mcp: { name: 'read_' + index, description: 'Read an item', readOnly: true },
+      }));
+      const result = await paletteMcpListing(config, Response.json({ modules: [{ module: 'perf-site@1.0.0/items/server', actions }] }));
+      const body = await result.json() as { modules: { actions: unknown[] }[] };
+      expect(body.modules[0].actions).toHaveLength(count);
+      return f.primaryCounter.queries();
+    };
+    const small = await queryCount(2);
+    expect(small).toBeGreaterThan(0);
+    expect(await queryCount(32)).toBe(small);
+  });
+
   it('executes O(1) SQL queries for readWorkbenchList and ResourceStoreCapability listPublished/listCollection on 35+ pages', async () => {
     const small = await createPerfFixture(2, 1);
     const large = await createPerfFixture(35, 1);

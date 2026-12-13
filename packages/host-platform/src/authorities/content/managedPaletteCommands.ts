@@ -58,7 +58,7 @@ async function readBundle(providers: readonly IStoreConnector[], send: typeof fe
   const { bytes } = await readBoundedResponseBody(response);
   if (!bytes) throw new SystemPageError('INVALID_BUNDLE', 'The release page bundle is empty');
   return {
-    palette: release.palette, version: release.version, bytes,
+    palette: release.palette, version: release.version, bytes, source: release.source,
     assetBase: publicBaseOf(providers, release.source) ?? undefined,
   };
 }

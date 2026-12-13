@@ -93,13 +93,14 @@ export interface IDescribedAction {
   readonly description: string;
   /** what it takes, as JSON Schema */
   readonly input: Readonly<Record<string, unknown>>;
-  /** offered as a tool of the site's assistants: the name it goes by there */
+  /** Publish this action in the project's MCP catalog using its input schema and host grants. */
+  readonly mcp?: { readonly name: string; readonly description: string; readonly readOnly?: boolean };
   readonly tool?: string;
   /** a tool that only reads — an assistant may call it without asking */
   readonly readOnly?: boolean;
   /** offered at an ADDRESS of the site: the route it suggests (its editors decide), when it names one */
   readonly address?: { readonly route?: string };
-  /** it answers with a stream of events, not one result — offered neither as a tool nor at an address */
+  /** it answers with a stream of events, not one result — not available at an address */
   readonly stream?: boolean;
   /** operation this action declares for its palette's permission catalogue (build-time catalog only) */
   readonly permission?: IDescribedPermission;

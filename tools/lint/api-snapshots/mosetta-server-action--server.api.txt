@@ -9,7 +9,7 @@ export declare function defineServerSide({ services }: IServerSideDefinition): I
 export declare function DiInject<Injected>(token: SingleDiToken<Injected>): (object: TConstructable<unknown>, propertyName: string | undefined, index: number) => void;
 export declare function DiServerAction<TIn extends {}, TOut>(serverActionToken: ServerActionToken<TIn, TOut>, about?: IServerActionAbout): (target: TConstructable<ServerAction<TIn, TOut>>) => void;
 export declare function DiServerEndpoint(name: string, about?: IServerEndpointAbout): (target: TConstructable<ServerEndpoint>) => void;
-export declare function DiServerStreamAction<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, about?: Pick<IServerActionAbout, "description" | "permission" | "capabilities" | "optionalCapabilities">): (target: TConstructable<ServerStreamAction<TIn, TEvent>>) => void;
+export declare function DiServerStreamAction<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, about?: Pick<IServerActionAbout, "description" | "mcp" | "permission" | "capabilities" | "optionalCapabilities">): (target: TConstructable<ServerStreamAction<TIn, TEvent>>) => void;
 export interface IBlock {
   readonly draft: boolean;
   readonly node: string;
@@ -52,6 +52,7 @@ export interface IDescribedAction {
   readonly capabilities?: readonly TActionCapability[] | undefined;
   readonly description: string;
   readonly input: { readonly [x: string]: unknown; };
+  readonly mcp?: { readonly name: string; readonly description: string; readonly readOnly?: boolean; } | undefined;
   readonly name: string;
   readonly optionalCapabilities?: readonly TActionCapability[] | undefined;
   readonly permission?: IDescribedPermission | undefined;
@@ -104,6 +105,7 @@ export interface IServerActionAbout {
   readonly address?: boolean | { readonly route?: string; } | undefined;
   readonly capabilities?: readonly TActionCapability[] | undefined;
   readonly description?: string | undefined;
+  readonly mcp?: { readonly name: string; readonly description: string; readonly readOnly?: boolean; } | undefined;
   readonly optionalCapabilities?: readonly TActionCapability[] | undefined;
   readonly permission?: IDescribedPermission | undefined;
   readonly readOnly?: boolean | undefined;
