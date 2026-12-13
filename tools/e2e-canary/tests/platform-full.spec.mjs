@@ -298,7 +298,7 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         if (env.target !== 'prod') {
           await editorPage.getByTestId('workbench-nav-domains').click();
           const domains = editorPage.getByTestId('workbench-domains');
-          await expect(domains.getByText('Only a project owner can manage custom domains.')).toBeVisible();
+          await expect(domains.getByText('You need the Manage custom domains permission to change these settings.')).toBeVisible();
           await expect(domains.getByTestId('workbench-site-address')).toHaveAttribute('href', siteOrigin);
           await expect(domains.getByRole('button', { name: 'Add domain' })).toHaveCount(0);
           const mutation = await editorContext.request.post(`${siteOrigin}/__mosetta__/domains`, { data: { domain: 'other.example.com' } });

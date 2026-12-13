@@ -164,8 +164,10 @@ async function importArchive(page, env, source, target, archive) {
     page.waitForResponse((response) => response.url() === endpoint && response.request().method() === 'POST', { timeout: 120_000 }),
     input.setInputFiles(archive),
   ]);
-  const detail = response.ok() ? undefined : await response.text().then((text) => text.slice(0, 400)).catch(() => undefined);
-  expect(response.status(), detail).toBe(200);
+  const detail = response.ok() ? undefined : await page.getByTestId('site-portability-error')
+    .innerText({ timeout: 10_000 })
+    .catch(() => response.text().catch(() => undefined));
+  expect(response.status(), detail?.slice(0, 400)).toBe(200);
   await expect(page.getByTestId('site-import-result')).toContainText(source);
   await expect(page.getByTestId('site-portability-error')).toHaveCount(0);
   diagnostics.assertClean('successful site import');
