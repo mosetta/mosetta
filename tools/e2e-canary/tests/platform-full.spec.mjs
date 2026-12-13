@@ -301,8 +301,17 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
           await expect(domains.getByText('You need the Manage custom domains permission to change these settings.')).toBeVisible();
           await expect(domains.getByTestId('workbench-site-address')).toHaveAttribute('href', siteOrigin);
           await expect(domains.getByRole('button', { name: 'Add domain' })).toHaveCount(0);
-          const mutation = await editorContext.request.post(`${siteOrigin}/__mosetta__/domains`, { data: { domain: 'other.example.com' } });
-          expect(mutation.status()).toBe(403);
+          editorDiag.ignorePattern(`${siteOrigin}/__mosetta__/domains`);
+          const mutation = await editorPage.evaluate(async () => {
+            const response = await fetch('/__mosetta__/domains', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ domain: 'other.example.com' }),
+            });
+            const reply = await response.json();
+            return { status: response.status, code: reply.error?.code };
+          });
+          expect(mutation).toEqual({ status: 403, code: 'DOMAIN_MANAGEMENT_REQUIRED' });
         }
 
         // Editor opens Pages, switches to Blog scope, creates and publishes /blog-post -> MUST SUCCEED.
