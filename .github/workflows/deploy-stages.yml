@@ -192,6 +192,36 @@ jobs:
           "${cli[@]}" build --root apps/platform
           "${cli[@]}" push --root apps/platform --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
 
+      - name: Check published system page bindings on stage-vps
+        if: steps.check_secrets.outputs.palettes == 'true'
+        shell: bash
+        env:
+          MOSETTA_OPERATOR_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
+          STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
+        run: |
+          api="https://api.${STAGE_VPS_DOMAIN}"
+          pages=(node tools/system-pages/release.mjs)
+          for project in cabinet docs; do
+            app="apps/$project"
+            source_version=$(jq -er '.version' "$app/package.json")
+            catalog="$RUNNER_TEMP/stage-vps-$project-catalog.json"
+            catalog_status=$(curl --silent --show-error --max-time 30 --output "$catalog" --write-out '%{http_code}' \
+              "https://code.${STAGE_VPS_DOMAIN}/projects/$project/index.json")
+            case "$catalog_status" in
+              200) active_version=$(jq -r --arg brand "@mosetta/$project" '.palettes[$brand].latest // ""' "$catalog") ;;
+              404) active_version='' ;;
+              *) echo "Unable to read the stage-vps $project catalog (HTTP $catalog_status)" >&2; exit 1 ;;
+            esac
+            published_version=''
+            if [[ "$active_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+              && [[ "$(printf '%s\n' "$source_version" "$active_version" | sort -V | tail -n 1)" == "$active_version" ]] \
+              && { [[ "$active_version" != "$source_version" ]] || "${pages[@]}" flush --app "$app" --api "$api" \
+                --version "$active_version" --dist "$RUNNER_TEMP/stage-vps-$project-released" --plan >/dev/null; }; then
+              published_version="$active_version"
+            fi
+            printf '%s' "$published_version" > "$RUNNER_TEMP/stage-vps-$project-published-version"
+          done
+
       - name: Build and push cabinet and docs palettes to stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'
         shell: bash
@@ -207,24 +237,14 @@ jobs:
           for project in cabinet docs; do
             app="apps/$project"
             target_path="palettes/@mosetta/$project"
-            source_version=$(jq -er '.version' "$app/package.json")
-            catalog="$RUNNER_TEMP/stage-vps-$project-catalog.json"
-            catalog_status=$(curl --silent --show-error --max-time 30 --output "$catalog" --write-out '%{http_code}' \
-              "https://code.${STAGE_VPS_DOMAIN}/projects/$project/index.json")
-            case "$catalog_status" in
-              200) active_version=$(jq -r --arg brand "@mosetta/$project" '.palettes[$brand].latest // ""' "$catalog") ;;
-              404) active_version='' ;;
-              *) echo "Unable to read the stage-vps $project catalog (HTTP $catalog_status)" >&2; exit 1 ;;
-            esac
-            page_version="$source_version"
-            if [[ "$active_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$active_version" != "$source_version" ]] \
-              && [[ "$(printf '%s\n' "$source_version" "$active_version" | sort -V | tail -n 1)" == "$active_version" ]]; then
-              echo "Using the newer active $project release $active_version for stage-vps."
-              page_version="$active_version"
-            else
+            page_version=$(cat "$RUNNER_TEMP/stage-vps-$project-published-version")
+            if [[ -z "$page_version" ]]; then
+              page_version=$(jq -er '.version' "$app/package.json")
               "${pages[@]}" build --app "$app" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API"
               "${pages[@]}" pack --app "$app"
               "${cli[@]}" push --root "$app" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path "$target_path" --project "$project" --no-build
+            else
+              echo "Using the active $project release $page_version for stage-vps."
             fi
             printf '%s\n' "$page_version" > "$RUNNER_TEMP/stage-vps-$project-page-version"
           done
