@@ -3,7 +3,7 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/mosetta/mosetta/main/deploy/vps/install.sh | sh
-#   sh install.sh [install | upgrade | add-worker]
+#   sh install.sh [install | upgrade | add-worker | clickhouse-tools]
 #
 # Non-interactive overrides:
 #   MOSETTA_DIR=/opt/mosetta PLATFORM_DOMAIN=example.com PROJECTS_DOMAIN=example.com
@@ -89,6 +89,15 @@ download_file() {
   fi
 }
 
+cmd_clickhouse_tools() {
+  for file in docker-compose.clickhouse-s3.yml clickhouse-backup.sh clickhouse-restore.sh \
+    clickhouse/entrypoint.sh clickhouse/maintenance.sh clickhouse/client.xml \
+    systemd/mosetta-clickhouse-backup.service systemd/mosetta-clickhouse-backup.timer; do
+    download_file "$file" "${MOSETTA_DIR}/$file"
+  done
+  chmod +x "${MOSETTA_DIR}/clickhouse-backup.sh" "${MOSETTA_DIR}/clickhouse-restore.sh"
+}
+
 cmd_install() {
   require_docker
   info "Installing Mosetta self-hosted VPS into ${MOSETTA_DIR}"
@@ -146,6 +155,8 @@ cmd_install() {
   download_file "garage.toml" "${MOSETTA_DIR}/garage.toml"
   download_file "nats.conf" "${MOSETTA_DIR}/nats.conf"
   download_file "telemetry/clickhouse-low-mem.xml" "${MOSETTA_DIR}/telemetry/clickhouse-low-mem.xml"
+
+  cmd_clickhouse_tools
 
   ENV_PATH="${MOSETTA_DIR}/.env"
   if [ -f "$ENV_PATH" ]; then
@@ -300,5 +311,6 @@ case "$CMD" in
   install) cmd_install ;;
   upgrade) cmd_upgrade ;;
   add-worker) cmd_add_worker ;;
-  *) fail "Unknown command '${CMD}'. Usage: install.sh [install | upgrade | add-worker]" ;;
+  clickhouse-tools) cmd_clickhouse_tools ;;
+  *) fail "Unknown command '${CMD}'. Usage: install.sh [install | upgrade | add-worker | clickhouse-tools]" ;;
 esac

@@ -1,0 +1,25 @@
+# Add to docker-compose.yml for S3 storage, S3 backup, or both.
+services:
+  clickhouse:
+    image: ${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:latest-alpine}
+    entrypoint: ["/bin/sh", "/opt/mosetta-clickhouse/entrypoint.sh"]
+    environment:
+      CLICKHOUSE_S3_ENDPOINT: ${CLICKHOUSE_S3_ENDPOINT:-}
+      CLICKHOUSE_S3_BUCKET: ${CLICKHOUSE_S3_BUCKET:-}
+      CLICKHOUSE_S3_PREFIX: ${CLICKHOUSE_S3_PREFIX:-}
+      CLICKHOUSE_S3_ACCESS_KEY_ID: ${CLICKHOUSE_S3_ACCESS_KEY_ID:-}
+      CLICKHOUSE_S3_SECRET_ACCESS_KEY: ${CLICKHOUSE_S3_SECRET_ACCESS_KEY:-}
+      CLICKHOUSE_S3_REGION: ${CLICKHOUSE_S3_REGION:-}
+      CLICKHOUSE_CACHE_MAX_SIZE: ${CLICKHOUSE_CACHE_MAX_SIZE:-2Gi}
+      CLICKHOUSE_BACKUP_S3_URL: ${CLICKHOUSE_BACKUP_S3_URL:-}
+      CLICKHOUSE_BACKUP_S3_ACCESS_KEY_ID: ${CLICKHOUSE_BACKUP_S3_ACCESS_KEY_ID:-}
+      CLICKHOUSE_BACKUP_S3_SECRET_ACCESS_KEY: ${CLICKHOUSE_BACKUP_S3_SECRET_ACCESS_KEY:-}
+      CLICKHOUSE_BACKUP_S3_REGION: ${CLICKHOUSE_BACKUP_S3_REGION:-}
+    volumes:
+      - ./clickhouse:/opt/mosetta-clickhouse:ro
+    healthcheck:
+      # The image's first-start server only listens on loopback.
+      test: ["CMD-SHELL", 'clickhouse-client --host "$$(hostname)" --config-file /opt/mosetta-clickhouse/client.xml --query "SELECT 1"']
+      interval: 2s
+      timeout: 3s
+      retries: 30
