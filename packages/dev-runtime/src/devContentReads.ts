@@ -3,6 +3,7 @@ import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
 import type { TContentKind, IContentMutationTarget } from '@mosetta/content';
 import { publishedKey } from '@mosetta/content/paths';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
+import { EXTERNAL_CODE_PATH } from '@mosetta/host-platform/dev-palettes';
 import {
   BLOCK_GIVEN_HEADER,
   BLOCK_HEADER,
@@ -84,6 +85,7 @@ export function devContentExecution(
 function isAllowedCallbackRoute(pathname: string, method: string): boolean {
   if ([CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH, SITE_ICON_COMMAND_PATH].includes(pathname) && method === 'POST') return true;
   if (pathname.startsWith('/api/server-action/') && ['GET', 'POST', 'HEAD'].includes(method)) return true;
+  if (pathname.startsWith(EXTERNAL_CODE_PATH)) return method === 'GET' || method === 'HEAD';
   return ['/__mosetta__/project', '/__mosetta__/scopes', '/__mosetta__/preview/open', '/__mosetta__/distributions/capabilities'].includes(pathname) && method === 'GET';
 }
 

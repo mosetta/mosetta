@@ -162,4 +162,19 @@ describe('BlockPickerModel and ContentToolsSupport', () => {
       globalThis.fetch = prevFetch;
     }
   });
+
+  it('reads the pinned site catalogue through the host callback', async () => {
+    const origin = 'https://site.test';
+    const mirror = '/__mosetta__/external-code/custom/release/';
+    const manifest = { version: 1, pkg: 'example', release: '1.0.0', entities: [{
+      id: 'example@1.0.0/block/component',
+      reference: { namespace: 'example', version: '1.0.0', name: 'block', type: 'component' },
+    }] };
+    const fetchSite = vi.fn((path: string) => Promise.resolve(Response.json(path.endsWith('/index.json')
+      ? { version: 1, palettes: { example: { latest: '1.0.0', versions: ['1.0.0'] } } }
+      : manifest)));
+    const catalog = new CatalogService([{ key: 'ext/custom', publicBase: origin + mirror }], { origin, fetch: fetchSite, code: null });
+    expect(await catalog.entries()).toMatchObject([{ id: 'example@1.0.0/block/component' }]);
+    expect(fetchSite.mock.calls.map(([path]) => path)).toEqual([`${mirror}index.json`, `${mirror}example@1.0.0/manifest.json`]);
+  });
 });

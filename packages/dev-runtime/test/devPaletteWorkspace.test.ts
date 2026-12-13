@@ -49,8 +49,16 @@ describe('dev palette workspace', () => {
     vi.stubGlobal('fetch', fetchCatalog);
     const key = 'b'.repeat(96);
     const emptyIndex = JSON.stringify({ version: 1, palettes: {} });
+    const editorRoot = '@mosetta/editor@0.0.129/page/component';
     const runtime = await createMemoryDevRuntime({
-      files: { 'public/index.json': emptyIndex, 'private/index.json': emptyIndex },
+      files: {
+        'private/index.json': emptyIndex,
+        'public/index.json': JSON.stringify({ version: 1, palettes: { '@mosetta/editor': { latest: '0.0.129', versions: ['0.0.129'] } } }),
+        'public/@mosetta/editor@0.0.129/manifest.json': JSON.stringify({
+          version: 1, pkg: '@mosetta/editor', release: '0.0.129',
+          entities: [{ id: editorRoot, reference: { namespace: '@mosetta/editor', name: 'page', type: 'component', version: '0.0.129' } }],
+        }),
+      },
       contentProfile: { bootstrap: key, expiresAtMs: Date.now() + 60_000, root: 'a'.repeat(64) },
     });
     try {
@@ -78,7 +86,9 @@ describe('dev palette workspace', () => {
       });
       const create = await contentCommand('create', {
         kind: 'pages', name: 'externalDraft', scopeId: 'common',
-        document: { id: 'externalDraft', pattern: '/external-draft', reference: `${PALETTE}@${VERSION}/demo`, children: [] },
+        document: { id: 'externalDraft', pattern: '/external-draft', reference: '@mosetta/editor@0.0.127/page', children: [
+          { id: 'externalTile', reference: `${PALETTE}@${VERSION}/demo`, children: [] },
+        ] },
       });
       const draft = await create.json() as { ok: boolean; draftId: string; target: IContentMutationTarget };
       expect(draft.ok).toBe(true);

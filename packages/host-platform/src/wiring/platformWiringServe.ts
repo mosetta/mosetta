@@ -100,6 +100,9 @@ export interface IPlatformServeOptions {
 function needsFreshRegistry(request: Request, url: URL, hasService: boolean): boolean {
   const method = request.method.toUpperCase();
   const { pathname } = url;
+  // Catalogue readers fan out across public mirror files. Share the public project lookup
+  // even when an editor's callback carries identity. Private actions still read fresh policy.
+  if (!hasService && (method === 'GET' || method === 'HEAD') && pathname.startsWith(EXTERNAL_CODE_PATH)) return false;
   return hasService
     || method !== 'GET' && method !== 'HEAD'
     || request.headers.has('cookie')

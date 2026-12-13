@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.129
+
+- Read pinned external tile catalogs through the Workbench host connection.
+
 ## 0.0.128
 
 - Carry the project’s permission to manage custom domains through Workbench requests.

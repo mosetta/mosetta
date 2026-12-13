@@ -14,7 +14,7 @@ import {
 
 /** Lists catalog components, distributions, and library prefabs for the editor palette. */
 /** @action-case editor.content.list-components [auth,validation,happy,error,e2e] — List catalog components, distributions, and library prefabs */
-@DiServerAction(listComponentsToken, { capabilities: [] })
+@DiServerAction(listComponentsToken, { capabilities: [], optionalCapabilities: ['host.outbound'] })
 export class ListComponentsAction extends ContentAction<{ types?: string[]; refs?: string[] }, { components: ICatalogEntry[]; distributions: IDistributionEntry[]; prefabs: ILibraryPrefabEntry[] }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository,

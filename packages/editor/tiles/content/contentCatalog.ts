@@ -13,7 +13,8 @@ import { mergeTileHosts } from '@mosetta/core/internal';
 import { extractPackageVersionsFromRefs } from '@mosetta/runtime/catalog';
 import { parseBlueprintRef, tileArtifactPath } from '@mosetta/runtime/naming';
 import { DiService, SingleDiToken } from '@mosetta/di';
-import { DiInject, TILE_HOSTS_TOKEN } from '@mosetta/server-action/server';
+import type { ISiteOfCall } from '@mosetta/server-action/core';
+import { DiInject, SITE_TOKEN, TILE_HOSTS_TOKEN } from '@mosetta/server-action/server';
 import type { ITileHostBase } from '@mosetta/server-action/server';
 import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
 import { loadGroupedDraftPools, loadHostThreeTierCatalog } from './contentCatalogLoaders';
@@ -25,6 +26,15 @@ export const CATALOG_TOKEN = new SingleDiToken<CatalogService>('@mosetta/editor/
 const facetKey = (d: IModuleDescriptor): string => `${d.reference.namespace}/${d.reference.name}/${d.reference.version}`;
 const withSlash = (base: string): string => (base.endsWith('/') ? base : `${base}/`);
 const nonEmptyText = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
+
+function catalogFetch(site: ISiteOfCall | undefined): typeof fetch {
+  const fallback = fetch.bind(globalThis);
+  if (!site) return fallback;
+  const mirror = `${site.origin}/__mosetta__/external-code/`;
+  // The host can serve its own pinned catalog without a same-zone network subrequest.
+  return (input, init) => typeof input === 'string' && input.startsWith(mirror)
+    ? site.fetch(input.slice(site.origin.length), init) : fallback(input, init);
+}
 
 /**
  * Loads and merges tile host descriptors, distributions, library prefabs, and palette draft pools
@@ -46,9 +56,10 @@ export class CatalogService {
   constructor(
     @DiInject(TILE_HOSTS_TOKEN)
     hosts: readonly ITileHostBase[],
+    @DiInject(SITE_TOKEN) site?: ISiteOfCall,
   ) {
     this.hosts = hosts.map((host) => ({ ...host, publicBase: withSlash(host.publicBase) }));
-    this.fetchImpl = fetch.bind(globalThis);
+    this.fetchImpl = catalogFetch(site);
   }
 
   /**

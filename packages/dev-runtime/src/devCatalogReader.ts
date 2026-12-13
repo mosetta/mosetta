@@ -1,4 +1,5 @@
 // Reads a local three-tier catalog (`index.json` + `<pkg>@<ver>/manifest.json` + lazy `.component.json`) from FILES.
+import { compareVersions } from '@mosetta/content';
 import type { IModuleDescriptor } from '@mosetta/content';
 import {
   extractPackageVersionsFromRefs,
@@ -8,7 +9,7 @@ import {
   STORE_INDEX_KEY,
 } from '@mosetta/core/catalog';
 import type { IStoreIndex } from '@mosetta/core/catalog';
-import { parseBlueprintRef, tileArtifactPath } from '@mosetta/core/naming';
+import { formatTileId, parseBlueprintRef, tileArtifactPath } from '@mosetta/core/naming';
 import type { ILocalPalettePlatform } from '@mosetta/host-platform/dev-palettes';
 import type { IFetcher } from './diskFetcher';
 
@@ -90,13 +91,26 @@ export async function readDevPublicCatalog(
   return Promise.all(mergeDevEntities(lists, index).map((desc) => loadSettingsFor(files, desc, wanted)));
 }
 
+function olderEditorRoots(local: readonly IModuleDescriptor[], refs: readonly string[], localIds: ReadonlySet<string>): IModuleDescriptor[] {
+  const root = local.find(({ reference }) => reference?.namespace === '@mosetta/editor' && reference.name === 'page' && reference.type === 'component');
+  if (!root) return [];
+  return refs.flatMap((ref) => {
+    const parsed = parseBlueprintRef(ref);
+    if (parsed?.pkg !== '@mosetta/editor' || parsed.tile !== 'page' || parsed.facet !== 'component'
+      || parsed.version === 'live' || compareVersions(parsed.version, root.reference.version) >= 0) return [];
+    const id = formatTileId(parsed);
+    return localIds.has(id) ? [] : [{ ...root, id, reference: { ...root.reference, version: parsed.version } }];
+  });
+}
+
 export async function readDevPublicationCatalog(
   files: IFetcher | undefined,
   palettes: Pick<ILocalPalettePlatform, 'descriptors'> | undefined,
   refs?: readonly string[],
 ): Promise<IModuleDescriptor[] | null> {
   const [local, external] = await Promise.all([readDevPublicCatalog(files, refs), palettes?.descriptors(refs)]);
-  if (!local || !external?.length) return local;
+  if (!local) return null;
   const localIds = new Set(local.map(({ id }) => id));
-  return [...local, ...external.filter(({ id }) => !localIds.has(id))];
+  // The renderer aligns the internal editor frame to its current version.
+  return [...local, ...olderEditorRoots(local, refs ?? [], localIds), ...(external ?? []).filter(({ id }) => !localIds.has(id))];
 }

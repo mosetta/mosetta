@@ -583,6 +583,7 @@ describe('devContentReads', () => {
 
     // Allowed GET routes
     expect(devContentCallbackRequest(new Request(`${origin}/__mosetta__/project`), props)).toBeInstanceOf(Request);
+    expect(devContentCallbackRequest(new Request(`${origin}/__mosetta__/external-code/catalog/release/index.json`), props)).toBeInstanceOf(Request);
     expect(devContentCallbackRequest(new Request(`${origin}/api/server-action/foo`, { method: 'HEAD' }), props)).toBeInstanceOf(Request);
     expect(devContentCallbackRequest(new Request(`${origin}${PROJECT_MEMORY_PATH}`, { method: 'POST' }), props)).toBeInstanceOf(Request);
     expect(devContentCallbackRequest(new Request(`${origin}${SITE_ICON_COMMAND_PATH}`, { method: 'POST' }), props)).toBeInstanceOf(Request);

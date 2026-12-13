@@ -19,6 +19,7 @@ import type { TActionMeasure } from './hostActionTelemetry';
 import type { IHostConfig } from './hostConfigTypes';
 import { TELEMETRY_PATH } from './hostTelemetry';
 import { DOMAINS_PATH } from '../platform/projectDomainsHttp';
+import { EXTERNAL_CODE_PATH } from '../palettes/externalCodeStore';
 
 /** A service must hold this explicit palette grant to call the project telemetry tools. */
 export const TELEMETRY_SERVICE_GRANT = '@mosetta/editor/telemetry';
@@ -39,6 +40,7 @@ export interface IHostCallbackDoors {
   readonly content?: boolean;
   readonly telemetry?: boolean;
   readonly domainMethod?: string;
+  readonly externalCatalog?: boolean;
 }
 
 /** The actual event's identity adapter, never an application-provided proof or role list. */
@@ -55,11 +57,12 @@ export function hostCallbackDestinations(
   code?: ISiteCode | null,
   doors: IHostCallbackDoors | boolean = false,
 ): readonly ICallerDestination[] {
-  const { content, telemetry, domainMethod } = typeof doors === 'boolean' ? { content: doors } : doors;
+  const { content, telemetry, domainMethod, externalCatalog } = typeof doors === 'boolean' ? { content: doors } : doors;
   const destinations: ICallerDestination[] = [{ origin, paths: [
     { path: '/api/server-action', prefix: true, methods: ['GET', 'HEAD', 'POST'] },
     ...['project', 'tools', 'scopes', 'services', 'repositories'].map((name) => ({ path: '/__mosetta__/' + name, methods: ['GET'] })),
     { path: '/__mosetta__/distributions/capabilities', methods: ['GET'] },
+    ...(externalCatalog ? [{ path: EXTERNAL_CODE_PATH, prefix: true, methods: ['GET', 'HEAD'] }] : []),
     { path: '/__mosetta__/invitations', methods: ['GET', 'POST'] },
     { path: '/__mosetta__/preview/share', methods: ['POST'] },
     { path: '/__mosetta__/preview/open', methods: ['GET'] },
@@ -207,11 +210,12 @@ interface IActionCallback {
 }
 
 function actionCallbackDestinations(config: IHostExecutionConfig, input: IActionCallback): readonly ICallerDestination[] {
+  const ref = parseTileId(input.target.moduleId);
   if (!externalTarget(input.target)) return hostCallbackDestinations(input.origin, config.siteCode, {
     content: input.content !== null,
     domainMethod: config.domainsAvailable && input.target.actionName ? DOMAIN_ACTION_METHODS.get(input.target.actionName) : undefined,
+    externalCatalog: ref?.pkg === '@mosetta/editor' && ref.tile === 'content',
   });
-  const ref = parseTileId(input.target.moduleId);
   if (!ref) throw new IdentityError('INVALID_CONFIG');
   // External callbacks can call their release's actions. The system editor's Root and code routes
   // would otherwise let another palette borrow privileged actions using this caller's delegation.
