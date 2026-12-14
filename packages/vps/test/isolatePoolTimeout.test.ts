@@ -104,13 +104,18 @@ describe('VPS isolate wall-clock and CPU limit policy (PM-0023)', () => {
     expect(createCalls).toHaveLength(1);
 
     // Within lifetime, returns warm isolate without respawning.
-    clock += 40_000;
+    clock += 24_999;
     expect(await pool.getOrCreate('site:concurrent', factory, false)).toBe(first);
     expect(createCalls).toHaveLength(1);
 
-    // Approaching 60s wall-clock lifetime (50s elapsed), proactively respawns with forceCreate: true.
-    clock += 10_000;
-    const refreshed = await pool.getOrCreate('site:concurrent', factory, false);
+    // The supervisor retires this worker at 30s. Refresh once for concurrent arrivals at 25s.
+    clock += 1;
+    expect(pool.has('site:concurrent')).toBe(false);
+    const [refreshed, concurrent] = await Promise.all([
+      pool.getOrCreate('site:concurrent', factory, false),
+      pool.getOrCreate('site:concurrent', factory, false),
+    ]);
+    expect(concurrent).toBe(refreshed);
     expect(refreshed).not.toBe(first);
     expect(createCalls).toHaveLength(2);
     expect(createCalls[1]?.forceCreate).toBe(true);

@@ -20,7 +20,7 @@ const TRUSTED_CODE_PUBLISH_TIMEOUT_MS = 300_000;
 const TRUSTED_CODE_PUBLISH_CPU_SOFT_LIMIT_MS = 15_000;
 const TRUSTED_CODE_PUBLISH_CPU_HARD_LIMIT_MS = 30_000;
 const TRUSTED_CODE_PUBLISH_ISOLATE_RE = /^(?:iso:\|.+:)?sa:@mosetta\/api@[^/+:]+\/code\/server(?:\+|$)/;
-const WARM_REFRESH_MARGIN_MS = 10_000;
+const WARM_REFRESH_MARGIN_MS = 5_000;
 
 export interface IIsolateExecutionLimits {
   readonly workerTimeoutMs: number;
@@ -149,8 +149,11 @@ export class WarmIsolatePool {
   private isNearExpiry(name: string, isolate: IWarmIsolate): boolean {
     if (isolate.createdAt === undefined) return false;
     const budget = isolateLimitsFor(name, this.workerTimeoutMs).workerTimeoutMs;
-    if (budget <= WARM_REFRESH_MARGIN_MS * 2) return false;
-    return this.now() - isolate.createdAt >= budget - WARM_REFRESH_MARGIN_MS;
+    // Supabase edge-runtime v1.79.5, strategy_per_worker.rs: retirement starts on
+    // the first half-duration tick. The second half is for draining existing requests.
+    const retireAt = Math.max(1, Math.floor(budget / 2));
+    const margin = Math.min(WARM_REFRESH_MARGIN_MS, Math.floor(retireAt / 5));
+    return this.now() - isolate.createdAt >= retireAt - margin;
   }
 
   async getOrCreate(
@@ -192,6 +195,7 @@ export class WarmIsolatePool {
       ? `${this.isolatesDir}/${baseHash}-${crypto.randomUUID()}`
       : `${this.isolatesDir}/${baseHash}`;
     const importMapPath = await this.materializer.materialize(dir, code);
+    const createdAt = this.now();
     const worker = await this.host.createUserWorker({
       servicePath: dir,
       allowRemoteModules: false,
@@ -207,7 +211,7 @@ export class WarmIsolatePool {
       ...(importMapPath ? { importMapPath } : {}),
     });
 
-    const entry: IWarmIsolate = { key: name, dir, importMapPath, worker, createdAt: this.now() };
+    const entry: IWarmIsolate = { key: name, dir, importMapPath, worker, createdAt };
     if (!ephemeral) {
       this.warm.set(name, entry);
       this.evictExcess();
@@ -229,6 +233,7 @@ export class WarmIsolatePool {
 
     const respawning = (async (): Promise<IWarmIsolate> => {
       try {
+        const createdAt = this.now();
         const worker = await this.host.createUserWorker({
           servicePath: previous.dir,
           allowRemoteModules: false,
@@ -245,7 +250,7 @@ export class WarmIsolatePool {
           dir: previous.dir,
           importMapPath: previous.importMapPath,
           worker,
-          createdAt: this.now(),
+          createdAt,
         };
         this.warm.set(name, respawned);
         return respawned;

@@ -656,6 +656,37 @@ describe('EdgeRuntimeWorkerLoader', () => {
     }
   });
 
+  it('keeps a write off a worker retired at half its wall clock without replaying the body', async () => {
+    let now = 100_000;
+    const sends: string[] = [];
+    const harness = createMemoryEdgeHost(() => {
+      const born = now;
+      return {
+        fetch: async (req) => {
+          if (req.method === 'POST') sends.push(await req.text());
+          // A retired worker can cancel the outer connection and leave the caller an empty 503.
+          return now - born >= 30_000 ? new Response(null, { status: 503 }) : Response.json({ born });
+        },
+      };
+    });
+    const loader = new EdgeRuntimeWorkerLoader(harness.host, { now: () => now, workerTimeoutMs: 60_000 });
+    const code: IWorkerCode = { mainModule: 'index.js', modules: { 'index.js': UNIVERSAL_GLUE_SOURCE } };
+    const invoke = (init?: RequestInit) => loader.get('iso:|site:write', () => code)
+      .getEntrypoint(undefined, { props: { bindings: {} } })
+      .fetch(new Request('https://site.mosetta.localhost/mcp', init));
+    try {
+      expect(await (await invoke()).json()).toEqual({ born: now });
+      now += 30_000;
+      const reply = await invoke({ method: 'POST', body: 'edit_draft' });
+      expect(reply.status).toBe(200);
+      expect(await reply.json()).toEqual({ born: now });
+      expect(sends).toEqual(['edit_draft']);
+      expect(harness.createCalls).toHaveLength(2);
+    } finally {
+      loader.dispose();
+    }
+  });
+
   it('auto-respawns idle-evicted warm isolates on stale worker errors and preserves POST bodies', async () => {
     let instanceCount = 0;
     const harness = createMemoryEdgeHost(() => {

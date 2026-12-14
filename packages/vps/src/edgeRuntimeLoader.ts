@@ -244,7 +244,7 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
       const innerReq = new Request(origReq.url, {
         method: origReq.method,
         headers: new Headers(headers),
-        ...(hasBody ? { body: bufferedBody ?? origReq.body } : {}),
+        ...(hasBody ? { body: bufferedBody ?? origReq.body, duplex: 'half' as const } : {}),
       });
       const tagSource = rootRequestStorage.getStore() ?? origReq;
       this.host.applySupabaseTag(tagSource, innerReq);
