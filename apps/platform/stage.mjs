@@ -1,10 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { artifactKeyOf } from '../../packages/build/src/moduleName.mjs';
 import { releasedIdsOf } from '../../packages/cli/src/staticBuild.mjs';
 import { formatDistributionId } from '../../packages/core/src/naming.mjs';
+
+const DEPS_BATCH_SIZE = 12;
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const cli = fileURLToPath(new URL('../../packages/cli/bin/mosetta.mjs', import.meta.url));
@@ -21,6 +24,59 @@ export function platformPlan(released) {
     if (!released.has(formatDistributionId(name, version))) throw new Error(`Publish ${name}@${version} to the stage first`);
   }
   return packages.filter((id) => !released.has(id));
+}
+
+function copyIfPresent(srcRoot, dstRoot, key) {
+  if (!key) return;
+  const src = path.join(srcRoot, ...key.split('/'));
+  if (!existsSync(src)) return;
+  const dst = path.join(dstRoot, ...key.split('/'));
+  mkdirSync(path.dirname(dst), { recursive: true });
+  copyFileSync(src, dst);
+}
+
+/**
+ * Splits large fresh dependency closures (e.g. a lockstep core version bump) into small
+ * deps-only pushes so each request stays well within Cloudflare subrequest and VPS wall-clock budgets.
+ */
+function pushDependencyBatches(distDir, pushArgs) {
+  const depsIndexFile = path.join(distDir, 'public', 'deps', 'index.json');
+  if (!existsSync(depsIndexFile)) return;
+  const depsIndex = JSON.parse(readFileSync(depsIndexFile, 'utf8'));
+  const entries = Object.entries(depsIndex.entries ?? {});
+  if (entries.length <= DEPS_BATCH_SIZE) return;
+  for (let offset = 0; offset < entries.length; offset += DEPS_BATCH_SIZE) {
+    const chunk = entries.slice(offset, offset + DEPS_BATCH_SIZE);
+    const batchDir = mkdtempSync(path.join(tmpdir(), 'mosetta-platform-deps-'));
+    try {
+      const pubDir = path.join(batchDir, 'dist', 'public');
+      const privDir = path.join(batchDir, 'dist', 'private');
+      mkdirSync(path.join(pubDir, 'deps'), { recursive: true });
+      mkdirSync(privDir, { recursive: true });
+      copyFileSync(path.join(root, 'package.json'), path.join(batchDir, 'package.json'));
+      writeFileSync(path.join(pubDir, 'index.json'), JSON.stringify({ version: 1, palettes: {} }));
+      writeFileSync(path.join(privDir, 'index.json'), JSON.stringify({ version: 1, palettes: {} }));
+      writeFileSync(path.join(pubDir, 'deps', 'index.json'), JSON.stringify({ version: 1, entries: Object.fromEntries(chunk) }));
+      for (const [id, entity] of chunk) {
+        const isCss = entity?.reference?.type === 'css';
+        const codeKey = artifactKeyOf(id, isCss ? 'css' : 'js');
+        const jsonKey = artifactKeyOf(id, 'json');
+        const mapKey = artifactKeyOf(id, 'js.map');
+        copyIfPresent(path.join(distDir, 'public'), pubDir, codeKey);
+        copyIfPresent(path.join(distDir, 'public'), pubDir, jsonKey);
+        copyIfPresent(path.join(distDir, 'private'), privDir, mapKey);
+        const dir = codeKey ? codeKey.slice(0, Math.max(0, codeKey.lastIndexOf('/'))) : '';
+        for (const asset of Array.isArray(entity?.assets) ? entity.assets : []) {
+          if (typeof asset === 'string' && asset) {
+            copyIfPresent(path.join(distDir, 'public'), pubDir, dir ? `${dir}/${asset}` : asset);
+          }
+        }
+      }
+      execFileSync(process.execPath, [cli, 'push', '--root', batchDir, '--no-build', ...pushArgs], { stdio: 'inherit' });
+    } finally {
+      rmSync(batchDir, { recursive: true, force: true });
+    }
+  }
 }
 
 async function stage(target, check) {
@@ -42,9 +98,10 @@ async function stage(target, check) {
       copyFileSync(path.join(root, 'package.json'), path.join(temp, 'package.json'));
       execFileSync(process.execPath, [cli, 'build', '--root', root, '--released', file,
         '--out', path.join(temp, 'dist'), '--no-showcase'], { stdio: 'inherit' });
-      execFileSync(process.execPath, [cli, 'push', '--root', temp, '--no-build', '--target-path', 'platform',
-        '--target', target === 'stage-cf' ? 'stage' : target, '--cabinet', `https://platform.${domain}`,
-        '--api', `https://api.${domain}`, ...(check ? ['--check'] : [])], { stdio: 'inherit' });
+      const pushArgs = ['--target-path', 'platform', '--target', target === 'stage-cf' ? 'stage' : target,
+        '--cabinet', `https://platform.${domain}`, '--api', `https://api.${domain}`, ...(check ? ['--check'] : [])];
+      if (!check) pushDependencyBatches(path.join(temp, 'dist'), pushArgs);
+      execFileSync(process.execPath, [cli, 'push', '--root', temp, '--no-build', ...pushArgs], { stdio: 'inherit' });
       if (!check && !(await read()).has(next)) throw new Error(`Missing release after push: ${next}`);
     } finally {
       rmSync(temp, { recursive: true, force: true });
