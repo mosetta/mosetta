@@ -111,7 +111,8 @@ describe('static publish (stage 4, SSG)', () => {
       expect(loader.includes('pageContent'), 'co-located loader carries the resolver prolog (reads #pageContent)').toBeTruthy();
     }
     const mosettaDeps = fs.readdirSync(path.join(outDir, 'public', 'deps', '@mosetta'));
-    const reactPkg = mosettaDeps.find((d) => d.startsWith('react@'));
+    const workspaceReactVersion = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'react', 'package.json'), 'utf8')).version;
+    const reactPkg = mosettaDeps.find((d) => d === `react@${workspaceReactVersion}`);
     expect(reactPkg, '@mosetta/react dependency artifact shipped').toBeTruthy();
     expect(exists(`public/deps/@mosetta/${reactPkg}/start.js`), '@mosetta/react/start shipped as a dependency artifact').toBeTruthy();
     expect(exists(`public/deps/@mosetta/${reactPkg}/${reactPkg}.js`), 'the react binding is ONE root artifact (the singleton entry)').toBeTruthy();

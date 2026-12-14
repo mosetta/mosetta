@@ -120,8 +120,9 @@ describe('boot-through-entries e2e', () => {
     // the double-mount guard: a second mounting facet warns + skips — the DOM is
     // left untouched. Exercised through the SAME SystemJS space (the @mosetta/react/start
     // artifact).
+    const workspaceReactVersion = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'react', 'package.json'), 'utf8')).version;
     const startDep = fs.readdirSync(path.join(distro, 'deps', '@mosetta'))
-      .find((d) => d.startsWith('react@'));
+      .find((d) => d === `react@${workspaceReactVersion}`);
     expect(startDep, '@mosetta/react/start dependency artifact shipped').toBeTruthy();
     const ns = await window.__mosettaLoader__.import(`${origin}/deps/@mosetta/${startDep}/start.js`);
     const rootEl = window.document.getElementById('root');
