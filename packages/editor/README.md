@@ -3,6 +3,9 @@
 The visual editor of mosetta, itself an ordinary tile palette: the workbench (pages, prefabs, tile
 palettes), the canvas with an isolated preview of the draft, the block picker, the page tree, the
 settings inspector, undo, publishing — and the content API behind them, a server side of its own.
+The canvas preview has a viewport switch: Desktop (as wide as the canvas), Tablet (768px) or Mobile
+(390px). The page is rendered at that real width, so its own media queries answer as they would on
+the device, and the inspector's frames stay on the blocks; the choice is remembered in the browser.
 Beside the content it keeps the site's memory (its `memory` server module): the site's notes and each
 person's conversations with the assistant in the site's content, and what the site links from outside
 (its repository, the site it moved from) and its journal of changes in the site's own database — the

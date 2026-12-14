@@ -12,6 +12,10 @@ export const SIDE_TAB_MAX_HEIGHT = 48;
 export const INSERT_POPOVER_WIDTH = 320;
 export const RESIZE_MEASURE_MS = 120;
 export const SCROLL_LULL_MS = 600;
+/** how far a reported viewport may sit from the frame's own box and still be the same frame */
+export const VIEWPORT_MATCH_PX = 1;
+/** the longest the overlay waits for a measurement of the frame it draws on before showing what it has */
+export const STALE_GEOMETRY_MS = 2000;
 
 export interface ICanvasSettings {
   readonly paletteSlot?: string;
@@ -197,6 +201,13 @@ export class CanvasOverlayModel {
       ?? (pickedGhost?.place !== 'free' ? selectedBox : undefined)
       ?? (pickedGhost?.at ? { ...pickedGhost.at, width: INSERT_POPOVER_WIDTH / 2, height: TAG_HEIGHT } : null);
     return PopoverPlacer.place(anchor, stageSize, { top: 44, width: INSERT_POPOVER_WIDTH, minHeight: 260 });
+  }
+
+  /** the region a container's add point offers, as the preview renders it now */
+  static markedAreaOf(marked: IAddPoint | null, liveSlots: readonly ISlotBox[]): IRect | null {
+    if (!marked || marked.target.of !== 'container') return null;
+    const slot = liveSlots.find((s) => s.ownerId === marked.at.parentId && s.slot === marked.at.slot);
+    return slot ? CanvasOverlayModel.drawableArea(slot) : null;
   }
 
   static nameOf(nodeId: string, byId: ReadonlyMap<string, INodeBox>): string {

@@ -155,7 +155,7 @@ function computeSettingsPlacement(options: {
   const { link, selectedBox, stageSize, pop } = options;
   if (pop.pageSettingsOpen) return CanvasOverlayModel.pageSettingsPlacement(pop.popoverSize.width, stageSize);
   const width = pop.popoverContent.wide
-    ? Math.max(pop.popoverSize.width, CanvasOverlayModel.wideFieldWidth(link.stageRef.current, stageSize.width))
+    ? Math.max(pop.popoverSize.width, CanvasOverlayModel.wideFieldWidth(link.sheetRef.current, stageSize.width))
     : pop.popoverSize.width;
   return PopoverPlacer.place(selectedBox ?? null, stageSize, {
     top: 8, width, contentHeight: pop.popoverContent.height, gap: -2, gapAbove: TAG_HEIGHT,
@@ -174,11 +174,6 @@ function isSettingsEligible(options: {
     && !state.insertionPoint && state.multiSelectedIds.length === 0 && !state.movingNodeId;
 }
 
-function stageSizeOf(link: IPreviewLink): { width: number; height: number } {
-  if (link.viewport) return link.viewport;
-  return { width: link.stageRef.current?.clientWidth ?? 800, height: link.stageRef.current?.clientHeight ?? 600 };
-}
-
 function resolveSettingsLayout(options: {
   readonly state: IEditingState;
   readonly link: IPreviewLink;
@@ -193,17 +188,14 @@ function resolveSettingsLayout(options: {
   const isRootSelected = selectedNode !== null && selectedNode.id === state.doc?.id;
   const settingsAsked = isRootSelected ? pop.pageSettingsOpen : pop.settingsShown || selectedBox === undefined;
   const showSettings = settingsAsked && isSettingsEligible({ state, preview, inspecting, panelCount, selectedNode });
-  const stageSize = stageSizeOf(link);
+  // the room the popovers are placed in: the frame's own, never the stage's around it
+  const stageSize = link.viewport ?? link.frameSize ?? { width: 800, height: 600 };
   const settingsPlacement = computeSettingsPlacement({ link, selectedBox, stageSize, pop });
   const settingsSeam = !pop.pageSettingsOpen && selectedBox ? PopoverPlacer.seamOf(settingsPlacement, selectedBox) : null;
-  const settingsAway = link.scrolling || (!pop.pageSettingsOpen && selectedBox !== undefined && ScrollWatch.outOfSight(selectedBox, stageSize));
+  // hidden too while the boxes describe another viewport preset: the place they name is not there
+  const settingsAway = link.stale || link.scrolling
+    || (!pop.pageSettingsOpen && selectedBox !== undefined && ScrollWatch.outOfSight(selectedBox, stageSize));
   return { isRootSelected, showSettings, stageSize, settingsPlacement, settingsSeam, settingsAway };
-}
-
-function resolveMarkedArea(marked: IAddPoint | null, liveSlots: readonly ISlotBox[]): IRect | null {
-  if (!marked || marked.target.of !== 'container') return null;
-  const slot = liveSlots.find((s) => s.ownerId === marked.at.parentId && s.slot === marked.at.slot);
-  return slot ? CanvasOverlayModel.drawableArea(slot) : null;
 }
 
 function resolveGhostPresentation(options: {
@@ -232,7 +224,7 @@ function resolveGhostPresentation(options: {
     : undefined;
   const hovered = hoveredAdd && shownGhosts.some((g) => g.point.key === hoveredAdd.key) ? hoveredAdd : null;
   const marked = pickedGhost?.point ?? (point ? null : hovered);
-  const markedRect = resolveMarkedArea(marked, liveSlots);
+  const markedRect = CanvasOverlayModel.markedAreaOf(marked, liveSlots);
   const insertPlacement = CanvasOverlayModel.computeInsertPlacement({ point, landingBox, pickedGhost, selectedBox, stageSize });
   const restingSlots = marked ? [] : liveSlots
     .filter((slot) => slot.ownerId === selectedId)
@@ -286,8 +278,9 @@ export function useCanvasOverlayState(options: {
   );
   sideRef.current = CanvasOverlayModel.computeSideTarget({ doc: state.doc, selectedId, selectedBox, byId, viewport: link.viewport, ghosts });
 
+  // while the boxes describe another viewport preset no place is offered: the insert popover waits
   const presentation = resolveGhostPresentation({
-    ghosts, point, hoveredAdd, pointerAtEnd, showSettings: layout.showSettings,
+    ghosts, point: link.stale ? null : point, hoveredAdd, pointerAtEnd, showSettings: layout.showSettings,
     settingsLoading: pop.settingsLoading, settingsSeam: layout.settingsSeam,
     pickedCount: pickedBoxes.length, liveSlots, selectedId, landingBox, selectedBox, stageSize: layout.stageSize,
   });

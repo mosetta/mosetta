@@ -465,6 +465,83 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
 
+  it('@ui:workbench.canvas.viewport-presets canvas: the viewport switch draws the preview at Desktop, Tablet or Mobile width, remembers the choice, and the inspector follows the new frame', async () => {
+    const canvas = '[data-canvas="sandbox"]';
+    // the canvas root carries the page's name and the preset it is drawn at
+    const view = () => q(`.canvas-view[data-canvas="sandbox"]`);
+    const switcher = () => q(`${canvas} [data-test-id="canvas-viewport-switch"]`);
+    const overlay = () => q(`${canvas} [data-test-id="inspector"]`);
+    const outline = () => q(`${canvas} [data-test-id="inspector-select-box"][data-outline-node="card"]`);
+    const kept = () => dom.window.localStorage.getItem('mosetta:editor:canvas-viewport');
+    // one line per radio: which, checked or not, and whether Tab reaches it
+    const choice = () => [...switcher().querySelectorAll('[role="radio"]')]
+      .map((radio) => `${radio.dataset.viewport}:${radio.getAttribute('aria-checked')}:${radio.tabIndex}`).join(' ');
+    const box = (x, y, width, height) => ({ id: 'card', reference: CARD, depth: 0, x, y, width, height });
+    const measureOn = async (viewport, at) => {
+      agentPort.postMessage({ t: 'geometry', boxes: [at], slots: [], viewport, scroll: { x: 0, y: 0 } });
+      await until(`measured on a ${viewport.width}px frame`, () => !overlay().hasAttribute('data-overlay-stale'));
+    };
+
+    expect(switcher().getAttribute('role'), 'a radiogroup').toBe('radiogroup');
+    expect(choice(), 'Desktop is drawn to start, and is the group\u2019s one stop for Tab').toBe('desktop:true:0 tablet:false:-1 mobile:false:-1');
+    expect(view().getAttribute('data-viewport')).toBe('desktop');
+    expect(view().classList.contains('canvas-view--device'), 'no device frame on Desktop').toBe(false);
+    expect(kept(), 'the default is not a choice: nothing is kept yet').toBeNull();
+    // the frame and the overlay share ONE sheet: every number the preview reports is drawn from
+    // the frame's own corner, whatever width a preset gives the frame
+    const sheet = q(`${canvas} .canvas-view__sheet`);
+    expect(sheet.querySelector(':scope > iframe.canvas-view__frame'), 'the frame in the sheet').toBeTruthy();
+    expect(sheet.querySelector(':scope > .canvas-view__overlay'), 'and the inspector\u2019s overlay over it').toBeTruthy();
+    expect(sheet.parentElement.classList.contains('canvas-view__scroll'), 'the sheet in the stage\u2019s room').toBe(true);
+
+    await connectFakePreview([], [box(20, 20, 700, 100)]);
+    agentPort.postMessage({ t: 'pick', nodeId: 'card' });
+    await until('the block is selected', () => outline() !== null);
+    expect(outline().getAttribute('style'), 'the frame is where the preview said, on the wide frame').toContain('translate(20px, 20px)');
+    expect(outline().style.width).toBe('700px');
+
+    // MOBILE: the frame becomes a phone, 390 wide
+    agentCommands.length = 0;
+    click(q(`${canvas} [data-viewport="mobile"]`));
+    await until('Mobile drawn', () => view().getAttribute('data-viewport') === 'mobile');
+    expect(view().classList.contains('canvas-view--device'), 'in a device\u2019s frame').toBe(true);
+    expect(view().style.getPropertyValue('--canvas-device-width'), 'the frame\u2019s width comes from the preset').toBe('390px');
+    expect(choice(), 'checked, and now the group\u2019s stop for Tab').toBe('desktop:false:-1 tablet:false:-1 mobile:true:0');
+    expect(kept(), 'the choice is kept').toBe('mobile');
+    expect(overlay().hasAttribute('data-overlay-stale'), 'the boxes on hand describe the wide frame: nothing is drawn until the page is measured on this one').toBe(true);
+    await until('the agent is asked to measure again', () => agentCommands.some((command) => command.t === 'measure'));
+    expect(outline().getAttribute('data-outline-node'), 'the block is still the selection through the switch').toBe('card');
+    await measureOn({ width: 390, height: 560 }, box(10, 8, 370, 60));
+    expect(outline().getAttribute('style'), 'the frame is where the block is on the phone').toContain('translate(10px, 8px)');
+    expect(outline().style.width).toBe('370px');
+
+    // TABLET: 768 wide
+    click(q(`${canvas} [data-viewport="tablet"]`));
+    await until('Tablet drawn', () => view().getAttribute('data-viewport') === 'tablet');
+    expect(view().style.getPropertyValue('--canvas-device-width')).toBe('768px');
+    expect(kept()).toBe('tablet');
+    expect(overlay().hasAttribute('data-overlay-stale'), 'waiting again: the phone\u2019s boxes are not the tablet\u2019s').toBe(true);
+    await measureOn({ width: 768, height: 560 }, box(24, 30, 600, 90));
+    expect(outline().getAttribute('style'), 'the frame is where the block is on the tablet').toContain('translate(24px, 30px)');
+    expect(outline().style.width).toBe('600px');
+
+    // DESKTOP: the stage\u2019s own width again — and a choice like the others, kept as such
+    click(q(`${canvas} [data-viewport="desktop"]`));
+    await until('Desktop drawn', () => view().getAttribute('data-viewport') === 'desktop');
+    expect(view().classList.contains('canvas-view--device')).toBe(false);
+    expect(view().style.getPropertyValue('--canvas-device-width'), 'no width of the frame\u2019s own').toBe('');
+    expect(kept()).toBe('desktop');
+    expect(choice()).toBe('desktop:true:0 tablet:false:-1 mobile:false:-1');
+
+    // back to the wide frame and its root for the tests after this one
+    await measureOn({ width: 800, height: 600 }, box(20, 20, 700, 100));
+    agentPort.postMessage({ t: 'pick', nodeId: null });
+    await until('a click on nothing clears the selection', () => q('[data-node-id][data-selected]') === null);
+    click(q('[data-node-id="sandbox"]'));
+    await until('the root is selected again', () => q('[data-node-id="sandbox"][data-selected]') !== null);
+    dom.window.localStorage.removeItem('mosetta:editor:canvas-viewport');
+  });
+
   it('@ui:workbench.canvas.inspector-selection a freshly opened document selects its root, and every click in the inspector picks a block', async () => {
     expect(q('[data-node-id="sandbox"][data-selected]'), 'the root is the selection to start with').toBeTruthy();
     await connectFakePreview([], [

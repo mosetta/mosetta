@@ -1,4 +1,4 @@
-// Canvas top action bar: preview controls, provider chrome, tools, version/publish badges, and edit history.
+// Canvas top action bar: preview controls, the viewport switch, provider chrome, tools, version/publish badges, and edit history.
 import { ReactElement, useSyncExternalStore } from 'react';
 import { useDiOptional } from '@mosetta/react';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
@@ -7,6 +7,8 @@ import type { IChromeNode } from './chromeNodes';
 import type { INewDraftControl, IPublishControl, IToolFace, IUpdatesControl, TVersionBadge } from './canvasOverlayModel';
 import { FullscreenIcon, InspectIcon, RestartIcon, ToolIcon, TreeIcon } from './canvasToolbarIcons';
 import { ToolbarEditAndShare, ToolbarStatusAndPublish } from './canvasToolbarSections';
+import { ViewportSwitch } from './canvasViewportSwitch';
+import type { TViewportPreset } from './canvasViewportPresets';
 
 const noSubscription = (): (() => void) => () => undefined;
 const noState = (): null => null;
@@ -34,6 +36,8 @@ export interface IActionBarProps {
   readonly publish: IPublishControl | null;
   readonly onRestart: () => void;
   readonly onFullscreen: () => void;
+  readonly viewport: TViewportPreset;
+  readonly onViewport: (next: TViewportPreset) => void;
   readonly onInspecting: (on: boolean) => void;
   readonly onCut: () => void;
   readonly onCopy: () => void;
@@ -152,6 +156,8 @@ export function ActionBar(props: IActionBarProps): ReactElement {
               onClick={props.onFullscreen}>
         {FullscreenIcon}
       </button>
+      <ViewportSwitch preset={props.viewport}
+                      onPreset={props.onViewport} />
       <button type="button"
               className={`canvas-view__action canvas-view__action--picker${props.inspecting ? '' : ' canvas-view__action--off'}`}
               data-test-id="canvas-inspect-toggle"

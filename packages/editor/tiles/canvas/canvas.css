@@ -13,6 +13,18 @@
   background: var(--nc-bg);
 }
 
+/* The page over everything else has no foot strip (see the stage below) */
+.canvas-view--fullscreen {
+  --canvas-foot: 0px;
+}
+
+/* A DEVICE preset — Tablet or Mobile: the frame gets a real width of its own (the canvas hands it
+   down as --canvas-device-width) and stands centred in the stage with room on every side */
+.canvas-view--device {
+  --canvas-gutter: 16px;
+  --canvas-device-min-height: 320px;
+}
+
 /* Actions above the frame — and the room the topmost label needs: an outline's tag hangs above
    what it names, so for a block at the very top of the page it used to be cut off by the panel's
    edge. Overflow on the sides is accepted: pushing a label back inside would take more machinery
@@ -87,6 +99,54 @@ a.canvas-view__action {
 /* the inspector is off — the one state of this bar worth shouting about */
 .canvas-view__action--off {
   color: var(--nc-danger);
+}
+
+/* THE VIEWPORT SWITCH (canvasViewportSwitch.tsx): three widths for the page in the frame, as one
+   compact group the height of a bar button. The checked one is lit as a button that is on; the
+   others wait beside it. */
+.canvas-view__viewports {
+  display: inline-flex;
+  flex: none;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--nc-border);
+  border-radius: 6px;
+  background: var(--nc-surface-2);
+}
+
+.canvas-view__viewport {
+  display: flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--nc-muted);
+  cursor: pointer;
+}
+
+.canvas-view__viewport svg {
+  width: 14px;
+  height: 14px;
+}
+
+.canvas-view__viewport:hover {
+  background: var(--nc-surface-hover);
+  color: var(--nc-ink);
+}
+
+.canvas-view__viewport--on {
+  background: var(--nc-surface-strong);
+  color: var(--nc-ink);
+}
+
+/* the keyboard's way in: the theme's soft ring, never a square box */
+.canvas-view__viewport:focus-visible {
+  outline: none;
+  box-shadow: var(--nc-focus-shadow);
 }
 
 /* an inspected published revision: the badge says why nothing on this canvas can be edited */
@@ -300,6 +360,51 @@ a.canvas-view__action {
   height: var(--mosetta-wb-icon-sm);
 }
 
+/* THE ROOM the frame is laid out in: the stage's content box, the foot strip below it left out.
+   Under a device preset it becomes the stage's scrolling floor — a bar's height above the frame
+   for the topmost block's label, a gutter on either side, the foot strip below — and scrollbars
+   wherever the frame is wider or taller than the canvas. The frame stands centred while it fits;
+   when it does not, it starts at the left edge and the stage scrolls to its far side. */
+.canvas-view__scroll {
+  position: absolute;
+  inset: 0 0 var(--canvas-foot) 0;
+}
+
+.canvas-view--device .canvas-view__scroll {
+  inset: 0;
+  overflow: auto;
+  padding: var(--canvas-bar) var(--canvas-gutter) var(--canvas-foot);
+}
+
+/* THE SHEET — the frame's exact box. Every number the preview reports is measured from the
+   sheet's top-left corner, and the overlay and the popovers hang off that same corner: nothing is
+   translated between the two, so there is nothing to get out of step. On Desktop the sheet IS the
+   stage's content box; under a device preset it is the device, and its height is the room left. */
+.canvas-view__sheet {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.canvas-view--device .canvas-view__sheet {
+  width: var(--canvas-device-width);
+  min-height: var(--canvas-device-min-height);
+  margin: 0 auto;
+}
+
+/* the device's frame: a hairline and a soft shadow on the theme's own tokens — the page is the
+   device's screen, and nothing of the editor is drawn inside it. The hairline lies just OUTSIDE
+   the frame's box, so no outline drawn to the frame's edge runs into it. */
+.canvas-view--device .canvas-view__sheet::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 1;
+  border: 1px solid var(--nc-border-strong);
+  box-shadow: var(--nc-shadow-sm);
+  pointer-events: none;
+}
+
 .canvas-view__frame {
   display: block;
   width: 100%;
@@ -314,7 +419,9 @@ a.canvas-view__action {
 }
 
 /* The drawing surface: covers the frame exactly, clips whatever hangs outside it, and lets every
-   event through — hit-testing happens inside the preview, on the real DOM.
+   event through — hit-testing happens inside the preview, on the real DOM. It reaches a bar's
+   height above the frame and the foot strip below it, where labels and controls hang; its sides
+   are the frame's own, whichever width a viewport preset gave it.
    It CLIPS but never moves: the layer inside is what slides with the page. Sliding the clipping
    box itself takes the visible window with it, and outlines start disappearing towards the edge
    you scrolled away from. */
@@ -322,10 +429,16 @@ a.canvas-view__action {
   position: absolute;
   top: calc(-1 * var(--canvas-bar));
   right: 0;
-  bottom: 0;
+  bottom: calc(-1 * var(--canvas-foot));
   left: 0;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* the author switched the viewport preset and the page has not been measured for the new frame
+   yet: the boxes on hand name places in a frame that is gone — nothing is drawn until they do */
+.canvas-view__overlay[data-overlay-stale] .canvas-view__layer {
+  visibility: hidden;
 }
 
 /* What actually follows the page's scroll (see the canvas module: written straight to the node).

@@ -1,4 +1,61 @@
 // SVG glyphs for the Canvas top action bar.
+export const DesktopIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <rect x="1.8"
+          y="2.6"
+          width="12.4"
+          height="8.4"
+          rx="1.3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5" />
+    <path d="M8 11v2.2M5.4 13.2h5.2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round" />
+  </svg>
+);
+
+export const TabletIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <rect x="3.1"
+          y="1.8"
+          width="9.8"
+          height="12.4"
+          rx="1.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5" />
+    <path d="M6.9 11.7h2.2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round" />
+  </svg>
+);
+
+export const MobileIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <rect x="4.7"
+          y="1.6"
+          width="6.6"
+          height="12.8"
+          rx="1.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5" />
+    <path d="M7.2 12.3h1.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round" />
+  </svg>
+);
+
 export const TreeIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">

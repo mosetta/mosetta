@@ -14,6 +14,8 @@ export interface ICanvasInspectorOverlayProps {
   readonly state: IEditingState;
   readonly session: EditingSession;
   readonly connected: boolean;
+  /** the boxes were measured for another viewport preset: nothing is drawn until they are this frame's */
+  readonly stale: boolean;
   readonly inspecting: boolean;
   readonly boxes: readonly INodeBox[];
   readonly slots: readonly ISlotBox[];
@@ -124,7 +126,7 @@ function RestingOverlayLayer({ props }: { readonly props: ICanvasInspectorOverla
 }
 
 export function CanvasInspectorOverlay(props: ICanvasInspectorOverlayProps): ReactElement {
-  const { state, connected, inspecting, boxes, slots, byId, overlayRef, marked, markedRect, landingBox } = props;
+  const { state, connected, stale, inspecting, boxes, slots, byId, overlayRef, marked, markedRect, landingBox } = props;
   const point = state.insertionPoint;
   const showContainerTarget = inspecting && marked && marked.target.of === 'container';
 
@@ -132,6 +134,7 @@ export function CanvasInspectorOverlay(props: ICanvasInspectorOverlayProps): Rea
     <div className="canvas-view__overlay"
          data-test-id="inspector"
          data-overlay-connected={connected || undefined}
+         data-overlay-stale={stale || undefined}
          data-overlay-boxes={boxes.length}
          data-overlay-slots={slots.length}>
       <div className="canvas-view__layer"

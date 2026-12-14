@@ -1,4 +1,5 @@
-// Popovers, chrome cards, tool panels, and publish/upgrade modals mounted over the Canvas stage.
+// Popovers, chrome cards, tool panels, and publish/upgrade modals mounted over the Canvas stage:
+// the settings and insert popovers from the frame's corner (inside the sheet), the rest over the stage.
 import type { ReactElement, RefObject } from 'react';
 import type { EditingSession, IBlueprintNodeDoc, IEditingState, IInsertionPoint } from '@mosetta/content';
 import { parseBlueprintRef } from '@mosetta/runtime/naming';
@@ -142,9 +143,9 @@ function StageSettingsPopover({ props }: { readonly props: ICanvasStagePopoversP
   );
 }
 
-export function CanvasStagePopovers(props: ICanvasStagePopoversProps): ReactElement {
-  const { preview, fullscreen, inspecting, session, state, bridgeId, previewHref, frameRef, openChromeNode, chromeRootOf, openToolNode, toolStateAccess, onCloseTool, insertPlacement } = props;
-  const point = state.insertionPoint;
+/** The panels that cover the stage itself: the providers' chrome, an open tool, and the modals. */
+export function CanvasStagePanels(props: ICanvasStagePopoversProps): ReactElement {
+  const { preview, fullscreen, session, bridgeId, previewHref, frameRef, openChromeNode, chromeRootOf, openToolNode, toolStateAccess, onCloseTool } = props;
   return (
     <>
       {!preview && !fullscreen && openChromeNode ? (
@@ -161,12 +162,22 @@ export function CanvasStagePopovers(props: ICanvasStagePopoversProps): ReactElem
                    state={toolStateAccess}
                    onClose={onCloseTool} />
       ) : null}
+      <StageModals props={props} />
+    </>
+  );
+}
+
+/** The popovers placed from the frame's corner: where a block is, and where one may go. */
+export function CanvasSheetPopovers(props: ICanvasStagePopoversProps): ReactElement {
+  const { fullscreen, inspecting, session, state, insertPlacement } = props;
+  const point = state.insertionPoint;
+  return (
+    <>
       {point && insertPlacement && inspecting && !fullscreen ? (
         <InsertPopover session={session}
                        point={point}
                        placement={insertPlacement} />
       ) : null}
-      <StageModals props={props} />
       <StageSettingsPopover props={props} />
     </>
   );

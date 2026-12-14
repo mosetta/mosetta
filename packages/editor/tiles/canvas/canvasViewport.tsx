@@ -1,5 +1,5 @@
-// Canvas viewport shell: ActionBar wiring, preview iframe, fullscreen close button, inspector overlay, and popovers.
-import type { ReactElement } from 'react';
+// Canvas viewport shell: the action bar over the stage that holds the preview, the overlay, the popovers.
+import type { CSSProperties, ReactElement } from 'react';
 import type { EditingSession, IEditingState, IPageDoc } from '@mosetta/content';
 import type { IPaletteDrafts } from '../content/contentCommon';
 import type { EditingNotices } from '../content/editingNotices';
@@ -14,8 +14,9 @@ import type { IPreviewLink } from './canvasPreviewLink';
 import { ActionBar } from './canvasToolbar';
 import type { ICanvasPublishControls, ICanvasUpgradesControls } from './canvasSessionActions';
 import type { ICanvasOverlayState, ICanvasSettingsPopoverControls, ICanvasToolSelection } from './canvasOverlayController';
-import { CanvasInspectorOverlay } from './canvasInspectorOverlay';
-import { CanvasStagePopovers } from './canvasStagePopovers';
+import { CanvasStageBody } from './canvasStage';
+import { ViewportPresets } from './canvasViewportPresets';
+import type { TViewportPreset } from './canvasViewportPresets';
 
 export interface ICanvasViewportProps {
   readonly doc: IPageDoc;
@@ -36,6 +37,9 @@ export interface ICanvasViewportProps {
   readonly previewHref: string;
   readonly previewHost: IPreviewFrameHost | null;
   readonly docKey: string;
+  /** the viewport preset the frame is drawn at — the author's one choice for every canvas */
+  readonly preset: TViewportPreset;
+  readonly onPreset: (next: TViewportPreset) => void;
   readonly link: IPreviewLink;
   readonly chromes: readonly IChromeNode[];
   readonly openChrome: string | null;
@@ -64,25 +68,6 @@ function versionBadgeOf(state: IEditingState, status: ICanvasPublishControls['re
     return { kind: 'draft', name, saving: state.dirty };
   }
   return null;
-}
-
-function FullscreenCloseButton({ onExit }: { readonly onExit: () => void }): ReactElement {
-  return (
-    <button type="button"
-            className="canvas-view__close"
-            data-test-id="canvas-exit-fullscreen-button"
-            data-action="exit-fullscreen"
-            data-tooltip="Leave full screen"
-            aria-label="Leave full screen"
-            onClick={onExit}>
-      <svg viewBox="0 0 16 16"
-           aria-hidden="true">
-        <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-              stroke="currentColor"
-              strokeWidth="1.8" />
-      </svg>
-    </button>
-  );
 }
 
 function buildPublishAndDraftControls(props: ICanvasViewportProps, editable: boolean) {
@@ -159,6 +144,8 @@ function CanvasActionBar({ props }: { readonly props: ICanvasViewportProps }): R
                onShare={() => CanvasClipboardController.sharePreview({ previewToken, pattern, previewHref, notices })}
                onRestart={onRestart}
                onFullscreen={() => onFullscreen(true)}
+               viewport={props.preset}
+               onViewport={props.onPreset}
                onInspecting={(on) => session.setInspecting(on)}
                onCut={() => CanvasClipboardController.cutSelection(session, notices)}
                onCopy={() => CanvasClipboardController.copySelection(session, notices)}
@@ -174,102 +161,22 @@ function CanvasActionBar({ props }: { readonly props: ICanvasViewportProps }): R
   );
 }
 
-function CanvasStageBody({ props }: { readonly props: ICanvasViewportProps }): ReactElement {
-  const { doc, state, session, preview, fullscreen, inspecting, ctrlHeld, pattern, tokenEntity, bridgeId, src, frameKey, rebuilds, previewHref, previewHost, link, openChromeNode, chromeRootOf, toolCtrl, pop, up, pub, overlay, takesDrafts, paletteDrafts, pageOverrides, onFullscreen } = props;
-  return (
-    <div className="canvas-view__stage"
-         ref={link.stageRef}>
-      {fullscreen && <FullscreenCloseButton onExit={() => onFullscreen(false)} />}
-      <iframe key={frameKey}
-              ref={link.frameRef}
-              className="canvas-view__frame"
-              title={state.revision != null ? `preview: ${tokenEntity} r${state.revision}` : `preview: ${tokenEntity} draft ${state.draftId}`}
-              data-preview-src={src}
-              data-frame-build={rebuilds}
-              src={previewHost ? undefined : src} />
-      <CanvasInspectorOverlay doc={doc}
-                              state={state}
-                              session={session}
-                              connected={link.connected}
-                              inspecting={inspecting}
-                              boxes={link.boxes}
-                              slots={link.slots}
-                              byId={overlay.byId}
-                              overlayRef={link.overlayRef}
-                              stageSize={overlay.stageSize}
-                              marked={overlay.marked}
-                              markedRect={overlay.markedRect}
-                              landingBox={overlay.landingBox}
-                              restingSlots={overlay.restingSlots}
-                              hoveredBox={overlay.hoveredBox}
-                              hoverCtrl={link.hoveredCtrl || ctrlHeld}
-                              pickedBoxes={overlay.pickedBoxes}
-                              selectedBox={overlay.selectedBox}
-                              selectedNode={overlay.selectedNode}
-                              settingsShown={pop.settingsShown}
-                              showSettings={overlay.showSettings}
-                              settingsLoading={pop.settingsLoading}
-                              gluedGhost={overlay.gluedGhost}
-                              ghostOnSeam={overlay.ghostOnSeam}
-                              freeGhosts={overlay.freeGhosts}
-                              onToggleSettings={() => pop.setSettingsShown((shown) => !shown)}
-                              onPickPlace={overlay.pickPlace}
-                              onHoverAdd={overlay.setHoveredAdd} />
-      <CanvasStagePopovers preview={preview}
-                           fullscreen={fullscreen}
-                           inspecting={inspecting}
-                           session={session}
-                           state={state}
-                           pattern={pattern}
-                           bridgeId={bridgeId}
-                           previewHref={previewHref}
-                           frameRef={link.frameRef}
-                           openChromeNode={openChromeNode}
-                           chromeRootOf={chromeRootOf}
-                           openToolNode={toolCtrl.openToolNode}
-                           toolStateAccess={toolCtrl.toolStateAccess}
-                           onCloseTool={toolCtrl.closeTool}
-                           insertPlacement={overlay.insertPlacement}
-                           updatesOpen={up.open}
-                           upgradeGroups={up.groups}
-                           updating={up.updating}
-                           onCancelUpdates={() => up.setOpen(false)}
-                           onConfirmUpdates={(selected) => void up.runUpdates(selected)}
-                           publishAsk={pub.publishAsk}
-                           liveOfPage={pub.liveOfPage}
-                           publishingBusy={pub.publishingBusy}
-                           publishError={pub.publishError}
-                           onCancelPublish={() => pub.setPublishAsk(false)}
-                           onConfirmPublish={pub.confirmPublish}
-                           showSettings={overlay.showSettings}
-                           selectedNode={overlay.selectedNode}
-                           settingsAway={overlay.settingsAway}
-                           settingsPlacement={overlay.settingsPlacement}
-                           popoverSize={pop.popoverSize}
-                           onResizePopover={pop.resizePopover}
-                           onPopoverContent={pop.tellPopoverContent}
-                           onSettingsLoading={pop.tellSettingsLoading}
-                           onCloseSettings={overlay.isRootSelected ? () => pop.setPageSettingsFor(null) : () => pop.setSettingsShown(false)}
-                           settingsSeam={overlay.settingsSeam}
-                           ghostOnSeam={overlay.ghostOnSeam}
-                           onPickPlace={overlay.pickPlace}
-                           onHoverAdd={overlay.setHoveredAdd}
-                           stageSize={overlay.stageSize}
-                           versions={up.upgrades.versions}
-                           takesDrafts={takesDrafts}
-                           paletteDrafts={paletteDrafts}
-                           pageOverrides={pageOverrides} />
-    </div>
-  );
+/** the device preset's real width, handed to the stylesheet as the sheet's width */
+function deviceWidthStyle(preset: TViewportPreset): CSSProperties & Record<'--canvas-device-width', string> | undefined {
+  const width = ViewportPresets.of(preset).width;
+  return width === null ? undefined : { '--canvas-device-width': `${width}px` };
 }
 
 export function CanvasViewport(props: ICanvasViewportProps): ReactElement {
-  const { state, session, fullscreen, markInteractive, markHovered, markLeft } = props;
+  const { state, session, fullscreen, preset, markInteractive, markHovered, markLeft } = props;
+  const device = ViewportPresets.isDevice(preset);
   return (
     <TooltipHost>
-      <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}`}
+      <div className={`canvas-view dock-panel-flush${fullscreen ? ' canvas-view--fullscreen' : ''}${device ? ' canvas-view--device' : ''}`}
            data-canvas={state.pageName ?? undefined}
            data-fullscreen={fullscreen || undefined}
+           data-viewport={preset}
+           style={deviceWidthStyle(preset)}
            onPointerDownCapture={markInteractive}
            onPointerEnter={markHovered}
            onPointerLeave={() => {

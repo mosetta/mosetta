@@ -9,6 +9,7 @@
  * @ui-case workbench.canvas.conflict-resolution — Foreign save conflict lets user fork local edits or roll back to stored draft
  * @ui-case workbench.canvas.action-bar-and-preview-links — Action bar restarts preview, toggles fullscreen, publishes to read-only revision, and opens or shares preview links
  * @ui-case workbench.canvas.kits-and-media [browser] — Kits blocks, custom palettes, media upload publish gate, and translation tool work end-to-end
+ * @ui-case workbench.canvas.viewport-presets — Viewport switch draws the preview at Desktop, Tablet or Mobile width, remembers the choice, keeps the inspector on the blocks
  */
 // Smart widget: the PREVIEW — an iframe onto the page's real path + ?previewToken, and the
 // selection/insertion overlay drawn on top of it.
@@ -44,6 +45,7 @@ import { usePreviewLink } from './canvasPreviewLink';
 import { useCanvasPublishAndDrafts, useCanvasRealmSync, useCanvasUpgrades } from './canvasSessionActions';
 import { useCanvasOverlayState, useCanvasSettingsPopoverState, useCanvasToolSelection } from './canvasOverlayController';
 import { CanvasViewport } from './canvasViewport';
+import { useCanvasViewportPreset } from './useCanvasViewportPreset';
 
 const NO_PALETTE_DRAFTS: readonly IPaletteDrafts[] = [];
 
@@ -169,8 +171,9 @@ function CanvasLive(): ReactElement {
   initialDocRef.current = state.doc;
   const bridgeId = PreviewBridgeProtocol.bridgeIdOf(useComponent().reference);
   const urls = resolvePreviewUrls({ state, bridgeId, previewHost, rebuilds, restarts });
+  const viewport = useCanvasViewportPreset();
 
-  const link = usePreviewLink({ frameKey: urls.frameKey, onPick, onHover, onPointer, previewHost, initialDocRef });
+  const link = usePreviewLink({ frameKey: urls.frameKey, preset: viewport.preset, onPick, onHover, onPointer, previewHost, initialDocRef });
   const ctrlHeld = useCtrlHeld();
   const up = useCanvasUpgrades(session, state.doc, preview);
   const pub = useCanvasPublishAndDrafts(session, state);
@@ -219,6 +222,8 @@ function CanvasLive(): ReactElement {
                     previewHref={urls.previewHref}
                     previewHost={previewHost}
                     docKey={docKey}
+                    preset={viewport.preset}
+                    onPreset={viewport.select}
                     link={link}
                     chromes={chromes}
                     openChrome={openChrome}
