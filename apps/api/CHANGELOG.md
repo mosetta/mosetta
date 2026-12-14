@@ -1,5 +1,9 @@
 # @mosetta/api
 
+## 0.0.45
+
+- Build the code publication action with the standalone event emitter.
+
 ## 0.0.18
 
 - Build against framework `0.0.39` (`esbuild` passive factory toolchain).
