@@ -253,7 +253,9 @@ export const palettesKeyOf = (project: IProjectRecord): string => {
   const ext = (project.externalTileHosts ?? [])
     .filter((host) => host.enabled && host.pin)
     .map((host) => `ext/${host.id}/${host.pin!.integrity}${host.allowServerActions ? '@srv' : ''}`);
-  return [...own, ...ext].join(',');
+  const disabledExt = (project.disabledExtensions ?? [])
+    .map((entry) => `off:${entry.source ?? ''}/${entry.palette}/${entry.kind}/${entry.name}`);
+  return [...own, ...ext, ...disabledExt].join(',');
 };
 
 /** A project's content store as the platform reaches it — with the template's credentials. */

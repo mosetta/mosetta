@@ -54,7 +54,7 @@
  * the page's head goes through `useAddToHead` during render, not through an effect.
  */
 
-import type { IBlueprintNode } from '@mosetta/core';
+import type { IBlueprintNode, IExtensionSlotTarget } from '@mosetta/core';
 import type { IMountPreview, IRefProviderDeclaration, ISsrRenderChannel, TBindableType } from '@mosetta/runtime/client';
 import type { DiContainer, TConstructable } from '@mosetta/di';
 import type { FC } from 'react';
@@ -87,6 +87,10 @@ export interface IComponentSide<TSettings> {
    * settings as `subject`. A block that `provides` references has one implied.
    */
   readonly editorChrome?: boolean;
+  /** Named UI extension slots this tile opens via `<ExtensionSlot>`. */
+  readonly definesSlots?: readonly string[];
+  /** Target UI extension slot this guest tile attaches to. */
+  readonly extendsSlot?: IExtensionSlotTarget;
 }
 
 /**
@@ -222,6 +226,8 @@ export interface IMountHandle {
 export interface IRootComponentSide {
   Component: FC<IRootComponentProps>;
   mount: (element: HTMLElement, options: IMountOptions) => IMountHandle;
+  /** Named UI extension slots this root chrome opens via `<ExtensionSlot>`. */
+  readonly definesSlots?: readonly string[];
 }
 
 export function defineRootComponentSide(module: IRootComponentSide): IRootComponentSide {

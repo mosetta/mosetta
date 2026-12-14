@@ -285,9 +285,50 @@ export function checkServerFacetBundle({ full, facet, jsCode, directImports = []
   }
 }
 
+const EXTENSION_NAME_RE = /^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+$/;
+const MAX_EXTENSION_NAME_LENGTH = 128;
+
+function isValidExtensionName(value) {
+  return typeof value === 'string'
+    && value.length <= MAX_EXTENSION_NAME_LENGTH
+    && EXTENSION_NAME_RE.test(value);
+}
+
 /**
- * Safely extracts `defaultSettings()` from a built passive CJS component factory by stubbing
- * external dependencies with recursive Proxies and capturing `defineComponentSide(spec)`.
+ * Validates and normalizes `definesSlots` and `extendsSlot` extracted from a component side.
+ * Throws a fatal preflight error when a tile declares malformed extension metadata.
+ */
+export function normalizeComponentExtensions(full, raw) {
+  let definesSlots;
+  if (raw?.definesSlots !== undefined) {
+    if (!Array.isArray(raw.definesSlots) || raw.definesSlots.some((item) => !isValidExtensionName(item))) {
+      throw createPreflightError(
+        'INVALID_EXTENSION_SLOT',
+        `${full}: invalid definesSlots declaration — expected an array of namespaced strings like "workbench.home.banners"`,
+      );
+    }
+    const deduped = [...new Set(raw.definesSlots)];
+    if (deduped.length) definesSlots = deduped;
+  }
+  let extendsSlot;
+  if (raw?.extendsSlot !== undefined) {
+    const slot = raw.extendsSlot;
+    if (!slot || typeof slot !== 'object' || Array.isArray(slot) || !isValidExtensionName(slot.target)
+      || (slot.order !== undefined && (typeof slot.order !== 'number' || !Number.isFinite(slot.order)))) {
+      throw createPreflightError(
+        'INVALID_EXTENSION_SLOT',
+        `${full}: invalid extendsSlot declaration — expected { target: "<namespace>.<slot>", order?: number }`,
+      );
+    }
+    extendsSlot = slot.order !== undefined ? { target: slot.target, order: slot.order } : { target: slot.target };
+  }
+  return { definesSlots, extendsSlot };
+}
+
+/**
+ * Safely extracts `defaultSettings()` and extension slot metadata from a built passive CJS
+ * component factory by stubbing external dependencies with recursive Proxies and capturing
+ * `defineComponentSide(spec)` / `defineRootComponentSide(spec)`.
  */
 export async function extractComponentDefaultSettings({ jsCode, full, evaluate }) {
   const harness = `
@@ -329,47 +370,74 @@ const reactStub = new Proxy({}, {
     return makeStub('react.' + String(prop));
   },
 });
-globalThis.__mosetta__ = {};
-${jsCode}
-const entry = globalThis.__mosetta__[${JSON.stringify(full)}];
-const factory = Array.isArray(entry) ? entry[0] : null;
-const mod = { exports: {} };
-const meta = { url: 'https://preflight.local/tile.js', import: async () => makeStub('lazy') };
+const hadMosetta = Object.prototype.hasOwnProperty.call(globalThis, '__mosetta__');
+const prevMosetta = globalThis.__mosetta__;
+const prevGlobalKeys = new Set(Reflect.ownKeys(globalThis));
 let loadError = null;
 let callError = null;
 let hasDefaultSettings = false;
 let usedExternalStub = false;
 let value = undefined;
-if (typeof factory === 'function') {
-  try {
-    factory((id) => {
-      const s = String(id);
-      return (s.includes('@mosetta/react@') || s === '@mosetta/react' || s.includes('@mosetta/react/internal@') || s === '@mosetta/react/internal')
-        ? reactStub
-        : makeStub(s);
-    }, mod.exports, mod, meta);
-  } catch (err) {
-    loadError = err instanceof Error ? err.message : String(err);
-  }
-  const spec = captured ?? mod.exports?.default ?? null;
-  if (spec && typeof spec === 'object' && typeof spec.defaultSettings === 'function') {
-    hasDefaultSettings = true;
+let definesSlots = undefined;
+let extendsSlot = undefined;
+try {
+  globalThis.__mosetta__ = {};
+  ${jsCode}
+  const entry = globalThis.__mosetta__[${JSON.stringify(full)}];
+  const factory = Array.isArray(entry) ? entry[0] : null;
+  const mod = { exports: {} };
+  const meta = { url: 'https://preflight.local/tile.js', import: async () => makeStub('lazy') };
+  if (typeof factory === 'function') {
     try {
-      const raw = spec.defaultSettings();
-      if (containsStub(raw)) {
-        usedExternalStub = true;
-      } else {
-        value = raw;
-      }
+      factory((id) => {
+        const s = String(id);
+        return (s.includes('@mosetta/react@') || s === '@mosetta/react' || s.includes('@mosetta/react/internal@') || s === '@mosetta/react/internal')
+          ? reactStub
+          : makeStub(s);
+      }, mod.exports, mod, meta);
     } catch (err) {
-      callError = err instanceof Error ? err.message : String(err);
+      loadError = err instanceof Error ? err.message : String(err);
+    }
+    const spec = captured ?? mod.exports?.default ?? null;
+    if (spec && typeof spec === 'object') {
+      if (spec.definesSlots !== undefined && !containsStub(spec.definesSlots)) {
+        definesSlots = spec.definesSlots;
+      }
+      if (spec.extendsSlot !== undefined && !containsStub(spec.extendsSlot)) {
+        extendsSlot = spec.extendsSlot;
+      }
+      if (typeof spec.defaultSettings === 'function') {
+        hasDefaultSettings = true;
+        try {
+          const raw = spec.defaultSettings();
+          if (containsStub(raw)) {
+            usedExternalStub = true;
+          } else {
+            value = raw;
+          }
+        } catch (err) {
+          callError = err instanceof Error ? err.message : String(err);
+        }
+      }
+    }
+  }
+} finally {
+  if (hadMosetta) globalThis.__mosetta__ = prevMosetta;
+  else delete globalThis.__mosetta__;
+  for (const key of Reflect.ownKeys(globalThis)) {
+    if (!prevGlobalKeys.has(key)) {
+      try {
+        delete globalThis[key];
+      } catch {
+        // non-configurable global property; ignore
+      }
     }
   }
 }
-export const result = { isRoot, hasDefaultSettings, usedExternalStub, value, loadError, callError };
+export const result = { isRoot, hasDefaultSettings, usedExternalStub, value, loadError, callError, definesSlots, extendsSlot };
 `;
   const evaluated = await evaluate(harness);
-  return evaluated?.result ?? { isRoot: false, hasDefaultSettings: false, usedExternalStub: false, value: undefined, loadError: null, callError: null };
+  return evaluated?.result ?? { isRoot: false, hasDefaultSettings: false, usedExternalStub: false, value: undefined, loadError: null, callError: null, definesSlots: undefined, extendsSlot: undefined };
 }
 
 /**

@@ -1,0 +1,12 @@
+{
+  "name": "@fixture/ext-guest",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Guest palette fixture providing a UI slot banner, crashing tile, and Data Extension Point.",
+  "exports": {
+    "./banner": "./tiles/banner/banner.component.tsx",
+    "./crash": "./tiles/crash/crash.component.tsx",
+    "./badges": "./tiles/badges/badges.server.ts"
+  },
+  "mosetta": {}
+}

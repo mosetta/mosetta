@@ -42,6 +42,8 @@ export type {
 export { MemoryExternalTileHostsStore, newExternalTileHost, prepareExternalTileHostAdd, prepareExternalTileHostUpgrade, SqlExternalTileHostsStore } from './externalTileHosts';
 export { MemoryPaletteCapabilityStore, paletteCapabilitiesOf, paletteCapabilityKey, SqlPaletteCapabilityStore } from './paletteCapabilities';
 export type { IPaletteCapabilityPolicy, IPaletteCapabilitySelection, IPaletteCapabilityStore } from './paletteCapabilities';
+export { MemoryPaletteExtensionStore, readDisabledExtensionRows, SqlPaletteExtensionStore } from './paletteExtensions';
+export type { IPaletteExtensionStore, IPaletteExtensionToggle, IPaletteExtensionToggleInput } from './paletteExtensions';
 export type {
   IAddExternalTileHostInput,
   IExternalTileHostRecord,

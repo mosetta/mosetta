@@ -1,5 +1,5 @@
 // Author SDK API Snapshot — @mosetta/core
-// Frozen public surface (15 public exports; 0 @internal excluded)
+// Frozen public surface (16 public exports; 0 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export declare abstract class AppError extends Error {
   isMe(error: unknown): error is this;
@@ -43,6 +43,10 @@ export interface IBlueprintNode {
   readonly reference: string;
   readonly settings?: Record<string, unknown> | undefined;
   readonly slot?: string | undefined;
+}
+export interface IExtensionSlotTarget {
+  readonly order?: number | undefined;
+  readonly target: string;
 }
 export interface ILanguageSet {
   readonly defaultLanguage: string;

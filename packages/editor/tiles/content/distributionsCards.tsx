@@ -11,6 +11,7 @@ import { DraftVersion } from './drafts';
 import { DistributionVersionControl } from './distributionVersionControl';
 import { PaletteServer } from './paletteServer';
 import { PaletteCapabilitySettings } from './paletteCapabilitySettings';
+import { PaletteExtensionSettings } from './paletteExtensionSettings';
 import type { IPaletteServers } from './paletteServer';
 import { PaletteToggle } from './palettesSwitch';
 import type { IPalettesSwitch } from './palettesSwitch';
@@ -196,6 +197,9 @@ function DistributionServer({ shown, servers }: { readonly shown: IDistributionE
       <PaletteCapabilitySettings key={`${shown.namespace}@${shown.version}`}
                                  palette={shown.namespace}
                                  version={shown.version} />
+      <PaletteExtensionSettings key={`ext:${shown.namespace}@${shown.version}`}
+                                palette={shown.namespace}
+                                version={shown.version} />
     </>
   );
 }

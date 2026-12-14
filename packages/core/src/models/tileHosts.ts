@@ -19,6 +19,7 @@
 //   with their integrity, like any host's but the primary's.
 
 import { isDepId, packageOfId } from '../naming.mjs';
+import type { IExtensionSlotTarget } from './extensions';
 
 /**
  * @doc Tile hosts, merged
@@ -103,6 +104,8 @@ export interface ITileDescriptorLike {
   readonly integrity?: string;
   /** the tile host it is read from; absent — the primary */
   readonly provider?: string;
+  readonly definesSlots?: readonly string[];
+  readonly extendsSlot?: IExtensionSlotTarget;
 }
 
 /** the namespace whose entities any source may hold: one id is one set of bytes */

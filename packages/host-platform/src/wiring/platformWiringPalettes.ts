@@ -5,6 +5,7 @@ import { externalReadStore, readExternalManifest } from '../palettes/externalCod
 import { installedPaletteOffersOf, paletteReleaseOffersOf } from '../palettes/paletteReleaseOffers';
 import type { IExternalTileHostsHere } from '../platform/externalTileHostsHttp';
 import type { IPaletteCapabilitiesHere } from '../platform/paletteCapabilitiesHttp';
+import type { IPaletteExtensionsHere } from '../platform/paletteExtensionsHttp';
 import type { IPortablePlatformConfig } from './platformWiringConfig';
 
 /** Binds palette catalog and capability changes to the same project and invalidation event. */
@@ -13,7 +14,11 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
   readonly codeBase: string;
   readonly catalogFetch?: typeof fetch;
   readonly mirror?: ConnectorHandle;
-}): { readonly externalTileHosts: IExternalTileHostsHere; readonly paletteCapabilities: IPaletteCapabilitiesHere } {
+}): {
+  readonly externalTileHosts: IExternalTileHostsHere;
+  readonly paletteCapabilities: IPaletteCapabilitiesHere;
+  readonly paletteExtensions: IPaletteExtensionsHere;
+} {
   const { providers, codeBase, catalogFetch } = input;
   const store = input.mirror ?? externalReadStore(providers, catalogFetch);
   const trustedBases = new Set([MOSETTA_RELEASE_CATALOG]);
@@ -53,8 +58,9 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
       return removed;
     },
   };
+  const offers = installedPaletteOffersOf(providers, externalTileHosts.releaseOffers, catalogFetch);
   const paletteCapabilities: IPaletteCapabilitiesHere = {
-    offers: installedPaletteOffersOf(providers, externalTileHosts.releaseOffers, catalogFetch),
+    offers,
     policy: (source, palette) => project.paletteCapabilities?.find((one) => one.source === source && one.palette === palette),
     external: (source) => project.externalTileHosts?.find(({ id }) => source === `ext/${id}`),
     put: async (selection, revision) => {
@@ -63,5 +69,14 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
       return saved;
     },
   };
-  return { externalTileHosts, paletteCapabilities };
+  const paletteExtensions: IPaletteExtensionsHere = {
+    offers,
+    disabled: () => project.disabledExtensions ?? [],
+    set: async (toggle) => {
+      const saved = await platform.registry.paletteExtensions.set(project.id, toggle);
+      if (saved) invalidateProject();
+      return saved;
+    },
+  };
+  return { externalTileHosts, paletteCapabilities, paletteExtensions };
 }

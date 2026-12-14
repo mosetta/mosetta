@@ -29,6 +29,22 @@ describe('bootstrapCatalog helpers', () => {
     expect([...bases.keys()]).toEqual(['root', 'eager-a', 'shared', 'lazy-parent', 'lazy-child']);
     expect([...lazy].sort()).toEqual(['lazy-child', 'lazy-parent']);
   });
+
+  it('collects eager extension references from the mosaic envelope without duplicating tree refs', () => {
+    const { bases, lazy } = collectTreeRefs({
+      reference: 'root',
+      children: [{ reference: 'host-tile' }],
+      extensions: {
+        'workbench.home.banners': [
+          { reference: 'guest-banner', palette: '@acme/guest', order: 10 },
+          { reference: 'host-tile', palette: '@acme/host', order: 20 },
+        ],
+      },
+    } as Parameters<typeof collectTreeRefs>[0], 'https://site.test/');
+
+    expect([...bases.keys()]).toEqual(['root', 'host-tile', 'guest-banner']);
+    expect([...lazy]).toEqual([]);
+  });
 });
 
 describe('TileCatalogIndex', () => {

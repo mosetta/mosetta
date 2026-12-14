@@ -78,6 +78,8 @@ export interface IServerActionAbout {
   readonly capabilities?: readonly TActionCapability[];
   /** optional host capabilities; disabling one via host policy omits that grant so the action can degrade cleanly */
   readonly optionalCapabilities?: readonly TActionCapability[];
+  /** data extension point(s) this action provides (namespaced `<namespace>.<point>` string or array) */
+  readonly provides?: string | readonly string[];
 }
 
 export interface IServerEndpointAbout {

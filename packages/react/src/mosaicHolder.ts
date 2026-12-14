@@ -96,6 +96,15 @@ function buildSubstitutions(extra?: Readonly<Record<string, unknown>>): Readonly
   return map;
 }
 
+function addExtensionRefs(extensions: IMosaicEnvelope['extensions'], bases: Map<string, string>, base: string): void {
+  if (!extensions || typeof extensions !== 'object') return;
+  for (const entries of Object.values(extensions)) {
+    for (const entry of entries ?? []) {
+      if (entry?.reference && !bases.has(entry.reference)) bases.set(entry.reference, base);
+    }
+  }
+}
+
 function collectRefsForTree(tree: IMosaicEnvelope, base: string): { readonly bases: Map<string, string>; readonly lazy: Set<string> } {
   const roots = tree.reference ? [tree] : (tree.children ?? []);
   const bases = new Map<string, string>();
@@ -110,6 +119,7 @@ function collectRefsForTree(tree: IMosaicEnvelope, base: string): { readonly bas
     }
   }
   if (tree.fallback && !bases.has(tree.fallback)) bases.set(tree.fallback, base);
+  addExtensionRefs(tree.extensions, bases, base);
   return { bases, lazy };
 }
 

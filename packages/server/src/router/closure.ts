@@ -13,6 +13,7 @@ interface ITreeNode {
   readonly fallback?: unknown;
   readonly ssr?: unknown;
   readonly lazy?: unknown;
+  readonly extensions?: Readonly<Record<string, readonly { readonly reference?: unknown }[]>>;
 }
 
 export type TDependencyGraph = Record<string, readonly string[]>;
@@ -38,6 +39,13 @@ export function collectSsrRefs(root: ITreeNode): string[] {
     for (const child of node.children ?? []) walk(child);
   };
   walk(root);
+  if (root.extensions && typeof root.extensions === 'object') {
+    for (const entries of Object.values(root.extensions)) {
+      for (const entry of entries ?? []) {
+        if (typeof entry?.reference === 'string') refs.push(canonicalSsrRef(entry.reference));
+      }
+    }
+  }
   return [...new Set(refs)];
 }
 

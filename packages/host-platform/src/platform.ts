@@ -58,6 +58,8 @@ export { DISTRIBUTIONS_PATH, handlePalettesSwitch } from './platform/palettesSwi
 export type { IPalettesHere } from './platform/palettesSwitch';
 export { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './platform/externalTileHostsHttp';
 export type { IExternalTileHostsHere } from './platform/externalTileHostsHttp';
+export { PALETTE_EXTENSIONS_PATH, handlePaletteExtensions } from './platform/paletteExtensionsHttp';
+export type { IPaletteExtensionsHere } from './platform/paletteExtensionsHttp';
 export {
   DOMAINS_PATH,
   DnsOwnershipVerifier,

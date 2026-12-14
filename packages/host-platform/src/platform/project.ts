@@ -25,6 +25,8 @@ import { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './externalTil
 import type { IExternalTileHostsHere } from './externalTileHostsHttp';
 import { handlePaletteCapabilities, PALETTE_CAPABILITIES_PATH } from './paletteCapabilitiesHttp';
 import type { IPaletteCapabilitiesHere } from './paletteCapabilitiesHttp';
+import { handlePaletteExtensions, PALETTE_EXTENSIONS_PATH } from './paletteExtensionsHttp';
+import type { IPaletteExtensionsHere } from './paletteExtensionsHttp';
 import {
   handleSiteExport,
   handleSiteImport,
@@ -101,6 +103,7 @@ export interface IProjectConfig extends IHostConfig {
   /** external public HTTPS tile hosts attached to this project; absent — none here */
   readonly externalTileHosts?: IExternalTileHostsHere | null;
   readonly paletteCapabilities?: IPaletteCapabilitiesHere | null;
+  readonly paletteExtensions?: IPaletteExtensionsHere | null;
   /** portable single-site .tar.gz export/import port; absent — returns 501 */
   readonly sitePortability?: ISitePortabilityHere | null;
   /** custom domains attached to this project; absent — returns 501 */
@@ -132,6 +135,7 @@ const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
   [DISTRIBUTIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePalettesSwitch(request, config.palettes, mayHere(config, session.sub, 'palettes.manage'))),
   [EXTERNAL_TILE_HOSTS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleExternalTileHosts(request, config.externalTileHosts, { manage: mayHere(config, session.sub, 'palettes.manage') || mayHere(config, session.sub, 'content.edit', 'common'), owner: ownsHere(config, session.sub), publish: mayHere(config, session.sub, 'content.publish', 'common') })),
   [PALETTE_CAPABILITIES_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteCapabilities(request, config.paletteCapabilities, ownsHere(config, session.sub))),
+  [PALETTE_EXTENSIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteExtensions(request, config.paletteExtensions, ownsHere(config, session.sub))),
   [SITE_EXPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteExport(request, config.sitePortability, ownsHere(config, session.sub))),
   [SITE_IMPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteImport(request, config.sitePortability, ownsHere(config, session.sub))),
   [DOMAINS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectDomains(request, config.domains, {

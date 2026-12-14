@@ -3,12 +3,13 @@
 import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
 import { asDisabledDistributions, asPublicOrigin, limitOf, OWNER, projectPrefix, subdomainIssue } from './model';
-import type {
+import {
   IIdentity, IMember, IMembership, IPaletteRecord, IPerson, IProjectRecord,
   IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus,
 } from './model';
 import { MemoryExternalTileHostsStore } from './externalTileHosts';
 import { MemoryPaletteCapabilityStore } from './paletteCapabilities';
+import { MemoryPaletteExtensionStore } from './paletteExtensions';
 import { MemoryProjectDomainsStore } from './projectDomains';
 import type { ICreateProjectInput, IProjectRegistry, IRegistryClock, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import { ProjectRoleChanges } from './roleChanges';
@@ -54,26 +55,32 @@ export class MemoryRegistry implements IProjectRegistry {
 
   readonly paletteCapabilities = new MemoryPaletteCapabilityStore((id) => this.projects.get(id)?.status === 'active');
 
+  readonly paletteExtensions: MemoryPaletteExtensionStore;
+
   readonly domains: MemoryProjectDomainsStore;
 
   constructor({ now = () => new Date().toISOString(), newId = () => crypto.randomUUID(), people = [] }: IMemoryRegistryOptions = {}) {
     this.now = now;
     this.newId = newId;
-    this.userStore = new MemoryUserStore({ now: this.now, newId: this.newId, people });
-    this.paletteStore = new MemoryPaletteStore({ now: this.now, newId: this.newId, projects: this.projects });
-    this.scopeStore = new MemoryScopeStore({ now: this.now, newId: this.newId, roleRevisions: this.roleRevisions });
-    this.externalTileHosts = new MemoryExternalTileHostsStore((id) => this.projects.has(id), this.now, this.newId);
-    this.domains = new MemoryProjectDomainsStore((id) => this.projects.has(id), this.now, this.newId);
+    this.userStore = new MemoryUserStore({ now, newId, people });
+    this.paletteStore = new MemoryPaletteStore({ now, newId, projects: this.projects });
+    this.scopeStore = new MemoryScopeStore({ now, newId, roleRevisions: this.roleRevisions });
+    this.externalTileHosts = new MemoryExternalTileHostsStore((id) => this.projects.has(id), now, newId);
+    this.domains = new MemoryProjectDomainsStore((id) => this.projects.has(id), now, newId);
+    this.paletteExtensions = new MemoryPaletteExtensionStore((id) => this.projects.get(id)?.status === 'active', now);
   }
 
   private hydrate(project: IProjectRecord | undefined): IProjectRecord | null {
     if (!project) return null;
-    const withPalettes = this.paletteStore.withPalettes(project);
     const externalTileHosts = this.externalTileHosts.listSync(project.id);
     const paletteCapabilities = this.paletteCapabilities.listSync(project.id);
-    const external = externalTileHosts.length ? { externalTileHosts } : {};
-    const policy = paletteCapabilities.length ? { paletteCapabilities } : {};
-    return { ...withPalettes, ...external, ...policy };
+    const disabledExtensions = this.paletteExtensions.disabledSync(project.id);
+    return {
+      ...this.paletteStore.withPalettes(project),
+      ...(externalTileHosts.length ? { externalTileHosts } : {}),
+      ...(paletteCapabilities.length ? { paletteCapabilities } : {}),
+      ...(disabledExtensions.length ? { disabledExtensions } : {}),
+    };
   }
 
   bySubdomain = (subdomain: string): Promise<IProjectRecord | null> => Promise.resolve(this.hydrate([...this.projects.values()].find((p) => p.subdomain === subdomain)));
@@ -153,6 +160,7 @@ export class MemoryRegistry implements IProjectRegistry {
     this.paletteStore.removeProject(id);
     this.externalTileHosts.clearProject(id);
     this.paletteCapabilities.clearProject(id);
+    this.paletteExtensions.clearProject(id);
     this.domains.clearProject(id);
     return Promise.resolve(true);
   }
@@ -253,21 +261,11 @@ export class MemoryRegistry implements IProjectRegistry {
     if (!this.projects.has(projectId)) return null;
     const members = [...(this.memberships.get(projectId) ?? [])].flatMap(([userId, held]) => held.map(({ roleId }) => ({ userId, roleId })));
     const relevant = new Set([...candidates, ...members.map(({ userId }) => userId)]);
-    return {
-      projectId,
-      revision: this.roleRevisions.get(projectId)!,
-      scopeIds: this.scopeStore.scopeIds(projectId),
-      roles: await this.roles(projectId),
-      members,
-      humanIds: this.userStore.humanIdsFor(relevant),
-      invitations: [],
-    };
+    return { projectId, revision: this.roleRevisions.get(projectId)!, scopeIds: this.scopeStore.scopeIds(projectId), roles: await this.roles(projectId), members, humanIds: this.userStore.humanIdsFor(relevant), invitations: [] };
   }
 
   private commitRoles(projectId: string, revision: number, next: IProjectRoleState): Promise<boolean> {
-    if (this.roleRevisions.get(projectId) !== revision || next.projectId !== projectId || next.revision !== revision + 1) {
-      return Promise.resolve(false);
-    }
+    if (this.roleRevisions.get(projectId) !== revision || next.projectId !== projectId || next.revision !== revision + 1) return Promise.resolve(false);
     const state = ProjectRoleChanges.copy(next);
     const members = new Map<string, IRoleGrant[]>();
     for (const { userId, roleId } of state.members) members.set(userId, [...(members.get(userId) ?? []), { roleId }]);
@@ -277,14 +275,9 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve(true);
   }
 
-  changeRoles(
-    ...args: [projectId: string, revision: number, actor: IRoleActor, change: TRoleChange, operations: readonly IOperationDefinition[]]
-  ): Promise<TRoleMutationResult> {
+  changeRoles(...args: [projectId: string, revision: number, actor: IRoleActor, change: TRoleChange, operations: readonly IOperationDefinition[]]): Promise<TRoleMutationResult> {
     const [projectId, revision, actor, change, operations] = args;
-    const store = {
-      read: (id: string, candidates?: readonly string[]) => this.roleState(id, candidates),
-      commit: (id: string, at: number, next: IProjectRoleState) => this.commitRoles(id, at, next),
-    };
+    const store = { read: (id: string, candidates?: readonly string[]) => this.roleState(id, candidates), commit: (id: string, at: number, next: IProjectRoleState) => this.commitRoles(id, at, next) };
     return new ProjectRoleRegistry(store, operations).change(projectId, revision, actor, change);
   }
 

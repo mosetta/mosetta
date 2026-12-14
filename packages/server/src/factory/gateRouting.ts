@@ -1,4 +1,5 @@
 import { extractPackageVersionsFromRefs } from '@mosetta/core/catalog';
+import type { IDisabledExtension } from '@mosetta/core/internal';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import type { ISiteManifest } from '@mosetta/content/manifest';
 import type { ILineInstruction } from '@mosetta/router/core';
@@ -12,6 +13,7 @@ import type { IPreviewOverride, TOverrides } from '../previewOverride';
 import type { ServerTiming } from '../serverTiming';
 import { ACTION_ROUTE_PREFIX, actionLineInstruction, defaultRootRendererOf, disabledDistributionsOf, manifestAtLatestTools, normalizedSiteUrl, parseServerActionRoute, siteLineInstruction, siteLineSet } from '../siteComposition';
 import type { IFactoryTileDescriptor } from '../siteComposition';
+import { disabledExtensionsOf } from '../ssr/extensions';
 import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf, servicesOffered } from '../siteEndpoints';
 import type { IMatchedEndpoint } from '../siteEndpoints';
 import type { IResponseCache } from '../types';
@@ -86,10 +88,11 @@ export async function buildSiteLine(
     readonly engine: string | null;
     readonly url: URL;
     readonly disabled: readonly string[];
+    readonly disabledExtensions?: readonly IDisabledExtension[];
     readonly readAlready?: IBlueprintManifest | null;
   },
 ): Promise<ILineInstruction | Response> {
-  const { site, preview, engine, url, disabled, readAlready } = options;
+  const { site, preview, engine, url, disabled, disabledExtensions = [], readAlready } = options;
   const written = readAlready !== undefined
     ? readAlready
     : await deps.knowledge.blueprintManifestFor(site.manager, site.selector, site.generation);
@@ -110,10 +113,11 @@ export async function buildSiteLine(
   return siteLineInstruction({
     engine: chosen,
     preview,
-    set: siteLineSet(roots, snap, chosen, disabled),
+    set: siteLineSet(roots, snap, chosen, disabled, disabledExtensions),
     registry: site.registry,
     snap,
     disabled,
+    disabledExtensions,
     ...(site.override && snap.overrides ? { override: { key: site.override.key, overrides: snap.overrides, look: site.tab?.key ?? null } } : {}),
   });
 }
@@ -271,6 +275,7 @@ export async function chooseLineFor(
   const preview = url.searchParams.has('previewToken');
   const address = `${deps.scope}|${site.selector}:${site.epoch}:${preview ? 'preview' : 'live'}:${url.pathname}`;
   const disabled = disabledDistributionsOf(request.headers);
+  const disabledExtensions = disabledExtensionsOf(request.headers);
   const chosen: TBaseChosen = { url, preview, address, disabled, vouched: !action && !preview ? site.generation : null };
 
   if (action && url.pathname === ACTION_ROUTE_PREFIX && (request.method === 'GET' || request.method === 'HEAD')) {
@@ -281,7 +286,7 @@ export async function chooseLineFor(
   const matched = !preview && written ? matchEndpoint(written, url) : null;
   if (matched) return resolveEndpointLine(deps, { request, site, grants, timing, chosen, matched });
   const iso = await timing.measure('route', () => buildSiteLine(deps, {
-    site, preview, engine: deps.engines.peek(address) ?? null, url, disabled, readAlready: written,
+    site, preview, engine: deps.engines.peek(address) ?? null, url, disabled, disabledExtensions, readAlready: written,
   }));
   return iso instanceof Response ? iso : { ...chosen, iso, block: null, endpointWord: null };
 }

@@ -6,6 +6,7 @@ import { TRACE_ID_HEADER } from '@mosetta/telemetry';
 import { SITE_ICON_HEADER } from '../seo';
 import type { ServerTiming } from '../serverTiming';
 import { CACHE_KEY_PARAM, disabledDistributionsOf, pageCallerWord } from '../siteComposition';
+import { disabledExtensionsOf } from '../ssr/extensions';
 import type { IResponseCache } from '../types';
 import { buildSiteLine } from './gateRouting';
 import type { IGateDeps, ILineChosen, ISiteAsked } from './gateRouting';
@@ -136,6 +137,7 @@ async function switchToEngine(
     engine: options.next,
     url: ctx.line.url,
     disabled: disabledDistributionsOf(ctx.request.headers),
+    disabledExtensions: disabledExtensionsOf(ctx.request.headers),
     readAlready,
   });
   if (handed instanceof Response) return handed;

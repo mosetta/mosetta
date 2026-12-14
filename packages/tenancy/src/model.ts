@@ -1,3 +1,4 @@
+import type { IDisabledExtension } from '@mosetta/core/internal';
 import { isValidPackageName, parsePackageName } from '@mosetta/core/naming';
 import type { IRoleDefinition, IRoleAssignment } from '@mosetta/server-action/access';
 
@@ -101,6 +102,8 @@ export interface IProjectRecord {
   readonly externalTileHosts?: readonly IExternalTileHostRecord[];
   /** Source-qualified grants read in the project snapshot used for action admission. */
   readonly paletteCapabilities?: readonly IPaletteCapabilityPolicy[];
+  /** Explicitly disabled UI slots or data extension points for connected palettes (default: enabled). */
+  readonly disabledExtensions?: readonly IDisabledExtension[];
 }
 
 /**

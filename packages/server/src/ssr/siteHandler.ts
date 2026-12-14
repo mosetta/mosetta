@@ -24,6 +24,7 @@ import type { IBlueprint } from '../types';
 import { alignPage } from '../versionAlignment';
 import type { IAlignedPage } from '../versionAlignment';
 import { ClosureLinker, linkIdsOf } from './closureLinker';
+import { resolveSlotExtensions } from './extensions';
 import { readPreviewDocument, renderPreviewDocument } from './previewLoader';
 import { pageOrigin, previewOrigin, renderLiveDocument } from './shellHtml';
 import type { ILineTileDescriptor, ILinkedClosure, ISiteLineEnv, ISsrBinding } from './types';
@@ -84,7 +85,8 @@ export class SiteRequestHandler {
       catalog: ctx.descriptor.catalog, base: ctx.base, baseOfNamespace: ctx.descriptor.baseOfNamespace,
     });
     if (preview instanceof Response) return preview;
-    const view = alignPage(withOverrides(preview.doc, ctx.env.OVERRIDES), ctx.descriptor.catalog, ctx.descriptor.graph);
+    const aligned = alignPage(withOverrides(preview.doc, ctx.env.OVERRIDES), ctx.descriptor.catalog, ctx.descriptor.graph);
+    const view = this.withResolvedExtensions(aligned, ctx);
     const handOver = this.checkOtherEngine(view.doc, ctx);
     if (handOver) return handOver;
     const linked = this.prepareLinker(view, ctx);
@@ -120,7 +122,8 @@ export class SiteRequestHandler {
     if (!resolved) return this.notFoundOrGone(repo, routeUrl);
     const page = await this.loadSitePage(repo, ctx, { name: resolved.route.name, rev: resolved.route.rev, vouched: generation !== null });
     if (!page) return new Response(`site: page ${resolved.route.name}/${resolved.route.rev} not found`, { status: 404 });
-    const view = alignPage(withOverrides(page, ctx.env.OVERRIDES), ctx.descriptor.catalog, ctx.descriptor.graph);
+    const aligned = alignPage(withOverrides(page, ctx.env.OVERRIDES), ctx.descriptor.catalog, ctx.descriptor.graph);
+    const view = this.withResolvedExtensions(aligned, ctx);
     const handOver = this.checkOtherEngine(view.doc, ctx);
     if (handOver) return handOver;
     const linked = this.prepareLinker(view, ctx);
@@ -150,6 +153,20 @@ export class SiteRequestHandler {
       return new Response(GONE_HTML, { status: 410, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL } });
     }
     return new Response('site: no page at this address', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  }
+
+  private withResolvedExtensions(view: IAlignedPage<IBlueprint>, ctx: ISiteRenderContext): IAlignedPage<IBlueprint> {
+    const extensions = resolveSlotExtensions({
+      doc: view.doc,
+      catalog: view.catalog,
+      disabledDistributions: ctx.env.DISABLED_NAMESPACES,
+      disabledExtensions: ctx.env.DISABLED_EXTENSIONS,
+      overrides: ctx.env.OVERRIDES,
+    });
+    if (!Object.keys(extensions).length) return view;
+    // Re-align with extensions attached on a shallow clone so shared `@mosetta/*` versions align across guest tiles too, without mutating stored page JSON.
+    const enriched = { ...view.doc, extensions } as IBlueprint;
+    return alignPage(enriched, ctx.descriptor.catalog, ctx.descriptor.graph);
   }
 
   private checkOtherEngine(doc: IBlueprint, ctx: ISiteRenderContext): Response | null {

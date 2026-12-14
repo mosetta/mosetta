@@ -54,7 +54,7 @@ function membersOf(
 const knownPalettes = new Map<string, () => Promise<readonly IPlatformDistribution[]>>();
 
 function palettesOf(
-  platform: Pick<IPortablePlatformConfig, 'registry'>,
+  platform: Pick<IPortablePlatformConfig, 'registry' | 'invalidatePublicProject'>,
   project: IProjectRecord,
   codeBase: string,
 ): IPalettesHere {
@@ -67,7 +67,11 @@ function palettesOf(
   return {
     known,
     disabled: project.disabledDistributions ?? [],
-    set: (disabled) => platform.registry.setDisabledDistributions(project.id, disabled),
+    set: async (disabled) => {
+      const saved = await platform.registry.setDisabledDistributions(project.id, disabled);
+      if (saved) platform.invalidatePublicProject?.(project.subdomain);
+      return saved;
+    },
   };
 }
 
@@ -152,6 +156,7 @@ export function projectConfigFor(
       detach: (brand) => platform.registry.detachServed(project.id, brand),
     },
     disabledDistributions: project.disabledDistributions ?? [],
+    disabledExtensions: project.disabledExtensions,
     databaseGrant: ports.databaseGrant,
     clientIp: ports.clientIp,
   };

@@ -804,6 +804,26 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         return sendJson(res, 200, { ok: true, revision: 2, scope: { id: sid, title: body.change?.title ?? body.title ?? sid }, scopes: [...site.scopes.values()] });
       }
     }
+    if (restPath === '/api/server-action/extension-point' && method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}') as { point?: unknown };
+      if (typeof body.point !== 'string' || !/^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+$/.test(body.point)) {
+        return sendJson(res, 400, { error: { code: 'INVALID_EXTENSION_POINT', message: 'Supply a valid namespaced extension point' } });
+      }
+      return sendJson(res, 200, { point: body.point, results: [] });
+    }
+    if (restPath === '/__mosetta__/distributions/extensions') {
+      if (!sess) return sendJson(res, 401, { error: { code: 'SIGN_IN_REQUIRED' } });
+      if (sess.userId !== site.ownerId) return sendJson(res, 403, { error: { code: 'FORBIDDEN' } });
+      const palette = url.searchParams.get('palette') ?? '';
+      if (!palette) return sendJson(res, 400, { error: { code: 'INVALID_RELEASE' } });
+      if (method === 'GET') {
+        return sendJson(res, 200, { palette, version: '0.0.132', source: 'host', owner: true, slots: [], points: [] });
+      }
+      if (method === 'PATCH') {
+        return sendJson(res, 400, { error: { code: 'EXTENSION_NOT_DECLARED', message: 'Extension not declared on release' } });
+      }
+      return sendJson(res, 405, { error: { code: 'METHOD_NOT_ALLOWED' } });
+    }
     if (restPath === '/__mosetta__/telemetry/emit' && method === 'POST') {
       if (!sess || sess.userId !== site.ownerId) return sendJson(res, sess ? 403 : 401, { error: 'FORBIDDEN' });
       const body = JSON.parse((await readBody(req)).toString('utf8') || '{}') as { name?: string; stage?: string; kind?: string; level?: string; attrs?: Record<string, string> };

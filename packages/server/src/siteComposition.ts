@@ -13,15 +13,14 @@ import type { IRootsEntry, IBlueprintManifest } from '@mosetta/content/roots';
 import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import { isIgnoredQuery } from '@mosetta/content/queryPolicy';
 import { DOCUMENT_QUERY_PARAM, Errors } from '@mosetta/core/internal';
+import type { IDisabledExtension } from '@mosetta/core/internal';
 import { formatTileId, isValidPackageName, parseBlueprintRef } from '@mosetta/runtime/naming';
 import { BlueprintManifestUnreadable } from './errors';
 import { jsonErrorResponse } from './internal/httpHelpers';
-import {
-  ACTION_ROUTE_PREFIX, artifactPath, closureHash, isCssEntityId, isRuntimeSubstitutedId,
-  parseServerActionRoute, resolveClosure, ssrFullIdOf,
-} from './router/closure';
+import { ACTION_ROUTE_PREFIX, artifactPath, closureHash, isCssEntityId, isRuntimeSubstitutedId, parseServerActionRoute, resolveClosure, ssrFullIdOf } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
 import type { ITileDescriptor, TTileDescriptors } from './scriptEntries';
+import { slotExtensionRefsForCatalog } from './ssr/extensions';
 import { toolLeadOf } from './versionAlignment';
 import { overriddenReference } from './previewOverride';
 import type { TOverrides } from './previewOverride';
@@ -192,25 +191,24 @@ export function defaultRootRendererOf(roots: IBlueprintManifest): string | null 
  * excluding css, runtime-substituted packages, disconnected distributions, and absent catalog ids.
  */
 export function siteLineSet(
-  ...args: [roots: IBlueprintManifest, snap: IFactoryTileDescriptor, engine: string, disabled?: readonly string[]]
+  ...args: [roots: IBlueprintManifest, snap: IFactoryTileDescriptor, engine: string, disabled?: readonly string[], disabledExtensions?: readonly IDisabledExtension[]]
 ): { siblings: Record<string, IArtifactRef>; hash: string } {
-  const [roots, snap, engine, disabled = []] = args;
-  const own: IBlueprintManifest = {
-    ...roots,
-    pages: Object.fromEntries(Object.entries(roots.pages).filter(([, entry]) => ssrFullIdOf(entry.root) === engine)),
-  };
+  const [roots, snap, engine, disabled = [], disabledExtensions = []] = args;
+  const own: IBlueprintManifest = { ...roots, pages: Object.fromEntries(Object.entries(roots.pages).filter(([, entry]) => ssrFullIdOf(entry.root) === engine)) };
   const rootRefs = referencesOfRoots(own).map((ref) => {
     const p = parseBlueprintRef(ref);
     return p ? formatTileId(p) : ref;
   });
-  const closure = resolveClosure(rootRefs, snap.graph)
+  const extRefs = slotExtensionRefsForCatalog({ rootRefs, catalog: snap.catalog, disabledDistributions: disabled, disabledExtensions });
+  const closure = resolveClosure([...rootRefs, ...extRefs], snap.graph)
     .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id) && snap.catalog[id] !== undefined && !disconnected(id, disabled));
   const siblings: Record<string, IArtifactRef> = {};
   for (const id of closure) {
     const { integrity, provider } = snap.catalog[id] ?? {};
     siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}), ...(provider ? { provider } : {}) };
   }
-  return { siblings, hash: closureHash([...closure.map((id) => `${id}|${snap.catalog[id]?.integrity ?? ''}`), ...disabled.map((n) => `off:${n}`)]) };
+  const disabledExtKeys = disabledExtensions.map((d) => `ext-off:${d.source ?? ''}|${d.palette}|${d.kind}|${d.name}`);
+  return { siblings, hash: closureHash([...closure.map((id) => `${id}|${snap.catalog[id]?.integrity ?? ''}`), ...disabled.map((n) => `off:${n}`), ...disabledExtKeys]) };
 }
 
 /** the registry as an isolate may name it: managed content and code by capability, including web connectors */
@@ -230,13 +228,7 @@ export function actionGrantRefs(grants: readonly IStoreConnector[]): IStoreConne
  * Runs only when a private catalog of one of the site's code sources names the module.
  */
 export function actionLineInstruction(
-  ...args: [
-    pathname: string,
-    registry: readonly IStoreConnector[],
-    disabled?: readonly string[],
-    grants?: readonly IStoreConnector[],
-    snap?: IFactoryTileDescriptor | null,
-  ]
+  ...args: [pathname: string, registry: readonly IStoreConnector[], disabled?: readonly string[], grants?: readonly IStoreConnector[], snap?: IFactoryTileDescriptor | null]
 ): ILineInstruction | Response {
   const [pathname, registry, disabled = [], grants = [], snap = null] = args;
   const parsed = parseServerActionRoute(pathname);
@@ -276,12 +268,13 @@ export interface ISiteLineInstructionOptions {
   readonly registry: readonly IStoreConnector[];
   readonly snap: IFactoryTileDescriptor;
   readonly disabled?: readonly string[];
+  readonly disabledExtensions?: readonly IDisabledExtension[];
   readonly override?: { readonly key: string; readonly overrides: TOverrides; readonly look?: string | null };
 }
 
 /** the site (or its preview) of one engine, composed with the site's set */
 export function siteLineInstruction(opts: ISiteLineInstructionOptions): ILineInstruction {
-  const { engine, preview, set, registry, snap, disabled = [], override } = opts;
+  const { engine, preview, set, registry, snap, disabled = [], disabledExtensions = [], override } = opts;
   const content = capabilityRefs(registry).find((p) => p.store === 'content');
   return {
     cacheId: `${preview ? SITE_PREVIEW_PREFIX : SITE_PREFIX}${engine}:${set.hash}${override ? `+o:${override.key}` : ''}`,
@@ -294,6 +287,7 @@ export function siteLineInstruction(opts: ISiteLineInstructionOptions): ILineIns
       SITE: true,
       ...(preview ? { PREVIEW: true } : {}),
       ...(disabled.length ? { DISABLED_NAMESPACES: [...disabled] } : {}),
+      ...(disabledExtensions.length ? { DISABLED_EXTENSIONS: [...disabledExtensions] } : {}),
       ...(override ? { OVERRIDES: override.overrides, ...(override.look ? { LOOK: override.look } : {}) } : {}),
     },
   };

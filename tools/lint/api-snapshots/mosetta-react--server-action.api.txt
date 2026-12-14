@@ -1,10 +1,29 @@
 // Author SDK API Snapshot — @mosetta/react/server-action
-// Frozen public surface (6 public exports; 0 @internal excluded)
+// Frozen public surface (10 public exports; 0 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
+export interface IExtensionPointItem<TData = unknown> {
+  readonly action: string;
+  readonly data?: TData | undefined;
+  readonly error?: { readonly code: string; readonly message: string; } | undefined;
+  readonly ok: boolean;
+  readonly palette: string;
+}
+export interface IExtensionPointState<TData = unknown> {
+  readonly error: { readonly code: string; readonly message: string; } | null;
+  readonly reload: () => void;
+  readonly results: readonly IExtensionPointItem<TData>[];
+  readonly status: "idle" | "loading" | "success" | "error";
+}
 export interface IServerActionStreamRun<TIn, TEvent> {
   readonly running: boolean;
   start(input: TIn, onEvent: (event: TEvent) => void): Promise<IServerActionStreamEnd>;
   stop(): void;
+}
+export interface IUseExtensionPointOptions<TIn = Record<string, unknown>> {
+  readonly allowInPreview?: boolean | undefined;
+  readonly enabled?: boolean | undefined;
+  readonly input?: TIn | undefined;
+  readonly point: string;
 }
 export interface IUseServerActionOptions<TIn extends {}, TOut> {
   readonly allowInPreview?: boolean | undefined;
@@ -20,6 +39,7 @@ export declare class ServerActionCallError extends ReactBindingError {
   readonly code: string;
   readonly issues?: readonly unknown[] | undefined;
 }
+export declare function useExtensionPoint<TIn = { [x: string]: unknown; }, TData = unknown>(options: IUseExtensionPointOptions<TIn>): IExtensionPointState<TData>;
 export declare function useServerAction<TIn extends {}, TOut>(options: IUseServerActionOptions<TIn, TOut>): ServerData<TOut, TIn>;
 export declare function useServerActionCall<TIn extends {}, TOut>(token: ServerActionToken<TIn, TOut>, options?: { readonly invalidates?: readonly string[]; readonly allowInPreview?: boolean; }): (input: TIn) => Promise<TOut>;
 export declare function useServerActionStream<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, options?: { readonly allowInPreview?: boolean; }): IServerActionStreamRun<TIn, TEvent>;

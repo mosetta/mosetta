@@ -2,13 +2,14 @@
 // line or the site line — looks in the mosaic cache, merges the tile host descriptors of the site
 // into one factory tile descriptor, and lays the lines from the tiles they need.
 import { ISOLATE_ENTRY_MODULE, storesFromSingleOrigin } from '@mosetta/router/core';
-import { HostContextCodec } from '@mosetta/server-action/core';
+import { EXTENSION_POINT_PATH, HostContextCodec } from '@mosetta/server-action/core';
 import { connectorsFromSingleOrigin, parseStoreConnectors, PRIMARY_TILE_HOST, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { siteIconAddress } from '@mosetta/content/siteIcon';
 import { BlockReader } from './blockReader';
 import { withBoundedBrowserCaching } from './browserCaching';
 import { FactoryContentStores } from './factory/contentStores';
+import { serveExtensionPointInGate } from './factory/extensionPointGate';
 import { runAndCacheAnswer } from './factory/gateAnswer';
 import { chooseLineFor } from './factory/gateRouting';
 import type { IGateDeps, ILineChosen, ISiteAsked } from './factory/gateRouting';
@@ -29,6 +30,9 @@ import type { IRenderEnv, IResponseCache, IWorkerLoader } from './types';
 
 export type { TRequestExecution, IRequestExecution, IExecutionTarget } from './factory/requestExecution';
 export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
+export { DISABLED_EXTENSIONS_HEADER, disabledExtensionsOf, encodeDisabledExtensions } from './ssr/extensions';
+export { selectExtensionPointCandidates } from './factory/extensionPointGate';
+export type { IExtensionPointCandidate } from './factory/extensionPointGate';
 export { CACHEABLE_ID_RE, MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER } from './factory/shared';
 export type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant, TStoreView } from './factory/shared';
 export type { IFactoryTelemetry };
@@ -80,16 +84,7 @@ export class FactoryGate {
   private readonly blocks = new BlockReader();
 
   constructor(
-    ...args: [
-      loader: IWorkerLoader | null,
-      defaultOrigin: string,
-      fetchImpl?: typeof fetch,
-      explicitRegistry?: readonly IStoreConnector[] | null,
-      mosaicCache?: IResponseCache | null,
-      scope?: string,
-      epochTtlMs?: number,
-      actionGrants?: readonly IStoreConnector[],
-    ]
+    ...args: [loader: IWorkerLoader | null, defaultOrigin: string, fetchImpl?: typeof fetch, explicitRegistry?: readonly IStoreConnector[] | null, mosaicCache?: IResponseCache | null, scope?: string, epochTtlMs?: number, actionGrants?: readonly IStoreConnector[]]
   ) {
     const [loader, defaultOrigin, fetchImpl, explicitRegistry = null, mosaicCache = null, scope = '', epochTtlMs = 0, actionGrants = []] = args;
     this.loader = loader;
@@ -129,18 +124,7 @@ export class FactoryGate {
   }
 
   async fetch(
-    ...args: [
-      request: Request,
-      env?: IRenderEnv,
-      grant?: TRequestStoreGrant,
-      waitUntil?: (work: Promise<unknown>) => void,
-      secrets?: TSecretsGrant,
-      actionGrants?: readonly IStoreConnector[],
-      outbound?: unknown,
-      database?: TDatabaseGrant,
-      execution?: TRequestExecution,
-      telemetry?: IFactoryTelemetry,
-    ]
+    ...args: [request: Request, env?: IRenderEnv, grant?: TRequestStoreGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant, execution?: TRequestExecution, telemetry?: IFactoryTelemetry]
   ): Promise<Response> {
     const [request, _env, grant, waitUntil, secrets, actionGrants, outbound, database, execution, telemetry] = args;
     const timing = new ServerTiming();
@@ -183,6 +167,13 @@ export class FactoryGate {
     if (new URL(request.url).pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
     const site = await this.siteAsked(request, timing, grants);
     if (site instanceof Response) return site;
+    if (new URL(request.url).pathname === EXTENSION_POINT_PATH) {
+      return serveExtensionPointInGate(this.deps(), {
+        request,
+        site,
+        invoke: (actionRequest) => this.serve({ request: actionRequest, grants, timing, waitUntil, execution, telemetry }),
+      });
+    }
     const asked = await this.attachSiteIcon(request, site, timing);
     if (asked instanceof Response) return asked;
     const line = await this.lineFor({ request: asked, site, grants, timing });

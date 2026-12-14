@@ -56,6 +56,7 @@ export interface IDescribedAction {
   readonly name: string;
   readonly optionalCapabilities?: readonly TActionCapability[] | undefined;
   readonly permission?: IDescribedPermission | undefined;
+  readonly provides?: readonly string[] | undefined;
   readonly readOnly?: boolean | undefined;
   readonly stream?: boolean | undefined;
   readonly tool?: string | undefined;
@@ -108,6 +109,7 @@ export interface IServerActionAbout {
   readonly mcp?: { readonly name: string; readonly description: string; readonly readOnly?: boolean; } | undefined;
   readonly optionalCapabilities?: readonly TActionCapability[] | undefined;
   readonly permission?: IDescribedPermission | undefined;
+  readonly provides?: string | readonly string[] | undefined;
   readonly readOnly?: boolean | undefined;
   readonly tool?: boolean | { readonly name?: string; } | undefined;
 }

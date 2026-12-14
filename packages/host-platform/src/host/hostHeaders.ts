@@ -1,7 +1,8 @@
+import type { IDisabledExtension } from '@mosetta/core/internal';
 import { parseTileId } from '@mosetta/core/naming';
 import { DRAFT_ACCESS_HEADER, HostContextCodec, SITE_HEADER } from '@mosetta/server-action/core';
 import type { ISiteCode } from '@mosetta/server-action/core';
-import { DISABLED_DISTRIBUTIONS_HEADER } from '@mosetta/server/factoryGate';
+import { DISABLED_DISTRIBUTIONS_HEADER, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions } from '@mosetta/server/factoryGate';
 import { PUBLIC_ORIGIN_HEADER } from '@mosetta/server/seo';
 import type { IResponseCache } from '@mosetta/server/types';
 import { crossOrigin } from './gateKeeper';
@@ -72,6 +73,18 @@ export function withDisabledDistributions(request: Request, namespaces: readonly
   const headers = new Headers(request.headers);
   headers.delete(DISABLED_DISTRIBUTIONS_HEADER);
   if (namespaces.length) headers.set(DISABLED_DISTRIBUTIONS_HEADER, namespaces.join(','));
+  return new Request(request, { headers });
+}
+
+/**
+ * Individually disabled palette extensions (UI slots and data points), set strictly by the host.
+ * Any incoming value from outside is dropped.
+ */
+export function withDisabledExtensions(request: Request, disabled: readonly IDisabledExtension[]): Request {
+  const headers = new Headers(request.headers);
+  headers.delete(DISABLED_EXTENSIONS_HEADER);
+  const encoded = encodeDisabledExtensions(disabled);
+  if (encoded) headers.set(DISABLED_EXTENSIONS_HEADER, encoded);
   return new Request(request, { headers });
 }
 

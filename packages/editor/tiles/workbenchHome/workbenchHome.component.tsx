@@ -5,9 +5,9 @@
 // HOME of the workbench: the project — its name and addresses, the site itself as
 // it is published, and beside it what is worth knowing at a glance. One page under
 // `/workbench/{...rest}`: whatever the sidebar's links name that no other page answers lands here.
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import type { ReactElement } from 'react';
-import { defineComponentSide, Link, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { defineComponentSide, ExtensionSlot, Link, useIsPreviewMode, useRoute } from '@mosetta/react';
 import { markInternalTile } from '@mosetta/react/internal';
 import { useServerAction } from '@mosetta/react/server-action';
 import { listPagesToken } from '../content/contentCommon';
@@ -16,6 +16,7 @@ import { readHomeMemoryToken } from '../memory/memoryCommon';
 import '../content/workbenchScale.css';
 import './workbenchHome.css';
 import { WorkbenchSkeleton } from '../content/workbenchSkeleton';
+import { WORKBENCH_HOME_BANNERS_SLOT } from '../workbench/entityBadges';
 import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { IProjectInfo, useProjectInfo } from '../workbench/projectInfo';
 import { RolePalettesContext, roleRouteOf, useRolePalettes } from '../workbench/paletteRoles';
@@ -200,6 +201,7 @@ function HomeView({ project, base, palettes }: { project: IProjectInfo; base: st
   const listing = useServerAction({ token: listPagesToken, input: { kinds: ['pages', 'prefabs'] } });
   const listed = listing.isSuccess() && listing.serverData.ok ? listing.serverData.pages : null;
   const prefabCount = listing.isSuccess() && listing.serverData.ok ? (listing.serverData.prefabs?.length ?? 0) : null;
+  const bannerContext = useMemo(() => ({ host: project.host, base, signedIn: Boolean(project.signedIn) }), [project.host, base, project.signedIn]);
   return (
     <div className="workbench__home"
          data-test-id="workbench-home">
@@ -224,6 +226,8 @@ function HomeView({ project, base, palettes }: { project: IProjectInfo; base: st
           </div>
         </div>
       </header>
+      <ExtensionSlot name={WORKBENCH_HOME_BANNERS_SLOT}
+                     context={bannerContext} />
       <div className="workbench__home-body"
            data-test-id="workbench-home-row1">
         <HomePreviewCard origin={origin}
@@ -273,6 +277,7 @@ function HomeBlock(): ReactElement | null {
 
 export default markInternalTile(defineComponentSide({
   Component: HomeBlock,
+  definesSlots: [WORKBENCH_HOME_BANNERS_SLOT],
   defaultSettings() {
     return {};
   },

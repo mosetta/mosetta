@@ -1,3 +1,4 @@
+import type { IExtensionSlotTarget } from '@mosetta/core';
 import type { TWorkbenchRoles } from './workbench';
 import type { IContentMeta } from './model';
 
@@ -24,6 +25,10 @@ export interface IModuleDescriptor {
   readonly summary?: string;
   /** Optional inline JSON Schema of tile settings (enriched lazily from `<tileBase>.component.json`). */
   readonly settings?: Readonly<Record<string, unknown>>;
+  /** Named UI extension slots this tile renders via `<ExtensionSlot>`. */
+  readonly definesSlots?: readonly string[];
+  /** Named UI extension slot this tile attaches to as a guest. */
+  readonly extendsSlot?: IExtensionSlotTarget;
 }
 
 export interface ICatalogEntry extends IModuleDescriptor {

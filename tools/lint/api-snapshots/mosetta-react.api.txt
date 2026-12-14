@@ -1,9 +1,10 @@
 // Author SDK API Snapshot — @mosetta/react
-// Frozen public surface (38 public exports; 0 @internal excluded)
+// Frozen public surface (41 public exports; 0 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export declare function defineComponentSide<TSettings>(module: IComponentSide<TSettings>): IComponentSide<TSettings>;
 export declare function defineFallbackSide<TSettings>(module: IFallbackSide<TSettings>): IFallbackSide<TSettings>;
 export declare function defineRootComponentSide(module: IRootComponentSide): IRootComponentSide;
+export declare function ExtensionSlot<TContext = unknown>(props: IExtensionSlotProps<TContext>): ReactElement | null;
 export interface IChildrenSlot {
   readonly markerHeight?: number | undefined;
   readonly max: number | "many";
@@ -14,8 +15,15 @@ export interface IComponentSide<TSettings> {
   readonly Component: React.FunctionComponent<{}>;
   readonly bindable?: readonly (keyof TSettings & string)[] | Readonly<Partial<Record<keyof TSettings & string, TBindableType>>> | undefined;
   readonly defaultSettings: () => TSettings;
+  readonly definesSlots?: readonly string[] | undefined;
   readonly editorChrome?: boolean | undefined;
+  readonly extendsSlot?: IExtensionSlotTarget | undefined;
   readonly provides?: IRefProviderDeclaration<TSettings> | undefined;
+}
+export interface IExtensionSlotProps<TContext = unknown> {
+  readonly context?: TContext | undefined;
+  readonly fallback?: string | number | bigint | boolean | ReactElement<unknown, string | React.JSXElementConstructor<any>> | Iterable<ReactNode> | React.ReactPortal | Promise<AwaitedReactNode> | null | undefined;
+  readonly name: string;
 }
 export interface IFallbackSide<TSettings> extends IComponentSide<TSettings> {}
 export interface IHrefOptions {
@@ -66,6 +74,7 @@ export declare function useDi<T>(token: SingleDiToken<T>, scope?: Scope): T;
 export declare function useDi<T>(token: MultiDiToken<T>, scope?: Scope): T[];
 export declare function useDiOptional<T>(token: SingleDiToken<T>, scope?: Scope): T | null;
 export declare function useError(): Error | undefined;
+export declare function useExtensionContext<T = unknown>(): T | undefined;
 export declare function useHref(target?: string, options?: IHrefOptions): string;
 export declare function useHrefBuilder(): (target?: string, options?: IHrefOptions) => string;
 export declare function useIsCurrent(target: string, options?: { under?: boolean; }): boolean;

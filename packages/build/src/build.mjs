@@ -37,6 +37,7 @@ import {
   checkClientFacetImports,
   checkServerFacetBundle,
   extractComponentDefaultSettings,
+  normalizeComponentExtensions,
 } from './preflight.mjs';
 import { describeTelemetryEvents, PALETTE_TELEMETRY_EVENTS_FILE, TELEMETRY_EVENTS_SUFFIX } from './telemetryEvents.mjs';
 import { DocIndex, renderPaletteDocs, renderTileDocs, tileDocHref, tileDocModule } from './docs.mjs';
@@ -92,6 +93,7 @@ class OutputFS {
 const FATAL_DESCRIBE_CODES = new Set([
   'CAPABILITY_MISMATCH',
   'INVALID_CAPABILITY',
+  'INVALID_EXTENSION_POINT',
   'INVALID_MCP_TOOL',
   'CONFLICTING_PERMISSION',
   'MISSING_AUTHORIZE',
@@ -289,25 +291,32 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     let settingsSkipped = false;
     let eventsFile = null;
     let describedEvents = null;
+    let componentExtensions = null;
     if (m.type === 'component') {
       const stem = m.stem ?? path.posix.basename(m.name);
       settingsFile = m.settingsFile ?? path.join(path.dirname(m.file), `${stem}${SETTINGS_SUFFIX}`);
-      if (fileSystem.exists(settingsFile)) {
+      const hasSettingsFile = fileSystem.exists(settingsFile);
+      const declaresExtension = /\b(?:definesSlots|extendsSlot)\b/.test(cached.jsCode);
+      let extractedComponent = null;
+      if (evaluate && (hasSettingsFile || declaresExtension)) {
+        extractedComponent = await memo(`component-meta:${full}`, () => extractComponentDefaultSettings({
+          jsCode: cached.jsCode, full, evaluate,
+        }));
+        componentExtensions = normalizeComponentExtensions(full, extractedComponent);
+      }
+      if (hasSettingsFile) {
         if (evaluate) {
-          described = await memo(`settings:${full}`, async () => {
-            const defaultSettingsCheck = await extractComponentDefaultSettings({ jsCode: cached.jsCode, full, evaluate });
-            return describeSettings(fileSystem, settingsFile, {
-              resolver,
-              engine,
-              evaluate,
-              frameworkDir,
-              sourceBase: root,
-              mode,
-              full,
-              defaultSettingsCheck,
-              extraWatchFiles: [m.file],
-            });
-          });
+          described = await memo(`settings:${full}`, () => describeSettings(fileSystem, settingsFile, {
+            resolver,
+            engine,
+            evaluate,
+            frameworkDir,
+            sourceBase: root,
+            mode,
+            full,
+            defaultSettingsCheck: extractedComponent,
+            extraWatchFiles: [m.file],
+          }));
         } else {
           settingsSkipped = true;
         }
@@ -318,12 +327,12 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
           () => describeTelemetryEvents(fileSystem, eventsFile, { resolver, engine, evaluate, frameworkDir, sourceBase: root }));
       }
     }
-    return { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents };
+    return { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents, componentExtensions };
   });
 
   const moduleResults = [];
   let skippedSettings = 0;
-  for (const { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents } of builtModules) {
+  for (const { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents, componentExtensions } of builtModules) {
     // the descriptor below gets AUGMENTED (edges to css entities, integrity) — the cached object
     // must stay untouched, otherwise edits would accumulate from iteration to iteration
     const r = { ...cached, descriptor: { ...cached.descriptor, dependencies: [...cached.descriptor.dependencies] } };
@@ -380,6 +389,12 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       if (describedEvents) {
         addWatch(describedEvents.watchFiles);
         if (describedEvents.events.length) r.descriptor.telemetryEvents = describedEvents.events;
+      }
+      if (componentExtensions?.definesSlots?.length) {
+        r.descriptor.definesSlots = componentExtensions.definesSlots;
+      }
+      if (componentExtensions?.extendsSlot) {
+        r.descriptor.extendsSlot = componentExtensions.extendsSlot;
       }
       // its PAGE: what its sides say of it in doc comments, as Markdown beside it — `doc.md`
       const docModule = tileDocs.get(r.full);

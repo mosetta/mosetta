@@ -7,6 +7,7 @@ import { withOptionalSlash } from '../internal/httpHelpers';
 import { withOverrides } from '../previewOverride';
 import { alignPage } from '../versionAlignment';
 import { createTileDescriptorLoader, linkClosure } from './closureLinker';
+import { resolveSlotExtensions } from './extensions';
 import { renderLiveDocument } from './shellHtml';
 import { SiteRequestHandler } from './siteHandler';
 import type { ILinkedClosure, IRootRenderer, IShellChannel, IShellRequest, ISiteLineEnv, ISsrBinding, ITileHostSnapshot } from './types';
@@ -27,7 +28,17 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
         return siteHandler.handle(request, env, { base, descriptor });
       }
       if (env?.PAGE && env.PREVIEW !== true) {
-        const view = alignPage(withOverrides(env.PAGE, env.OVERRIDES), descriptor.catalog, descriptor.graph);
+        const aligned = alignPage(withOverrides(env.PAGE, env.OVERRIDES), descriptor.catalog, descriptor.graph);
+        const extensions = resolveSlotExtensions({
+          doc: aligned.doc,
+          catalog: aligned.catalog,
+          disabledDistributions: env.DISABLED_NAMESPACES,
+          disabledExtensions: env.DISABLED_EXTENSIONS,
+          overrides: env.OVERRIDES,
+        });
+        const view = Object.keys(extensions).length
+          ? alignPage({ ...aligned.doc, extensions }, descriptor.catalog, descriptor.graph)
+          : aligned;
         const pageMeta = view.doc as { settings?: { versions?: unknown }; reference?: unknown };
         return renderLiveDocument({
           binding,

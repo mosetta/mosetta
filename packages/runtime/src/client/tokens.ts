@@ -73,3 +73,24 @@ export const PREVIEW_TYPE_TOKEN = new SingleDiToken<TPreviewType | null>('@moset
 /** Unified telemetry handle for component/script tiles (NOOP_TELEMETRY when the host disables telemetry). */
 export const TELEMETRY_TOKEN = new SingleDiToken<ITelemetry>('@mosetta/runtime/telemetry');
 export type { ITelemetry };
+
+/** Reactive context store exposed on a guest tile's `BlockScope` by `<ExtensionSlot>`. */
+export interface IExtensionContextStore {
+  snapshot(): unknown;
+  subscribe(listener: () => void): () => void;
+}
+
+/** Scoped DI token read by `useExtensionContext()` inside a guest tile rendered in `<ExtensionSlot>`. */
+export const EXTENSION_CONTEXT_TOKEN = new SingleDiToken<IExtensionContextStore>('@mosetta/runtime/extension-context');
+
+/** Optional DI transport override for `useExtensionPoint()` (defaults to browser `fetch`). */
+export interface IExtensionPointClient {
+  query(options: {
+    readonly point: string;
+    readonly input: unknown;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly ok: boolean; readonly status: number; readonly body: unknown }>;
+}
+
+/** DI token allowing tests or custom hosts to override the `useExtensionPoint` HTTP client. */
+export const EXTENSION_POINT_CLIENT_TOKEN = new SingleDiToken<IExtensionPointClient>('@mosetta/runtime/extension-point-client');

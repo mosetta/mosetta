@@ -1,0 +1,15 @@
+{
+  "id": "home",
+  "reference": "@fixture/ext-host@1.0.0/main",
+  "pattern": "/",
+  "ssr": true,
+  "devOnly": true,
+  "children": [
+    {
+      "id": "host-home",
+      "reference": "@fixture/ext-host@1.0.0/home",
+      "settings": {},
+      "children": []
+    }
+  ]
+}

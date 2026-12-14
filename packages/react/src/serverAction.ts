@@ -106,6 +106,9 @@ import {
 } from './hooks/serverActionSupport';
 
 export { ServerActionCallError } from './errors';
+export { useExtensionPoint } from './hooks/useExtensionPoint';
+export type { IExtensionPointState, IUseExtensionPointOptions } from './hooks/useExtensionPoint';
+export type { IExtensionPointItem } from '@mosetta/server-action/core';
 
 export interface IUseServerActionOptions<TIn extends {}, TOut> {
   readonly token: ServerActionToken<TIn, TOut>;

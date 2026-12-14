@@ -12,6 +12,7 @@ import type { TProjectCapabilityAdmission } from '../host/projectCapabilityAdmis
 import { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from '../platform/externalTileHostsHttp';
 import type { IExternalTileHostsHere } from '../platform/externalTileHostsHttp';
 import { handlePaletteCapabilities, PALETTE_CAPABILITIES_PATH, paletteReleaseNeedsConsent } from '../platform/paletteCapabilitiesHttp';
+import { handlePaletteExtensions, PALETTE_EXTENSIONS_PATH } from '../platform/paletteExtensionsHttp';
 import { DISTRIBUTIONS_PATH, handlePalettesSwitch } from '../platform/palettesSwitch';
 import { palettesKeyOf, platformDistributionsOf } from '../platform/provisioningStores';
 import { projectPalettePorts } from '../wiring/platformWiringPalettes';
@@ -46,7 +47,66 @@ export interface ILocalPalettePlatform {
 }
 
 export function isLocalPaletteRoute(pathname: string): boolean {
-  return pathname === DISTRIBUTIONS_PATH || pathname === EXTERNAL_TILE_HOSTS_PATH || pathname === PALETTE_CAPABILITIES_PATH || pathname.startsWith(EXTERNAL_CODE_PATH);
+  return pathname === DISTRIBUTIONS_PATH
+    || pathname === EXTERNAL_TILE_HOSTS_PATH
+    || pathname === PALETTE_CAPABILITIES_PATH
+    || pathname === PALETTE_EXTENSIONS_PATH
+    || pathname.startsWith(EXTERNAL_CODE_PATH);
+}
+
+function filterManifestAction(action: Record<string, unknown>, offPoints: ReadonlySet<string>): Record<string, unknown> {
+  const provides = action.provides;
+  if (!Array.isArray(provides)) return action;
+  const kept = (provides as readonly unknown[]).filter((p): p is string => typeof p === 'string' && !offPoints.has(p));
+  const next = { ...action };
+  if (kept.length) next.provides = kept;
+  else delete next.provides;
+  return next;
+}
+
+function stripDisabledExtensionsFromManifest(body: unknown, disabled: readonly { readonly palette: string; readonly kind: string; readonly name: string }[]): unknown {
+  if (!body || typeof body !== 'object' || !Array.isArray((body as { entities?: unknown }).entities)) return body;
+  const manifest = body as { pkg?: string; entities: readonly Record<string, unknown>[] };
+  const pkg = manifest.pkg;
+  if (!pkg) return body;
+  const offSlots = new Set(disabled.filter((d) => d.palette === pkg && d.kind === 'slot').map((d) => d.name));
+  const offPoints = new Set(disabled.filter((d) => d.palette === pkg && d.kind === 'point').map((d) => d.name));
+  if (!offSlots.size && !offPoints.size) return body;
+  const entities = manifest.entities.map((entity) => {
+    let next = entity;
+    const extSlot = next.extendsSlot as { target?: string } | undefined;
+    if (extSlot?.target && offSlots.has(extSlot.target)) {
+      const rest = { ...next };
+      delete rest.extendsSlot;
+      next = rest;
+    }
+    const offers = next.offers as { actions?: readonly Record<string, unknown>[] } | undefined;
+    if (offPoints.size && Array.isArray(offers?.actions)) {
+      next = { ...next, offers: { ...offers, actions: offers.actions.map((action) => filterManifestAction(action, offPoints)) } };
+    }
+    return next;
+  });
+  return { ...manifest, entities };
+}
+
+function localExtensionFilteredFetch(
+  baseFetch: typeof fetch,
+  disabled: readonly { readonly palette: string; readonly kind: string; readonly name: string }[] | undefined,
+): typeof fetch {
+  if (!disabled?.length) return baseFetch;
+  return async (input, init) => {
+    const response = await baseFetch(input, init);
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (!response.ok || !url.split('?', 1)[0].endsWith('/manifest.json')) return response;
+    const raw: unknown = await response.json().catch(() => null);
+    if (!raw) return response;
+    const headers = new Headers(response.headers);
+    headers.delete('content-length');
+    return new Response(JSON.stringify(stripDisabledExtensionsFromManifest(raw, disabled)), {
+      status: response.status,
+      headers,
+    });
+  };
 }
 
 export function localPaletteAssetBase(host: IExternalTileHostRecord, origin: string): string | undefined {
@@ -87,8 +147,9 @@ export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror:
       const project = await registry.byId(PROJECT_ID);
       if (!project) throw new HostPlatformUnavailableError('The local palette registry has no project');
       const composed = [...providers, ...externalCodeProviders(project, origin)];
-      const catalogFetch = externalCatalogFetch({ project, publicOrigin: origin, store: mirror, fetch: fetchImpl });
-      const ports = projectPalettePorts({ registry }, project, { providers: composed, codeBase: publicBaseOf(providers), catalogFetch, mirror });
+      const baseCatalogFetch = externalCatalogFetch({ project, publicOrigin: origin, store: mirror, fetch: fetchImpl });
+      const catalogFetch = localExtensionFilteredFetch(baseCatalogFetch, project.disabledExtensions);
+      const ports = projectPalettePorts({ registry }, project, { providers: composed, codeBase: publicBaseOf(providers), catalogFetch: baseCatalogFetch, mirror });
       return {
         providers: composed,
         catalogFetch,
@@ -123,6 +184,7 @@ export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror:
             },
             set: (disabled) => registry.setDisabledDistributions(PROJECT_ID, disabled),
           }, true);
+          if (pathname === PALETTE_EXTENSIONS_PATH) return handlePaletteExtensions(request, ports.paletteExtensions, true);
           return pathname === EXTERNAL_TILE_HOSTS_PATH
             ? handleExternalTileHosts(request, { ...ports.externalTileHosts, ...pages }, { manage: true, owner: true, publish: true })
             : handlePaletteCapabilities(request, ports.paletteCapabilities, true);

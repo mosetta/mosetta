@@ -1,4 +1,5 @@
 import type { ILanguages } from '@mosetta/content/i18n';
+import type { IDisabledExtension, TExtensionSlotMap } from '@mosetta/core/internal';
 import type { ITelemetryEvent } from '@mosetta/telemetry';
 import type { TOverrides } from '../previewOverride';
 import type { fullGraphOf, IBrowserBoot, TTileDescriptors } from '../scriptEntries';
@@ -15,7 +16,7 @@ export interface ISsrBinding {
 }
 
 /** The page envelope stamped into `#pageContent` and handed to the server-rendered root. */
-export type TMosaicEnvelope = IBlueprint & { hostBase: string; ssrRendered: boolean };
+export type TMosaicEnvelope = IBlueprint & { hostBase: string; ssrRendered: boolean; readonly extensions?: TExtensionSlotMap };
 
 /** The per-request head channel carried on the root's props. */
 export interface IShellChannel {
@@ -53,6 +54,7 @@ export interface ISiteLineEnv {
   readonly CONTENT_PROVIDER?: unknown;
   readonly SITE?: boolean;
   readonly DISABLED_NAMESPACES?: readonly string[];
+  readonly DISABLED_EXTENSIONS?: readonly IDisabledExtension[];
   readonly OVERRIDES?: TOverrides;
   readonly LOOK?: string;
   readonly COMPOSED?: readonly string[];

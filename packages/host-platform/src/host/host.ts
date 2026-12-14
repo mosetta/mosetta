@@ -28,9 +28,11 @@ import {
   VISITOR_BODY_MAX,
   visitorBounds,
   withDisabledDistributions,
+  withDisabledExtensions,
   withDraftAccess,
   withPublicOrigin,
 } from './hostHeaders';
+import { handleExtensionPointHttp, isExtensionPointRequest, queryExtensionPoint } from './extensionPointBroker';
 import { previewNoticePage } from './hostPreviewDoors';
 import type { TKeepAlive } from './hostPreviewDoors';
 import { secretsThrough } from './hostSecrets';
@@ -47,12 +49,15 @@ export {
   edgeCache,
   editorsOnly,
   editorsOrGranted,
+  handleExtensionPointHttp,
   hostCapabilitiesOf,
   hostNeedsEditors,
   jsonError,
   PROJECT_PATH,
+  queryExtensionPoint,
   VISITOR_BODY_MAX,
   withDisabledDistributions,
+  withDisabledExtensions,
   withDraftAccess,
   withPublicOrigin,
 };
@@ -164,10 +169,10 @@ function prepareRunnerInward(
     projectId: config.projectId ?? 'site',
     scopeIds: config.scopeIds ?? ['common'],
   });
-  return withDefaultIcon(withLook(withDraftAccess(withDisabledDistributions(
+  return withDefaultIcon(withLook(withDraftAccess(withDisabledExtensions(withDisabledDistributions(
     withPublicOrigin(identified, config.publicOrigin),
     config.disabledDistributions ?? [],
-  ), options.hasPreview), options.lookKey));
+  ), config.disabledExtensions ?? []), options.hasPreview), options.lookKey));
 }
 
 function keepActionAlive(request: Request, url: URL, config: IHostConfig): boolean {
@@ -210,8 +215,16 @@ async function serveThroughRunner(
   const inward = prepareRunnerInward(admitted, config, { hasPreview: Boolean(heldPreview), lookKey: look.key });
   const dbGrant = config.projectId ? config.databaseGrant?.(config.projectId, ctx) : undefined;
   const actionExecution = actionTrace ? createHostExecution(config, actionTrace) : execution;
-  const runWork = runner.fetch(inward, undefined, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
-    secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution, traceSession.factoryTelemetry);
+  const invokeRunner = (targetRequest: Request): Promise<Response> => runner.fetch(
+    targetRequest, undefined, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
+    secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution, traceSession.factoryTelemetry,
+  );
+  if (isExtensionPointRequest(request, url)) {
+    const extResponse = await handleExtensionPointHttp({ request: inward, config, invoke: invokeRunner });
+    const answered = finishRunnerResponse(extResponse, traceSession, { actionTrace, waitUntil, shared: previewToken !== null });
+    return withServerTiming(answered, timing);
+  }
+  const runWork = invokeRunner(inward);
   const keepAliveAction = keepActionAlive(request, url, config);
   const response = await (keepAliveAction ? keepAlive(runWork) : runWork);
   const answered = finishRunnerResponse(response, traceSession, { actionTrace, waitUntil, shared: previewToken !== null });

@@ -2,6 +2,7 @@
 // Not part of the public Author SDK — no semver stability guarantee for external tiles.
 
 export * from './models/commonModels';
+export * from './models/extensions';
 export * from './models/pageModels';
 export * from './models/tileHosts';
 export * from './models/manifest';

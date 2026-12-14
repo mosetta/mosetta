@@ -42,6 +42,7 @@ export const PARITY_SCENARIOS = [
   { id: 'upgrade_plan_and_rollback', category: 'Upgrade & Rollback', title: 'PM-0003 upgrade plan, batches & rollback contract' },
   { id: 'telemetry_trace_id_and_query', category: 'Telemetry', title: 'x-mosetta-trace-id propagation, emit & query' },
   { id: 'operator_gc_dry_run', category: 'GC (PM-0035)', title: 'Operator GC fail-closed auth & dry-run plan' },
+  { id: 'cross_palette_extensions_contract', category: 'Extensions (PM-0070)', title: 'Data Extension Point broker & palette extensions toggle contract' },
   { id: 'token_revocation_and_cleanup', category: 'Cleanup', title: 'Program token revocation (401) & site retirement (404)' },
 ];
 
@@ -892,7 +893,59 @@ async function runAdapterParity({ adapter, outPath }) {
       return `unauth=${unauth.status}, nonOp=${nonOp.status} (fail-closed verified)`;
     });
 
-    // 17. Token revocation & site cleanup
+    // 17. PM-0070 Cross-palette extensions broker & toggle endpoint contract
+    await runScenario('cross_palette_extensions_contract', async () => {
+      const badPoint = await httpFetch(`${siteOrigin}/api/server-action/extension-point`, {
+        jar: ownerJar,
+        method: 'POST',
+        headers: { origin: siteOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ point: 'not-namespaced', input: {} }),
+      });
+      if (badPoint.status !== 400) {
+        throw new Error(`Invalid extension point expected 400, got ${badPoint.status}: ${badPoint.text.slice(0, 200)}`);
+      }
+      const validPoint = await httpFetch(`${siteOrigin}/api/server-action/extension-point`, {
+        jar: ownerJar,
+        method: 'POST',
+        headers: { origin: siteOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ point: 'mosetta.entity-badges', input: { entities: [] } }),
+      });
+      if (validPoint.status !== 200) {
+        throw new Error(`Valid extension point expected 200, got ${validPoint.status}: ${validPoint.text.slice(0, 200)}`);
+      }
+      const payload = parseJson(validPoint.text, 'extension-point');
+      if (payload?.point !== 'mosetta.entity-badges' || !Array.isArray(payload?.results)) {
+        throw new Error(`Unexpected extension-point payload: ${validPoint.text.slice(0, 200)}`);
+      }
+      const extGet = await httpFetch(`${siteOrigin}/__mosetta__/distributions/extensions?palette=${encodeURIComponent('@mosetta/editor')}`, {
+        jar: ownerJar,
+      });
+      if (extGet.status !== 200) {
+        throw new Error(`GET /__mosetta__/distributions/extensions expected 200, got ${extGet.status}: ${extGet.text.slice(0, 200)}`);
+      }
+      const extSnap = parseJson(extGet.text, 'distributions.extensions');
+      if (extSnap?.palette !== '@mosetta/editor' || extSnap?.owner !== true || !Array.isArray(extSnap?.slots) || !Array.isArray(extSnap?.points)) {
+        throw new Error(`Unexpected extensions snapshot: ${extGet.text.slice(0, 200)}`);
+      }
+      const nonMemberExt = await httpFetch(`${siteOrigin}/__mosetta__/distributions/extensions?palette=${encodeURIComponent('@mosetta/editor')}`, {
+        jar: editorJar,
+      });
+      if (nonMemberExt.status !== 403 && nonMemberExt.status !== 401) {
+        throw new Error(`Non-member GET extensions expected 403/401, got ${nonMemberExt.status}`);
+      }
+      const undeclaredPatch = await httpFetch(`${siteOrigin}/__mosetta__/distributions/extensions?palette=${encodeURIComponent('@mosetta/editor')}`, {
+        jar: ownerJar,
+        method: 'PATCH',
+        headers: { origin: siteOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'slot', name: 'demo.undeclared.slot', enabled: false }),
+      });
+      if (undeclaredPatch.status !== 400) {
+        throw new Error(`Undeclared extension PATCH expected 400, got ${undeclaredPatch.status}: ${undeclaredPatch.text.slice(0, 200)}`);
+      }
+      return `badPoint=400, batch=200(results=${payload.results.length}), extGet=200, nonMember=${nonMemberExt.status}, undeclaredPatch=400`;
+    });
+
+    // 18. Token revocation & site cleanup
     await runScenario('token_revocation_and_cleanup', async () => {
       const revoked = await revokeProgramToken(ownerJar, endpoints.authOrigin, tokenLabel);
       if (!revoked) throw new Error('Failed to revoke program token via /account/revoke');

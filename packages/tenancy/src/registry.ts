@@ -4,6 +4,7 @@
 // D1, Postgres, or anything else that can keep those promises — the contract tests say which.
 import type { IExternalTileHostsStore } from './externalTileHosts';
 import type { IPaletteCapabilityStore } from './paletteCapabilities';
+import type { IPaletteExtensionStore } from './paletteExtensions';
 import type { IProjectDomainsStore } from './projectDomains';
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectMode, TProjectStatus, IProjectStorage } from './model';
 import type { IProjectScopesRegistry } from './scopes';
@@ -103,6 +104,7 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
   /** External public HTTPS tile hosts attached to a project. */
   readonly externalTileHosts: IExternalTileHostsStore;
   readonly paletteCapabilities: IPaletteCapabilityStore;
+  readonly paletteExtensions: IPaletteExtensionStore;
   /** Custom domains attached to a project. */
   readonly domains: IProjectDomainsStore;
 

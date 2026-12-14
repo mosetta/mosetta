@@ -1,5 +1,5 @@
 // Author SDK API Snapshot — @mosetta/server-action/core
-// Frozen public surface (25 public exports; 43 @internal excluded)
+// Frozen public surface (26 public exports; 45 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export declare const ACTION_CAPABILITIES: readonly TActionCapability[];
 export declare const BLOCK_TOKEN: SingleDiToken<IBlock | null>;
@@ -33,6 +33,7 @@ export interface IDescribedAction {
   readonly name: string;
   readonly optionalCapabilities?: readonly TActionCapability[] | undefined;
   readonly permission?: IDescribedPermission | undefined;
+  readonly provides?: readonly string[] | undefined;
   readonly readOnly?: boolean | undefined;
   readonly stream?: boolean | undefined;
   readonly tool?: string | undefined;
@@ -63,6 +64,13 @@ export interface IExecuteServerActionOptions {
   readonly request: IServerActionRequest;
   readonly requestHash: string;
   readonly signal?: AbortSignal | undefined;
+}
+export interface IExtensionPointItem<TData = unknown> {
+  readonly action: string;
+  readonly data?: TData | undefined;
+  readonly error?: { readonly code: string; readonly message: string; } | undefined;
+  readonly ok: boolean;
+  readonly palette: string;
 }
 export interface IModuleDescription {
   readonly actions: readonly IDescribedAction[];

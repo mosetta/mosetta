@@ -1,3 +1,4 @@
+import { parseExtensionPoints } from '@mosetta/core/internal';
 import { z, ZodType } from 'zod';
 import { ACTION_CAPABILITIES } from '../core/core';
 import type { IDescribedAction, IDescribedHandler, IDescribedPermission, IModuleDescription, TActionCapability } from '../core/core';
@@ -134,6 +135,20 @@ function mcpOffer(marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>): Pick
   return { mcp: { name: mcp.name, description: mcp.description, ...(mcp.readOnly !== undefined ? { readOnly: mcp.readOnly } : {}) } };
 }
 
+function providesOffer(marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>): Pick<IDescribedAction, 'provides'> {
+  const raw = marked.about?.provides;
+  if (raw === undefined) return {};
+  const parsed = parseExtensionPoints(raw);
+  if (!parsed || parsed.length === 0) {
+    throw new ServerActionInvariantError(
+      'INVALID_EXTENSION_POINT',
+      `action "${marked.name}" declares an invalid extension point in provides`,
+      { status: 400, exposure: 'internal' },
+    );
+  }
+  return { provides: parsed };
+}
+
 function describeActionEntry(
   service: unknown,
   marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>,
@@ -147,6 +162,7 @@ function describeActionEntry(
   validateBlockSettingsParity(marked, capabilities, optionalCapabilities);
   const base = {
     ...mcpOffer(marked),
+    ...providesOffer(marked),
     name: marked.name,
     description: about?.description ?? '',
     input,

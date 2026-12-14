@@ -43,3 +43,5 @@ export {
 export type { IHrefOptions } from './hooks/useHref';
 export { Link } from './components/Link';
 export type { ILinkProps } from './components/Link';
+export { ExtensionSlot, useExtensionContext } from './components/ExtensionSlot';
+export type { IExtensionSlotProps } from './components/ExtensionSlot';

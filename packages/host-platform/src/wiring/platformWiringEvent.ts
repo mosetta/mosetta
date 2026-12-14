@@ -86,10 +86,13 @@ export async function assemblePlatformEventConfig(
 ): Promise<IProjectConfig> {
   const { url, project, platform, config, siteFetch, identity } = context;
   // Anonymous GETs use the public project cache for renders. A routed endpoint is an action too,
-  // so only then replace that snapshot with a strong record, before granting any host capability.
-  const actionCapabilityAdmission = projectCapabilityAdmissionOf(() => context.freshRegistry
-    ? Promise.resolve(project)
-    : options.platformConfig({ freshRegistry: true }).registry.byId(project.id));
+  // so only then replace that snapshot with a strong record, memoized per event (O(1) SQL across batch providers).
+  let strongProject: Promise<IProjectRecord | null> | null = null;
+  const actionCapabilityAdmission = projectCapabilityAdmissionOf(() => (
+    strongProject ??= context.freshRegistry
+      ? Promise.resolve(project)
+      : options.platformConfig({ freshRegistry: true }).registry.byId(project.id)
+  ));
   const bindResourceRead = options.bindResourceRead ?? defaultResourceReadBinder(options.resourceReadConfig);
   const bindPreview = options.bindPreview ?? defaultPreviewBinder(options.previewReadConfig);
   const preview = hostPreviewOf(request, project.id, identity, {

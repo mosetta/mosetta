@@ -8,6 +8,7 @@
 // in the catalog, css lives in the entity's assets, the graph is the descriptors' edges.
 // Anything unlisted simply emits nothing. No root facet → scriptEntries null: the page cannot
 // boot.
+import type { IExtensionSlotTarget, TExtensionSlotMap } from '@mosetta/core/internal';
 import { entityFilePath, artifactPath, resolveClosure, isCssEntityId, isPackageEntityId } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
 import { depCdnPath, formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
@@ -31,6 +32,10 @@ export interface ITileDescriptor {
   readonly integrity?: string;
   // the key of the CODE SOURCE it is read from; absent — the host's
   readonly provider?: string;
+  /** Named UI extension slots this tile renders via `<ExtensionSlot>`. */
+  readonly definesSlots?: readonly string[];
+  /** Target UI extension slot this guest tile attaches to. */
+  readonly extendsSlot?: IExtensionSlotTarget;
 }
 
 export type TTileDescriptors = Readonly<Record<string, ITileDescriptor>>;
@@ -127,6 +132,7 @@ interface ITreeNode {
   readonly children?: readonly unknown[];
   readonly fallback?: unknown;
   readonly lazy?: unknown;
+  readonly extensions?: TExtensionSlotMap;
 }
 
 // `page` is opaque JSON everywhere in the server (IBlueprint) — the loose parameter is deliberate
@@ -166,6 +172,12 @@ function collectEagerRefs(doc: ITreeNode): string[] {
   walk(doc, false);
   const fb = canonicalTileRef(doc.fallback);
   if (fb) refs.add(fb);
+  for (const entries of Object.values(doc.extensions ?? {})) {
+    for (const entry of entries ?? []) {
+      const ref = canonicalTileRef(entry?.reference);
+      if (ref) refs.add(ref);
+    }
+  }
   return [...refs];
 }
 
@@ -180,6 +192,12 @@ function collectAllRefs(doc: ITreeNode): string[] {
   walk(doc);
   const fb = canonicalTileRef(doc.fallback);
   if (fb) refs.add(fb);
+  for (const entries of Object.values(doc.extensions ?? {})) {
+    for (const entry of entries ?? []) {
+      const ref = canonicalTileRef(entry?.reference);
+      if (ref) refs.add(ref);
+    }
+  }
   return [...refs];
 }
 

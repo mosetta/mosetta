@@ -108,6 +108,26 @@ export interface IDescribedAction {
   readonly capabilities?: readonly TActionCapability[];
   /** optional host capabilities declared by the action (degrades cleanly when withheld by policy) */
   readonly optionalCapabilities?: readonly TActionCapability[];
+  /** data extension points this action provides (namespaced `<namespace>.<point>` identifiers) */
+  readonly provides?: readonly string[];
+}
+
+/** @internal Host batch endpoint path for querying data extension points. */
+export const EXTENSION_POINT_PATH = '/api/server-action/extension-point';
+
+/** Result entry from one provider action answering a data extension point query. */
+export interface IExtensionPointItem<TData = unknown> {
+  readonly palette: string;
+  readonly action: string;
+  readonly ok: boolean;
+  readonly data?: TData;
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+/** @internal Wire response envelope returned by `POST /api/server-action/extension-point`. */
+export interface IExtensionPointResponse<TData = unknown> {
+  readonly point: string;
+  readonly results: readonly IExtensionPointItem<TData>[];
 }
 
 /** a handler as its module says it: what it does, the route it suggests, what an address of it sets */

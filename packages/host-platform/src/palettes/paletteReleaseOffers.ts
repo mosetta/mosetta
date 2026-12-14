@@ -1,4 +1,5 @@
 import { parseReleaseManifest, parseReleaseManifestKey, releaseManifestKeyOf } from '@mosetta/core/catalog';
+import { parseExtendsSlot, parseExtensionPoints } from '@mosetta/core/internal';
 import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import { parseTileId } from '@mosetta/core/naming';
 import { ACTION_CAPABILITIES } from '@mosetta/server-action/core';
@@ -18,11 +19,27 @@ export interface IPaletteActionOffer {
   readonly legacy?: true;
 }
 
+export interface IPaletteSlotOffer {
+  readonly id: string;
+  readonly tile: string;
+  readonly target: string;
+  readonly order: number;
+}
+
+export interface IPalettePointOffer {
+  readonly moduleId: string;
+  readonly action: string;
+  readonly point: string;
+  readonly description: string;
+}
+
 export interface IPaletteReleaseOffers {
   readonly palette: string;
   readonly version: string;
   readonly tiles: readonly { readonly id: string; readonly tile: string }[];
   readonly actions: readonly IPaletteActionOffer[];
+  readonly slots: readonly IPaletteSlotOffer[];
+  readonly points: readonly IPalettePointOffer[];
 }
 
 function tilesOf(descriptors: readonly ITileDescriptorLike[], palette: string, version: string): Map<string, { id: string; tile: string }> {
@@ -67,6 +84,46 @@ function actionsOf(descriptors: readonly ITileDescriptorLike[], palette: string,
   return [...actions.values()].sort((a, b) => a.moduleId.localeCompare(b.moduleId) || a.name.localeCompare(b.name));
 }
 
+function slotsOf(descriptors: readonly ITileDescriptorLike[], palette: string, version: string): IPaletteSlotOffer[] {
+  const out = new Map<string, IPaletteSlotOffer>();
+  for (const entity of descriptors) {
+    if (typeof entity?.id !== 'string') continue;
+    const ref = parseTileId(entity.id);
+    if (ref?.pkg !== palette || ref.version !== version || ref.facet !== 'component') continue;
+    const slot = parseExtendsSlot(entity.extendsSlot);
+    if (!slot) continue;
+    out.set(`${entity.id}\0${slot.target}`, { id: entity.id, tile: ref.tile, target: slot.target, order: slot.order ?? 0 });
+  }
+  return [...out.values()].sort((a, b) => a.target.localeCompare(b.target) || a.order - b.order || a.tile.localeCompare(b.tile));
+}
+
+function pointsOfAction(moduleId: string, raw: unknown): IPalettePointOffer[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const { name, description, provides } = raw as { name?: unknown; description?: unknown; provides?: unknown };
+  if (typeof name !== 'string' || !name) return [];
+  const points = parseExtensionPoints(provides);
+  if (!points?.length) return [];
+  const text = typeof description === 'string' ? description : '';
+  return points.map((point) => ({ moduleId, action: name, point, description: text }));
+}
+
+function pointsOf(descriptors: readonly ITileDescriptorLike[], palette: string, version: string): IPalettePointOffer[] {
+  const out = new Map<string, IPalettePointOffer>();
+  for (const entity of descriptors) {
+    if (typeof entity?.id !== 'string') continue;
+    const ref = parseTileId(entity.id);
+    if (ref?.pkg !== palette || ref.version !== version || ref.facet !== 'server') continue;
+    const actions = (entity as ITileDescriptorLike & { offers?: { actions?: unknown } }).offers?.actions;
+    if (!Array.isArray(actions)) continue;
+    for (const raw of actions as readonly unknown[]) {
+      for (const item of pointsOfAction(entity.id, raw)) {
+        out.set(`${item.moduleId}\0${item.action}\0${item.point}`, item);
+      }
+    }
+  }
+  return [...out.values()].sort((a, b) => a.point.localeCompare(b.point) || a.moduleId.localeCompare(b.moduleId) || a.action.localeCompare(b.action));
+}
+
 /** Projects the exact release manifests into the installation and policy consent screens. */
 export function paletteReleaseOffersOf(
   ...[publicDescriptors, privateDescriptors, palette, version]: [
@@ -78,6 +135,8 @@ export function paletteReleaseOffersOf(
     version,
     tiles: [...tilesOf(publicDescriptors, palette, version).values()].sort((a, b) => a.tile.localeCompare(b.tile)),
     actions: actionsOf(privateDescriptors, palette, version),
+    slots: slotsOf(publicDescriptors, palette, version),
+    points: pointsOf(privateDescriptors, palette, version),
   };
 }
 

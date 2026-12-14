@@ -10,6 +10,7 @@ export interface ITileDescriptor {
 export interface IMosaicEnvelope extends IPageNode {
   fallback?: string; providers?: Record<string, string>; settings?: { versions?: unknown };
   hostBase?: string; catalog?: Record<string, ITileDescriptor>;
+  extensions?: Readonly<Record<string, readonly { readonly reference: string; readonly palette: string; readonly order: number }[]>>;
   telemetry?: { readonly ingestUrl: string; readonly ingestToken: string; readonly traceId: string; readonly projectId?: string; readonly route?: string; readonly pageId?: string; };
 }
 export interface ILoadedTile { reference: string; module?: { Component?: unknown } & Record<string, unknown>; error?: Error; }
@@ -101,6 +102,16 @@ export function collectTreeRefs(root: IPageNode, base: string): ICollectedTreeRe
   }
 
   walk(root, false);
+  const extensions = (root as IMosaicEnvelope).extensions;
+  if (extensions && typeof extensions === 'object') {
+    for (const entries of Object.values(extensions)) {
+      for (const entry of entries ?? []) {
+        if (entry?.reference && !bases.has(entry.reference)) {
+          bases.set(entry.reference, base);
+        }
+      }
+    }
+  }
   return { bases, lazy };
 }
 

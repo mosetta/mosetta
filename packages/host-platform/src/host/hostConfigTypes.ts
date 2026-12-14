@@ -1,5 +1,6 @@
 // Portable host configuration and shared path/service contracts (tenancy-free, AI-SDK-free).
 import { MEDIA_COMPLETE_PATH, MEDIA_LIST_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, MEDIA_UPLOAD_PATH, parseMediaReference } from '@mosetta/content/media';
+import type { IDisabledExtension } from '@mosetta/core/internal';
 import type { ITranslator } from '@mosetta/content/i18n-host';
 import type { TWorkbenchRoles } from '@mosetta/content/workbench';
 import type { ISiteCode } from '@mosetta/server-action/core';
@@ -132,6 +133,8 @@ export interface IHostConfig {
   readonly icon?: { readonly current: string | null } | null;
   /** the distributions the project turned off (by namespace); none — all on */
   readonly disabledDistributions?: readonly string[];
+  /** individually disabled palette UI slots or data extension points; absent — all enabled */
+  readonly disabledExtensions?: readonly IDisabledExtension[];
   /** how often one address may call a module's actions as a visitor; absent — no limit */
   readonly publicActions?: IRateLimiter | null;
   /** Host-provided factory for an isolate's project database grant (Layer 1 adapter). */

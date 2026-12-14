@@ -2,6 +2,7 @@ import { asDisabledDistributions } from '../model';
 import { externalCatalogPinOf } from '../externalTileHosts';
 import type { IExternalTileHostRecord } from '../externalTileHosts';
 import { PALETTE_POLICIES_SQL, readPalettePolicyRows } from '../paletteCapabilities';
+import { DISABLED_EXTENSIONS_SQL, readDisabledExtensionRows } from '../paletteExtensions';
 import type {
   IPaletteRecord,
   IProjectRecord,
@@ -43,6 +44,7 @@ export interface IProjectWithPaletteRow extends IProjectRow {
   owner_subdomain?: string | null;
   external_tile_hosts_json?: string | null;
   palette_capabilities_json?: string | null;
+  disabled_extensions_json?: string | null;
 }
 
 export interface IUserRow {
@@ -67,7 +69,7 @@ export const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.ready, EXISTS(SEL
 export const EXTERNAL_HOSTS_SQL = '(SELECT json_group_array(json_object(\'id\', e.id, \'projectId\', e.project_id, \'url\', e.url, \'label\', e.label, \'allowServerActions\', e.allow_server_actions, \'enabled\', e.enabled, \'createdAt\', e.created_at, \'pin\', json(e.pin_json))) FROM project_external_tile_hosts e WHERE e.project_id = p.id) AS external_tile_hosts_json';
 
 /** A project with the palettes attached to it: one row per palette (or one with none). */
-export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.served_by AS served_by, owner.subdomain AS owner_subdomain, ${EXTERNAL_HOSTS_SQL}, ${PALETTE_POLICIES_SQL} FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id LEFT JOIN tile_palettes tp ON tp.brand = a.brand LEFT JOIN projects owner ON owner.id = tp.project_id`;
+export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.served_by AS served_by, owner.subdomain AS owner_subdomain, ${EXTERNAL_HOSTS_SQL}, ${PALETTE_POLICIES_SQL}, ${DISABLED_EXTENSIONS_SQL} FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id LEFT JOIN tile_palettes tp ON tp.brand = a.brand LEFT JOIN projects owner ON owner.id = tp.project_id`;
 
 export const PALETTE_ORDER = 'ORDER BY a.attached_at, a.brand';
 
@@ -147,6 +149,7 @@ export class SqlRegistryMappers {
     const attached = rows.filter((row): row is IProjectWithPaletteRow & { palette: string } => Boolean(row.palette));
     const externalTileHosts = SqlRegistryMappers.externalTileHostsOf(rows[0].external_tile_hosts_json);
     const paletteCapabilities = readPalettePolicyRows(rows[0].palette_capabilities_json);
+    const disabledExtensions = readDisabledExtensionRows(rows[0].disabled_extensions_json);
     const paletteOwners: Record<string, string> = {};
     for (const row of attached) {
       if (row.owner_subdomain) paletteOwners[row.palette] = row.owner_subdomain;
@@ -158,6 +161,7 @@ export class SqlRegistryMappers {
       ...(Object.keys(paletteOwners).length > 0 ? { paletteOwners } : {}),
       ...(externalTileHosts.length > 0 ? { externalTileHosts } : {}),
       ...(paletteCapabilities.length > 0 ? { paletteCapabilities } : {}),
+      ...(disabledExtensions.length > 0 ? { disabledExtensions } : {}),
     };
   }
 

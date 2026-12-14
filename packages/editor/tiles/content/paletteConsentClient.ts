@@ -91,6 +91,37 @@ export async function paletteRequest<T>(path: string, method: 'GET' | 'POST' | '
   }
 }
 
+export interface IPaletteSlotExtensionItem {
+  readonly id: string;
+  readonly tile: string;
+  readonly target: string;
+  readonly order: number;
+  readonly enabled: boolean;
+}
+
+export interface IPalettePointExtensionItem {
+  readonly moduleId: string;
+  readonly action: string;
+  readonly point: string;
+  readonly description: string;
+  readonly enabled: boolean;
+}
+
+export interface IPaletteExtensionsSnapshot {
+  readonly owner: boolean;
+  readonly palette: string;
+  readonly source: string;
+  readonly version: string;
+  readonly slots: readonly IPaletteSlotExtensionItem[];
+  readonly points: readonly IPalettePointExtensionItem[];
+}
+
+export function paletteExtensionsPath(palettes: string, selection: { palette: string; version: string; source?: string }): string {
+  const { palette, version, source } = selection;
+  const query = new URLSearchParams({ palette, version, ...(source ? { source } : {}) });
+  return `${palettes}/extensions?${query}`;
+}
+
 export function paletteCapabilityPath(palettes: string, selection: { palette: string; version: string; source?: string }): string {
   const { palette, version, source } = selection;
   const query = new URLSearchParams({ palette, version, ...(source ? { source } : {}) });

@@ -19,6 +19,7 @@ import { PALETTE_ORDER, PROJECT_COLUMNS, PROJECT_WITH_PALETTES, SqlRegistryMappe
 import type { IProjectRow, IProjectWithPaletteRow } from './sql/mappers';
 import { SqlExternalTileHostsStore } from './externalTileHosts';
 import { SqlPaletteCapabilityStore } from './paletteCapabilities';
+import { SqlPaletteExtensionStore } from './paletteExtensions';
 import { SqlProjectDomainsStore } from './projectDomains';
 import { SqlPaletteStore } from './sql/sqlPaletteStore';
 import { SqlUserAndScopeStore } from './sql/sqlUserAndScopeStore';
@@ -41,6 +42,8 @@ export class SqlRegistry implements IProjectRegistry {
 
   readonly paletteCapabilities: SqlPaletteCapabilityStore;
 
+  readonly paletteExtensions: SqlPaletteExtensionStore;
+
   readonly domains: SqlProjectDomainsStore;
 
   constructor(private readonly db: ISqlDatabase, { now = () => new Date().toISOString(), newId = () => crypto.randomUUID() }: IRegistryClock = {}) {
@@ -49,21 +52,10 @@ export class SqlRegistry implements IProjectRegistry {
     this.coalescer = ProjectLookupCoalescer.forBinding(this.db);
     this.externalTileHosts = new SqlExternalTileHostsStore(this.db, this.now, this.newId);
     this.paletteCapabilities = new SqlPaletteCapabilityStore(this.db);
+    this.paletteExtensions = new SqlPaletteExtensionStore(this.db, this.now);
     this.domains = new SqlProjectDomainsStore(this.db, this.now, this.newId);
-    this.paletteStore = new SqlPaletteStore({
-      db: this.db,
-      now: this.now,
-      newId: this.newId,
-      byId: (id) => this.byId(id),
-      byNamespace: (namespace) => this.byNamespace(namespace),
-    });
-    this.userAndScopeStore = new SqlUserAndScopeStore({
-      db: this.db,
-      now: this.now,
-      newId: this.newId,
-      byId: (id) => this.byId(id),
-      roleState: (projectId) => this.roleState(projectId),
-    });
+    this.paletteStore = new SqlPaletteStore({ db: this.db, now: this.now, newId: this.newId, byId: (id) => this.byId(id), byNamespace: (namespace) => this.byNamespace(namespace) });
+    this.userAndScopeStore = new SqlUserAndScopeStore({ db: this.db, now: this.now, newId: this.newId, byId: (id) => this.byId(id), roleState: (projectId) => this.roleState(projectId) });
   }
 
   bySubdomain(subdomain: string): Promise<IProjectRecord | null> {
