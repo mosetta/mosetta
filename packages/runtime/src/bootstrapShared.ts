@@ -1,4 +1,12 @@
-import { depCdnPath, formatTileId, isDepId, parseBlueprintRef, parseDepId } from './naming.js';
+import {
+  canonicalDepSpecifier,
+  depCdnPath,
+  formatDepId,
+  formatTileId,
+  isDepId,
+  parseBlueprintRef,
+  parseDepId,
+} from './naming.js';
 import type { ITileDescriptor } from './bootstrapCatalog';
 
 export const withSlash = (url: string): string => (url.endsWith('/') ? url : `${url}/`);
@@ -21,16 +29,27 @@ export function lookupCatalogEntry(
   return catalog[canonicalCatalogId(id)];
 }
 
-/** Aligns a `deps/` ID to its singleton `settings.versions.shared` target before descriptor discovery. */
+/**
+ * Aligns a `deps/` ID to its exact `settings.versions.shared` specifier target (matching `resolver.js`
+ * `applyPolicy` — never falling back from an unlisted subpath such as a CSS sheet to its root package).
+ */
 export function alignSharedDepId(id: string, versions: unknown): string {
-  const shared = (versions as { readonly shared?: Readonly<Record<string, { readonly version?: string }>> } | undefined)?.shared;
+  const shared = (
+    versions as { readonly shared?: Readonly<Record<string, { readonly pin?: string; readonly version?: string }>> } | undefined
+  )?.shared;
   if (!shared || !isDepId(id)) return id;
   const parsed = parseDepId(id);
   if (!parsed) return id;
-  const spec = parsed.subpath ? `${parsed.pkg}/${parsed.subpath}` : parsed.pkg;
-  const version = (shared[spec] ?? shared[parsed.pkg])?.version;
-  if (!version || version === parsed.version) return id;
-  return parsed.subpath ? `deps/${parsed.pkg}@${version}/${parsed.subpath}` : `deps/${parsed.pkg}@${version}`;
+  const canonicalSpec = canonicalDepSpecifier(parsed);
+  for (const key of Object.keys(shared)) {
+    const normKey = canonicalDepSpecifier(key);
+    if (parsed.specifier !== key && canonicalSpec !== normKey) continue;
+    const rule = shared[key];
+    const version = rule?.pin || rule?.version;
+    if (!version || version === parsed.version) return id;
+    return formatDepId(parsed.specifier, version);
+  }
+  return id;
 }
 
 /** Merge a page's `providers` table (key → base) into the realm's table with absolute URLs. */

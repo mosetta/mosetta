@@ -52,12 +52,15 @@ describe('bootstrapCatalog helpers', () => {
       shared: {
         '@mosetta/react': { singleton: true, version: '0.0.60' },
         '@mosetta/react/internal': { singleton: true, version: '0.0.60' },
+        '@mosetta/ui': { singleton: true, version: '0.0.60-stage.20261213203600' },
       },
     };
     expect(alignSharedDepId('deps/@mosetta/react@0.0.60-stage.20261213213543/internal', versions))
       .toBe('deps/@mosetta/react@0.0.60/internal');
     expect(alignSharedDepId('deps/@mosetta/react@0.0.60-stage.20261213213543', versions))
       .toBe('deps/@mosetta/react@0.0.60');
+    expect(alignSharedDepId('deps/@mosetta/ui@0.0.59/css/platform-theme.css', versions))
+      .toBe('deps/@mosetta/ui@0.0.59/css/platform-theme.css');
     expect(alignSharedDepId('deps/unrelated@1.0.0', versions)).toBe('deps/unrelated@1.0.0');
     expect(alignSharedDepId('@mosetta/landing@0.0.43/hero/component', versions))
       .toBe('@mosetta/landing@0.0.43/hero/component');
