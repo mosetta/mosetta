@@ -53,7 +53,7 @@ function requiredAccess(request: Request, url: URL, reqPath: string): 'read' | '
     return isWriteMethod(request.method) ? 'write' : 'read';
   }
   if (reqPath.startsWith(PRIVATE_PREFIX)) {
-    return reqPath.endsWith('.map') && isLoopback(url) ? null : 'read';
+    return reqPath.endsWith('.map') && isLoopback(url) && !process.env.SOURCE_MAP_TOKEN ? null : 'read';
   }
   if (reqPath.startsWith(CONTENT_PRIVATE_PREFIX)) return isWriteMethod(request.method) ? 'write' : 'read';
   if (reqPath === STATUS_PATH) return isLoopback(url) ? null : 'read';
@@ -80,7 +80,11 @@ export async function authorizeDevRequest(
   const access = requiredAccess(request, url, options.reqPath);
   if (!access) return null;
   const { keys } = registryOf(options.env, options.state);
-  if (keys.size === 0) return null;
+  if (keys.size === 0) {
+    // When the map service is enabled, private static and S3 aliases cannot bypass its token.
+    if (process.env.SOURCE_MAP_TOKEN && options.reqPath.endsWith('.map')) return new Response(null, { status: 403 });
+    return null;
+  }
   const key = await verifyS3Key(request, url, keys);
   if (!key || (access === 'write' && !key.write)) {
     return new Response('signature required (dev is closed by default)', { status: 403, headers: CORS });

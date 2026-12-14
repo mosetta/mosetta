@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DiService, SingleDiToken } from '@mosetta/di';
-import { NOOP_TELEMETRY } from '@mosetta/telemetry';
+import { NOOP_TELEMETRY } from '@mosetta/telemetry-core';
 import {
   bootPageLoader,
   installLoaderFromPage,

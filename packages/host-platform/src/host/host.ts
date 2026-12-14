@@ -6,6 +6,7 @@ import { ProjectAccess } from '@mosetta/server-action/access';
 import type { FactoryGate, TRequestExecution } from '@mosetta/server/factoryGate';
 import { ServerTiming, withServerTiming } from '@mosetta/server/serverTiming';
 import type { IHostContext } from '@mosetta/server/storeCapability';
+import { disabledAtPath } from '../palettes/installedServices';
 import { hostGrantThrough } from '../bridges/hostResourceStore';
 import { crossOrigin, gateKeeper, holdsPreview, isEditingSurface, stripHostRouting, tradeViewLink, withIdentity } from './gateKeeper';
 import { hostMediaPath, INSTALLATIONS_PATH } from './hostConfigTypes';
@@ -171,7 +172,7 @@ function prepareRunnerInward(
   });
   return withDefaultIcon(withLook(withDraftAccess(withDisabledExtensions(withDisabledDistributions(
     withPublicOrigin(identified, config.publicOrigin),
-    config.disabledDistributions ?? [],
+    disabledAtPath(new URL(admitted.url).pathname, config.disabledDistributions, config.renderDisabled),
   ), config.disabledExtensions ?? []), options.hasPreview), options.lookKey));
 }
 

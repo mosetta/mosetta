@@ -67,7 +67,6 @@ export class WorkbenchNavPolicy {
 
   static prefetchKey(target: TWorkbenchView): string | null {
     if (target.view === 'home') return 'home';
-    if (target.view === 'telemetry') return 'telemetry';
     if (WorkbenchNavPolicy.isListSection(target)) return 'list';
     return null;
   }

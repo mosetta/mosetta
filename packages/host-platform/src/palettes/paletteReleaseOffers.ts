@@ -101,7 +101,8 @@ function pointsOfAction(moduleId: string, raw: unknown): IPalettePointOffer[] {
   if (!raw || typeof raw !== 'object') return [];
   const { name, description, provides } = raw as { name?: unknown; description?: unknown; provides?: unknown };
   if (typeof name !== 'string' || !name) return [];
-  const points = parseExtensionPoints(provides);
+  const points = [...(parseExtensionPoints(provides) ?? [])];
+  if ('mcp' in raw && raw.mcp) points.push('mosetta.mcp-tools');
   if (!points?.length) return [];
   const text = typeof description === 'string' ? description : '';
   return points.map((point) => ({ moduleId, action: name, point, description: text }));

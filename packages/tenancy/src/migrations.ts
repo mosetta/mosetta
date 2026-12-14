@@ -71,36 +71,6 @@ CREATE INDEX IF NOT EXISTS idx_upgrade_batches_project_created
   { name: '0011_media_sha256_index', sql: `CREATE INDEX IF NOT EXISTS idx_media_saved_project_sha256
   ON media_saved_resources (project_id, sha256);
 ` },
-  { name: '0012_project_telemetry_alerts', sql: `CREATE TABLE project_telemetry_alerts (
-  project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
-  id TEXT NOT NULL,
-  name TEXT NOT NULL,
-  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-  severity TEXT NOT NULL CHECK (severity IN ('warn', 'critical')),
-  query TEXT NOT NULL,
-  metric TEXT NOT NULL,
-  operator TEXT NOT NULL CHECK (operator IN ('>', '>=', '<', '<=', 'delta_pct_lt', 'delta_pct_gt')),
-  threshold REAL NOT NULL,
-  window TEXT NOT NULL,
-  target_kind TEXT NOT NULL CHECK (target_kind IN ('site', 'route', 'tile', 'palette')),
-  target_ref TEXT NOT NULL,
-  muted_until_ms INTEGER,
-  revision INTEGER NOT NULL,
-  PRIMARY KEY (project_id, id)
-);
-` },
-  { name: '0013_project_telemetry_dashboards', sql: `CREATE TABLE project_telemetry_dashboards (
-  project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
-  id TEXT NOT NULL,
-  slug TEXT NOT NULL,
-  title TEXT NOT NULL,
-  description TEXT NOT NULL,
-  widgets_json TEXT NOT NULL CHECK (json_valid(widgets_json) AND json_type(widgets_json) = 'array'),
-  updated_at_ms INTEGER NOT NULL,
-  PRIMARY KEY (project_id, id),
-  UNIQUE (project_id, slug)
-);
-` },
   { name: '0014_palette_capabilities', sql: `CREATE TABLE project_palette_capabilities (
   project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
   source TEXT NOT NULL,

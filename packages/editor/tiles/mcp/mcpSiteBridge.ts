@@ -29,8 +29,7 @@ const CONTENT_TOOL_NAMES = new Set([
 
 // Previously installed assistant releases must not reintroduce a disabled service.
 const ACTION_ONLY = new Set([
-  'check_code', 'build_draft', 'release_code', 'telemetry_schema', 'telemetry_query',
-  'site_health', 'lookup_trace', 'list_dashboards', 'save_dashboard',
+  'check_code', 'build_draft', 'release_code',
 ]);
 
 /** Discovers palette-hosted MCP tool servers and fallback content instructions for a site call. */

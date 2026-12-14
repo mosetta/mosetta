@@ -1,15 +1,19 @@
 import path from 'node:path';
+import { approvedMcpListing, isPaletteMcpQuery, collectorBinding, COLLECTOR, fetchPaletteService, paletteDatabaseId } from '@mosetta/host-platform/dev-palettes';
+import { databaseThrough } from '@mosetta/server/database';
 import { createLocalPalettePlatform, isLocalPaletteRoute, limitActionGrants, localPaletteAssetBase } from '@mosetta/host-platform/dev-palettes';
 import type { ILocalPalettePlatform, ILocalPaletteRequest, TLocalManagedPalettePages } from '@mosetta/host-platform/dev-palettes';
 import { parseTileId } from '@mosetta/core/naming';
 import { serverActionRoute } from '@mosetta/server-action/core';
-import type { TRequestExecution, TRequestStoreGrant } from '@mosetta/server/factoryGate';
+import type { IRequestExecution, TRequestExecution, TRequestStoreGrant } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { ConnectorHandle, connectorsFromSingleOrigin } from '@mosetta/stores';
 import { devContentExecution } from './devContent';
 import type { IDevContentPrincipal } from './devContent';
 import type { IDevContentCallbackProps } from './devContentProject';
 import { requireDevContentProject } from './devContentReads';
+import { DEV_PROJECT } from './devServerTypes';
+import { devScopesOf, devSiteAllowances, LOCAL_DEVELOPER } from './devContentScopes';
 import { registryOf } from './devServerAuth';
 import type { IDevContentProfileConfig, IDevEnv, IDevRuntimeState } from './devServerTypes';
 import { createDiskFetcher } from './diskFetcher';
@@ -107,14 +111,63 @@ interface ILocalActionEvent {
   readonly store?: TRequestStoreGrant;
 }
 
+function localService() {
+  const { TELEMETRY_INGEST_URL, TELEMETRY_INGEST_SECRET } = process.env;
+  return collectorBinding({ TELEMETRY_INGEST_URL, TELEMETRY_INGEST_SECRET });
+}
+
+export function localPaletteReply(request: Request, response: Response, event: ILocalActionEvent): Promise<Response> | Response {
+  if (!isPaletteMcpQuery(request, new URL(request.url))) return response;
+  const { env, principal, palette } = event;
+  if (!principal || !palette) return approvedMcpListing(null, null, response);
+  return approvedMcpListing({
+    projectId: DEV_PROJECT,
+    people: new Map([[LOCAL_DEVELOPER.id, devSiteAllowances(env)]]),
+    scopeIds: devScopesOf(env).map(({ id }) => id),
+    providers: palette.providers,
+    actionCapabilityAdmission: palette.admit,
+    disabledDistributions: palette.disabled,
+    disabledExtensions: palette.disabledExtensions,
+    paletteService: localService(),
+  }, LOCAL_DEVELOPER.id, response);
+}
+
+function refused(): Response {
+  return Response.json({ error: { code: 'PALETTE_NOT_CONNECTED' } }, { status: 403 });
+}
+
+async function installedServiceExecution(
+  execution: IRequestExecution | Response,
+  event: ILocalActionEvent,
+): Promise<IRequestExecution | Response> {
+  // Native admission has already checked the private source, integrity and the session.
+  if (execution instanceof Response) return execution;
+  const { principal, env, ctx, origin } = event;
+  if (!principal || !execution.callerOutbound) return refused();
+  const binding = { projectId: DEV_PROJECT, palette: COLLECTOR.palette };
+  const database = databaseThrough(ctx, await paletteDatabaseId(binding)) ?? null;
+  const service = localService();
+  const callerOutbound = service ? {
+    async fetch(request: Request) {
+      if (new URL(request.url).origin !== origin || !await requireDevContentProject(env).authorize(principal)) return refused();
+      return fetchPaletteService(request, binding, service);
+    },
+  } : null;
+  return { request: execution.request, database, callerOutbound, secrets: null, store: () => null, stripBlock: true };
+}
+
 export function localPaletteExecution(event: ILocalActionEvent): TRequestExecution {
   const fallback = devContentExecution(event.principal, event.env, event.ctx, event.origin);
-  if (!event.palette) return fallback;
-  const { admit } = event.palette;
   return async (request, target) => {
-    const admission = await admit(target);
+    const installed = parseTileId(target.moduleId)?.pkg === COLLECTOR.palette;
+    if (!event.palette) return installed ? refused() : fallback(request, target);
+    const admission = await event.palette.admit(target);
     if (admission instanceof Response) return admission;
     const { external, evaluation } = admission;
+    if (installed) {
+      if (external || !admission.controlled || !evaluation.needsOutbound) return refused();
+      return limitActionGrants(await installedServiceExecution(await fallback(request, target), event), admission);
+    }
     if (!external) return limitActionGrants(await fallback(request, target), admission);
     return limitActionGrants({
       request,

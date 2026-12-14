@@ -9,11 +9,11 @@
  */
 // Sidebar navigation and recent documents list for WorkbenchShell.
 import type { MouseEvent, ReactElement, ReactNode } from 'react';
-import { Link } from '@mosetta/react';
+import { ExtensionSlot, Link } from '@mosetta/react';
 import { Mosaic } from '@mosetta/ui';
 import type { TContentKind } from '@mosetta/content';
 import { ScopePicker } from '../content/scopesView';
-import { telemetryEndpoint, type IProjectInfo } from './projectInfo';
+import type { IProjectInfo } from './projectInfo';
 import type { IRecentEntry } from './recent';
 import { useSelectedScope } from './selectedScope';
 import { WorkbenchAddress } from './workbenchAddress';
@@ -36,10 +36,11 @@ import {
   RolesIcon,
   ScopesIcon,
   SecretsIcon,
-  TelemetryIcon,
   UnfoldIcon,
   WorkbenchFlags,
 } from './workbenchIcons';
+
+export const WORKBENCH_SIDEBAR_LINKS = 'workbench.sidebar.links';
 
 export interface ISidebarProps {
   readonly view: TWorkbenchView;
@@ -53,7 +54,7 @@ export interface ISidebarProps {
   readonly onCompact: (compact: boolean) => void;
   readonly onPinned: (pinned: boolean) => void;
 }
-type TNavTarget = 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | 'secrets' | 'domains' | 'telemetry' | TContentKind;
+type TNavTarget = 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | 'secrets' | 'domains' | TContentKind;
 
 function viewOfNavTarget(target: TNavTarget): TWorkbenchView {
   return target === 'pages' || target === 'prefabs' ? { view: 'list', kind: target } : { view: target };
@@ -113,6 +114,7 @@ function SidebarRecent({ recent, base, selectedScope }: { recent: readonly IRece
 type TNavProps = Pick<ISidebarProps, 'view' | 'base' | 'project' | 'compact' | 'assistant' | 'nav'> & { pathTo: (target: TNavTarget) => string };
 
 function SidebarCapabilityLinks({ view, project, compact, assistant, pathTo, nav, base }: TNavProps): ReactElement {
+  const scopeId = useSelectedScope();
   return (
     <>
       {project.capabilities.scopes ? <NavItem active={view.view === 'scopes'}
@@ -122,13 +124,8 @@ function SidebarCapabilityLinks({ view, project, compact, assistant, pathTo, nav
                                               icon={ScopesIcon}
                                               nav={nav}
                                               tooltip={compact ? 'Scopes' : undefined}>Scopes</NavItem> : null}
-      {telemetryEndpoint(project, base) ? <NavItem active={view.view === 'telemetry'}
-                                                   target="telemetry"
-                                                   href={pathTo('telemetry')}
-                                                   testId="workbench-nav-telemetry"
-                                                   icon={TelemetryIcon}
-                                                   nav={nav}
-                                                   tooltip={compact ? 'Telemetry' : undefined}>Telemetry</NavItem> : null}
+      <ExtensionSlot name={WORKBENCH_SIDEBAR_LINKS}
+                     context={{ base, scopeId, compact, host: project.host, signedIn: Boolean(project.signedIn), pages: project.pages }} />
       {project.capabilities.members ? (
         <>
           <NavItem active={view.view === 'people'}

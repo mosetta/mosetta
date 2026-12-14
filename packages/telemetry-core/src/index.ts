@@ -6,7 +6,6 @@
  */
 export * from './types';
 export * from './errors';
-export * from './symbolicatedStack';
 export * from './schemaTypes';
 export { TelemetryEventToken, TelemetrySchemaValidator } from './schemaValidator';
 export { TraceIdGenerator } from './uuidv7';

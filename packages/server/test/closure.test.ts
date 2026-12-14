@@ -1,6 +1,7 @@
 // Effective-ssr walk + transitive closure units. Moved from the integration
 // suite (test/ssrClosure.mjs) — vitest imports the TS source directly, no esbuild rig.
 import { describe, expect, it } from 'vitest';
+import { MATCHED_PAGE_HEADER } from '../src/factory/shared';
 import {
   artifactPath,
   canonicalDepSpecifier,
@@ -162,7 +163,6 @@ describe('artifactPath and canonical closure helpers', () => {
 
     const pageDoc = {
       id: 'home',
-      name: 'home',
       pattern: '/',
       reference: shellShort,
       fallback: fbShort,
@@ -212,6 +212,7 @@ describe('artifactPath and canonical closure helpers', () => {
       },
     });
     expect(renderRes.status).toBe(200);
+    expect(renderRes.headers.get(MATCHED_PAGE_HEADER)).toBe('home');
     expect(renderRes.headers.get('x-mosetta-degraded')).toBeNull();
     expect(linkedBatches).toEqual([[shellCanonical, fbCanonical, cardCanonical, utilsDep]]);
     const html = await renderRes.text();

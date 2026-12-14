@@ -1,5 +1,6 @@
 // Pure-JS Node 22+/24 single-port dev server request pipeline and public runtime exports.
 // Zero `cloudflare:workers`, zero `DurableObject`, zero `WorkerEntrypoint`, zero `workerd`.
+import { disabledAtPath } from '@mosetta/host-platform/dev-palettes';
 import { databaseThrough } from '@mosetta/server/database';
 import { devPathOf } from '@mosetta/server/devContent';
 import { FactoryGate } from '@mosetta/server/factoryGate';
@@ -11,7 +12,7 @@ import {
 } from './devContent';
 import type { IDevContentPrincipal } from './devContent';
 import { devScopesOf } from './devContentScopes';
-import { localPaletteExecution, paletteRequestOf } from './devPaletteWorkspace';
+import { localPaletteReply, localPaletteExecution, paletteRequestOf } from './devPaletteWorkspace';
 import { devSecretsThrough } from './devSecrets';
 import { registryOf } from './devServerAuth';
 import { startNodeDevServer } from './devServerHttp';
@@ -73,7 +74,8 @@ async function dispatchToFactoryGate(
   const { env, state, ctx, principal, reqPath } = options;
   const palette = await paletteRequestOf(env, state, url.origin);
   const scopes = devScopesOf(env).map(({ id }) => id);
-  const sanitized = sanitizeForwardRequest(request, principal, palette?.disabled, scopes);
+  const { disabled, renderDisabled, disabledExtensions } = palette ?? {};
+  const sanitized = sanitizeForwardRequest(request, principal, disabledAtPath(reqPath, disabled, renderDisabled), scopes, disabledExtensions);
   const paletteKey = palette?.paletteKey ? `${url.origin}|${palette.paletteKey}` : undefined;
   if (!state.worker || state.paletteKey !== paletteKey) {
     state.paletteKey = paletteKey;
@@ -84,6 +86,7 @@ async function dispatchToFactoryGate(
   }
   const telemetry = await createRequestTelemetry(sanitized, url, { state, reqPath });
   const store = grantThrough(ctx, devStoreReadsThrough(ctx, principal), await devPreviewReadsThrough(sanitized, env, ctx, principal));
+  const event = { principal, env, ctx, origin: url.origin, palette, store };
   const response = await state.worker.fetch(
     sanitized,
     env,
@@ -93,11 +96,11 @@ async function dispatchToFactoryGate(
     undefined,
     undefined,
     databaseThrough(ctx, DEV_PROJECT),
-    localPaletteExecution({ principal, env, ctx, origin: url.origin, palette, store }),
+    localPaletteExecution(event),
     telemetry.factoryTelemetry,
   );
   telemetry.finish(response.status);
-  return response;
+  return localPaletteReply(sanitized, response, event);
 }
 
 export async function serveDev(
@@ -123,7 +126,7 @@ export async function serveDev(
 
   const bootstrap = await handleDevContentBootstrap(request, env, reqPath);
   if (bootstrap) return bootstrap;
-  const devTelemetry = await handleDevTelemetry(request, url, { env, state, reqPath });
+  const devTelemetry = await handleDevTelemetry(request, url, { state, reqPath });
   if (devTelemetry) return devTelemetry;
 
   const principal = await resolveDevPrincipal(request, url, { env, state, reqPath, privatePrincipal });

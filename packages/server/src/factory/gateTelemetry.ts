@@ -4,8 +4,8 @@ import type { IBlock } from '@mosetta/server-action/core';
 import { siteIconTagOf } from '@mosetta/content/siteIcon';
 import type { ISiteIconPointer } from '@mosetta/content/siteIcon';
 import type { StoreConnectors } from '@mosetta/stores';
-import { TelemetrySanitizer, TRACE_ID_HEADER } from '@mosetta/telemetry';
-import type { IClientTelemetryConfig, ITelemetryEvent, RequestTrace } from '@mosetta/telemetry';
+import { TelemetrySanitizer, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
+import type { IClientTelemetryConfig, ITelemetryEvent, RequestTrace } from '@mosetta/telemetry-core';
 import { safeScriptJson } from '../internal/httpHelpers';
 import { iconAddressOf, SITE_ICON_HEADER } from '../seo';
 import { ACTION_ROUTE_PREFIX } from '../siteComposition';
@@ -33,12 +33,13 @@ export function createTelemetryGrant(
       if (list.length === 0) return undefined;
       const sanitized: ITelemetryEvent[] = [];
       for (const raw of list.slice(0, 64)) {
+        if (!raw || typeof raw.name !== 'string') continue;
         const normalized = TelemetrySanitizer.normalizeEvent(
           {
             ...raw,
             // Enforce host-owned projectId and traceId so an isolate can never write to another project.
             projectId,
-            traceId: raw.traceId || traceId,
+            traceId,
             tileBrand: raw.tileBrand || tile.brand,
             tileName: raw.tileName || tile.name,
             tileVersion: raw.tileVersion || tile.version,

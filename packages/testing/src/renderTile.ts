@@ -32,7 +32,7 @@ import {
 } from '@mosetta/server-action/core';
 import { EXECUTION_ENV_TOKEN, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/internal';
 import type { IServerSide } from '@mosetta/server-action/server';
-import { NOOP_TELEMETRY } from '@mosetta/telemetry';
+import { NOOP_TELEMETRY } from '@mosetta/telemetry-core';
 import type { ActionTestEnv } from './actionEnv';
 import { applyDiOverrides } from './diFixtures';
 import type { TDiOverride } from './diFixtures';

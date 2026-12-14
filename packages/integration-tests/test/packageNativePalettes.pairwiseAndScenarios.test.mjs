@@ -164,10 +164,6 @@ async function importMcp() {
   return import('../../mcp/src/mcp.ts');
 }
 
-async function importTelemetrySchema() {
-  return import('../../telemetry/src/schemaCatalog.ts');
-}
-
 async function importVpsLoopback() {
   return import('../../vps/src/vpsInternalLoopback.ts');
 }
@@ -1691,7 +1687,7 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
     expect(described.reference).toBe('@acme/hybrid-kit@1.2.0/forms/input/component');
   }, COLD_BUILD_TIMEOUT);
 
-  it('T3-15 ProjectScaffold + TileScaffold x mosetta link x mosetta doctor --offline x mosetta build x TelemetrySchemaCatalog', async () => {
+  it('T3-15 ProjectScaffold + TileScaffold x mosetta link x mosetta doctor --offline x mosetta build x typed event metadata', async () => {
     const baseDir = tracker.makeTempDir('pnp-t3-15-');
     const outDir = tracker.makeTempDir('pnp-t3-15-out-');
     const cfgDir = tracker.makeTempDir('pnp-t3-15-cfg-');
@@ -1737,16 +1733,18 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
     const report = lastJsonLine(docRes.stdout);
     expect(report.ok).toBe(true);
 
-    const { TelemetrySchemaCatalog } = await importTelemetrySchema();
+    const { TelemetrySchemaValidator } = await import('../../telemetry-core/src/index.ts');
     const pubCatalog = readPublicModulesManifest(outDir);
     const compDescs = pubCatalog.filter((d) => d.reference?.namespace === '@acme/tele-app' && d.reference?.type === 'component');
-    const teleCat = TelemetrySchemaCatalog.build('proj_tele', compDescs.map((d) => ({
-      reference: d.reference,
-      paletteTelemetryEvents: [],
-      telemetryEvents: [{ name: 'tile.viewed', stage: 'client', description: 'Viewed', fields: {} }],
-    })));
-    expect(teleCat.groups.some((g) => g.brand === '@acme/tele-app')).toBe(true);
-    expect(LEGACY_NS_RE.test(JSON.stringify(teleCat))).toBe(false);
+    const schema = TelemetrySchemaValidator.defineEvent({ name: 'tile.viewed', stage: 'client', fields: {} });
+    const descriptors = compDescs.map(({ reference }) => ({
+      reference, telemetryEvents: TelemetrySchemaValidator.serializeEvents([schema, schema.toJSON()]),
+    }));
+    expect(descriptors).toContainEqual(expect.objectContaining({
+      reference: expect.objectContaining({ namespace: '@acme/tele-app', name: 'checkout' }),
+      telemetryEvents: [schema.toJSON()],
+    }));
+    expect(LEGACY_NS_RE.test(JSON.stringify(descriptors))).toBe(false);
   }, COLD_BUILD_TIMEOUT);
 
   it('T3-16 @mosetta/browser-forge (lockfile + PaletteTypeChecker) x Form 2 outside tiles/ x ArtifactCache x released library skip', async () => {

@@ -145,7 +145,7 @@ import { ServerSideRunner } from './runtime';
 export { z as serverSchemaBuilder };
 
 export { DiInject } from '@mosetta/di';
-export type { ITelemetry } from '@mosetta/telemetry';
+export type { ITelemetry } from '@mosetta/telemetry-core';
 
 export {
   SECRETS_TOKEN,

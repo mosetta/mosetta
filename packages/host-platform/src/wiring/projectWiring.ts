@@ -22,7 +22,6 @@ import { portableHostConfigOf } from './hostWiring';
 import type { IHostPorts, IPortableHostEnv, IStandaloneHostIdentity } from './hostWiring';
 import { assembleHostEventConfig } from './hostWiringAuthorities';
 import type { TMediaFetchCreator } from './hostWiringAuthorities';
-import { telemetryManagementOf } from '../host/telemetry/telemetryManagement';
 import { parseStoreTemplate } from './platformWiring';
 
 /** Portable dedicated-project environment fields (zero Cloudflare/DO dependencies). */
@@ -101,7 +100,6 @@ export function portableProjectConfigOf(env: IPortableProjectEnv, ports: IProjec
     frontDoor: frontDoorOf(env.FRONT_HOST ?? '', host.publicOrigin, env.LANDING_SITE ?? '', env.PLATFORM ?? null),
     siteFront: siteFrontOf(env.CABINET_SITE ?? '', env.PLATFORM ?? null),
     provisioning,
-    telemetryManagement: telemetryManagementOf(ports.registryDb),
     githubRoutes: ports.githubRoutes ?? null,
   };
 }

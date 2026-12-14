@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AppError } from '@mosetta/core';
 import { ErrorGate } from '@mosetta/core/internal';
 import { applyGateTelemetry } from '../../server/src/factory/gateTelemetry';
-import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
+import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import { extractTraceId } from '../../ui/src/components/errorNotice';
 
 class TestDbError extends AppError {

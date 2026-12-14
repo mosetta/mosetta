@@ -10,7 +10,7 @@ import { parseOperatorGcPayload } from '../gc/gcRunner';
 import type { IRootCodeIoConfig } from '../authorities/codeIoRuntime';
 import { closedTo } from '../host/addressGate';
 import { ProjectConfigError } from '../host/hostConfigTypes';
-import { handleApiInternalSymbolicate } from './apiSymbolicate';
+import { handleApiSourceMap } from './apiSourceMap';
 import { INTERNAL_SECRET_HEADER, InternalSecretGuard, stripInternalHeaders } from '../internal/internalAuth';
 import { apiIdentityFailure } from '../platform/apiAccess';
 import type { IApiIdentity } from '../platform/apiAccess';
@@ -254,10 +254,10 @@ function resolveApiReady(readyOf: () => IPortableApiReady): IPortableApiReady | 
 async function handleApiPreAuthRoute(clean: Request, options: IApiGatewayOptions): Promise<Response | null> {
   const discovery = options.identityDiscovery(clean);
   if (discovery) return discovery;
-  if (new URL(clean.url).pathname === '/v1/internal/symbolicate') {
+  if (new URL(clean.url).pathname === '/v1/internal/source-map') {
     const ready = resolveApiReady(options.readyOf);
     if (ready instanceof Response) return ready;
-    return handleApiInternalSymbolicate(clean, ready.codeIo(), options.env.SYMBOLICATE_SECRET);
+    return handleApiSourceMap(clean, ready.codeIo(), options.env.SOURCE_MAP_TOKEN);
   }
   return handleApiOperatorRoute(clean, {
     target: options.migrationTarget,

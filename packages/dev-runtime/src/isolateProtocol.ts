@@ -4,7 +4,7 @@ import type { IWasmModule, TWorkerModule } from '@mosetta/server/types';
 import { DevIsolateError, IntersectionLimitError } from './errors';
 import { isIntersectionLimitCode, parseLimitErrorMessage } from './limits';
 
-export type TCapabilityKind = 'store' | 'secrets' | 'database' | 'fetch';
+export type TCapabilityKind = 'store' | 'secrets' | 'database' | 'fetch' | 'telemetry';
 
 export interface ICapabilityDescriptor {
   readonly name: string;
@@ -154,6 +154,7 @@ export function classifyCapability(name: string, value: unknown): TCapabilityKin
   if (/^(?:STORE|GRANT)_\d+$/.test(name) && typeof candidate.get === 'function' && typeof candidate.list === 'function') {
     return 'store';
   }
+  if (name === 'TELEMETRY' && typeof candidate.emit === 'function') return 'telemetry';
   if (name === 'SECRETS' && typeof candidate.get === 'function') return 'secrets';
   if (name === 'DATABASE' && typeof candidate.query === 'function' && typeof candidate.batch === 'function') {
     return 'database';

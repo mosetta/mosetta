@@ -1,4 +1,4 @@
-// Worker isolate capability RPC proxies over parentPort (store, secrets, database, fetch).
+// Worker isolate capability RPC proxies over parentPort (store, secrets, database, telemetry, fetch).
 
 export const WORKER_CAPABILITIES_SOURCE = `// 4. Capability RPC helpers over parentPort.
 function sendCapRpc(reqId, binding, kind, op, args) {
@@ -115,6 +115,9 @@ function buildBindings(reqId, manifest) {
     if (cap.kind === 'store') bindings[cap.name] = makeStoreProxy(reqId, cap.name);
     else if (cap.kind === 'secrets') bindings[cap.name] = makeSecretsProxy(reqId, cap.name);
     else if (cap.kind === 'database') bindings[cap.name] = makeDatabaseProxy(reqId, cap.name);
+    else if (cap.kind === 'telemetry') bindings[cap.name] = {
+      emit: (events) => sendCapRpc(reqId, cap.name, 'telemetry', 'emit', { events }),
+    };
     else if (cap.kind === 'fetch') bindings[cap.name] = makeFetchProxy(reqId, cap.name);
   }
   return bindings;

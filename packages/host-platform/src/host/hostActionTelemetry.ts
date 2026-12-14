@@ -1,12 +1,12 @@
 import { parseTileId } from '@mosetta/core/naming';
 import { HostContextCodec, IDENTITY_HEADER } from '@mosetta/server-action/core';
 import type { IExecutionTarget } from '@mosetta/server/factoryGate';
-import { RequestTrace, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry';
+import { RequestTrace, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry-core';
 import {
   hostWorkbenchActionEnd,
   hostWorkbenchActionPhase,
   hostWorkbenchActionStart,
-} from '@mosetta/telemetry/schema';
+} from './workbenchEvents';
 import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
 import { asShared } from './hostPreviewDoors';
 import type { IHostRequestTraceSession } from './hostTelemetry';

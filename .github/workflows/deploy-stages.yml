@@ -107,13 +107,23 @@ jobs:
       - if: steps.check_secrets.outputs.ready == 'true'
         uses: ./.github/actions/setup-tests
 
-      - name: Build VPS runtime and telemetry bundles
+      - name: Fetch the stage collector pinned by the installation
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          revision=$(cat .stage-vps-cloud/deploy/stage-vps/telemetry.rev)
+          [[ $revision =~ ^[0-9a-f]{40}$ ]]
+          dir="$RUNNER_TEMP/collector"
+          git init -q "$dir"
+          git -C "$dir" fetch --no-tags --depth=1 https://github.com/mosetta/telemetry.git "$revision"
+          git -C "$dir" checkout --detach "$revision"
+          echo "STAGE_TELEMETRY_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: Build VPS runtime and builder bundles
         if: steps.check_secrets.outputs.ready == 'true'
         run: |
           pnpm run vps:bundle
           node .stage-vps-cloud/deploy/stage-vps/bundleStageData.mjs --mosetta "$PWD"
           node packages/cli/bin/mosetta.mjs build --root apps/api --out packages/vps/dist/stage-api --standalone --no-showcase
-          node packages/telemetry/scripts/bundleIngest.mjs
           pnpm --filter @mosetta/builder deploy --prod "$RUNNER_TEMP/mosetta-stage-builder"
           COPYFILE_DISABLE=1 tar --no-xattrs -czf "$RUNNER_TEMP/mosetta-stage-builder.tgz" -C "$RUNNER_TEMP/mosetta-stage-builder" .
 
@@ -181,6 +191,16 @@ jobs:
           export MOSETTA_API="https://api.${STAGE_VPS_DOMAIN}"
           export MOSETTA_AUTH_ORIGINS="${MOSETTA_CABINET},${MOSETTA_API}"
           node apps/platform/stage.mjs stage-vps
+
+      - name: Install missing independently versioned stage palettes
+        if: steps.check_secrets.outputs.palettes == 'true'
+        run: bash .stage-vps-cloud/deploy/stage-vps/palette.sh prepare
+
+      - name: Publish verified stage palettes
+        if: steps.check_secrets.outputs.palettes == 'true'
+        env:
+          MOSETTA_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
+        run: bash .stage-vps-cloud/deploy/stage-vps/palette.sh publish
 
       - name: Check published system page bindings on stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'

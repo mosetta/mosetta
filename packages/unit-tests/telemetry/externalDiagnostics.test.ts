@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ILineInstruction } from '../../router/src/core/core';
-import type { ITelemetryEvent } from '@mosetta/telemetry';
-import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
+import type { ITelemetryEvent } from '@mosetta/telemetry-core';
+import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import { ServerAction, defineServerSide, DiServerAction } from '../../server-action/src/server/server';
 import { createTelemetryGrant } from '../../server/src/factory/gateTelemetry';
 import { buildInvocationBindings } from '../../server/src/factory/recomposeCodec';
@@ -155,7 +155,7 @@ describe('PM-0004 external ServerAction & SSR diagnostics and mosetta logs', () 
     expect(emitted[0].message).toContain('SSR render crash');
   });
 
-  it('mosetta logs parses flags, queries /__mosetta__/telemetry/query with --trace, renders symbolicated stacks, and fails honestly on 503/403', async () => {
+  it('mosetta logs parses flags, queries /__mosetta__/logs/recent with --trace, renders symbolicated stacks, and fails honestly on 503/403', async () => {
     const parsed = parseLogsArgs(['logs', '--site', 'https://docs.mosetta.link', '--trace', 'tr-123', '--level', 'error', '--limit', '10']);
     expect(parsed.site).toBe('https://docs.mosetta.link');
     expect(parsed.trace).toBe('tr-123');
@@ -206,10 +206,10 @@ describe('PM-0004 external ServerAction & SSR diagnostics and mosetta logs', () 
         return Promise.resolve(Response.json(mockResult, { status: 200 }));
       },
     });
-    expect(capturedUrl).toContain('https://docs.mosetta.link/__mosetta__/telemetry/query?');
+    expect(capturedUrl).toContain('https://docs.mosetta.link/__mosetta__/logs/recent?');
     expect(capturedUrl).toContain('traceId=tr-123');
     expect(capturedUrl).toContain('level=error');
-    expect(capturedUrl).toContain('symbolicate=1');
+    expect(capturedUrl).not.toContain('symbolicate=');
 
     const lines = logsLinesOf(res, { raw: false }).join('\n');
     expect(lines).toContain('src/orders.ts:42:5 (submitOrder)');

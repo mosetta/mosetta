@@ -2,15 +2,15 @@
  * @doc mosetta logs
  *
  * `mosetta logs [--site <url-or-subdomain>] [--trace <id>] [--level <level>] [--stage <stage>]
- * [--q <expr>] [--limit <n>] [--tail] [--aggregate] [--raw] [--json]` — reads project telemetry
- * events, external ServerAction failures, SSR degraded errors, and symbolicated stack traces from
- * the site's `/__mosetta__/telemetry` endpoint using the signed-in owner/editor credentials.
+ * [--q <expr>] [--limit <n>] [--tail] [--raw] [--json]` — reads development log
+ * events, ServerAction failures and SSR errors from
+ * the site's `/__mosetta__/logs` endpoint using the signed-in owner/editor credentials.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { installationOf, publishTargetOf, tokenFor } from './login.mjs';
 
-const BOOLEAN_FLAGS = new Set(['--tail', '--aggregate', '--raw', '--json', '--help', '-h']);
+const BOOLEAN_FLAGS = new Set(['--tail', '--raw', '--json', '--help', '-h']);
 
 /** Parses CLI arguments for `mosetta logs`. */
 export function parseLogsArgs(args) {
@@ -26,7 +26,6 @@ export function parseLogsArgs(args) {
     to: undefined,
     limit: 50,
     tail: false,
-    aggregate: false,
     raw: false,
     json: false,
     help: false,
@@ -118,17 +117,16 @@ async function resolveAuthToken(root, options, siteOrigin) {
 }
 
 function buildTelemetryUrl(siteOrigin, options) {
-  const sub = options.aggregate ? 'aggregate' : options.tail ? 'tail' : 'query';
-  const url = new URL(`/__mosetta__/telemetry/${sub}`, siteOrigin);
+  const sub = options.tail ? 'tail' : 'recent';
+  const url = new URL(`/__mosetta__/logs/${sub}`, siteOrigin);
   if (options.trace) url.searchParams.set('traceId', options.trace);
   if (options.level) url.searchParams.set('level', options.level);
   if (options.stage) url.searchParams.set('stage', options.stage);
   if (options.q) url.searchParams.set('q', options.q);
   if (options.from) url.searchParams.set('from', options.from);
   if (options.to) url.searchParams.set('to', options.to);
-  if (!options.aggregate && !options.tail) {
+  if (!options.tail) {
     url.searchParams.set('limit', String(options.limit ?? 50));
-    url.searchParams.set('symbolicate', options.raw ? '0' : '1');
   }
   return url;
 }
@@ -175,13 +173,8 @@ export function formatLogEventLines(ev, options = {}) {
   return lines;
 }
 
-/** Formats a query or aggregate response into printable terminal lines. */
+/** Formats development log events into printable terminal lines. */
 export function logsLinesOf(result, options = {}) {
-  if (result.kind && Array.isArray(result.rows)) {
-    const out = [`aggregate (${result.kind}, ${result.totalEvents ?? 0} events):`];
-    for (const row of result.rows) out.push(`  ${JSON.stringify(row)}`);
-    return out;
-  }
   const events = Array.isArray(result.events) ? result.events : [];
   if (events.length === 0) return ['No telemetry events matched the filter.'];
   const out = [`Showing ${events.length} of ${result.total ?? events.length} events:`];
@@ -191,7 +184,7 @@ export function logsLinesOf(result, options = {}) {
   return out;
 }
 
-/** Queries or tails project telemetry via `/__mosetta__/telemetry/{query,aggregate,tail}`. */
+/** Queries or tails project telemetry via `/__mosetta__/logs/{recent,tail}`. */
 export async function runLogs(root, options = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const siteOrigin = resolveLogsSiteOrigin(root, options);

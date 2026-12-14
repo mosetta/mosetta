@@ -40,7 +40,7 @@
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server-action": "workspace:*",
     "@mosetta/tar": "workspace:*",
-    "@mosetta/telemetry": "workspace:*",
+    "@mosetta/telemetry-core": "workspace:*",
     "@mosetta/settings": "workspace:*"
   },
   "scripts": {

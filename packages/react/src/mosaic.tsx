@@ -31,7 +31,7 @@ import {
   SSR_RENDER_CHANNEL_TOKEN, TELEMETRY_TOKEN, TILES_HOLDER_TOKEN,
 } from '@mosetta/runtime/client';
 import type { IHeadWriter, IRouter, ITilesHolder as IClientTilesHolder } from '@mosetta/runtime/client';
-import { NOOP_TELEMETRY } from '@mosetta/telemetry';
+import { NOOP_TELEMETRY } from '@mosetta/telemetry-core';
 import { BlueprintRoot } from './components/BlueprintNodeRenderer';
 import { ReactBindingError } from './errors';
 import { usePageOf } from './hooks/usePage';

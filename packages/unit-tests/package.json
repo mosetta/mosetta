@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@mosetta/runtime": "workspace:*",
-    "@mosetta/telemetry": "workspace:*",
+    "@mosetta/telemetry-core": "workspace:*",
     "@mosetta/workerd": "workspace:*"
   }
 }

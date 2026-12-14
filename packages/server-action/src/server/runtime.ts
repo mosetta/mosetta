@@ -2,7 +2,7 @@ import { Errors } from '@mosetta/core';
 import { parseTileId } from '@mosetta/core/naming';
 import { DiContainer } from '@mosetta/di';
 import { parseStoreConnectors } from '@mosetta/stores';
-import { NOOP_TELEMETRY, RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
+import { NOOP_TELEMETRY, RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import { z } from 'zod';
 import {
   BLOCK_HEADER,

@@ -181,9 +181,9 @@ describe('Workbench navigation loading, race cancellation, shallow fast-path, an
 
     // 2. Rapid click B while A is still in flight -> A failing later must NOT overwrite B or hang spinner
     await app.act(async () => {
-      void latestNav.navigate('/workbench/telemetry', { view: 'telemetry' });
+      void latestNav.navigate('/workbench/assistant', { view: 'studio' });
     });
-    expect(latestNav.pendingHref).toBe('/workbench/telemetry');
+    expect(latestNav.pendingHref).toBe('/workbench/assistant');
 
     // Stale A rejects after B started -> must be ignored
     await app.act(async () => {
@@ -191,7 +191,7 @@ describe('Workbench navigation loading, race cancellation, shallow fast-path, an
       await Promise.resolve();
     });
     expect(errorBox(), 'stale failure ignored').toBeNull();
-    expect(latestNav.pendingHref).toBe('/workbench/telemetry');
+    expect(latestNav.pendingHref).toBe('/workbench/assistant');
 
     // B resolves -> clears progress bar and skeleton cleanly
     await app.act(async () => {
@@ -227,7 +227,7 @@ describe('Workbench navigation loading, race cancellation, shallow fast-path, an
 
     // Fail again and click Go back -> calls router.back() and clears error
     await app.act(async () => {
-      void latestNav.navigate('/workbench/telemetry', { view: 'telemetry' });
+      void latestNav.navigate('/workbench/assistant', { view: 'studio' });
     });
     await app.act(async () => {
       router.calls[4].resolve(false);

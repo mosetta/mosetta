@@ -1,3 +1,4 @@
+import type { IPaletteService } from '../host/paletteService';
 // Portable host configuration and shared path/service contracts (tenancy-free, AI-SDK-free).
 import { MEDIA_COMPLETE_PATH, MEDIA_LIST_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, MEDIA_UPLOAD_PATH, parseMediaReference } from '@mosetta/content/media';
 import type { IDisabledExtension } from '@mosetta/core/internal';
@@ -10,14 +11,12 @@ import type { ProjectSecrets } from '@mosetta/server/secrets';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ITelemetrySink } from '@mosetta/telemetry-core';
-import type { ITelemetryReader } from '@mosetta/telemetry/remote';
 import { HostPlatformError } from '../errors';
 import type { IHostPreview } from '../bridges/hostPreview';
 import type { IResourceReadAuthorityBinding } from '../bridges/hostResourceStore';
 import type { IRootSourcePolicies } from '../bridges/sourceBindings';
 import type { IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
 import type { TActionMeasure } from './hostActionTelemetry';
-import type { ITelemetryManagementStores } from './telemetry/telemetryManagement';
 import type { IHostIdentity } from './hostIdentity';
 import type { TPeople } from './people';
 import type { ICapabilityEvaluation } from './hostExecution';
@@ -66,11 +65,9 @@ export interface IRateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
-/** Optional host telemetry transport & reader (absent = telemetry disabled, zero overhead). */
+/** Optional host telemetry transport (absent = telemetry disabled, zero overhead). */
 export interface IHostTelemetry {
   readonly sink: ITelemetrySink;
-  readonly reader?: ITelemetryReader | null;
-  readonly browserIngestUrl?: string;
   readonly tokenSecret?: string;
 }
 
@@ -133,6 +130,8 @@ export interface IHostConfig {
   readonly icon?: { readonly current: string | null } | null;
   /** the distributions the project turned off (by namespace); none — all on */
   readonly disabledDistributions?: readonly string[];
+  /** Render-only exclusions also cover service palettes awaiting the owner's consent. */
+  readonly renderDisabled?: readonly string[];
   /** individually disabled palette UI slots or data extension points; absent — all enabled */
   readonly disabledExtensions?: readonly IDisabledExtension[];
   /** how often one address may call a module's actions as a visitor; absent — no limit */
@@ -150,9 +149,9 @@ export interface IHostConfig {
   readonly composition?: IServicesComposition | null;
   /** the services every site of this host takes — connected when an editor opens the workbench */
   readonly defaultServices?: readonly IDefaultService[];
-  /** optional telemetry sink, query reader, and browser ingest token configuration */
+  readonly paletteService?: IPaletteService;
+  /** optional telemetry sink and browser ingest token configuration */
   readonly telemetry?: IHostTelemetry | null;
-  readonly telemetryManagement?: ITelemetryManagementStores | null;
 }
 
 export const DEFAULT_EDIT_PAGES = ['/workbench'];

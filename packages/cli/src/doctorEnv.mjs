@@ -315,44 +315,6 @@ async function checkMigrations(fetchImpl, urls, token) {
   }
 }
 
-async function checkTelemetry(fetchImpl, urls) {
-  const probeOrigins = [urls.docs, urls.platform];
-  for (const origin of probeOrigins) {
-    try {
-      const res = await timedFetch(fetchImpl, `${origin}/__mosetta__/project`);
-      if (!res.ok) continue;
-      const body = await res.json();
-      const rawTelemetry = typeof body?.capabilities?.telemetry === 'string'
-        ? body.capabilities.telemetry
-        : (typeof body?.telemetry === 'string' ? body.telemetry : '');
-      const telemetryPath = rawTelemetry.trim();
-      if (!telemetryPath) continue;
-      const queryRes = await timedFetch(fetchImpl, `${origin}${telemetryPath}/query?limit=1`);
-      await queryRes.arrayBuffer().catch(() => undefined);
-      if (queryRes.status === 502 || queryRes.status === 503 || queryRes.status >= 500) {
-        return {
-          id: 'telemetry',
-          status: 'fail',
-          message: `telemetry endpoint ${origin}${telemetryPath}/query returned HTTP ${queryRes.status}`,
-          hint: 'Check telemetry-ingest and ClickHouse health on all nodes.',
-        };
-      }
-      return {
-        id: 'telemetry',
-        status: 'pass',
-        message: `enabled at ${origin}${telemetryPath} (endpoint healthy, HTTP ${queryRes.status})`,
-      };
-    } catch {
-      // safe: try next origin when docs subdomain is absent
-    }
-  }
-  return {
-    id: 'telemetry',
-    status: 'pass',
-    message: 'telemetry not advertised on probed surfaces (optional)',
-  };
-}
-
 /** Runs read-only readiness diagnostics against a deployed Mosetta environment URL. */
 export async function runEnvDoctor(envUrl, options = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -371,15 +333,14 @@ export async function runEnvDoctor(envUrl, options = {}) {
   }
 
   const { htmlBySurface, check: surfacesCheck } = await checkSurfaces(fetchImpl, urls);
-  const [assetsCheck, oidcCheck, corsCheck, migrationsCheck, telemetryCheck] = await Promise.all([
+  const [assetsCheck, oidcCheck, corsCheck, migrationsCheck] = await Promise.all([
     checkLiveAssets(fetchImpl, htmlBySurface, target.domain),
     checkOidcDiscovery(fetchImpl, urls),
     checkBucketCors(fetchImpl, urls),
     checkMigrations(fetchImpl, urls, token),
-    checkTelemetry(fetchImpl, urls),
   ]);
 
-  const checks = [surfacesCheck, assetsCheck, oidcCheck, corsCheck, migrationsCheck, telemetryCheck];
+  const checks = [surfacesCheck, assetsCheck, oidcCheck, corsCheck, migrationsCheck];
   const ok = checks.every((check) => check.status !== 'fail');
   return {
     ok,

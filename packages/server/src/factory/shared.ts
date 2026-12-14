@@ -5,7 +5,7 @@ import { versionedUrl } from '@mosetta/runtime/resolver';
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import { actionGrantIndexOf, effectiveMode, PRIMARY_TILE_HOST, StoreConnectors, registryIndexOf } from '@mosetta/stores';
 import type { ICapabilityGrant, IStoreConnector, TCapabilityGrant } from '@mosetta/stores';
-import type { ITelemetryEvent } from '@mosetta/telemetry';
+import type { ITelemetryEvent } from '@mosetta/telemetry-core';
 import { jsonErrorResponse, readCapped, sriOf, textResponse, toBase64, withSlash } from '../internal/httpHelpers';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
 import { engineOf, isLiveSite, isSiteIsolate, modeOfIsolate } from './boundaryHeaders';

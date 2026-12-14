@@ -15,8 +15,7 @@
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/identity": "workspace:*",
-    "@mosetta/server-action": "workspace:*",
-    "@mosetta/telemetry": "workspace:*"
+    "@mosetta/server-action": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

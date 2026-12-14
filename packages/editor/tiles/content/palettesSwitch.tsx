@@ -6,6 +6,7 @@
 // holds the switch and checks who may turn it; a host that declares none (a dev server): no toggle.
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
+import { announceExtensionChange } from '../workbench/extensionChanges';
 import { useHostCapability } from '../workbench/projectInfo';
 
 interface ISwitchable {
@@ -51,6 +52,7 @@ export function usePalettesSwitch(): { switches: IPalettesSwitch | null; set: (n
       const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
       if (!res.ok) return body?.error?.message ?? `the platform answered ${res.status}`;
       // the whole editor reads what is connected — its blocks, its pages' marks — as it loads
+      announceExtensionChange({ kind: 'palette', palette: namespace, enabled: on });
       window.location.reload();
       return null;
     } catch {

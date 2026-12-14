@@ -103,7 +103,8 @@ describe('dev site archive content', () => {
       });
       expect((await request(DEV_MEMBERS_PATH, { headers: { ...headers, 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
       expect(await (await request('/__mosetta__/project', { headers })).json()).toMatchObject({
-        may: [{ projectId: 'dev', permission: '*', scopeId: 'common' }, { projectId: 'dev', permission: '*', scopeId: scope.id }],
+        pages: [{ name: 'feature', pattern: '/feature', rev: 3 }],
+        may: [{ projectId: 'dev', permission: '*', scopeId: 'common' }, { projectId: 'dev', permission: '*', scopeId: scope.id }, { projectId: 'dev', permission: '*', scopeId: '*' }],
         capabilities: { members: DEV_MEMBERS_PATH },
         disabledDistributions: archive.disabledDistributions,
       });
@@ -112,7 +113,7 @@ describe('dev site archive content', () => {
       expect(principal).toBeTruthy();
       const trusted = sanitizeForwardRequest(inbound, principal, [], ['common', scope.id]);
       expect(ProjectAccess.read(trusted)).toEqual({ projectId: 'dev', scopeIds: ['common', scope.id] });
-      expect(HostContextCodec.parseCaller(trusted.headers.get(IDENTITY_HEADER))).toMatchObject({ may: [{ scopeId: 'common' }, { scopeId: scope.id }] });
+      expect(HostContextCodec.parseCaller(trusted.headers.get(IDENTITY_HEADER))).toMatchObject({ may: [{ scopeId: 'common' }, { scopeId: scope.id }, { scopeId: '*' }] });
       const anonymous = sanitizeForwardRequest(inbound, null, [], [scope.id]);
       expect(ProjectAccess.read(anonymous)).toEqual({ projectId: 'dev', scopeIds: [] });
       expect(anonymous.headers.has(IDENTITY_HEADER)).toBe(false);

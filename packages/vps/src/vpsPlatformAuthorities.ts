@@ -99,7 +99,6 @@ export class VpsPlatformAuthorities {
       API_ORIGIN: optStr(cfg.apiOrigin),
       TELEMETRY_INGEST_URL: optStr(env.TELEMETRY_INGEST_URL),
       TELEMETRY_INGEST_SECRET: optStr(env.TELEMETRY_INGEST_SECRET),
-      TELEMETRY_BROWSER_INGEST_URL: optStr(env.TELEMETRY_BROWSER_INGEST_URL),
     };
   };
 

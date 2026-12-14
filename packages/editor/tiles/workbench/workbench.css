@@ -446,7 +446,7 @@
   min-height: 0;
 }
 
-.workbench[data-view='telemetry'] .workbench__main {
+.workbench[data-view='extension'] .workbench__main {
   overflow-y: auto;
 }
 

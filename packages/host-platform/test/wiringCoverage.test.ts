@@ -493,7 +493,7 @@ describe('apiWiringReach and apiWiringHost', () => {
     await expect(assertOkForwardResponse(new Response('no', { status: 503 }))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
   });
 
-  it('passes an explicitly disabled telemetry door and retains identity errors and project isolation', async () => {
+  it('treats retired system routes like other routes and retains identity errors and project isolation', async () => {
     const disabled = { error: { code: 'TELEMETRY_UNAVAILABLE' } };
     const fetch = vi.fn(() => Promise.resolve(Response.json(disabled, { status: 503 })));
     const sites = {
@@ -507,10 +507,7 @@ describe('apiWiringReach and apiWiringHost', () => {
     } as unknown as IApiIdentity;
     const reach = createApiSiteReach(sites, () => Promise.resolve(null), new Request('https://api.test/mcp'), identity);
     const query = () => new Request('https://alpha.sites.mosetta.test/__mosetta__/telemetry/query', { method: 'POST' });
-    const answer = await reach.fetch(query());
-    expect(answer.status).toBe(503);
-    expect(await answer.json()).toEqual(disabled);
-
+    await expect(reach.fetch(query())).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
     fetch.mockResolvedValueOnce(Response.json({ error: { code: 'IDENTITY_UNAVAILABLE' } }, { status: 503 }));
     await expect(reach.fetch(query())).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
     fetch.mockResolvedValueOnce(Response.json(disabled, { status: 403 }));

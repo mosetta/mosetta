@@ -16,7 +16,7 @@ import type { IPaletteServers } from './paletteServer';
 import { PaletteToggle } from './palettesSwitch';
 import type { IPalettesSwitch } from './palettesSwitch';
 import { STAGE_WIDTH, useScaledStage, useSeen } from './scaledStage';
-import { TelemetryAlertBadge } from '../telemetryWorkspace/activeTelemetryAlerts';
+import { EntityBadge } from '../workbench/entityBadge';
 
 export const DISTRIBUTION_PARAM = 'palette';
 export const VERSION_PARAM = 'version';
@@ -95,6 +95,9 @@ export function DistributionCard({ distribution, blocks, drafts, off, servedBy, 
                  draggable={false} />
           ) : null}
           <span className="distributions__title">{distribution.title}</span>
+          <EntityBadge target={{ kind: 'palette', id: distribution.namespace, version: distribution.version }}
+                       passive
+                       testId="distribution-card-badge" />
           {off ? <span className="distributions__off-badge">Off for this site</span> : null}
           {servedBy ? (
             <span className="distributions__off-badge distributions__served-badge"
@@ -247,8 +250,8 @@ export function DistributionDetailView(props: IDistributionDetailProps): ReactEl
           </div>
           {draft ? null : (
             <>
-              <TelemetryAlertBadge target={{ palette: shown.namespace, version: shown.version }}
-                                   testId="palette-telemetry-alert-badge" />
+              <EntityBadge target={{ kind: 'palette', id: shown.namespace, version: shown.version }}
+                           testId="palette-entity-badge" />
               <PaletteUpgradeTrigger palette={shown.namespace}
                                      version={shown.version}
                                      versions={deployed} />

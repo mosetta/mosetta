@@ -65,7 +65,7 @@ describe('paletteExtensions store and 0016 migration', () => {
       // Disable a UI slot and a Data extension point
       const disabledSlot = await registry.paletteExtensions.set(created.project.id, {
         source: 'host',
-        palette: '@mosetta/telemetry-app',
+        palette: '@mosetta/telemetry',
         kind: 'slot',
         name: 'workbench.home.banners',
         enabled: false,
@@ -74,7 +74,7 @@ describe('paletteExtensions store and 0016 migration', () => {
 
       const disabledPoint = await registry.paletteExtensions.set(created.project.id, {
         source: 'host',
-        palette: '@mosetta/telemetry-app',
+        palette: '@mosetta/telemetry',
         kind: 'point',
         name: 'mosetta.entity-badges',
         enabled: false,
@@ -86,14 +86,14 @@ describe('paletteExtensions store and 0016 migration', () => {
       const loaded = await registry.bySubdomain('ext-demo');
       expect(queries).toHaveLength(1);
       expect(loaded?.disabledExtensions).toEqual([
-        { source: 'host', palette: '@mosetta/telemetry-app', kind: 'point', name: 'mosetta.entity-badges' },
-        { source: 'host', palette: '@mosetta/telemetry-app', kind: 'slot', name: 'workbench.home.banners' },
+        { source: 'host', palette: '@mosetta/telemetry', kind: 'point', name: 'mosetta.entity-badges' },
+        { source: 'host', palette: '@mosetta/telemetry', kind: 'slot', name: 'workbench.home.banners' },
       ]);
 
       // Re-enabling removes it from disabledExtensions
       const reEnabled = await registry.paletteExtensions.set(created.project.id, {
         source: 'host',
-        palette: '@mosetta/telemetry-app',
+        palette: '@mosetta/telemetry',
         kind: 'slot',
         name: 'workbench.home.banners',
         enabled: true,
@@ -101,7 +101,7 @@ describe('paletteExtensions store and 0016 migration', () => {
       expect(reEnabled?.enabled).toBe(true);
       const after = await registry.byId(created.project.id);
       expect(after?.disabledExtensions).toEqual([
-        { source: 'host', palette: '@mosetta/telemetry-app', kind: 'point', name: 'mosetta.entity-badges' },
+        { source: 'host', palette: '@mosetta/telemetry', kind: 'point', name: 'mosetta.entity-badges' },
       ]);
     } finally {
       close();

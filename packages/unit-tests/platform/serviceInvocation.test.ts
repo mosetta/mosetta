@@ -4,7 +4,7 @@ import { exportJWK, generateKeyPair } from 'jose';
 import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy, AccessPassVerifier, CurrentIdentity, CurrentProjectAccess,
   IdentityError, IdentityService, IdentitySessionManager, MemoryIdentitySessions } from '../../identity/src/identity';
 import type { IIdentityRequestCaller } from '../../identity/src/identity';
-import { hostCallbackDestinations, TELEMETRY_PATH, TELEMETRY_SERVICE_GRANT } from '../../host-platform/src/host';
+import { hostCallbackDestinations } from '../../host-platform/src/host';
 import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
 import { ProjectAccess, PROJECT_ACCESS_HEADER } from '../../server-action/src/access/access';
 import type { IProjectAllowance } from '../../server-action/src/access/access';
@@ -345,27 +345,15 @@ describe('publisher delegated admission and per-operation bounds', () => {
     expect(send.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('requires an explicit telemetry grant at all three service boundaries and restricts its methods and origin', async () => {
-    const f = await fixture(0);
-    const grant = [...grants(), TELEMETRY_SERVICE_GRANT];
-    const invocation = new PublisherServiceInvocation({ ...f.plan, grant }, f.ports);
-    const send = { fetch: vi.fn(() => Promise.resolve(Response.json({ ok: true }))) };
-    const request = (path: string, method: string, origin = SHOP) => new Request(`${origin}${TELEMETRY_PATH}/${path}`, { method });
-    await expect(invocation.callback(request('query', 'POST'), send)).rejects.toMatchObject({ status: 403 });
-    f.setConnection(connection(grant));
-    await expect(invocation.callback(request('query', 'POST'), send)).rejects.toMatchObject({ status: 403 });
-    f.setInstallation({ grant });
-    await expect(f.invocation.callback(request('query', 'POST'), send)).rejects.toMatchObject({ status: 403 });
-    for (const [path, method] of [['query', 'POST'], ['schema', 'GET'], ['alerts/active', 'GET'], ['dashboards', 'GET'], ['dashboards', 'POST']]) {
-      expect((await invocation.callback(request(path, method), send)).status).toBe(200);
+  it('keeps private palette bindings out of general service callbacks', async () => {
+    const f = await fixture();
+    const send = { fetch: vi.fn() };
+    for (const prefix of ['/__mosetta__/telemetry', '/__mosetta__/bindings/collector']) {
+      const request = new Request(SHOP + prefix + '/query', { method: 'POST' });
+      await expect(f.invocation.callback(request, send)).rejects.toMatchObject({ status: 403 });
+      expect(hostCallbackDestinations(SHOP)[0].paths.some(({ path }) => path.startsWith(prefix))).toBe(false);
     }
-    for (const [path, method] of [['query', 'GET'], ['emit', 'POST'], ['dashboards/saved', 'DELETE'], ['alerts', 'POST']]) {
-      await expect(invocation.callback(request(path, method), send)).rejects.toMatchObject({ status: 403 });
-    }
-    await expect(invocation.callback(request('query', 'POST', 'https://other.test'), send)).rejects.toMatchObject({ status: 403 });
-    expect(send.fetch).toHaveBeenCalledTimes(5);
-    expect(hostCallbackDestinations(SHOP)[0].paths.some(({ path }) => path.startsWith(TELEMETRY_PATH))).toBe(false);
-    expect(hostCallbackDestinations(SHOP, null, { telemetry: true })[0].paths).toContainEqual({ path: `${TELEMETRY_PATH}/query`, methods: ['POST'] });
+    expect(send.fetch).not.toHaveBeenCalled();
   });
 
   it('narrows listings to the intersection of all three module grants, and refuses personal memory callbacks', async () => {

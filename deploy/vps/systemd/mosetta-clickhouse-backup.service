@@ -1,9 +1,0 @@
-[Unit]
-Description=Back up Mosetta ClickHouse to S3
-After=network-online.target docker.service
-Wants=network-online.target
-Requires=docker.service
-
-[Service]
-Type=oneshot
-ExecStart=/opt/mosetta/clickhouse-backup.sh

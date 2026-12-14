@@ -1,18 +1,10 @@
 import { CONTENT_COMMAND_PATH } from '@mosetta/content';
-import { TelemetryQueryError } from '@mosetta/telemetry/query';
-import type { ITelemetryReader } from '@mosetta/telemetry/remote';
-import type { IStoreConnector } from '@mosetta/stores';
 import type { IProjectRecord, IProjectRegistry, ISqlDatabase } from '@mosetta/tenancy';
 import { describe, expect, it, vi } from 'vitest';
-import { handleHostTelemetry } from '../src/host/hostTelemetryHandler';
 import {
   TELEMETRY_BEACON_PATH,
-  TELEMETRY_PATH,
-  hasSyncedProjectSchema,
   hostTelemetryOf,
-  loadProjectTelemetryCatalog,
   startHostRequestTrace,
-  syncProjectTelemetrySchema,
 } from '../src/host/hostTelemetry';
 import {
   PlatformConfigError,
@@ -61,119 +53,16 @@ const sampleProject: IProjectRecord = {
   ready: true,
 };
 
-describe('hostTelemetryHandler and hostTelemetry', () => {
-  it('handles query, pipeline, aggregate, schema, tail, emit, and error responses', async () => {
-    // No reader -> 503
-    const noReader = await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/query`), 'p1', null);
-    expect(noReader.status).toBe(503);
-
-    const reader: ITelemetryReader = {
-      query: vi.fn().mockResolvedValue({ events: [], total: 0 }),
-      pipeline: vi.fn().mockResolvedValue({ stages: [] }),
-      aggregate: vi.fn().mockResolvedValue({ buckets: [] }),
-      syncSchema: vi.fn().mockResolvedValue(undefined),
-    };
-
-    // Query with all filter params + attr filters (>8 capped) + invalid attr key skipped
-    const qs = new URLSearchParams({
-      limit: '50',
-      offset: '10',
-      from: '2026-01-01T00:00:00Z',
-      to: '2026-01-02T00:00:00Z',
-      q: 'level:error',
-      traceId: 'tr-1',
-      route: '/home',
-      name: 'click',
-      stage: 'edge',
-      kind: 'event',
-      level: 'info',
-      tileName: 'hero',
-      errorFingerprint: 'fp-1',
-      search: 'boom',
-      'attr.bad key': 'ignored',
-    });
-    for (let i = 0; i < 10; i++) qs.set(`attr.k${i}`, `v${i}`);
-    const qRes = await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/query?${qs}`), 'p-tel-1', reader);
-    expect(qRes.status).toBe(200);
-    expect(reader.query).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p-tel-1', limit: 50, offset: 10 }));
-
-    // Pipeline & aggregate & schema & 404 & 405
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/pipeline?from=a&to=b&q=c&route=/`), 'p-tel-1', reader)).status).toBe(200);
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/aggregate?from=a&to=b&q=c`), 'p-tel-1', reader)).status).toBe(200);
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/schema`), 'p-tel-1', reader)).status).toBe(200);
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/unknown`), 'p-tel-1', reader)).status).toBe(404);
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/query`, { method: 'POST' }), 'p-tel-1', reader)).status).toBe(400);
-
-    // Tail unsupported -> 501; supported -> 200
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/tail`), 'p-tel-1', reader)).status).toBe(501);
-    const tailReader: ITelemetryReader = {
-      ...reader,
-      tail: vi.fn().mockResolvedValue(new Response('data: ok\n\n', { status: 200 })),
-    };
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/tail?q=x`), 'p-tel-1', tailReader)).status).toBe(200);
-
-    // Emit: GET -> 405, no sink -> 503, bad JSON -> 400, missing name -> 400, valid -> 202
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/emit`), 'p-tel-1', reader)).status).toBe(405);
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/emit`, { method: 'POST', body: '{}' }), 'p-tel-1', reader)).status).toBe(503);
-
-    const sink = { emit: vi.fn(), flush: vi.fn().mockResolvedValue(undefined) };
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/emit`, { method: 'POST', body: '{bad' }), 'p-tel-1', reader, { sink })).status).toBe(400);
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/emit`, { method: 'POST', body: JSON.stringify({}) }), 'p-tel-1', reader, { sink })).status).toBe(400);
-    const emitOk = await handleHostTelemetry(
-      new Request(`https://site.test${TELEMETRY_PATH}/emit`, {
-        method: 'POST',
-        body: JSON.stringify({ name: 'ui.click', attrs: { button: 'save' }, route: '/app', tileBrand: 'b', tileName: 't' }),
-      }),
-      'p-tel-1',
-      reader,
-      { sink },
-    );
-    expect(emitOk.status).toBe(202);
-    expect(sink.emit).toHaveBeenCalledOnce();
-    expect(sink.flush).toHaveBeenCalledOnce();
-
-    // Error mapping: TelemetryQueryError -> 400, generic Error -> 502
-    const badQueryReader: ITelemetryReader = {
-      ...reader,
-      query: vi.fn().mockRejectedValue(new TelemetryQueryError('bad syntax', 4)),
-      pipeline: vi.fn().mockRejectedValue(new Error('backend down')),
-    };
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/query`), 'p-tel-1', badQueryReader)).status).toBe(400);
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/pipeline`), 'p-tel-1', badQueryReader)).status).toBe(502);
-  });
-
-  it('covers hostTelemetryOf, loadProjectTelemetryCatalog, syncProjectTelemetrySchema, and startHostRequestTrace', async () => {
+describe('hostTelemetry', () => {
+  it('uses a same-origin browser endpoint and emits traces through the configured sink', async () => {
     expect(hostTelemetryOf({})).toBeNull();
     const h1 = hostTelemetryOf({ TELEMETRY_INGEST_URL: 'https://ingest.test', TELEMETRY_INGEST_SECRET: 'sec-1' });
     const h2 = hostTelemetryOf({
       TELEMETRY_INGEST_URL: 'https://ingest.test',
       TELEMETRY_INGEST_SECRET: 'sec-1',
-      TELEMETRY_BROWSER_INGEST_URL: 'https://browser.test/t',
     });
-    expect(h1?.browserIngestUrl).toBe(TELEMETRY_BEACON_PATH);
-    expect(h2?.browserIngestUrl).toBe('https://browser.test/t');
     expect(h1?.sink).toBe(h2?.sink);
-
-    // loadProjectTelemetryCatalog with web + s3 providers and failing fetch (gracefully skipped)
-    const providers: readonly IStoreConnector[] = [
-      { name: 'p1', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.test/' } } as unknown as IStoreConnector,
-      {
-        name: 'p2',
-        source: 'ext',
-        store: 'public-code',
-        intent: 'read',
-        connector: { transport: 's3', endpoint: 'https://s3.test', bucket: 'b', prefix: 'p/', accessKeyId: 'a', secretAccessKey: 's', region: 'auto' },
-      } as unknown as IStoreConnector,
-    ];
-    const failFetch = vi.fn().mockRejectedValue(new Error('offline')) as unknown as typeof fetch;
-    const cat1 = await loadProjectTelemetryCatalog('proj-cat-1', { providers, fetchImpl: failFetch });
-    const cat2 = await loadProjectTelemetryCatalog('proj-cat-1', { providers, fetchImpl: failFetch });
-    expect(cat2).toBe(cat1);
-
-    // syncProjectTelemetrySchema
-    const syncSchema = vi.fn().mockResolvedValue(undefined);
-    await syncProjectTelemetrySchema('proj-sync-1', { query: vi.fn(), pipeline: vi.fn(), aggregate: vi.fn(), syncSchema });
-    expect(hasSyncedProjectSchema('proj-sync-1')).toBe(true);
+    expect(h1?.sink).not.toBe(hostTelemetryOf({ TELEMETRY_INGEST_URL: 'https://ingest.test', TELEMETRY_INGEST_SECRET: 'sec-2' })?.sink);
 
     // startHostRequestTrace: disabled vs enabled
     const baseCfg = {
@@ -184,8 +73,6 @@ describe('hostTelemetryHandler and hostTelemetry', () => {
       clientIp: () => '1.2.3.4',
       telemetry: {
         sink: { emit: vi.fn(), flush: vi.fn().mockResolvedValue(undefined) },
-        reader: { query: vi.fn(), pipeline: vi.fn(), aggregate: vi.fn(), syncSchema: vi.fn().mockResolvedValue(undefined) },
-        browserIngestUrl: TELEMETRY_BEACON_PATH,
         tokenSecret: 'secret-key-for-signing',
       },
     } as unknown as IHostConfig;

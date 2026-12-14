@@ -1,6 +1,7 @@
 import { Errors } from '@mosetta/core';
+import type { ITelemetryEvent } from '@mosetta/telemetry-core';
 import type { ICallerFetch } from '@mosetta/server-action/core';
-import type { IDatabaseRpc, IDatabaseStatement, IMigration } from '@mosetta/server-action/server';
+import type { IDatabaseRpc, IDatabaseStatement, IMigration, ITelemetryRpc } from '@mosetta/server-action/server';
 import type { IPutMeta, IStoreCapability } from '@mosetta/stores';
 import { DevIsolateError } from './errors';
 import {
@@ -171,6 +172,15 @@ function postCapValue(isolate: IWarmIsolate, capId: number, value: unknown): voi
   }
 }
 
+async function emitBatch(target: ITelemetryRpc, msg: IWorkerCapReqMsg): Promise<void> {
+  const { events } = msg.args;
+  if (msg.op !== 'emit' || !Array.isArray(events)) {
+    throw new DevIsolateError('ISOLATE_CAPABILITY_ERROR', 'Expected an event batch');
+  }
+  // The host grant applies tenant, trace, tile identity and event sanitization.
+  await target.emit(events as ITelemetryEvent[]);
+}
+
 /** Dispatches a capability RPC message from a worker isolate to the host binding. */
 export async function handleCapabilityRpc(isolate: IWarmIsolate, msg: IWorkerCapReqMsg): Promise<void> {
   try {
@@ -202,6 +212,11 @@ export async function handleCapabilityRpc(isolate: IWarmIsolate, msg: IWorkerCap
     }
     if (kind === 'secrets') {
       postCapValue(isolate, msg.capId, await executeSecretsCapability(target as ISecretsBinding, msg.op, msg.args));
+      return;
+    }
+    if (kind === 'telemetry') {
+      await emitBatch(target as ITelemetryRpc, msg);
+      postCapValue(isolate, msg.capId, null);
       return;
     }
     if (kind === 'database') {

@@ -22,7 +22,7 @@ export interface IExtensionSlotTarget {
 export interface IResolvedExtension {
   /** Canonical component tile reference (`<pkg>@<ver>/<tile>/component`). */
   readonly reference: string;
-  /** Owning palette package name (for example `'@mosetta/telemetry-app'`). */
+  /** Owning palette package name (for example `'@mosetta/telemetry'`). */
   readonly palette: string;
   /** Effective sort order (default `0`). */
   readonly order: number;

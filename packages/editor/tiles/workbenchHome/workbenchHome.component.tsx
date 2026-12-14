@@ -34,7 +34,7 @@ const CatchallEditor = lazy(async () => ({ default: (await import('../workbenchE
 // Projects bootstrapped with only the catch-all page share the dedicated list and editor views.
 function catchallContent(pathname: string, base: string, search: URLSearchParams): ReactElement | null {
   const view = WorkbenchAddress.parseWorkbenchPath(pathname, base, search);
-  if (view.view === 'home' || view.view === 'studio' || view.view === 'telemetry') return null;
+  if (view.view === 'home' || view.view === 'studio') return null;
   const [section, item] = pathname.slice(base.length).split('/').filter(Boolean);
   if (!section) return null;
   return (

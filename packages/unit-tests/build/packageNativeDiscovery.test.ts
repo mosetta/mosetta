@@ -648,9 +648,9 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
         '      "@mosetta/settings":',
         '        specifier: workspace:*',
         '        version: link:../../packages/settings',
-        '      "@mosetta/telemetry":',
+        '      "@mosetta/telemetry-core":',
         '        specifier: workspace:*',
-        '        version: link:../../packages/telemetry',
+        '        version: link:../../packages/telemetry-core',
       ].join('\n'),
       '/repo/packages/settings/package.json': JSON.stringify({
         name: '@mosetta/settings',
@@ -664,12 +664,12 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
         '  properties: s.fields,',
         '});',
       ].join('\n'),
-      '/repo/packages/telemetry/package.json': JSON.stringify({
-        name: '@mosetta/telemetry',
+      '/repo/packages/telemetry-core/package.json': JSON.stringify({
+        name: '@mosetta/telemetry-core',
         version: '0.0.1',
         exports: { '.': './src/index.ts' },
       }),
-      '/repo/packages/telemetry/src/index.ts': [
+      '/repo/packages/telemetry-core/src/index.ts': [
         'export const TelemetrySchemaValidator = {',
         '  defineEvent: (schema: unknown) => ({ schema }),',
         '  defineEvents: (items: unknown[]) => items,',
@@ -680,7 +680,7 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
         version: '1.2.3',
         dependencies: {
           '@mosetta/settings': 'workspace:*',
-          '@mosetta/telemetry': 'workspace:*',
+          '@mosetta/telemetry-core': 'workspace:*',
         },
         exports: {
           './card': './tiles/card/card.component.tsx',
@@ -701,7 +701,7 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
         'export const settings = settingsOf()({ fields: { heading: { type: "string" } } });',
       ].join('\n'),
       '/repo/apps/demo/tiles/card/card.events.ts': [
-        'import { TelemetrySchemaValidator } from \'@mosetta/telemetry\';',
+        'import { TelemetrySchemaValidator } from \'@mosetta/telemetry-core\';',
         'export const telemetryEvents = TelemetrySchemaValidator.defineEvents([TelemetrySchemaValidator.defineEvent({ name: "card.clicked", fields: { id: { type: "string" } } })]);',
       ].join('\n'),
       '/repo/apps/demo/src/banner/view.tsx': 'export default function Banner() { return null; }',
@@ -710,11 +710,11 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
         'export const settings = settingsOf()({ fields: { tone: { type: "string" } } });',
       ].join('\n'),
       '/repo/apps/demo/src/banner/events.ts': [
-        'import { TelemetrySchemaValidator } from \'@mosetta/telemetry\';',
+        'import { TelemetrySchemaValidator } from \'@mosetta/telemetry-core\';',
         'export const telemetryEvents = TelemetrySchemaValidator.defineEvents([TelemetrySchemaValidator.defineEvent({ name: "banner.shown", fields: { slot: { type: "string" } } })]);',
       ].join('\n'),
       '/repo/apps/demo/telemetry/shared.events.ts': [
-        'import { TelemetrySchemaValidator } from \'@mosetta/telemetry\';',
+        'import { TelemetrySchemaValidator } from \'@mosetta/telemetry-core\';',
         'export const telemetryEvents = TelemetrySchemaValidator.defineEvents([TelemetrySchemaValidator.defineEvent({ name: "demo.loaded", fields: { ok: { type: "boolean" } } })]);',
       ].join('\n'),
     });

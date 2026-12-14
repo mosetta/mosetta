@@ -1,4 +1,4 @@
-import { TelemetrySchemaValidator } from '@mosetta/telemetry/schema';
+import { TelemetrySchemaValidator } from '@mosetta/telemetry-core';
 
 export const telemetryEvents = TelemetrySchemaValidator.defineEvents([TelemetrySchemaValidator.defineEvent({
   name: 'status.checked',

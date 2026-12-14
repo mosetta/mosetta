@@ -1,5 +1,6 @@
 import { DISTRIBUTIONS_PATH } from '@mosetta/host-platform/dev-palettes';
 // HTTP route handlers and session-cookie helpers for managed-local content.
+import { parsePublishedKey } from '@mosetta/content/paths';
 import { CONTENT_COMMAND_PATH } from '@mosetta/content';
 import { SITE_ICON_COMMAND_PATH, siteIconAskOf } from '@mosetta/content/siteIconMutations';
 import { DEV_SESSION_COOKIE } from '@mosetta/server-action/core';
@@ -157,23 +158,24 @@ export async function handleDevContentCommands(
   }
 }
 
-function devProjectInfo(
+async function devProjectInfo(
   request: Request,
   env: IDevContentEnv,
   { principal, disabledDistributions }: { readonly principal: IDevContentPrincipal | null; readonly disabledDistributions?: readonly string[] },
-): Response {
+): Promise<Response> {
   const url = new URL(request.url);
+  const pages = principal ? (await devPublicPublished(env)).map(parsePublishedKey).filter((page) => page !== null) : [];
   return noStoreJson(200, {
     host: url.host,
     publicOrigin: url.origin,
     workbench: '/workbench',
-    pages: [],
+    pages,
     signedIn: principal ? LOCAL_DEVELOPER : null,
     editor: principal !== null,
     may: principal ? devSiteAllowances(env) : [],
     authOrigin: null,
     disabledDistributions: disabledDistributions ?? env.DEV_ARCHIVE?.disabledDistributions ?? [],
-    capabilities: { scopes: DEV_SCOPES_PATH, telemetry: '/__mosetta__/telemetry',
+    capabilities: { scopes: DEV_SCOPES_PATH,
       ...(env.DEV_ARCHIVE ? { members: DEV_MEMBERS_PATH } : {}),
       ...(disabledDistributions ? { palettes: DISTRIBUTIONS_PATH } : {}),
     },
@@ -181,7 +183,7 @@ function devProjectInfo(
   });
 }
 
-export function handleDevContentInfo(
+export async function handleDevContentInfo(
   ...[request, env, principal, reqPath, disabledDistributions]: [
     request: Request,
     env: IDevContentEnv,
@@ -189,7 +191,7 @@ export function handleDevContentInfo(
     path: string,
     disabledDistributions?: readonly string[],
   ]
-): Response | null {
+): Promise<Response | null> {
   if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE) return null;
   const catalogue = handleDevScopeCatalogue(request, env, { authorized: principal !== null, path: reqPath });
   if (catalogue) return catalogue;
@@ -200,7 +202,7 @@ export function handleDevContentInfo(
       ? { devTools: { createTile: DEV_TILES_PATH, projectRoot: env.DEV_APP_ROOT } }
       : {});
   }
-  return devProjectInfo(request, env, { principal, disabledDistributions });
+  return await devProjectInfo(request, env, { principal, disabledDistributions });
 }
 
 /** The dev server selects a real WRITE principal; HTTP identity metadata never selects one. */

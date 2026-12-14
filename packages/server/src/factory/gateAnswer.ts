@@ -2,7 +2,7 @@ import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_HEADER, RECOMPOSE
 import type { ILineInstruction } from '@mosetta/router/core';
 import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
 import { BLOCK_HEADER, ENDPOINT_HEADER, HostContextCodec, IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
-import { TRACE_ID_HEADER } from '@mosetta/telemetry';
+import { TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import { SITE_ICON_HEADER } from '../seo';
 import type { ServerTiming } from '../serverTiming';
 import { CACHE_KEY_PARAM, disabledDistributionsOf, pageCallerWord } from '../siteComposition';

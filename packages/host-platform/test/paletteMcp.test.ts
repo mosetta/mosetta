@@ -5,7 +5,7 @@ import { projectCapabilityAdmissionOf } from '../src/host/projectCapabilityAdmis
 import type { IProjectRecord } from '@mosetta/tenancy';
 
 const forge = '@mosetta/forge';
-const telemetry = '@mosetta/telemetry-app';
+const telemetry = '@mosetta/telemetry';
 const approved = { source: 'host', palette: forge, version: '1.0.0', required: ['host.outbound'], granted: ['host.outbound'], revision: 1 } as const;
 
 function entry(palette: string, names: string[]) {
@@ -25,7 +25,7 @@ async function list(project: Partial<IProjectRecord>, permission: string, count 
     current: { projectId: 'one', may: [{ projectId: 'one', permission, scopeId: '*' }], scopeIds: [] },
   }));
   const config = {
-    projectId: 'one', providers: [], siteCode: {}, telemetry: { reader: {} }, identity: { caller },
+    projectId: 'one', providers: [], siteCode: {}, paletteService: {}, disabledExtensions: project.disabledExtensions, identity: { caller },
     actionCapabilityAdmission: projectCapabilityAdmissionOf(() => Promise.resolve(snapshot)),
   } as unknown as IHostConfig;
   const modules = [
@@ -43,6 +43,8 @@ describe('project palette MCP admission', () => {
     expect((await list({}, '*')).tools).toEqual([]);
     const project = { paletteCapabilities: [approved, { ...approved, palette: telemetry }] };
     expect((await list(project, 'code.edit')).tools).toEqual(['check_code', 'telemetry_schema']);
+    expect((await list({ ...project, disabledExtensions: [{ kind: 'point', palette: telemetry, name: 'mosetta.mcp-tools' }] }, '*')).tools)
+      .toEqual(['check_code', 'release_code']);
     expect((await list(project, 'content.read')).tools).toEqual(['telemetry_schema']);
     expect((await list(project, '*')).tools).toEqual(['check_code', 'release_code', 'telemetry_schema', 'save_dashboard']);
     expect((await list({ ...project, disabledDistributions: [forge, telemetry] }, '*')).tools).toEqual([]);

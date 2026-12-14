@@ -138,7 +138,7 @@ export class PagesPanelModel {
         return DOMAINS_SEGMENT;
       case 'home':
       case 'studio':
-      case 'telemetry':
+      case 'extension':
         return undefined;
     }
   }

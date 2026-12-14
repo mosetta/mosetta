@@ -27,7 +27,7 @@
     "@mosetta/router": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/stores": "workspace:*",
-    "@mosetta/telemetry": "workspace:*",
+    "@mosetta/telemetry-core": "workspace:*",
     "react": "*",
     "zod": "^3"
   },

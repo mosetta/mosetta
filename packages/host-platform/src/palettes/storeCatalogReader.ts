@@ -1,5 +1,5 @@
 // Portable three-tier catalog reader (`index.json` + `<pkg>@<ver>/manifest.json` + `deps/index.json`)
-// and lazy per-tile `<tileBase>.component.json` settings/telemetry loader for @mosetta/host-platform.
+// and lazy per-tile `<tileBase>.component.json` settings loader for @mosetta/host-platform.
 import { mergeTileHosts } from '@mosetta/core/internal';
 import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import {
@@ -12,11 +12,10 @@ import {
   STORE_INDEX_KEY,
 } from '@mosetta/core/catalog';
 import type { IStoreIndex } from '@mosetta/core/catalog';
-import { formatDistributionId, parseBlueprintRef, tileArtifactPath } from '@mosetta/core/naming';
+import { parseBlueprintRef, tileArtifactPath } from '@mosetta/core/naming';
 import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import type { IDescriptorWithTelemetry } from '@mosetta/telemetry/schema';
 import { readReleaseManifestCached, readStoreIndexCached } from './storeCatalogCache';
 import type { IStoreCatalogCaches, IStoreGetHandle, IStoreIndexCacheEntry } from './storeCatalogCache';
 
@@ -173,47 +172,6 @@ export async function enrichDescriptorsWithSettings<T extends ITileDescriptorLik
     const settings = await fetchCachedTileSettings({ handle, cache, cacheKey: `${hostKey}|${jsonKey}`, jsonKey });
     return settings !== undefined ? { ...desc, settings } as T & ICatalogSettingsEntry : desc as T & ICatalogSettingsEntry;
   }));
-}
-
-type TTelemetryFlaggedEntity = ITileDescriptorLike & IDescriptorWithTelemetry & {
-  readonly hasTelemetryEvents?: boolean;
-  readonly hasPaletteTelemetryEvents?: boolean;
-};
-
-async function resolveTelemetryEntity(
-  handle: IStoreGetHandle,
-  entity: TTelemetryFlaggedEntity,
-): Promise<IDescriptorWithTelemetry | null> {
-  if (entity.hasTelemetryEvents !== true && entity.hasPaletteTelemetryEvents !== true) {
-    return (entity.telemetryEvents || entity.paletteTelemetryEvents) ? entity : null;
-  }
-  const ref = entity.reference;
-  const jsonKey = ref?.type === 'distribution' && ref.namespace && ref.version
-    ? tileArtifactPath(formatDistributionId(ref.namespace, ref.version), 'json')
-    : tileArtifactPath(entity.id ?? '', 'json');
-  if (!jsonKey) return null;
-  const res = await handle.get(jsonKey).catch(() => null);
-  if (!res || !res.ok) {
-    await res?.body?.cancel();
-    return null;
-  }
-  return (await res.json().catch(() => null)) as IDescriptorWithTelemetry | null;
-}
-
-/** Loads latest telemetry event descriptors lazily from `index.json` -> `manifest.json` -> flagged `.json` files. */
-export async function loadTelemetryDescriptorsFromStore(
-  handle: IStoreGetHandle,
-  options: { readonly allowedPalettes?: ReadonlySet<string> | null; readonly disabled?: ReadonlySet<string> } = {},
-): Promise<IDescriptorWithTelemetry[]> {
-  const entities = await readStoreCatalog<TTelemetryFlaggedEntity>(handle, {
-    allowedPalettes: options.allowedPalettes,
-    neededVersions: new Map(),
-    allowMissing: true,
-  });
-  if (!entities?.length) return [];
-  const eligible = entities.filter((entity) => !(entity.reference?.namespace && options.disabled?.has(entity.reference.namespace)));
-  const resolved = await Promise.all(eligible.map((entity) => resolveTelemetryEntity(handle, entity)));
-  return resolved.filter((item): item is IDescriptorWithTelemetry => item !== null);
 }
 
 /** Loads merged public descriptors across all configured tile hosts for a set of page references. */

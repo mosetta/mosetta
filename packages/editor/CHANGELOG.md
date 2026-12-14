@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.139
+
+- Load sidebar links and entity badges from enabled Workbench extensions.
+
 ## 0.0.129
 
 - Read pinned external tile catalogs through the Workbench host connection.
@@ -18,7 +22,7 @@
 
 ## 0.0.125
 
-- Let project owners grant program keys permission to manage telemetry alerts and dashboards.
+- Let project owners grant program keys permission to manage project alerts and dashboards.
 
 ## 0.0.124
 
@@ -26,7 +30,7 @@
 
 ## 0.0.123
 
-- Publish the Workbench with `@mosetta/telemetry@0.0.14`.
+- Update the Workbench event client to 0.0.14.
 
 ## 0.0.122
 
@@ -34,8 +38,8 @@
 
 ## 0.0.121
 
-- Add Telemetry Health and Query Explorer with MQL comparisons, funnels, and dataset export.
-- Surface active telemetry alerts in Workbench and add saved dashboards with batched queries.
+- Add Health and Query Explorer with comparisons, funnels, and dataset export.
+- Surface active alerts in Workbench and add saved dashboards with batched queries.
 
 ## 0.0.97
 

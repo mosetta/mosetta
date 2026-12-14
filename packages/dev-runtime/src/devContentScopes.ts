@@ -21,7 +21,7 @@ export function isDevScope(env: IDevContentEnv, scopeId: unknown): scopeId is st
 }
 
 export function devSiteAllowances(env: IDevContentEnv): IProjectAllowance[] {
-  return devScopesOf(env).map(({ id: scopeId }) => ({ projectId: 'dev', permission: '*', scopeId }));
+  return [...devScopesOf(env), { id: '*' }].map(({ id: scopeId }) => ({ projectId: 'dev', permission: '*', scopeId }));
 }
 
 function devRoleCatalogue(env: IDevContentEnv) {

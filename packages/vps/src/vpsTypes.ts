@@ -90,8 +90,7 @@ export interface IVpsEnv {
   readonly SCREENSHOT_SERVICE_TOKEN?: string;
   readonly TELEMETRY_INGEST_URL?: string;
   readonly TELEMETRY_INGEST_SECRET?: string;
-  readonly TELEMETRY_BROWSER_INGEST_URL?: string;
-  readonly SYMBOLICATE_SECRET?: string;
+  readonly SOURCE_MAP_TOKEN?: string;
   readonly CLOUDFLARE_API_TOKEN?: string;
   readonly CLOUDFLARE_ACCOUNT_ID?: string;
   readonly PUBLIC_SCHEME?: 'http' | 'https';

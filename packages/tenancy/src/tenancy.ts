@@ -250,11 +250,3 @@ export type {
   TContentSaveDraftResult,
   TCreatePreviewLeaseDirectResult,
 } from './resources/sqlContentManifest';
-
-export {
-  DEFAULT_TELEMETRY_ALERT_IDS,
-  MAX_ENABLED_TELEMETRY_ALERTS,
-  SqlProjectTelemetryAlerts,
-} from './telemetry/sqlTelemetryAlerts';
-export type { IStoredTelemetryAlertRule } from './telemetry/sqlTelemetryAlerts';
-export { SqlProjectTelemetryDashboards } from './telemetry/sqlTelemetryDashboards';

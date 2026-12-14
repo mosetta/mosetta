@@ -410,9 +410,9 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
-      '@mosetta/telemetry':
+      '@mosetta/telemetry-core':
         specifier: workspace:*
-        version: link:../telemetry
+        version: link:../telemetry-core
 
   packages/di: {}
 
@@ -451,9 +451,6 @@ importers:
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
-      '@mosetta/telemetry':
-        specifier: workspace:*
-        version: link:../telemetry
       '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
@@ -463,6 +460,9 @@ importers:
       react-dom:
         specifier: 19.2.0
         version: 19.2.0(react@19.2.0)
+      zod:
+        specifier: ^3
+        version: 3.25.76
     devDependencies:
       '@types/react':
         specifier: '*'
@@ -470,9 +470,6 @@ importers:
       '@types/react-dom':
         specifier: '*'
         version: 19.2.3(@types/react@19.2.17)
-      zod:
-        specifier: ^3
-        version: 3.25.76
 
   packages/github:
     dependencies:
@@ -521,9 +518,6 @@ importers:
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
-      '@mosetta/telemetry':
-        specifier: workspace:*
-        version: link:../telemetry
       '@mosetta/telemetry-core':
         specifier: workspace:*
         version: link:../telemetry-core
@@ -732,9 +726,9 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
-      '@mosetta/telemetry':
+      '@mosetta/telemetry-core':
         specifier: workspace:*
-        version: link:../telemetry
+        version: link:../telemetry-core
       react:
         specifier: 19.2.0
         version: 19.2.0
@@ -766,9 +760,9 @@ importers:
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di
-      '@mosetta/telemetry':
+      '@mosetta/telemetry-core':
         specifier: workspace:*
-        version: link:../telemetry
+        version: link:../telemetry-core
 
   packages/s3-media:
     dependencies:
@@ -826,9 +820,9 @@ importers:
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
-      '@mosetta/telemetry':
+      '@mosetta/telemetry-core':
         specifier: workspace:*
-        version: link:../telemetry
+        version: link:../telemetry-core
 
   packages/server-action:
     dependencies:
@@ -850,9 +844,9 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
-      '@mosetta/telemetry':
+      '@mosetta/telemetry-core':
         specifier: workspace:*
-        version: link:../telemetry
+        version: link:../telemetry-core
       react:
         specifier: 19.2.0
         version: 19.2.0
@@ -925,22 +919,6 @@ importers:
 
   packages/tar: {}
 
-  packages/telemetry:
-    dependencies:
-      '@jridgewell/trace-mapping':
-        specifier: ^0.3.31
-        version: 0.3.31
-      '@mosetta/core':
-        specifier: workspace:*
-        version: link:../core
-      '@mosetta/telemetry-core':
-        specifier: workspace:*
-        version: link:../telemetry-core
-    devDependencies:
-      '@types/node':
-        specifier: '*'
-        version: 26.6.10
-
   packages/telemetry-core:
     dependencies:
       '@mosetta/core':
@@ -965,9 +943,6 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
-      '@mosetta/telemetry':
-        specifier: workspace:*
-        version: link:../telemetry
 
   packages/testing:
     dependencies:
@@ -986,9 +961,9 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
-      '@mosetta/telemetry':
+      '@mosetta/telemetry-core':
         specifier: workspace:*
-        version: link:../telemetry
+        version: link:../telemetry-core
       '@types/jsdom':
         specifier: ^27.0.0
         version: 27.0.0
@@ -1057,9 +1032,9 @@ importers:
       '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@mosetta/telemetry':
+      '@mosetta/telemetry-core':
         specifier: workspace:*
-        version: link:../telemetry
+        version: link:../telemetry-core
       '@mosetta/workerd':
         specifier: workspace:*
         version: link:../workerd

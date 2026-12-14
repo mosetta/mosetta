@@ -5,6 +5,7 @@ import type { IProjectRecord } from '@mosetta/tenancy';
 import type { IMembersHere } from '../doors/members';
 import type { IHostConfig } from '../host/hostConfigTypes';
 import type { TPeople } from '../host/people';
+import { renderDisabledOf } from '../palettes/installedServices';
 import { projectPermissions } from '../permissions/projectPermissions';
 import type { IPalettesHere } from '../platform/palettesSwitch';
 import type { IProjectConfig } from '../platform/project';
@@ -133,8 +134,8 @@ export function projectConfigFor(
     provisioning: null,
     repositories: repositoryReachOf(platform),
     secrets: platform.secrets,
+    paletteService: platform.paletteService,
     telemetry: platform.telemetry ?? null,
-    telemetryManagement: platform.telemetryManagement ?? null,
     palettes: codeBase ? palettesOf(platform, project, codeBase) : null,
     ...projectPalettePorts(platform, project, { providers, codeBase, catalogFetch: ports.catalogFetch }),
     sitePortability: platform.sitePortabilityFor?.(project) ?? null,
@@ -157,6 +158,7 @@ export function projectConfigFor(
     },
     disabledDistributions: project.disabledDistributions ?? [],
     disabledExtensions: project.disabledExtensions,
+    renderDisabled: renderDisabledOf(project),
     databaseGrant: ports.databaseGrant,
     clientIp: ports.clientIp,
   };

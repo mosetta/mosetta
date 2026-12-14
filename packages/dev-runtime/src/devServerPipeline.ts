@@ -6,8 +6,9 @@ import { PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
 import { ProjectAccess } from '@mosetta/server-action/access';
 import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
-import { DISTRIBUTIONS_PATH } from '@mosetta/host-platform/dev-palettes';
-import { DISABLED_DISTRIBUTIONS_HEADER } from '@mosetta/server/factoryGate';
+import { DISTRIBUTIONS_PATH, readSourceMap } from '@mosetta/host-platform/dev-palettes';
+import type { IDisabledExtension } from '@mosetta/core/internal';
+import { DISABLED_DISTRIBUTIONS_HEADER, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions } from '@mosetta/server/factoryGate';
 import { handleContent } from '@mosetta/server/devContent';
 import { handleMediaUpload, MEDIA_COMPLETE_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/server/mediaUpload';
 import { connectorsFromSingleOrigin } from '@mosetta/stores';
@@ -35,6 +36,7 @@ import {
   CORS,
   CURRENT,
   DEV_CALLER,
+  DEV_PROJECT,
   PROVIDERS_PATH,
   RELOAD_PATH,
   STATUS_PATH,
@@ -58,7 +60,7 @@ export async function resolveDevPrincipal(
   if (env.DEV_ARCHIVE && (reqPath === DEV_MEMBERS_PATH || reqPath === DEV_SCOPES_PATH || reqPath.startsWith(MEDIA_RESOURCE_PATH))) {
     return devContentContext(request, env, false);
   }
-  const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, DISTRIBUTIONS_PATH, '/__mosetta__/site/icon'].includes(reqPath)
+  const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, DISTRIBUTIONS_PATH, '/__mosetta__/site/icon', '/mcp'].includes(reqPath)
     || reqPath.startsWith('/api/server-action')
     || reqPath.startsWith('/__mosetta__/distributions/')
     || reqPath === '/__mosetta__/content/commands'
@@ -78,6 +80,18 @@ export async function handleProtectedDevRoutes(
   options: { readonly env: IDevEnv; readonly state: IDevRuntimeState; readonly reqPath: string; readonly principal: IDevContentPrincipal | null },
 ): Promise<Response | null> {
   const { env, state, reqPath, principal } = options;
+  if (reqPath === '/v1/internal/source-map') {
+    return readSourceMap(request, {
+      secret: process.env.SOURCE_MAP_TOKEN,
+      async readProjectMap(projectId, key) {
+        if (projectId !== DEV_PROJECT || !env.FILES) return null;
+        const map = await diskGet(env, `${CURRENT}/private/${key}`);
+        if (map.ok) return map.text();
+        await map.body?.cancel();
+        return null;
+      },
+    });
+  }
   const palette = await handleLocalPaletteRoute(request, env, { state, principal });
   if (palette) return palette;
   const memory = await handleDevProjectMemory(request, env, principal, reqPath);
@@ -90,7 +104,7 @@ export async function handleProtectedDevRoutes(
   });
   if (command) return command;
   const projectPalettes = reqPath === '/__mosetta__/project' ? await paletteRequestOf(env, state, url.origin) : undefined;
-  const information = handleDevContentInfo(request, env, principal, reqPath, projectPalettes?.disabled);
+  const information = await handleDevContentInfo(request, env, principal, reqPath, projectPalettes?.disabled);
   if (information) return information;
   const devTiles = await handleDevTiles(request, url, { env, reqPath });
   if (devTiles) return devTiles;
@@ -135,7 +149,7 @@ async function serveStaticAsset(request: Request, env: IDevEnv, reqPath: string)
   const key = env.FILES ? keyFor(reqPath) : null;
   if (!env.FILES || !key) return null;
   const extra: Record<string, string> = {};
-  if (key.startsWith('public/') && key.endsWith('.js')) {
+  if (key.startsWith('public/') && key.endsWith('.js') && !process.env.SOURCE_MAP_TOKEN) {
     const rel = key.slice('public/'.length);
     const map = await diskGet(env, `${CURRENT}/private/${rel}.map`);
     if (map.ok) extra.SourceMap = `/private/${rel.split('/').map(encodeURIComponent).join('/')}.map`;
@@ -183,10 +197,12 @@ export async function handleStaticAndContentRoutes(
   return virtualContent ?? handleContent(request, url, contentEnv, reqPath);
 }
 
-export function sanitizeForwardRequest(...[request, principal, disabled, scopeIds = ['common']]: [
-  request: Request, principal: IDevContentPrincipal | null, disabled?: readonly string[], scopeIds?: readonly string[],
+export function sanitizeForwardRequest(...[request, principal, disabled, scopeIds = ['common'], extensions]: [
+  request: Request, principal: IDevContentPrincipal | null, disabled?: readonly string[], scopeIds?: readonly string[], extensions?: readonly IDisabledExtension[],
 ]): Request {
   const headers = new Headers(request.headers);
+  headers.delete(DISABLED_EXTENSIONS_HEADER);
+  if (extensions?.length) headers.set(DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions(extensions));
   headers.delete(DISABLED_DISTRIBUTIONS_HEADER);
   if (disabled?.length) headers.set(DISABLED_DISTRIBUTIONS_HEADER, disabled.join(','));
   headers.delete(IDENTITY_HEADER);
@@ -194,7 +210,7 @@ export function sanitizeForwardRequest(...[request, principal, disabled, scopeId
   if (principal) {
     headers.delete('authorization');
     headers.delete('x-amz-security-token');
-    const may = scopeIds.map((scopeId) => ({ projectId: 'dev', permission: '*', scopeId }));
+    const may = [...scopeIds, '*'].map((scopeId) => ({ projectId: 'dev', permission: '*', scopeId }));
     headers.set(IDENTITY_HEADER, JSON.stringify({ ...JSON.parse(DEV_CALLER) as object, may }));
     headers.set(DRAFT_ACCESS_HEADER, '1');
   }

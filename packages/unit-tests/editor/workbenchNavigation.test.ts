@@ -32,9 +32,9 @@ describe('PM-0007 TopProgressBar styling and WorkbenchNavPolicy', () => {
     expect(WorkbenchNavPolicy.canUseShallow('/workbench/{...rest}', { view: 'list', kind: 'pages' }, { view: 'secrets' })).toBe(false);
     expect(WorkbenchNavPolicy.canUseShallow(null, { view: 'list', kind: 'pages' }, { view: 'secrets' })).toBe(false);
 
-    // Cross-page transitions (to home, telemetry, editor, studio) never use shallow
+    // Cross-page transitions (to home, editor, studio) never use shallow
     expect(WorkbenchNavPolicy.canUseShallow('/workbench/{kind}', { view: 'list', kind: 'pages' }, { view: 'home' })).toBe(false);
-    expect(WorkbenchNavPolicy.canUseShallow('/workbench/{kind}', { view: 'list', kind: 'pages' }, { view: 'telemetry' })).toBe(false);
+    expect(WorkbenchNavPolicy.canUseShallow('/workbench/{kind}', { view: 'list', kind: 'pages' }, { view: 'editor', kind: 'prefabs', page: 'header' })).toBe(false);
     expect(WorkbenchNavPolicy.canUseShallow('/workbench/{kind}', { view: 'list', kind: 'pages' }, { view: 'studio' })).toBe(false);
     expect(WorkbenchNavPolicy.canUseShallow('/workbench/{kind}', { view: 'list', kind: 'pages' }, { view: 'editor', kind: 'pages', page: 'home' })).toBe(false);
   });
@@ -47,7 +47,7 @@ describe('PM-0007 TopProgressBar styling and WorkbenchNavPolicy', () => {
     expect(WorkbenchNavPolicy.prefetchKey({ view: 'home' })).toBe('home');
     expect(WorkbenchNavPolicy.prefetchKey({ view: 'list', kind: 'pages' })).toBe('list');
     expect(WorkbenchNavPolicy.prefetchKey({ view: 'secrets' })).toBe('list');
-    expect(WorkbenchNavPolicy.prefetchKey({ view: 'telemetry' })).toBe('telemetry');
+    expect(WorkbenchNavPolicy.prefetchKey({ view: 'editor', page: 'home', kind: 'pages' })).toBeNull();
     expect(WorkbenchNavPolicy.prefetchKey({ view: 'studio' })).toBeNull();
   });
 });

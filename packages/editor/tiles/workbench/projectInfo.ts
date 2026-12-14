@@ -140,8 +140,6 @@ export const PREVIEW_PROJECT_INFO: IProjectInfo = {
   ],
   signedIn: { login: 'preview@mosetta.dev', via: 'preview' },
   may: [
-    { projectId: 'preview-project', permission: 'pages:write', scopeId: 'common' },
-    { projectId: 'preview-project', permission: 'telemetry:read', scopeId: 'common' },
   ],
   authOrigin: null,
   accountUrl: null,
@@ -153,7 +151,6 @@ export const PREVIEW_PROJECT_INFO: IProjectInfo = {
     secrets: '/__mosetta__/secrets',
     scopes: '/__mosetta__/scopes',
     members: '/__mosetta__/members',
-    telemetry: '/__mosetta__/telemetry',
   },
   described: true,
   icon: null,
@@ -220,11 +217,4 @@ export function useHostDescription(): { readonly info: IProjectInfo | null; read
     };
   }, [preview]);
   return preview ? { info: PREVIEW_PROJECT_INFO, known: true } : state;
-}
-
-/** The host may collect events before the project has installed the Workbench application. */
-export function telemetryEndpoint(project: IProjectInfo, base: string): string | undefined {
-  const pattern = `${base === '/' ? '' : base}/telemetry`;
-  return !project.disabledDistributions.includes('@mosetta/telemetry-app')
-    && project.pages.some((page) => page.pattern === pattern) ? project.capabilities.telemetry : undefined;
 }

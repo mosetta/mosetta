@@ -1,6 +1,6 @@
 import type { ILanguages } from '@mosetta/content/i18n';
 import type { IDisabledExtension, TExtensionSlotMap } from '@mosetta/core/internal';
-import type { ITelemetryEvent } from '@mosetta/telemetry';
+import type { ITelemetryEvent } from '@mosetta/telemetry-core';
 import type { TOverrides } from '../previewOverride';
 import type { fullGraphOf, IBrowserBoot, TTileDescriptors } from '../scriptEntries';
 import type { IHeadTag } from '../seo';

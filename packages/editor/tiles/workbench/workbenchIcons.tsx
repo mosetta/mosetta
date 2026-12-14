@@ -24,18 +24,6 @@ export const ApiIcon = (
   </svg>
 );
 
-export const TelemetryIcon = (
-  <svg viewBox="0 0 16 16"
-       aria-hidden="true">
-    <path d="M1.8 9.2h2.4l1.6-4.4 2.4 6.6 1.8-4.2h1.6l1.1 2h1.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.35"
-          strokeLinecap="round"
-          strokeLinejoin="round" />
-  </svg>
-);
-
 export const DistributionsIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">

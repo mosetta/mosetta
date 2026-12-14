@@ -6,7 +6,7 @@
  *   - `@mosetta/dev-runtime` (`NodeWorkerLoader` node:vm isolate engine)
  *   - `node:sqlite` + `@mosetta/tenancy` (`REGISTRY_MIGRATIONS`, `GcMetadataReader`)
  *   - `@mosetta/host-platform` (`runOperatorGc`, `objectStoreFetch`)
- *   - `@mosetta/telemetry` (`MemoryTelemetryStore`, `TRACE_ID_HEADER`)
+ *   - `@mosetta/telemetry-core` (signed first-party beacons) and the local dev log buffer
  *   - `@mosetta/build` (`checkClientFacetImports` preflight)
  *
  * Serves the exact same HTTP contract exercised by `adapterParity.mjs` against `stage-vps` and `stage-cf`.
@@ -22,8 +22,12 @@ import { runOperatorGc } from '../../../packages/host-platform/src/host-platform
 import { objectStoreFetch } from '../../../packages/host-platform/src/platform';
 import type { IObjectStore, IObjectStoreObject } from '../../../packages/host-platform/src/platform';
 import type { IStoreConnector } from '../../../packages/stores/src/stores';
-import { TRACE_ID_HEADER } from '../../../packages/telemetry/src/index';
-import { MemoryTelemetryStore } from '../../../packages/telemetry/src/memory';
+import { TRACE_ID_HEADER } from '../../../packages/telemetry-core/src/index';
+import { acceptBeacon } from '../../../packages/telemetry-core/src/beacon';
+import { TelemetryTokenService } from '../../../packages/telemetry-core/src/token';
+import { DevLogBuffer } from '../../../packages/dev-runtime/src/devLogBuffer';
+import { TELEMETRY_BEACON_PATH } from '../../../packages/dev-runtime/src/devServerTypes';
+import { appendTelemetryScript } from '../../../packages/server/src/factory/gateTelemetry';
 import { checkClientFacetImports } from '../../../packages/build/src/preflight.mjs';
 
 const E2E_SECRET = process.env.E2E_SIGN_IN_SECRET || `dev-e2e-${crypto.randomBytes(12).toString('hex')}`;
@@ -129,7 +133,8 @@ const pubStore = new MemoryStore();
 const privStore = new MemoryStore();
 const contentStore = new MemoryStore();
 const mediaStore = new MemoryStore();
-const telemetry = new MemoryTelemetryStore();
+const logs = new DevLogBuffer();
+const tokenSecret = crypto.randomBytes(32).toString('hex');
 const workerLoader = new NodeWorkerLoader({ limits: { maxCpuMs: 250 } });
 
 const endpoint = 'https://s3.dev-parity/';
@@ -740,7 +745,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         subdomain: site.subdomain,
         editor: sess?.userId === site.ownerId,
         signedIn: sess ? { id: sess.userId, email: sess.email } : null,
-        capabilities: { telemetry: '/__mosetta__/telemetry' },
+        capabilities: {},
       });
     }
     if (restPath === '/__mosetta__/preview/open') {
@@ -817,45 +822,27 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const palette = url.searchParams.get('palette') ?? '';
       if (!palette) return sendJson(res, 400, { error: { code: 'INVALID_RELEASE' } });
       if (method === 'GET') {
-        return sendJson(res, 200, { palette, version: '0.0.138', source: 'host', owner: true, slots: [], points: [] });
+        return sendJson(res, 200, { palette, version: '0.0.139', source: 'host', owner: true, slots: [], points: [] });
       }
       if (method === 'PATCH') {
         return sendJson(res, 400, { error: { code: 'EXTENSION_NOT_DECLARED', message: 'Extension not declared on release' } });
       }
       return sendJson(res, 405, { error: { code: 'METHOD_NOT_ALLOWED' } });
     }
-    if (restPath === '/__mosetta__/telemetry/emit' && method === 'POST') {
-      if (!sess || sess.userId !== site.ownerId) return sendJson(res, sess ? 403 : 401, { error: 'FORBIDDEN' });
-      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}') as { name?: string; stage?: string; kind?: string; level?: string; attrs?: Record<string, string> };
-      await telemetry.writeBatch([{
-        ts: new Date().toISOString(),
-        projectId: site.id,
-        traceId,
-        spanId: crypto.randomBytes(8).toString('hex'),
-        parentSpanId: '',
-        stage: (body.stage as 'action') ?? 'action',
-        kind: (body.kind as 'custom') ?? 'custom',
-        level: (body.level as 'info') ?? 'info',
-        name: body.name ?? 'parity.probe',
-        message: 'parity telemetry event',
-        path: '/__mosetta__/telemetry/emit',
-        route: '/__mosetta__/telemetry/emit',
-        status: 202,
-        durationMs: 1,
-        tileBrand: '',
-        tileName: '',
-        tileVersion: '',
-        tileSide: '',
-        errorFingerprint: '',
-        attrs: body.attrs ?? {},
-      }]);
-      return sendJson(res, 202, { accepted: 1, traceId });
-    }
-    if (restPath === '/__mosetta__/telemetry/query' && method === 'GET') {
-      if (!sess || sess.userId !== site.ownerId) return sendJson(res, sess ? 403 : 401, { error: 'FORBIDDEN' });
-      const qTrace = url.searchParams.get('traceId') ?? undefined;
-      const result = await telemetry.query({ projectId: site.id, traceId: qTrace, limit: 20 });
-      return sendJson(res, 200, result);
+    if (restPath === TELEMETRY_BEACON_PATH) {
+      const headers = new Headers();
+      if (req.headers.origin) headers.set('origin', req.headers.origin);
+      const request = new Request(url, { method, headers });
+      const reply = await acceptBeacon(request, await readBody(req), { projectId: site.id, tokenSecret, sink: logs });
+      if (reply.ok) {
+        const events = logs.read(new URLSearchParams({ traceId }));
+        if (!events.some((event) => event.projectId === site.id && event.traceId === traceId && event.stage === 'client' && event.name === 'parity.probe')) {
+          throw new Error('The signed event was not recorded in the project log');
+        }
+      }
+      res.writeHead(reply.status, Object.fromEntries(reply.headers));
+      res.end(Buffer.from(await reply.arrayBuffer()));
+      return;
     }
     if (restPath === '/sitemap.xml') {
       const urls = [...site.pages.values()].filter((p) => p.kind === 'pages' && p.liveRev !== null)
@@ -875,7 +862,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
     const matchedPage = [...site.pages.values()].find((p) => p.kind === 'pages' && p.liveRev !== null && (p.pattern === restPath || `/${p.name}` === restPath));
     if (matchedPage) {
-      return sendHtml(res, 200, `<!doctype html><html><head><title>${matchedPage.title}</title></head><body><main>${matchedPage.text}</main></body></html>`);
+      const page = { projectId: site.id, traceId, pageId: matchedPage.name, route: matchedPage.pattern };
+      const ingestToken = await TelemetryTokenService.signIngestToken({ ...page, exp: Math.floor(Date.now() / 1000) + 60 }, tokenSecret);
+      const html = `<!doctype html><html><head><title>${matchedPage.title}</title></head><body><main>${matchedPage.text}</main></body></html>`;
+      const rendered = appendTelemetryScript(new Response(html), { ...page, ingestToken, ingestUrl: TELEMETRY_BEACON_PATH });
+      return sendHtml(res, 200, await rendered.text());
     }
     return sendHtml(res, 404, '<!doctype html><html><body>Not Found</body></html>');
   }

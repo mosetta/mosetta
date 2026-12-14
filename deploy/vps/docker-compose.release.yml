@@ -10,7 +10,6 @@
 #   --profile idp        Self-hosted Pocket ID passkey OIDC provider (https://idp.<PLATFORM_DOMAIN>)
 #   --profile backup     Automated encrypted offsite S3 backups
 #   --profile builder    Cloud Forge tile builder container
-#   --profile telemetry  ClickHouse + telemetry-ingest tracing & web vitals
 
 services:
   caddy:
@@ -144,7 +143,7 @@ services:
       CABINET_PROJECT: ${CABINET_PROJECT:-}
       TELEMETRY_INGEST_URL: ${TELEMETRY_INGEST_URL:-}
       TELEMETRY_INGEST_SECRET: ${TELEMETRY_INGEST_SECRET:-}
-      TELEMETRY_BROWSER_INGEST_URL: ${TELEMETRY_BROWSER_INGEST_URL:-/__mosetta__/t}
+      SOURCE_MAP_TOKEN: ${SOURCE_MAP_TOKEN:-}
     tmpfs:
       - /var/lib/mosetta/isolates:rw,nosuid,nodev,size=512m
     depends_on:
@@ -240,41 +239,6 @@ services:
     networks:
       - mosetta
 
-  clickhouse:
-    profiles:
-      - telemetry
-    image: clickhouse/clickhouse-server:latest-alpine
-    restart: unless-stopped
-    environment:
-      CLICKHOUSE_DB: ${CLICKHOUSE_DATABASE:-mosetta_telemetry}
-      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-mosetta}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
-      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
-    volumes:
-      - clickhouse_data:/var/lib/clickhouse
-      - ./telemetry/clickhouse-low-mem.xml:/etc/clickhouse-server/config.d/low-mem.xml:ro
-    networks:
-      - mosetta
-
-  telemetry-ingest:
-    profiles:
-      - telemetry
-    image: ghcr.io/mosetta/telemetry:${MOSETTA_VERSION:-latest}
-    restart: unless-stopped
-    environment:
-      TELEMETRY_INGEST_PORT: "9100"
-      TELEMETRY_INGEST_SECRET: ${TELEMETRY_INGEST_SECRET:-}
-      CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://clickhouse:8123}
-      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-mosetta_telemetry}
-      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-mosetta}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
-      TELEMETRY_RETENTION_DAYS: ${TELEMETRY_RETENTION_DAYS:-14}
-      TELEMETRY_ROLLUP_RETENTION_DAYS: ${TELEMETRY_ROLLUP_RETENTION_DAYS:-90}
-    depends_on:
-      - clickhouse
-    networks:
-      - mosetta
-
   backup:
     profiles:
       - backup
@@ -327,7 +291,6 @@ volumes:
   sqld_data:
   garage_meta:
   garage_data:
-  clickhouse_data:
   pocket_id_data:
 
 networks:

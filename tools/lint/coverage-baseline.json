@@ -93,9 +93,6 @@
     "packages/tar": {
       "minLines": 91.5
     },
-    "packages/telemetry": {
-      "minLines": 90.5
-    },
     "packages/telemetry-core": {
       "minLines": 90.5
     },

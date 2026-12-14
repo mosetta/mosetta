@@ -1,3 +1,4 @@
+import { fetchPaletteService } from '../host/paletteService';
 import { IdentityError } from '@mosetta/identity';
 import { withBoundedBrowserCaching } from '@mosetta/server/browserCaching';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
@@ -71,6 +72,7 @@ export async function handlePlatformCallerOutbound(
     const forwarded = callerOutboundRequest(request, props, Date.now(), options.clientIpHeader);
     if (forwarded instanceof Response) return forwarded;
     const platform = options.platform();
+    if (props.binding) return await fetchPaletteService(forwarded, props.binding, platform.paletteService);
     const api = apiOriginOf(platform, options.scheme ?? 'https');
     if (api && platform.api && new URL(forwarded.url).origin === api) {
       return await platform.api.fetch(withApiInternalSecret(forwarded, options.internalSecret));

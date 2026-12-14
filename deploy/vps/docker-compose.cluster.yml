@@ -6,9 +6,6 @@
 # Usage on Primary VPS:
 #   docker compose -f deploy/vps/docker-compose.yml -f deploy/vps/docker-compose.cluster.yml up -d
 #
-# Optional telemetry + builder profiles work identically:
-#   docker compose -f deploy/vps/docker-compose.yml -f deploy/vps/docker-compose.cluster.yml --profile telemetry up -d
-
 services:
   nats:
     image: nats:2-alpine
@@ -47,10 +44,6 @@ services:
     ports:
       - "${CLUSTER_BIND_IP}:3900:3900"
       - "${CLUSTER_BIND_IP}:3902:3902"
-
-  clickhouse:
-    ports:
-      - "${CLUSTER_BIND_IP}:8123:8123"
 
 volumes:
   nats_data:

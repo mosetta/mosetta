@@ -6,6 +6,7 @@ import { tileScopeClass } from '@mosetta/react/internal';
 import type { TActionCapability } from '@mosetta/server-action/core';
 import { ConfirmDialog } from '@mosetta/ui';
 import '@mosetta/ui/dialog.css';
+import { announceExtensionChange } from '../workbench/extensionChanges';
 import { useHostCapability } from '../workbench/projectInfo';
 import { NativePaletteContent } from './nativePaletteContent';
 import { PaletteCapabilityFields } from './paletteCapabilitiesFields';
@@ -48,6 +49,10 @@ function useCapabilitySettings({ palettes, path, initial }: IPaletteSettingsProp
       return null;
     }
     setSnapshot(reply.value);
+    const outbound = reply.value.capabilities.find((cap) => cap.name === 'host.outbound' && cap.required);
+    if (outbound && !outbound.granted) {
+      announceExtensionChange({ kind: 'palette', palette: reply.value.palette, enabled: false });
+    }
     setSelected(new Set(reply.value.capabilities.filter((offer) => offer.granted).map((offer) => offer.name)));
     return reply.value;
   };

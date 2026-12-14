@@ -26,7 +26,7 @@
   "dependencies": {
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
-    "@mosetta/telemetry": "workspace:*"
+    "@mosetta/telemetry-core": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

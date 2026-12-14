@@ -149,10 +149,6 @@ async function importMcp() {
   return import('../../mcp/src/mcp.ts');
 }
 
-async function importTelemetrySchema() {
-  return import('../../telemetry/src/schemaCatalog.ts');
-}
-
 async function importVpsProviders() {
   return import('../../vps/src/vpsProviders.ts');
 }
@@ -1268,8 +1264,8 @@ describe('Feature 10: Tenancy, host-platform & services', () => {
   });
 });
 
-describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => {
-  describe('Tier 1: Embedded runtime, editor models, MCP tools, telemetry & VPS loopback', () => {
+describe('Feature 11: Editor, MCP, VPS & Cloudflare adapters', () => {
+  describe('Tier 1: Embedded runtime, editor models, MCP tools & VPS loopback', () => {
     it('builds canonical tileRefs, catalog, distribution IDs, and detectVersion in EmbeddedEditorRuntime', async () => {
       const { EmbeddedEditorRuntime } = await importEditorEmbedded();
 
@@ -1364,21 +1360,6 @@ describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => 
       expect(described.reference).toBe('@acme/ui@1.0.0/card/component');
     });
 
-    it('preserves scoped brand and nested tileName in TelemetrySchemaCatalog.build', async () => {
-      const { TelemetrySchemaCatalog } = await importTelemetrySchema();
-
-      const cat = TelemetrySchemaCatalog.build('proj_1', [
-        {
-          reference: { namespace: '@acme/shop', name: 'forms/button', version: '1.2.3' },
-          paletteTelemetryEvents: [{ name: 'shop.ready', stage: 'client', description: 'Ready', fields: {} }],
-          telemetryEvents: [{ name: 'btn.clicked', stage: 'client', description: 'Clicked', fields: {} }],
-        },
-      ]);
-      expect(cat.schemaHash).toBeTruthy();
-      expect(cat.groups.some((g) => g.brand === 'mosetta-host')).toBe(true);
-      expect(cat.groups.some((g) => g.brand === '@acme/shop' && g.tileName === 'forms/button' && g.version === '1.2.3')).toBe(true);
-    });
-
     it('serves scoped @scope/pkg and %40scope%2Fpkg artifacts via VPS providers & VpsInternalLoopback', async () => {
       const { resolveVpsProviders } = await importVpsProviders();
       const { VpsInternalLoopback } = await importVpsLoopback();
@@ -1429,7 +1410,7 @@ describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => 
     });
   });
 
-  describe('Tier 2: Editor boundaries, MCP errors, telemetry dedup, VPS security & deploy configs', () => {
+  describe('Tier 2: Editor boundaries, MCP errors, VPS security & deploy configs', () => {
     it('rejects invalid brand/semver in roleRoute and ignores prefab refs in BlockDraftRules', async () => {
       const { roleRoute } = await importEditorRoleRoutes();
       const { BlockDraftRules } = await importEditorBlockDrafts();
@@ -1469,21 +1450,6 @@ describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => 
         version: 1,
         palettes: { '@acme/other': { latest: '1.0.0', versions: ['1.0.0'] } },
       })).toBeNull();
-    });
-
-    it('deduplicates repeated palette and tile telemetry groups in TelemetrySchemaCatalog.build', async () => {
-      const { TelemetrySchemaCatalog } = await importTelemetrySchema();
-
-      const desc = {
-        reference: { namespace: '@acme/shop', name: 'forms/button', version: '1.2.3' },
-        paletteTelemetryEvents: [{ name: 'shop.ready', stage: 'client', description: 'Ready', fields: {} }],
-        telemetryEvents: [{ name: 'btn.clicked', stage: 'client', description: 'Clicked', fields: {} }],
-      };
-      const cat = TelemetrySchemaCatalog.build('proj_1', [desc, desc]);
-      const paletteGroups = cat.groups.filter((g) => g.brand === '@acme/shop' && !g.tileName);
-      const tileGroups = cat.groups.filter((g) => g.brand === '@acme/shop' && g.tileName === 'forms/button');
-      expect(paletteGroups).toHaveLength(1);
-      expect(tileGroups).toHaveLength(1);
     });
 
     it('rejects POST bucket reads and non-public origins in VpsInternalLoopback', async () => {

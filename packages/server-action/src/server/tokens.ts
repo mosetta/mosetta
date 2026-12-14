@@ -1,6 +1,6 @@
 import { SingleDiToken } from '@mosetta/di';
 import type { IStoreConnector } from '@mosetta/stores';
-import type { ITelemetry, ITelemetryEvent } from '@mosetta/telemetry';
+import type { ITelemetry, ITelemetryEvent } from '@mosetta/telemetry-core';
 import type { ICallerFetch, ISiteOfCall } from '../core/core';
 import { ServerActionInvariantError } from '../errors';
 

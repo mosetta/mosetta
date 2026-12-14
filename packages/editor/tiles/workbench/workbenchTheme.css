@@ -131,7 +131,7 @@
   background: var(--nc-surface-hover);
 }
 
-/* Panels: Pages, Tree, Canvas chrome, Home, Access, Distributions, API, Scopes, Assistant, Telemetry */
+/* Panels: Pages, Tree, Canvas chrome, Home, Access, Distributions, API, Scopes, Assistant */
 .workbench[data-theme='dark'] .pages-panel,
 .workbench[data-theme='dark'] .tree-view,
 .workbench[data-theme='dark'] .canvas-view,

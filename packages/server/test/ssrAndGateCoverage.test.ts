@@ -7,7 +7,7 @@ import { MANIFEST_PATH } from '@mosetta/content/manifest';
 import { GONE_PREFIX, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { ROOTS_PATH } from '@mosetta/content/roots';
 import type { ConnectorHandle } from '@mosetta/stores';
-import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
+import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import { contentObject, devPathOf, handleContent, listContentKeys } from '../src/devContent';
 import type { IContentEnv, IFetcher } from '../src/devContentManifest';
 import { runAndCacheAnswer } from '../src/factory/gateAnswer';

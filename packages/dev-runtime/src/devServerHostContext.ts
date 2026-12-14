@@ -16,7 +16,9 @@ import { createDevStoreReadFactory } from './devStoreReads';
 import { IntersectionLimitError } from './errors';
 import type { IIntersectionLimits } from './errors';
 import { isBlockedInternalUrl } from './limits';
-import type { NodeProjectDatabase } from './nodeSqlStorage';
+import type { IDatabaseGrantProps } from '@mosetta/server/database';
+import { DEV_PROJECT } from './devServerTypes';
+import { NodeProjectDatabase } from './nodeSqlStorage';
 
 export interface ILocalOutboundOptions {
   readonly localOrigins: ReadonlySet<string>;
@@ -71,8 +73,30 @@ export function wrapLoaderWithLocalOutbound(
 
 export interface IDevHostContextDeps {
   readonly db: NodeProjectDatabase;
+  readonly databaseDir: string;
   readonly secrets: IDevRuntimeFetchers['secrets'];
   readonly shutdownSignal: AbortSignal;
+}
+
+// Only the trusted execution adapter chooses the database. Keep palette files separate from
+// both the site's application database and the managed content and consent registry.
+function databaseFactory(deps: IDevHostContextDeps) {
+  const databases = new Map<string, NodeProjectDatabase>();
+  deps.shutdownSignal.addEventListener('abort', () => {
+    for (const database of databases.values()) database.close();
+    databases.clear();
+  }, { once: true });
+  return ({ props }: { props: IDatabaseGrantProps }) => {
+    if (deps.shutdownSignal.aborted) return null;
+    if (props.project === DEV_PROJECT) return deps.db;
+    if (!/^palette-[0-9a-f]{40}$/.test(props.project)) return null;
+    let database = databases.get(props.project);
+    if (!database) {
+      database = new NodeProjectDatabase(deps.databaseDir, { fileName: `${props.project}.sqlite` });
+      databases.set(props.project, database);
+    }
+    return database;
+  };
 }
 
 export function buildDevHostContext(
@@ -85,7 +109,7 @@ export function buildDevHostContext(
       StoreCapability: ({ props }: { readonly props: IHostStoreGrant }) => createStoreCapability(props, state.localFetch),
       DevSecrets: createDevSecretsFactory(deps.secrets),
       DevStoreRead: createDevStoreReadFactory(env),
-      DatabaseCapability: () => deps.db,
+      DatabaseCapability: databaseFactory(deps),
       DevCallerOutbound: ({ props }: { readonly props: IDevContentCallbackProps }) => ({
         fetch: async (callbackRequest: Request): Promise<Response> => {
           try {

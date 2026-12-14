@@ -2,7 +2,7 @@
 /**
  * PM-0032 Unified 3-Adapter Contract Parity Suite (`dev-runtime` <-> `stage-vps` <-> `stage-cf`).
  *
- * Runs the exact same 17 end-to-end contract scenarios against any of the 3 adapters with
+ * Runs the exact same 18 end-to-end contract scenarios against any of the 3 adapters with
  * ZERO provider-specific skips (`if (isVps) skip` is forbidden — failures are reported honestly):
  *
  *   --adapter dev-runtime   Spawns pure-Node devRuntimeParityHost.ts on 127.0.0.1:0 (PR gate)
@@ -40,7 +40,7 @@ export const PARITY_SCENARIOS = [
   { id: 'server_action_auth_and_schema', category: 'ServerAction', title: 'ServerAction auth guard, validation & execution' },
   { id: 'rbac_owner_vs_editor_vs_anon', category: 'RBAC', title: 'Owner vs non-member editor (403) vs anonymous (401)' },
   { id: 'upgrade_plan_and_rollback', category: 'Upgrade & Rollback', title: 'PM-0003 upgrade plan, batches & rollback contract' },
-  { id: 'telemetry_trace_id_and_query', category: 'Telemetry', title: 'x-mosetta-trace-id propagation, emit & query' },
+  { id: 'telemetry_trace_id_and_query', category: 'Telemetry', title: 'SSR trace ID, signed browser beacon and optional palette trace lookup' },
   { id: 'operator_gc_dry_run', category: 'GC (PM-0035)', title: 'Operator GC fail-closed auth & dry-run plan' },
   { id: 'cross_palette_extensions_contract', category: 'Extensions (PM-0070)', title: 'Data Extension Point broker & palette extensions toggle contract' },
   { id: 'token_revocation_and_cleanup', category: 'Cleanup', title: 'Program token revocation (401) & site retirement (404)' },
@@ -809,53 +809,52 @@ async function runAdapterParity({ adapter, outPath }) {
       return `entities=${summary.totalEntities} (green=${summary.green}, yellow=${summary.yellow}, red=${summary.red})`;
     });
 
-    // 15. Telemetry traceId propagation, emit & query
+    // 15. Catch mismatched SSR traces, missing browser credentials and broken beacon forwarding.
     await runScenario('telemetry_trace_id_and_query', async () => {
-      const probeTraceId = `019b1234-5678-7abc-8def-${crypto.randomBytes(6).toString('hex')}`;
-      const homeTrace = await httpFetch(`${siteOrigin}/`, {
-        headers: { 'x-mosetta-trace-id': probeTraceId },
-      });
-      if (homeTrace.status !== 200) {
-        throw new Error(`GET ${siteOrigin}/ returned ${homeTrace.status}`);
+      const traceId = `019b1234-5678-7abc-8def-${crypto.randomBytes(6).toString('hex')}`;
+      const page = await httpFetch(`${siteOrigin}/`, { headers: { 'x-mosetta-trace-id': traceId } });
+      if (page.status !== 200 || page.res.headers.get('x-mosetta-trace-id') !== traceId) {
+        throw new Error(`SSR did not preserve the request trace (HTTP ${page.status})`);
       }
-      const echoedHome = homeTrace.res.headers.get('x-mosetta-trace-id');
-      if (echoedHome !== probeTraceId) {
-        throw new Error(`Expected echoed x-mosetta-trace-id=${probeTraceId} on SSR home, got ${echoedHome}`);
-      }
-      const projDesc = await httpFetch(`${siteOrigin}/__mosetta__/project`, { jar: ownerJar });
-      const projJson = projDesc.status === 200 ? parseJson(projDesc.text, 'project.telemetry') : null;
-      const hasTelemetryCap = Boolean(projJson?.capabilities?.telemetry);
-
-      const emit = await httpFetch(`${siteOrigin}/__mosetta__/telemetry/emit`, {
-        jar: ownerJar,
+      const script = /<script\b[^>]*\bid="mosettaTelemetry"[^>]*>([\s\S]*?)<\/script>/i.exec(page.text);
+      const origin = new URL(siteOrigin).origin;
+      const events = [{ name: 'parity.probe', kind: 'event', stage: 'client', attrs: { adapter } }];
+      const send = (token, source = origin) => httpFetch(`${siteOrigin}/__mosetta__/t`, {
         method: 'POST',
-        headers: {
-          origin: siteOrigin,
-          'content-type': 'application/json',
-          'x-mosetta-trace-id': probeTraceId,
-        },
-        body: JSON.stringify({ name: 'parity.probe', stage: 'action', kind: 'custom', level: 'info', attrs: { adapter } }),
+        headers: { origin: source, 'content-type': 'text/plain;charset=UTF-8', 'x-mosetta-trace-id': traceId },
+        body: JSON.stringify({ token, events }),
       });
-      if (!hasTelemetryCap) {
-        if (emit.status !== 503) {
-          throw new Error(`Host without telemetry sink expected 503 on emit, got ${emit.status}`);
+      const denied = await send('invalid');
+      if (!script) {
+        if (denied.status !== 503) throw new Error(`Missing SSR token without an unconfigured sink (HTTP ${denied.status})`);
+        return 'SSR trace preserved, unconfigured beacon rejected (503)';
+      }
+      if (denied.status !== 403) throw new Error(`Invalid beacon token expected 403, got ${denied.status}`);
+      const config = JSON.parse(script[1]);
+      if (config.ingestUrl !== '/__mosetta__/t' || config.traceId !== traceId || !config.ingestToken) {
+        throw new Error('SSR supplied invalid first-party beacon settings');
+      }
+      const foreign = await send(config.ingestToken, 'https://other.invalid');
+      if (foreign.status !== 403) throw new Error(`Cross-origin beacon expected 403, got ${foreign.status}`);
+      const accepted = await send(config.ingestToken);
+      if (accepted.status !== 202 || JSON.parse(accepted.text).accepted !== 1 || accepted.res.headers.get('x-mosetta-trace-id') !== traceId) {
+        throw new Error(`Signed beacon did not accept one correlated event (HTTP ${accepted.status})`);
+      }
+      const catalog = await mcp.rpc('tools/list', { site: subdomain });
+      const tools = catalog.result?.tools;
+      if (!Array.isArray(tools)) throw new Error('Site MCP tool discovery failed');
+      const names = new Set(tools.map((tool) => tool.name));
+      const expected = ['telemetry_schema', 'telemetry_query', 'site_health', 'lookup_trace', 'list_dashboards', 'save_dashboard'];
+      if (!expected.some((name) => names.has(name))) return 'SSR trace preserved, signed beacon accepted, optional palette tools absent';
+      if (!expected.every((name) => names.has(name))) throw new Error('Incomplete site telemetry MCP tool catalog');
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const trace = await mcp.callTool('lookup_trace', { site: subdomain, traceId });
+        if (trace.rows?.some((row) => row.traceId === traceId && row.name === 'parity.probe' && row.stage === 'client')) {
+          return 'SSR trace preserved, signed event found through lookup_trace';
         }
-        return `traceId echoed on SSR; sink=unconfigured(503 fail-closed)`;
+        await sleep(1000);
       }
-      if (emit.status !== 202 && emit.status !== 200) {
-        throw new Error(`POST /__mosetta__/telemetry/emit returned ${emit.status}: ${emit.text.slice(0, 200)}`);
-      }
-      const echoed = emit.res.headers.get('x-mosetta-trace-id');
-      if (echoed !== probeTraceId) {
-        throw new Error(`Expected echoed x-mosetta-trace-id=${probeTraceId}, got ${echoed}`);
-      }
-      const query = await httpFetch(`${siteOrigin}/__mosetta__/telemetry/query?traceId=${encodeURIComponent(probeTraceId)}`, {
-        jar: ownerJar,
-      });
-      if (query.status !== 200) {
-        throw new Error(`GET /__mosetta__/telemetry/query returned ${query.status}: ${query.text.slice(0, 200)}`);
-      }
-      return `traceId echoed & query=200`;
+      throw new Error('Accepted browser event did not reach the trace returned by the palette');
     });
 
     // 16. PM-0035 Operator GC fail-closed auth & dry-run

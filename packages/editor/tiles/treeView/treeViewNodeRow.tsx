@@ -7,7 +7,7 @@ import type { IUpgrade } from '../content/catalogVersions';
 import type { IPrefabTree } from '../content/contentCommon';
 import { TreeViewModel } from './treeViewModel';
 import { NodeRowBadges, PrefabRows, TreeMoveZone, TreeSlotRow } from './treeViewParts';
-import { TelemetryAlertBadge } from '../telemetryWorkspace/activeTelemetryAlerts';
+import { EntityBadge } from '../workbench/entityBadge';
 
 export interface INodeRowProps {
   readonly node: IBlueprintNodeDoc;
@@ -131,8 +131,8 @@ function NodeRowHeader({ props, foldable, isFolded, disconnected }: {
             data-tooltip={rootTooltip}>
         {isRoot ? `${label} (root)` : label}
       </span>
-      {state.kind === 'pages' ? <TelemetryAlertBadge target={{ nodeId: node.id, page: state.pageName, pattern: state.doc?.pattern }}
-                                                     testId="tree-telemetry-alert-badge" /> : null}
+      {state.kind === 'pages' ? <EntityBadge target={{ kind: 'block', id: node.id, page: state.pageName, pattern: state.doc?.pattern }}
+                                             testId="tree-entity-badge" /> : null}
       <NodeRowBadges nodeId={node.id}
                      upgrade={upgrades.get(node.id)}
                      disconnected={disconnected}

@@ -5,8 +5,7 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IRenderEnv, IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ILocalPalettePlatform } from '@mosetta/host-platform/dev-palettes';
-import type { TelemetryIngestController } from '@mosetta/telemetry/ingest';
-import type { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
+import type { DevLogBuffer } from './devLogBuffer';
 import type { IDevContentEnv } from './devContent';
 import type { IDevSecretsEnv } from './devSecrets';
 import type { IFetcher } from './diskFetcher';
@@ -24,7 +23,7 @@ export const S3_PREFIX = '/__mosetta_s3__/';
 export const CONTENT_PUBLIC_PREFIX = '/__mosetta__/';
 export const CONTENT_PRIVATE_PREFIX = '/__mosetta__/content/';
 export const RELOAD_PATH = '/__mosetta__/reload';
-export const TELEMETRY_PATH = '/__mosetta__/telemetry';
+export const TELEMETRY_PATH = '/__mosetta__/logs';
 export const TELEMETRY_BEACON_PATH = '/__mosetta__/t';
 export const STATUS_PATH = '/__mosetta_dev__/status.json';
 export const PROVIDERS_PATH = '/__mosetta__/providers';
@@ -168,8 +167,7 @@ export interface IParsedRegistry {
 }
 
 export interface IDevTelemetryState {
-  readonly store: MemoryTelemetryStore;
-  readonly ingest: TelemetryIngestController;
+  readonly store: DevLogBuffer;
   readonly secret: string;
 }
 

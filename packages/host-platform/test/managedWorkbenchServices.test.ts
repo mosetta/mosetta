@@ -13,7 +13,7 @@ function page(name: string, pattern: string): IContentEntityRecord {
 
 const shell = page('workbench', '/workbench/{...rest}');
 const version = '0.0.1';
-const telemetry = '@mosetta/telemetry-app';
+const telemetry = '@mosetta/telemetry';
 const route = '/workbench/telemetry';
 
 async function plan(...[pattern, palette = telemetry, source = 'host', entities = [shell]]: [string, string?, string?, IContentEntityRecord[]?]) {

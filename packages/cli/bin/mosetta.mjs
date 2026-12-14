@@ -472,7 +472,7 @@ switch (cmd) {
     try {
       const parsed = parseLogsArgs(args);
       if (parsed.help) {
-        sectionLog('logs')('usage: mosetta logs [--site <url|subdomain>] [--trace <id>] [--level <level>] [--stage <stage>] [--q <expr>] [--limit <n>] [--tail] [--aggregate] [--raw] [--json]');
+        sectionLog('logs')('usage: mosetta logs [--site <url|subdomain>] [--trace <id>] [--level <level>] [--stage <stage>] [--q <expr>] [--limit <n>] [--tail] [--raw] [--json]');
         break;
       }
       const result = await runLogs(root, parsed);
@@ -560,8 +560,8 @@ switch (cmd) {
       '      Manage site or local dev secrets and settings (value read from stdin).',
       '  doctor [--env <url>] [--root <dir>] [--target <name>] [--offline] [--json]',
       '      Check project config/build readiness or read-only environment readiness with --env <url>.',
-      '  logs [--site <url|subdomain>] [--trace <id>] [--level <level>] [--stage <stage>] [--q <expr>] [--limit <n>] [--tail] [--aggregate] [--raw] [--json]',
-      '      Query, aggregate, or tail project telemetry logs with symbolicated error stacks.',
+      '  logs [--site <url|subdomain>] [--trace <id>] [--level <level>] [--stage <stage>] [--q <expr>] [--limit <n>] [--tail] [--raw] [--json]',
+      '      Read or tail the development log buffer.',
       '  version <patch|minor|major> [--package <name>]',
       '      Bump the distribution version before a new release.',
     ].join('\n'));

@@ -1,6 +1,6 @@
 import { SingleDiToken } from '@mosetta/di';
 import type { DiContainer, TConstructable } from '@mosetta/di';
-import type { ITelemetry } from '@mosetta/telemetry';
+import type { ITelemetry } from '@mosetta/telemetry-core';
 import { ILoadedTile } from './tile';
 import type { ISsrRenderChannel } from './headWriter';
 

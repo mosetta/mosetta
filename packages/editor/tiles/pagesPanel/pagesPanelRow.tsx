@@ -10,7 +10,7 @@ import { Lit } from './pagesPanelPrimitives';
 import { RouteExpander } from './pagesPanelRevisions';
 import { useRouteRowActions } from './pagesPanelRowActions';
 import { FoldedRouteTags, RouteRowModals, RouteTreeActions } from './pagesPanelRowParts';
-import { TelemetryAlertBadge } from '../telemetryWorkspace/activeTelemetryAlerts';
+import { EntityBadge } from '../workbench/entityBadge';
 
 export interface IRouteItemProps {
   readonly words: IEntityWords;
@@ -107,8 +107,8 @@ function RouteRowLine(options: {
         <Lit text={text}
              indices={lit} />
       </span>
-      <TelemetryAlertBadge target={{ page: route.entity.name, pattern: route.pattern }}
-                           testId="pages-telemetry-alert-badge" />
+      {words.kind === 'pages' ? <EntityBadge target={{ kind: 'page', id: route.entity.name, pattern: route.pattern }}
+                                             testId="pages-entity-badge" /> : null}
       {!expanded && (
         <FoldedRouteTags entity={route.entity}
                          live={live}

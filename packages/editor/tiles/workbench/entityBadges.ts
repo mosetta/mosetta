@@ -9,7 +9,11 @@ export const ENTITY_BADGES_EXTENSION_POINT = 'mosetta.entity-badges';
 
 export interface IEntityBadgeTarget {
   readonly kind: 'page' | 'block' | 'palette';
+  /** Page name, block ID or palette namespace. */
   readonly id: string;
+  readonly page?: string | null;
+  readonly pattern?: string;
+  readonly version?: string;
 }
 
 export interface IEntityBadgePayload {

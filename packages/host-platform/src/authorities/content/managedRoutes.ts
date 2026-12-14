@@ -33,7 +33,7 @@ export function isManagedRoute(pattern: unknown): pattern is string {
 // An exact route, draft, or any other locked parent still takes precedence.
 const WORKBENCH_SLOTS = new Map([
   ['/workbench/forge', '@mosetta/forge'],
-  ...['', '/events', '/metrics', '/catalog'].map((suffix) => [`/workbench/telemetry${suffix}`, '@mosetta/telemetry-app'] as const),
+  ...['', '/events', '/metrics', '/catalog'].map((suffix) => [`/workbench/telemetry${suffix}`, '@mosetta/telemetry'] as const),
 ]);
 
 export function managedRouteConflicts(

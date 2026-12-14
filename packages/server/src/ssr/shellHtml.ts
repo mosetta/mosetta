@@ -11,7 +11,7 @@ import { DOCUMENT_QUERY_PARAM } from '@mosetta/core/internal';
 import type { IRouteMatch } from '@mosetta/core';
 import { DEGRADED_HEADER } from '@mosetta/router/core';
 import { parseBlueprintRef } from '@mosetta/runtime/naming';
-import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
+import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import { SsrTimeoutError } from '../errors';
 import { MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER } from '../factory/shared';
 import { safeScriptJson } from '../internal/httpHelpers';
@@ -153,6 +153,11 @@ export async function renderShellDocument(binding: ISsrBinding, request: Request
   }
 }
 
+function tracePageId(page: IBlueprint): string {
+  if (typeof page.name === 'string' && page.name) return page.name;
+  return typeof page.id === 'string' && /^[\x21-\x7e]{1,128}$/.test(page.id) ? page.id : '';
+}
+
 function emitSsrDegradedTelemetry(options: {
   readonly env: ISiteLineEnv | undefined;
   readonly request: Request;
@@ -168,7 +173,7 @@ function emitSsrDegradedTelemetry(options: {
     stage: 'ssr',
     host: url.host,
     route: typeof page.pattern === 'string' ? page.pattern : url.pathname,
-    pageId: typeof page.name === 'string' ? page.name : '',
+    pageId: tracePageId(page),
     path: url.pathname,
     tile: { brand: ref?.pkg, name: ref?.tile, version: ref?.version, side: 'ssr' },
   });
@@ -211,7 +216,7 @@ export async function renderLiveDocument(options: {
     envelope: { ...page, meta, route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: slice, ...(origin ? { origin } : {}), ...lookOf(env) },
     preview: false,
     matchedRoute: typeof page.pattern === 'string' ? page.pattern : '',
-    matchedPage: typeof page.name === 'string' ? page.name : '',
+    matchedPage: tracePageId(page),
     seo,
     boot,
     app: null,

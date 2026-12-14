@@ -13,7 +13,11 @@
     "src"
   ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./token": "./src/token.ts",
+    "./client": "./src/client.ts",
+    "./http": "./src/httpSink.ts",
+    "./beacon": "./src/beacon.ts"
   },
   "devDependencies": {
     "@types/node": "*"

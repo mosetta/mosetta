@@ -20,12 +20,20 @@ describe('workbench address', () => {
     expect(WorkbenchAddress.basePathOf('/workbench/{...rest}', '/workbench/pages')).toBe('/workbench');
     expect(WorkbenchAddress.basePathOf('/editor/{...tail}', '/')).toBe('/editor');
     expect(WorkbenchAddress.basePathOf('/workbench', '/x')).toBe('/workbench');
-    expect(WorkbenchAddress.basePathOf('/workbench/telemetry', '/workbench/telemetry')).toBe('/workbench');
-    expect(WorkbenchAddress.basePathOf('/workbench/telemetry/events', '/workbench/telemetry/events')).toBe('/workbench');
-    expect(WorkbenchAddress.basePathOf('/workbench/telemetry/metrics', '/workbench/telemetry/metrics')).toBe('/workbench');
-    expect(WorkbenchAddress.basePathOf('/admin/workbench/telemetry/events', '/admin/workbench/telemetry/events')).toBe('/admin/workbench');
+    expect(WorkbenchAddress.basePathOf('/workbench/analytics', '/workbench/analytics')).toBe('/workbench');
+    expect(WorkbenchAddress.basePathOf('/workbench/analytics/events', '/workbench/analytics/events')).toBe('/workbench');
+    expect(WorkbenchAddress.basePathOf('/workbench/analytics/metrics', '/workbench/analytics/metrics')).toBe('/workbench');
+    expect(WorkbenchAddress.basePathOf('/admin/workbench/analytics/events', '/admin/workbench/analytics/events')).toBe('/admin/workbench');
     expect(WorkbenchAddress.basePathOf(null, '/workbench/pages/home')).toBe('/workbench');
     expect(WorkbenchAddress.basePathOf(null, '/')).toBe('/');
+  });
+
+  it('leaves exact pages to their owning palette and keeps catch-all fallbacks on Home', () => {
+    const path = '/admin/workbench/quality/events';
+    const { view, base } = WorkbenchAddress.shellLocation(path, path, query(''));
+    expect(view).toEqual({ view: 'extension', path });
+    expect(WorkbenchAddress.pathOfView(base, view).pathname).toBe(path);
+    expect(WorkbenchAddress.shellLocation('/admin/workbench/{...rest}', path, query('')).view).toEqual({ view: 'home' });
   });
 
   it('the path names the view: home, a list, the editor with its page and version', () => {

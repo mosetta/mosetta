@@ -27,7 +27,7 @@ function useToolsOffered(): Map<string, IToolOffered[]> | null {
   const [modules, setModules] = useState<readonly IOfferingModule[] | null>(null);
   useEffect(() => {
     let live = true;
-    void fetch('/api/server-action/', { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+    void fetch('/api/server-action/?mcp=1', { headers: { accept: 'application/json' }, credentials: 'same-origin' })
       .then(async (res) => (res.ok ? (await res.json() as { modules?: IOfferingModule[] }).modules ?? [] : []))
       .catch(() => [])
       .then((found) => live && setModules(found));

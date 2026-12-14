@@ -3,11 +3,11 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/mosetta/mosetta/main/deploy/vps/install.sh | sh
-#   sh install.sh [install | upgrade | add-worker | clickhouse-tools]
+#   sh install.sh [install | upgrade | add-worker]
 #
 # Non-interactive overrides:
 #   MOSETTA_DIR=/opt/mosetta PLATFORM_DOMAIN=example.com PROJECTS_DOMAIN=example.com
-#   ENABLE_POCKET_ID=1 ENABLE_BACKUP=0 ENABLE_TELEMETRY=0 MOSETTA_VERSION=latest
+#   ENABLE_POCKET_ID=1 ENABLE_BACKUP=0 MOSETTA_VERSION=latest
 
 set -eu
 
@@ -89,15 +89,6 @@ download_file() {
   fi
 }
 
-cmd_clickhouse_tools() {
-  for file in docker-compose.clickhouse-s3.yml clickhouse-backup.sh clickhouse-restore.sh \
-    clickhouse/entrypoint.sh clickhouse/maintenance.sh clickhouse/client.xml \
-    systemd/mosetta-clickhouse-backup.service systemd/mosetta-clickhouse-backup.timer; do
-    download_file "$file" "${MOSETTA_DIR}/$file"
-  done
-  chmod +x "${MOSETTA_DIR}/clickhouse-backup.sh" "${MOSETTA_DIR}/clickhouse-restore.sh"
-}
-
 cmd_install() {
   require_docker
   info "Installing Mosetta self-hosted VPS into ${MOSETTA_DIR}"
@@ -135,16 +126,6 @@ cmd_install() {
     BACKUP_ENCRYPTION_KEY="$(rand_b64 32)"
   fi
 
-  prompt_val ENABLE_TELEMETRY "Enable ClickHouse telemetry & tracing (--profile telemetry)? (1=yes, 0=no)" "0"
-  CLICKHOUSE_PASSWORD=""
-  TELEMETRY_INGEST_URL=""
-  TELEMETRY_INGEST_SECRET=""
-  if [ "$ENABLE_TELEMETRY" = "1" ]; then
-    CLICKHOUSE_PASSWORD="$(rand_hex 24)"
-    TELEMETRY_INGEST_URL="http://telemetry-ingest:9100"
-    TELEMETRY_INGEST_SECRET="$(rand_hex 32)"
-  fi
-
   mkdir -p "$MOSETTA_DIR"
   info "Downloading Docker Compose release stack and config files..."
   download_file "docker-compose.release.yml" "${MOSETTA_DIR}/docker-compose.yml"
@@ -154,10 +135,6 @@ cmd_install() {
   download_file "edge-upstreams.caddy" "${MOSETTA_DIR}/edge-upstreams.caddy"
   download_file "garage.toml" "${MOSETTA_DIR}/garage.toml"
   download_file "nats.conf" "${MOSETTA_DIR}/nats.conf"
-  download_file "telemetry/clickhouse-low-mem.xml" "${MOSETTA_DIR}/telemetry/clickhouse-low-mem.xml"
-
-  cmd_clickhouse_tools
-
   ENV_PATH="${MOSETTA_DIR}/.env"
   if [ -f "$ENV_PATH" ]; then
     info "Existing ${ENV_PATH} found — preserving existing secrets."
@@ -231,12 +208,9 @@ BACKUP_ENCRYPTION_KEY=${BACKUP_ENCRYPTION_KEY}
 BACKUP_INTERVAL_MINUTES=360
 BACKUP_RETENTION_COUNT=30
 
-TELEMETRY_INGEST_URL=${TELEMETRY_INGEST_URL}
-TELEMETRY_INGEST_SECRET=${TELEMETRY_INGEST_SECRET}
-TELEMETRY_BROWSER_INGEST_URL=/__mosetta__/t
-CLICKHOUSE_DATABASE=mosetta_telemetry
-CLICKHOUSE_USER=mosetta
-CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD}
+TELEMETRY_INGEST_URL=
+TELEMETRY_INGEST_SECRET=
+SOURCE_MAP_TOKEN=
 EOF
     chmod 600 "$ENV_PATH"
   fi
@@ -244,7 +218,6 @@ EOF
   PROFILES=""
   [ "$ENABLE_POCKET_ID" = "1" ] && PROFILES="$PROFILES --profile idp"
   [ "$ENABLE_BACKUP" = "1" ] && PROFILES="$PROFILES --profile backup"
-  [ "$ENABLE_TELEMETRY" = "1" ] && PROFILES="$PROFILES --profile telemetry"
 
   info "Starting Mosetta stack..."
   # shellcheck disable=SC2086
@@ -311,6 +284,5 @@ case "$CMD" in
   install) cmd_install ;;
   upgrade) cmd_upgrade ;;
   add-worker) cmd_add_worker ;;
-  clickhouse-tools) cmd_clickhouse_tools ;;
-  *) fail "Unknown command '${CMD}'. Usage: install.sh [install | upgrade | add-worker | clickhouse-tools]" ;;
+  *) fail "Unknown command '${CMD}'. Usage: install.sh [install | upgrade | add-worker]" ;;
 esac

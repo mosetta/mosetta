@@ -1,8 +1,8 @@
 import { DiContainer } from '@mosetta/di';
 import type { IBlueprintNode, IBlueprint } from '@mosetta/core';
-import { NOOP_TELEMETRY } from '@mosetta/telemetry';
-import type { IClientTelemetryConfig, ITelemetry } from '@mosetta/telemetry';
-import { ClientTelemetry } from '@mosetta/telemetry/client';
+import { NOOP_TELEMETRY } from '@mosetta/telemetry-core';
+import type { IClientTelemetryConfig, ITelemetry } from '@mosetta/telemetry-core';
+import { ClientTelemetry } from '@mosetta/telemetry-core/client';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from './pageManager';
 import { MemoryRefViews, REF_VIEWS_TOKEN } from './refs';
 import {

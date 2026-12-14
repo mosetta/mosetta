@@ -2,21 +2,18 @@ import { parseTileId } from '@mosetta/core/naming';
 import type { IDescribedAction } from '@mosetta/server-action/core';
 import type { IOfferingModule } from '@mosetta/server-action/mcp';
 import { PRIMARY_TILE_HOST, tileHostOf } from '@mosetta/stores';
-import { TELEMETRY_MANAGE_PERMISSION } from '@mosetta/telemetry/management';
 import type { IHostConfig } from './hostConfigTypes';
 import { mayHere, maySomewhere } from './people';
+import { COLLECTOR, FORGE } from '../palettes/installedServices';
 
-const FORGE = '@mosetta/forge';
-const TELEMETRY = '@mosetta/telemetry-app';
-const names = new Map([
-  ...['check_code', 'build_draft', 'release_code'].map((name) => [name, FORGE] as const),
-  ...['site_health', 'telemetry_schema', 'telemetry_query', 'lookup_trace', 'list_dashboards', 'save_dashboard']
-    .map((name) => [name, TELEMETRY] as const),
-]);
+const names = new Map<string, string>([FORGE, COLLECTOR].flatMap(({ palette, tools }) => tools.map((name) => [name, palette] as const)));
+
+type TMcpProject = Pick<IHostConfig, 'projectId' | 'providers' | 'actionCapabilityAdmission' | 'disabledDistributions'
+  | 'disabledExtensions' | 'people' | 'scopeIds' | 'paletteService' | 'siteCode'>;
 
 /** The shared base catalog is visible before a project opts into either service. */
 export function requiresPaletteConsent(palette: string): boolean {
-  return palette === FORGE || palette === TELEMETRY;
+  return palette === FORGE.palette || palette === COLLECTOR.palette;
 }
 
 export function isPaletteMcpQuery(request: Request, url: URL): boolean {
@@ -24,7 +21,7 @@ export function isPaletteMcpQuery(request: Request, url: URL): boolean {
 }
 
 interface IAccess {
-  readonly config: IHostConfig;
+  readonly config: TMcpProject;
   readonly person: string;
 }
 
@@ -32,22 +29,23 @@ function hasOperation({ config, person }: IAccess, permission: NonNullable<IDesc
   return (permission.target === 'resource' ? maySomewhere : mayHere)(config, person, permission.name);
 }
 
-function telemetryAllowed({ config, person }: IAccess, readOnly: boolean): boolean {
-  return Boolean(config.telemetry?.reader)
-    && (readOnly || mayHere(config, person, TELEMETRY_MANAGE_PERMISSION) || mayHere(config, person, 'content.edit'));
-}
-
 function permitted({ config, person }: IAccess, pkg: string, action: IDescribedAction): boolean {
   const { permission, mcp } = action;
   if (!mcp || (names.has(mcp.name) && names.get(mcp.name) !== pkg)) return false;
   if (permission && !hasOperation({ config, person }, permission)) return false;
-  if (pkg === FORGE) return Boolean(config.siteCode) && mayHere(config, person, mcp.name === 'release_code' ? 'code.release' : 'code.edit');
-  if (pkg === TELEMETRY) return telemetryAllowed({ config, person }, mcp.readOnly === true);
+  if (pkg === FORGE.palette) return Boolean(config.siteCode) && mayHere(config, person, mcp.name === 'release_code' ? 'code.release' : 'code.edit');
+  if (pkg === COLLECTOR.palette) return Boolean(config.paletteService)
+    && (mcp.readOnly === true || mayHere(config, person, pkg + '.manage') || mayHere(config, person, 'content.edit'));
   return Boolean(permission) || (mcp.readOnly === true ? maySomewhere(config, person, 'content.read') : maySomewhere(config, person, 'content.edit'));
 }
 
 function legacyOffer(action: IDescribedAction): IDescribedAction | null {
   return action.tool && names.has(action.tool) ? null : action;
+}
+
+function toolsDisabled(config: TMcpProject, pkg: string, source: string): boolean {
+  return config.disabledExtensions?.some((item) => item.palette === pkg && item.kind === 'point'
+    && item.name === 'mosetta.mcp-tools' && (!item.source || item.source === source)) ?? false;
 }
 
 async function approvedAction(access: IAccess, moduleId: string, action: IDescribedAction): Promise<IDescribedAction | null> {
@@ -58,6 +56,7 @@ async function approvedAction(access: IAccess, moduleId: string, action: IDescri
     || !/^[a-zA-Z0-9_-]{1,64}$/.test(mcp.name) || !permitted(access, ref.pkg, action)) return null;
   const provider = config.providers.find((entry) => entry.store === 'private-code' && entry.palettes?.includes(ref.pkg));
   const source = provider ? tileHostOf(provider) : PRIMARY_TILE_HOST;
+  if (toolsDisabled(config, ref.pkg, source)) return null;
   if (requiresPaletteConsent(ref.pkg) && source !== PRIMARY_TILE_HOST) return null;
   if (!config.actionCapabilityAdmission) return null;
   const outcome = await config.actionCapabilityAdmission({
@@ -68,20 +67,15 @@ async function approvedAction(access: IAccess, moduleId: string, action: IDescri
   return { ...action, tool: mcp.name, description: mcp.description, readOnly: mcp.readOnly === true };
 }
 
-/** One host-bound identity and one strong project snapshot for the entire listing, including service callbacks. */
-export async function paletteMcpListing(config: IHostConfig, response: Response): Promise<Response> {
+/** Apply the same snapshot and consent checks to authenticated local and remote MCP listings. */
+export async function approvedMcpListing(bounded: TMcpProject | null, person: string | null, response: Response): Promise<Response> {
   if (!response.ok) return response;
-  const caller = await config.identity?.caller();
-  const person = caller?.person.id;
-  const current = caller?.current;
-  const allowed = person && current && current.projectId === config.projectId && current.may.some((grant) => grant.projectId === config.projectId);
-  const bounded = allowed ? { ...config, people: new Map([[person, current.may]]), scopeIds: current.scopeIds } : null;
   const listing = await response.json() as { modules: IOfferingModule[] };
   const namesTaken = new Set<string>();
   const duplicates = new Set<string>();
   const modules = await Promise.all(listing.modules.map(async (entry) => {
     const actions = await Promise.all(entry.actions.map(async (action) => {
-      const offer = !action.mcp ? legacyOffer(action) : bounded ? await approvedAction({ config: bounded, person: person! }, entry.module, action) : null;
+      const offer = !action.mcp ? legacyOffer(action) : bounded && person ? await approvedAction({ config: bounded, person }, entry.module, action) : null;
       if (offer?.tool) {
         if (namesTaken.has(offer.tool)) duplicates.add(offer.tool);
         namesTaken.add(offer.tool);
@@ -93,4 +87,15 @@ export async function paletteMcpListing(config: IHostConfig, response: Response)
   return Response.json({ modules: modules.map((entry) => ({
     ...entry, actions: entry.actions.filter((action) => !action.mcp || !duplicates.has(action.mcp.name)),
   })) }, { headers: { 'cache-control': 'no-store' } });
+}
+
+/** One host-bound identity and one strong project snapshot for the entire listing, including service callbacks. */
+export async function paletteMcpListing(config: IHostConfig, response: Response): Promise<Response> {
+  if (!response.ok) return response;
+  const caller = await config.identity?.caller();
+  const person = caller?.person.id;
+  const current = caller?.current;
+  const allowed = person && current && current.projectId === config.projectId && current.may.some((grant) => grant.projectId === config.projectId);
+  const bounded = allowed ? { ...config, people: new Map([[person, current.may]]), scopeIds: current.scopeIds } : null;
+  return approvedMcpListing(bounded, allowed ? person : null, response);
 }

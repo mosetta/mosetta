@@ -30,14 +30,14 @@ afterEach(() => {
 
 const baseSnapshot: IPaletteExtensionsSnapshot = {
   owner: true,
-  palette: '@mosetta/telemetry-app',
+  palette: '@example/quality',
   version: '1.0.0',
   source: 'host',
   slots: [
-    { id: '@mosetta/telemetry-app@1.0.0/alertBanner/component', tile: 'alertBanner', target: 'workbench.home.banners', order: 10, enabled: true },
+    { id: '@example/quality@1.0.0/alertBanner/component', tile: 'alertBanner', target: 'workbench.home.banners', order: 10, enabled: true },
   ],
   points: [
-    { moduleId: '@mosetta/telemetry-app@1.0.0/alerts/server', action: 'entityBadges', point: 'mosetta.entity-badges', description: 'Active error badges', enabled: true },
+    { moduleId: '@example/quality@1.0.0/alerts/server', action: 'entityBadges', point: 'mosetta.entity-badges', description: 'Active error badges', enabled: true },
   ],
 };
 
@@ -60,7 +60,7 @@ describe('PaletteExtensionSettings', () => {
       return Promise.resolve(Response.json(responses.shift()));
     }));
 
-    mount(createElement(PaletteExtensionSettings, { palette: '@mosetta/telemetry-app', version: '1.0.0' }));
+    mount(createElement(PaletteExtensionSettings, { palette: '@example/quality', version: '1.0.0' }));
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -89,13 +89,35 @@ describe('PaletteExtensionSettings', () => {
     expect(document.querySelector('[data-test-id="palette-extension-status"]')?.textContent).toContain('Disabled workbench.home.banners.');
   });
 
+  it('groups MCP tools under a single independent point and persists its checkbox', async () => {
+    const tools = ['check', 'verify'].map((action) => ({ ...baseSnapshot.points[0], action, point: 'mosetta.mcp-tools' }));
+    const requests: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => {
+      if (typeof init.body === 'string') requests.push(JSON.parse(init.body));
+      const points = [...baseSnapshot.points, ...tools.map((tool) => ({ ...tool, enabled: !init.body }))];
+      return Promise.resolve(Response.json({ ...baseSnapshot, points }));
+    }));
+    mount(createElement(PaletteExtensionSettings, { palette: baseSnapshot.palette, version: baseSnapshot.version }));
+    await act(() => Promise.resolve());
+    const inputs = document.querySelectorAll<HTMLInputElement>('input[data-extension-name="mosetta.mcp-tools"]');
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0].checked).toBe(true);
+    await act(async () => {
+      inputs[0].click();
+      await Promise.resolve();
+    });
+    expect(requests).toEqual([{ name: 'mosetta.mcp-tools', kind: 'point', enabled: false }]);
+    expect(inputs[0].checked).toBe(false);
+    expect(document.querySelector<HTMLInputElement>('input[data-extension-name="mosetta.entity-badges"]')?.checked).toBe(true);
+  });
+
   it('hides the panel when a palette declares no extensions and disables toggles for non-owners', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({
       ...baseSnapshot,
       owner: false,
     }))));
 
-    mount(createElement(PaletteExtensionSettings, { palette: '@mosetta/telemetry-app', version: '1.0.0' }));
+    mount(createElement(PaletteExtensionSettings, { palette: '@example/quality', version: '1.0.0' }));
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();

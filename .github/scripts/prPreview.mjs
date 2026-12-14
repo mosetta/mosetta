@@ -45,7 +45,7 @@ const HOST_LAYER_PREFIXES = [
   'packages/auth-service/',
   'packages/media/',
   'packages/services/',
-  'packages/telemetry/',
+  'packages/telemetry-core/',
 ];
 
 function buildTargets() {

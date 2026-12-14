@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 describe('PM-0036 mosetta doctor --env and VPS one-time bootstrap owner token', () => {
-  it('mosetta doctor --env performs read-only checks for surfaces, assets, OIDC, CORS, migrations, and telemetry', async () => {
+  it('mosetta doctor --env performs read-only checks for surfaces, assets, OIDC, CORS and migrations', async () => {
     const parsed = parseDoctorArgs(['doctor', '--env', 'https://mosetta.dev', '--json']);
     expect(parsed.envUrl).toBe('https://mosetta.dev');
     expect(parsed.json).toBe(true);
@@ -49,12 +49,6 @@ describe('PM-0036 mosetta doctor --env and VPS one-time bootstrap owner token', 
       }
       if (url === 'https://api.mosetta.dev/v1/operator/migrate') {
         return Promise.resolve(Response.json({ ok: true, ioOps: [], creations: [] }));
-      }
-      if (url === 'https://docs.mosetta.dev/__mosetta__/project') {
-        return Promise.resolve(Response.json({ capabilities: { telemetry: '/__mosetta__/telemetry' } }));
-      }
-      if (url === 'https://docs.mosetta.dev/__mosetta__/telemetry/query?limit=1') {
-        return Promise.resolve(Response.json({ error: { code: 'UNAUTHORIZED' } }, { status: 401 }));
       }
       return Promise.resolve(new Response('not found', { status: 404 }));
     };

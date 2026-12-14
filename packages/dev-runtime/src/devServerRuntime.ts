@@ -163,6 +163,7 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
     const db = projectDatabase;
     const ctx = buildDevHostContext(env, state, {
       db,
+      databaseDir: options.databaseDir,
       secrets: options.fetchers.secrets,
       shutdownSignal: shutdownController.signal,
     });

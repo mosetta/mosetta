@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import { NOOP_TELEMETRY } from '@mosetta/telemetry';
-import type { ITelemetry } from '@mosetta/telemetry';
+import { NOOP_TELEMETRY } from '@mosetta/telemetry-core';
+import type { ITelemetry } from '@mosetta/telemetry-core';
 import { TELEMETRY_TOKEN } from '@mosetta/runtime/client';
 import { useDiOptional } from './di';
 import { useNodeOptional } from './NodeContext';

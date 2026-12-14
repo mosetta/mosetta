@@ -1,3 +1,4 @@
+import type { IDisabledExtension } from '@mosetta/core/internal';
 import type { IModuleDescriptor } from '@mosetta/content';
 import { databaseOf } from '@mosetta/server-action/server';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
@@ -15,6 +16,7 @@ import { handlePaletteCapabilities, PALETTE_CAPABILITIES_PATH, paletteReleaseNee
 import { handlePaletteExtensions, PALETTE_EXTENSIONS_PATH } from '../platform/paletteExtensionsHttp';
 import { DISTRIBUTIONS_PATH, handlePalettesSwitch } from '../platform/palettesSwitch';
 import { palettesKeyOf, platformDistributionsOf } from '../platform/provisioningStores';
+import { renderDisabledOf } from './installedServices';
 import { projectPalettePorts } from '../wiring/platformWiringPalettes';
 import { EXTERNAL_CODE_PATH, externalCatalogFetch, externalCodeProviders, serveExternalCode } from './externalCodeStore';
 import { enrichDescriptorsWithSettings, loadMergedPublicDescriptors } from './storeCatalogReader';
@@ -35,6 +37,8 @@ export interface ILocalPaletteRequest {
   readonly catalogFetch: typeof fetch;
   readonly paletteKey: string;
   readonly disabled: readonly string[];
+  readonly disabledExtensions: readonly IDisabledExtension[];
+  readonly renderDisabled: readonly string[];
   readonly admit: TProjectCapabilityAdmission;
   nativePolicy(palette: string, version: string): Promise<{ serverAllowed: boolean; needsConsent: boolean }>;
   serve(request: Request, editor: boolean, pages?: TLocalManagedPalettePages): Promise<Response | null>;
@@ -155,6 +159,8 @@ export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror:
         catalogFetch,
         paletteKey: palettesKeyOf(project),
         disabled: project.disabledDistributions ?? [],
+        disabledExtensions: project.disabledExtensions ?? [],
+        renderDisabled: renderDisabledOf(project),
         admit: projectCapabilityAdmissionOf(() => Promise.resolve(project)),
         async nativePolicy(palette, version) {
           const release = await ports.paletteCapabilities.offers({ palette, version });
@@ -201,3 +207,7 @@ export type { IManagedPaletteRelease } from '../authorities/content/managedPalet
 export { isManagedRoute, managedRouteConflicts } from '../authorities/content/managedRoutes';
 export { SystemPageError } from '../authorities/content/systemPageArtifacts';
 export type { IContentEntityRecord, IContentPaletteOrigin } from '@mosetta/tenancy';
+export { paletteDatabaseId, fetchPaletteService } from '../host/paletteService';
+export { approvedMcpListing, isPaletteMcpQuery } from '../host/paletteMcp';
+export { COLLECTOR, collectorBinding, disabledAtPath } from './installedServices';
+export { readSourceMap } from '../host/sourceMaps';

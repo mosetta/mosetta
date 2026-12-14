@@ -17,20 +17,11 @@ import type { ICallerDestination } from './callerOutbound';
 import { runUnmeasured } from './hostActionTelemetry';
 import type { TActionMeasure } from './hostActionTelemetry';
 import type { IHostConfig } from './hostConfigTypes';
+import { COLLECTOR } from '../palettes/installedServices';
+import { serviceExecution } from './paletteService';
 import { requiresPaletteConsent } from './paletteMcp';
-import { TELEMETRY_PATH } from './hostTelemetry';
 import { DOMAINS_PATH } from '../platform/projectDomainsHttp';
 import { EXTERNAL_CODE_PATH } from '../palettes/externalCodeStore';
-
-/** A service must hold this explicit palette grant to call the project telemetry tools. */
-export const TELEMETRY_SERVICE_GRANT = '@mosetta/editor/telemetry';
-
-export const TELEMETRY_CALLBACK_DOORS: ICallerDestination['paths'] = [
-  { path: `${TELEMETRY_PATH}/schema`, methods: ['GET'] },
-  { path: `${TELEMETRY_PATH}/query`, methods: ['POST'] },
-  { path: `${TELEMETRY_PATH}/alerts/active`, methods: ['GET'] },
-  { path: `${TELEMETRY_PATH}/dashboards`, methods: ['GET', 'POST'] },
-];
 
 const DOMAIN_ACTION_METHODS = new Map([
   ['listProjectDomains', 'GET'], ['addProjectDomain', 'POST'],
@@ -39,7 +30,6 @@ const DOMAIN_ACTION_METHODS = new Map([
 
 export interface IHostCallbackDoors {
   readonly content?: boolean;
-  readonly telemetry?: boolean;
   readonly domainMethod?: string;
   readonly externalCatalog?: boolean;
 }
@@ -58,7 +48,7 @@ export function hostCallbackDestinations(
   code?: ISiteCode | null,
   doors: IHostCallbackDoors | boolean = false,
 ): readonly ICallerDestination[] {
-  const { content, telemetry, domainMethod, externalCatalog } = typeof doors === 'boolean' ? { content: doors } : doors;
+  const { content, domainMethod, externalCatalog } = typeof doors === 'boolean' ? { content: doors } : doors;
   const destinations: ICallerDestination[] = [{ origin, paths: [
     { path: '/api/server-action', prefix: true, methods: ['GET', 'HEAD', 'POST'] },
     ...['project', 'tools', 'scopes', 'services', 'repositories'].map((name) => ({ path: '/__mosetta__/' + name, methods: ['GET'] })),
@@ -67,7 +57,6 @@ export function hostCallbackDestinations(
     { path: '/__mosetta__/invitations', methods: ['GET', 'POST'] },
     { path: '/__mosetta__/preview/share', methods: ['POST'] },
     { path: '/__mosetta__/preview/open', methods: ['GET'] },
-    ...(telemetry ? TELEMETRY_CALLBACK_DOORS : []),
     ...(content && domainMethod ? [{ path: DOMAINS_PATH, methods: [domainMethod] }] : []),
     ...(content ? [{ path: SITE_ICON_COMMAND_PATH, methods: ['POST'] }, { path: CONTENT_COMMAND_PATH, methods: ['POST'] }, { path: PROJECT_MEMORY_PATH, methods: ['POST'] }, ...['upload', 'complete', 'publish', 'share'].map((name) => ({ path: '/__mosetta__/media/' + name, methods: ['POST'] })), { path: '/__mosetta__/media/resource', prefix: true, methods: ['GET', 'HEAD'] }] : []),
   ] }];
@@ -91,6 +80,8 @@ export type TCapabilityPolicy = (
 ) => boolean | Promise<boolean>;
 
 interface IHostExecutionConfig {
+  readonly paletteService?: IHostConfig['paletteService'];
+  readonly databaseGrant?: IHostConfig['databaseGrant'];
   readonly preview?: IHostPreview;
   readonly resourceReadAuthority?: IResourceReadAuthorityBinding;
   readonly projectId?: string | null;
@@ -226,14 +217,6 @@ function forgeDestination(code: ISiteCode | null | undefined, target: IExecution
 function actionCallbackDestinations(config: IHostExecutionConfig, input: IActionCallback): readonly ICallerDestination[] {
   const ref = parseTileId(input.target.moduleId);
   if (ref?.pkg === '@mosetta/forge' && !externalTarget(input.target)) return [forgeDestination(config.siteCode, input.target)];
-  if (ref?.pkg === '@mosetta/telemetry-app' && !externalTarget(input.target)) {
-    return [{ origin: input.origin, paths: [
-      ...TELEMETRY_CALLBACK_DOORS,
-      { path: `${TELEMETRY_PATH}/pipeline`, methods: ['GET'] },
-      { path: `${TELEMETRY_PATH}/alerts`, methods: ['GET', 'POST'] },
-      ...['dashboards', 'alerts'].map((area) => ({ path: `${TELEMETRY_PATH}/${area}/`, prefix: true, methods: ['PATCH', 'DELETE'] })),
-    ] }];
-  }
   if (!externalTarget(input.target)) return hostCallbackDestinations(input.origin, config.siteCode, {
     content: input.content !== null,
     domainMethod: config.domainsAvailable && input.target.actionName ? DOMAIN_ACTION_METHODS.get(input.target.actionName) : undefined,
@@ -259,6 +242,10 @@ function callableExports(ctx: IHostContext | undefined): boolean {
   return typeof ctx?.exports?.CallerOutbound === 'function';
 }
 
+function checkCallerProject(caller: IIdentityRequestCaller | null, projectId: string): void {
+  if (caller && caller.current.projectId !== projectId) throw new IdentityError('INVALID_CONFIG');
+}
+
 function maySkipCallback(evaluation: ICapabilityEvaluation, available: boolean): boolean {
   return !available || !evaluation.needsStore && !evaluation.needsOutbound;
 }
@@ -278,8 +265,12 @@ export function hostExecutionOf(
     if (maySkipCallback(evaluated, available)) return { request, callerOutbound: null, ...blockFlag };
     if (!config.projectId) throw new IdentityError('INVALID_CONFIG');
     const caller = await measure('callback.caller', () => identity.callbackCaller());
-    if (caller && caller.current.projectId !== config.projectId) throw new IdentityError('INVALID_CONFIG');
+    checkCallerProject(caller, config.projectId);
     const url = new URL(request.url);
+    const palette = parseTileId(target.moduleId)?.pkg;
+    if (palette === COLLECTOR.palette) {
+      return serviceExecution(config, { request, target, ctx, caller, palette, projectId: config.projectId, evaluation: evaluated });
+    }
     const grants = await resolveExecutionGrants(identity, config, {
       origin: url.origin,
       ctx,

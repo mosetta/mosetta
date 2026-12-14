@@ -9,16 +9,16 @@ import { siteIconAddress } from '@mosetta/content/siteIcon';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
 import type { TRequestExecution } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
+import { acceptBeacon, BEACON_MAX_BYTES } from '@mosetta/telemetry-core/beacon';
+import { TELEMETRY_BEACON_PATH } from './hostTelemetry';
 import { StoreConnectors } from '@mosetta/stores';
-import { TELEMETRY_MANAGE_PERMISSION } from '@mosetta/telemetry/management';
 import { callerOf, isEditingSurface, PREVIEW_SHARE_PATH } from './gateKeeper';
 import { HOST_PROJECT, INSTALLATIONS_PATH, SERVICES_PATH } from './hostConfigTypes';
 import type { IHostConfig } from './hostConfigTypes';
-import { editorsOnly, jsonError } from './hostHeaders';
+import { boundedBody, editorsOnly, jsonError } from './hostHeaders';
 import { openPreview, sharePreview } from './hostPreviewDoors';
 import type { TKeepAlive } from './hostPreviewDoors';
 import { handleHostSecrets, SECRETS_PATH } from './hostSecrets';
-import { handleHostTelemetry, TELEMETRY_PATH } from './hostTelemetry';
 import { handleSettingsMigrationRequest, SETTINGS_MIGRATE_PATH } from '../authorities/content/migrationIsolateRunner';
 import { isMember, mayHere, mayOf } from './people';
 import { PREVIEW_DRAFTS_PATH, serveDrafts } from './previewOverride';
@@ -46,15 +46,13 @@ export function hostCapabilitiesOf(config: IHostConfig): THostCapabilities {
   if (config.mediaFetch) declared.media = MEDIA_UPLOAD_PATH;
   if (config.secrets) declared.secrets = SECRETS_PATH;
   if (config.serviceCall) declared.services = SERVICES_PATH;
-  if (config.telemetry?.reader) declared.telemetry = TELEMETRY_PATH;
   return declared;
 }
 
 /** the host's paths whose answer depends on who may edit */
 export function hostNeedsEditors(pathname: string): boolean {
   return pathname === CONTENT_COMMAND_PATH || pathname === SETTINGS_MIGRATE_PATH || pathname === PROJECT_PATH || pathname === TRANSLATE_PATH || pathname === MEDIA_UPLOAD_PATH || pathname === MEDIA_LIST_PATH || pathname === PREVIEW_SHARE_PATH
-    || pathname === PREVIEW_OPEN_PATH || pathname === SECRETS_PATH || pathname === SERVICES_PATH
-    || pathname === TELEMETRY_PATH || pathname.startsWith(`${TELEMETRY_PATH}/`);
+    || pathname === PREVIEW_OPEN_PATH || pathname === SECRETS_PATH || pathname === SERVICES_PATH;
 }
 
 async function readManifestSummary(config: IHostConfig): Promise<{ pages: { pattern: string; name: string; rev: number }[]; icon: string | null }> {
@@ -105,6 +103,11 @@ export function tryCommandDoor(
   options: { readonly config: IHostConfig; readonly keepAlive: TKeepAlive },
 ): Promise<Response> | null {
   const { config, keepAlive } = options;
+  if (pathname === TELEMETRY_BEACON_PATH) {
+    return keepAlive(boundedBody(request, BEACON_MAX_BYTES).then((body) => acceptBeacon(request, body, {
+      projectId: config.projectId ?? HOST_PROJECT, ...config.telemetry,
+    })));
+  }
   if (pathname === PROJECT_MEMORY_PATH) {
     return Promise.resolve(config.projectMemoryCommands ? keepAlive(config.projectMemoryCommands(request)) : jsonError(501, 'PROJECT_MEMORY_AUTHORITY_UNAVAILABLE'));
   }
@@ -134,17 +137,6 @@ export function tryHostEditorDoor<C extends IHostConfig>(
   }
   if (pathname === SECRETS_PATH) {
     return editorsOnly(request, config, (session) => handleHostSecrets(request, session, config.secrets, config.projectId, mayHere(config, session.sub, 'secrets.manage')));
-  }
-  if (pathname === TELEMETRY_PATH || pathname.startsWith(`${TELEMETRY_PATH}/`)) {
-    return editorsOnly(request, config, (session) => handleHostTelemetry(request, config.projectId ?? HOST_PROJECT, config.telemetry?.reader, {
-      providers: config.providers,
-      disabledDistributions: config.disabledDistributions,
-      fetchImpl: config.siteFetch ?? undefined,
-      sink: config.telemetry?.sink,
-      canReadCode: mayHere(config, session.sub, 'code.edit') || mayHere(config, session.sub, 'code.release'),
-      management: config.telemetryManagement,
-      canManage: mayHere(config, session.sub, TELEMETRY_MANAGE_PERMISSION) || mayHere(config, session.sub, 'content.edit'),
-    }));
   }
   return null;
 }

@@ -39,9 +39,6 @@ jobs:
           - image: builder
             dockerfile: apps/builder/Dockerfile
             context: apps/builder
-          - image: telemetry
-            dockerfile: deploy/vps/telemetry/Dockerfile
-            context: .
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

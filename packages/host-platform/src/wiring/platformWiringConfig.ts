@@ -1,3 +1,5 @@
+import { collectorBinding } from '../palettes/installedServices';
+import type { IPaletteService } from '../host/paletteService';
 import type { ITranslator } from '@mosetta/content/i18n-host';
 import { Errors } from '@mosetta/core';
 import { isValidPackageName } from '@mosetta/core/naming';
@@ -22,8 +24,6 @@ import { DEFAULT_EDIT_PAGES } from '../host/hostConfigTypes';
 import type { IDefaultService, IHostTelemetry, IRateLimiter } from '../host/hostConfigTypes';
 import { hostTelemetryOf } from '../host/hostTelemetry';
 import type { ITelemetryEnv } from '../host/hostTelemetry';
-import { telemetryManagementOf } from '../host/telemetry/telemetryManagement';
-import type { ITelemetryManagementStores } from '../host/telemetry/telemetryManagement';
 import type { IHttpFetcher } from '../internal/internalAuth';
 import type { ISitePortabilityHere } from '../platform/sitePortabilityHttp';
 import { identityAccountUrlOf } from './hostWiring';
@@ -99,9 +99,9 @@ export interface IPortablePlatformConfig {
   readonly apiOrigin?: string | null;
   /** Invalidates any short-TTL public project cache entry for the given subdomain. */
   readonly invalidatePublicProject?: (subdomain: string) => void;
-  /** Optional shared telemetry sink/reader configured from TELEMETRY_INGEST_URL/SECRET. */
+  readonly paletteService?: IPaletteService;
+  /** Optional shared telemetry sink configured from TELEMETRY_INGEST_URL/SECRET. */
   readonly telemetry?: IHostTelemetry | null;
-  readonly telemetryManagement?: ITelemetryManagementStores | null;
   /** Optional portable site archive export/import factory per project. */
   readonly sitePortabilityFor?: (project: IProjectRecord) => ISitePortabilityHere | null;
 }
@@ -234,8 +234,8 @@ export function portablePlatformConfigOf(
     api: env.API ?? null,
     apiOrigin: normalizedOrigin(env.API_ORIGIN),
     githubApp: githubAppOf(env),
+    paletteService: collectorBinding(env),
     telemetry: hostTelemetryOf(env, { flushIntervalMs: ports.telemetryFlushIntervalMs }),
-    telemetryManagement: telemetryManagementOf(ports.registryDb),
     sitePortabilityFor: ports.sitePortabilityFor,
   };
 }

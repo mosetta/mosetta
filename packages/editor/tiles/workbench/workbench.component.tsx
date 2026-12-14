@@ -37,12 +37,12 @@ import { RolePalettesContext, roleRouteOf, useRolePalettesState } from './palett
 import { ONBOARDING_PARAM, WorkbenchOnboarding } from './onboarding';
 import { takeTaskToken } from '../memory/memoryCommon';
 import { useSelectedScope } from './selectedScope';
-import { Sidebar } from './workbenchNav';
+import { Sidebar, WORKBENCH_SIDEBAR_LINKS } from './workbenchNav';
 import { useSidebarLayout, useWorkbenchNavigation, WorkbenchNavOverlays } from './workbenchNavigation';
 import type { IWorkbenchNavigation } from './workbenchNavigation';
-import { ApiIcon, DistributionsIcon, HomeIcon, PagesIcon, PrefabsIcon, TelemetryIcon } from './workbenchIcons';
+import { ApiIcon, DistributionsIcon, HomeIcon, PagesIcon, PrefabsIcon } from './workbenchIcons';
 import { StudioFallback, StudioNav } from './workbenchStudioNav';
-import { TelemetryWorkbenchContent } from '../telemetryWorkspace/telemetryWorkbenchContent';
+import { EntityBadgesProvider } from './entityBadgesProvider';
 
 function useRecent(): readonly IRecentEntry[] {
   const [held, setHeld] = useState<readonly IRecentEntry[]>(() => RecentDocumentsStore.read(window));
@@ -151,10 +151,9 @@ function Shell(): ReactElement {
   const children = useChildren({ max: 'many' });
   const toolsScope = useToolsScope();
   const pathname = route?.path ?? window.location.pathname;
-  const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
   const search = useSyncExternalStore(subscribeToHistory, readSearch, noSearch);
   const searchParams = new URLSearchParams(route?.search ?? search);
-  const view = WorkbenchAddress.parseWorkbenchPath(pathname, base, searchParams);
+  const { base, view } = WorkbenchAddress.shellLocation(route?.pattern ?? null, pathname, searchParams);
   const router = useDiOptional(ROUTER_TOKEN) ?? null;
   const palettesState = useRolePalettesState(project);
   const isBusy = useCallback(
@@ -214,9 +213,7 @@ function Shell(): ReactElement {
                        assistant={assistant}
                        domainHref={project.domainsOrigin ? WorkbenchAddress.pathOfView(base, { view: 'domains' }).pathname : null}
                        nav={nav}>
-              <TelemetryWorkbenchContent view={view}
-                                         project={project}
-                                         location={{ base, scopeId: selectedScope }}>{children}</TelemetryWorkbenchContent>
+              <EntityBadgesProvider>{children}</EntityBadgesProvider>
             </ShellMain>
           </RolePalettesContext.Provide>
         </ProvideDiScope>
@@ -231,7 +228,6 @@ const PREVIEW_NAV_ITEMS = [
   { id: 'prefabs', label: 'Prefabs', icon: PrefabsIcon, active: false },
   { id: 'api', label: 'API', icon: ApiIcon, active: false },
   { id: 'distributions', label: 'Tile palettes', icon: DistributionsIcon, active: false },
-  { id: 'telemetry', label: 'Telemetry', icon: TelemetryIcon, active: false },
 ] as const;
 
 function PreviewShell(): ReactElement {
@@ -282,6 +278,7 @@ function WorkbenchBlock(): ReactElement | null {
 
 export default markInternalTile(defineComponentSide({
   Component: WorkbenchBlock,
+  definesSlots: [WORKBENCH_SIDEBAR_LINKS],
   defaultSettings() {
     return {};
   },

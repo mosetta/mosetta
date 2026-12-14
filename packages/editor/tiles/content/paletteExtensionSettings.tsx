@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { TExtensionKind } from '@mosetta/core/internal';
+import { announceExtensionChange } from '../workbench/extensionChanges';
 import { useHostCapability } from '../workbench/projectInfo';
 import { paletteExtensionsPath, paletteRequest } from './paletteConsentClient';
 import type { IPaletteExtensionsSnapshot, TPaletteReply } from './paletteConsentClient';
@@ -45,7 +46,9 @@ function groupExtensions(snapshot: IPaletteExtensionsSnapshot): IGroupedExtensio
       name: point,
       enabled: entry.enabled,
       sources: entry.actions,
-      hint: entry.description || `Answers "${point}" queries via ${entry.actions.join(', ')}.`,
+      hint: point === 'mosetta.mcp-tools'
+        ? `Allow authorized MCP clients to use ${entry.actions.length}\u00A0${entry.actions.length === 1 ? 'tool' : 'tools'} from this palette.`
+        : entry.description || `Answers "${point}" queries via ${entry.actions.join(', ')}.`,
     });
   }
   return groups;
@@ -71,6 +74,7 @@ function EditPaletteExtensions({ path, initial }: { readonly path: string; reado
         return;
       }
       setSnapshot(reply.value);
+      announceExtensionChange({ name, kind, palette: snapshot.palette, enabled });
       setNote(enabled ? `Enabled ${name}.` : `Disabled ${name}.`);
     } finally {
       setBusyKey(null);
@@ -105,7 +109,7 @@ function EditPaletteExtensions({ path, initial }: { readonly path: string; reado
                      disabled={busy || !snapshot.owner}
                      onChange={(event) => void toggle(item.kind, item.name, event.target.checked)} />
               <span className="palette-consent__label">{item.name}</span>
-              <span className="wb-pill">{item.kind === 'slot' ? 'UI slot' : 'Data point'}</span>
+              <span className="wb-pill">{item.kind === 'slot' ? 'UI slot' : item.name === 'mosetta.mcp-tools' ? 'MCP tools' : 'Data point'}</span>
             </label>
             <p className="palette-consent__hint">{item.hint}</p>
           </li>

@@ -1,6 +1,5 @@
 import type { TelemetryEventToken } from './schemaValidator';
 import type { TTelemetryFieldsDef, TTelemetryPayloadOf } from './schemaTypes';
-import type { ISymbolicatedStack } from './symbolicatedStack';
 
 export type TTelemetryKind = 'event' | 'log' | 'metric' | 'error';
 
@@ -59,8 +58,6 @@ export interface ITelemetryEvent {
   readonly errorFingerprint: string;
   readonly message: string;
   readonly attrs: TTelemetryAttrs;
-  readonly stackHash?: string;
-  readonly symbolicated?: ISymbolicatedStack;
 }
 
 export interface ITelemetryEventInput {
@@ -111,4 +108,24 @@ export interface ITelemetry {
 export interface ITelemetrySink {
   emit(events: readonly ITelemetryEvent[]): void;
   flush?(): Promise<void>;
+}
+
+export interface IIngestTokenPayload {
+  readonly projectId: string;
+  readonly traceId: string;
+  readonly route?: string;
+  readonly pageId?: string;
+  readonly visitorHash?: string;
+  readonly exp: number;
+}
+
+export interface IClientTelemetryConfig {
+  readonly ingestUrl: string;
+  readonly ingestToken: string;
+  readonly traceId: string;
+  readonly projectId?: string;
+  readonly route?: string;
+  readonly pageId?: string;
+  readonly host?: string;
+  readonly path?: string;
 }

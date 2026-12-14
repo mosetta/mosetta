@@ -1,6 +1,5 @@
 import { isValidPackageName } from '@mosetta/core/naming';
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
-import { TELEMETRY_CALLBACK_DOORS, TELEMETRY_SERVICE_GRANT } from '@mosetta/host-platform/host';
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityRequestCaller } from '@mosetta/identity';
 import { hostMediaPath } from '@mosetta/media/host';
@@ -34,7 +33,6 @@ const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,40})?$/;
 const SOURCE_OPS = new Set(['sources', 'check', 'draft', 'release']);
 const BUILT_OPS = new Set(['plan', 'push', 'draft', 'drafts']);
 const HOST_DOORS = new Map<string, { readonly grant: string; readonly methods: readonly string[] }>([
-  ...TELEMETRY_CALLBACK_DOORS.map(({ path, methods }) => [path, { grant: TELEMETRY_SERVICE_GRANT, methods }] as const),
   ['/__mosetta__/preview/share', { grant: PREVIEWS_GRANT, methods: ['POST'] }],
   ['/__mosetta__/repositories', { grant: REPOSITORIES_GRANT, methods: ['GET'] }],
 ]);

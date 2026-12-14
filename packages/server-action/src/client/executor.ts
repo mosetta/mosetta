@@ -3,7 +3,7 @@
 // the single error channel. The ONE exception is an abort of options.signal: that re-throws.
 import { Errors } from '@mosetta/core';
 import { DiInject, DiService } from '@mosetta/di';
-import { TRACE_ID_HEADER } from '@mosetta/telemetry';
+import { TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import {
   BLOCK_ORIGIN_HEADER,
   CLIENT_SERIALIZER_TOKEN,
