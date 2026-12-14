@@ -817,7 +817,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const palette = url.searchParams.get('palette') ?? '';
       if (!palette) return sendJson(res, 400, { error: { code: 'INVALID_RELEASE' } });
       if (method === 'GET') {
-        return sendJson(res, 200, { palette, version: '0.0.135', source: 'host', owner: true, slots: [], points: [] });
+        return sendJson(res, 200, { palette, version: '0.0.136', source: 'host', owner: true, slots: [], points: [] });
       }
       if (method === 'PATCH') {
         return sendJson(res, 400, { error: { code: 'EXTENSION_NOT_DECLARED', message: 'Extension not declared on release' } });
