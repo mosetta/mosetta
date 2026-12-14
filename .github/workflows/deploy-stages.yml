@@ -156,10 +156,6 @@ jobs:
           STAGE_MUTABLE_OBJECTS_SQL: ${{ vars.STAGE_MUTABLE_OBJECTS_SQL || '0' }}
         run: bash .stage-vps-cloud/deploy/stage-vps/deployStageVps.sh cluster
 
-      - name: Remove private stage-vps checkout
-        if: always()
-        run: rm -rf .stage-vps-cloud
-
       - name: Migrate internal databases and reconcile stale stage-vps operations before publishing palettes
         if: steps.check_secrets.outputs.palettes == 'true'
         shell: bash
@@ -201,6 +197,10 @@ jobs:
         env:
           MOSETTA_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
         run: bash .stage-vps-cloud/deploy/stage-vps/palette.sh publish
+
+      - name: Remove private stage-vps checkout
+        if: always()
+        run: rm -rf .stage-vps-cloud
 
       - name: Check published system page bindings on stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'
