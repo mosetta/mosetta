@@ -686,11 +686,25 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await settings.getByTestId('canvas-settings-close').click();
         await publishCurrentDraft(ownerPage, { title: 'Lab card v1' });
 
+        // Publishing changes the preview from the consumed draft to the live revision.
+        // Wait for that frame to connect before leaving the canvas and opening the next draft.
+        await expect(ownerPage.getByTitle('preview: prefab.labCard r1', { exact: true })).toBeVisible({ timeout: 30_000 });
+        await waitForCanvasReady(ownerPage);
         // Update v2 and delete prefab.
         await ownerPage.getByTestId('workbench-nav-prefabs').click();
         const prefabRow = ownerPage.locator('li[data-test-id="pages-route"][data-page="labCard"]');
         await expect(prefabRow).toBeVisible({ timeout: 30_000 });
+        const cloned = ownerPage.waitForResponse(
+          (res) => res.url().endsWith('/createPageDraft') && res.request().method() === 'POST',
+          { timeout: 30_000 },
+        );
         await prefabRow.getByTestId('pages-route-new-draft').click();
+        const cloneResponse = await cloned;
+        expect(cloneResponse.status()).toBe(200);
+        const draft = await cloneResponse.json();
+        expect(draft.ok).toBe(true);
+        expect(draft.draftId).toBeTruthy();
+        await expect(ownerPage.getByTitle(`preview: prefab.labCard draft ${draft.draftId}`, { exact: true })).toBeVisible({ timeout: 30_000 });
         await waitForCanvasReady(ownerPage);
         await publishCurrentDraft(ownerPage, { title: 'Lab card v2' });
 

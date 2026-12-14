@@ -1,7 +1,8 @@
 import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, PUBLISH_TARGET_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import { splitPath } from '@mosetta/server/routes';
 import { PREVIEW_SHARE_PATH } from '../internal/internalAuth';
-import { ANY_LOOK, cookieHeader, cookieValues, verifyPreviewGrant, verifyViewGrant } from '../tokens/tokens';
+import { PREVIEW_TOKEN_RE, previewCookieOf, previewCookiesOf, setPreviewCookie } from './previewCookies';
+import { ANY_LOOK, cookieValues, verifyPreviewGrant, verifyViewGrant } from '../tokens/tokens';
 import { parsePreviewOverride, PREVIEW_OVERRIDE_PARAM } from '@mosetta/server/previewOverride';
 import { holdsLook, lookCookie } from './previewOverride';
 import { hostSessionOf } from './hostIdentity';
@@ -23,25 +24,6 @@ export { IDENTITY_HEADER };
 // Link view keys (?previewGrant=) are traded for host cookies and stripped from the URL.
 export const PREVIEW_GRANT_PARAM = 'previewGrant';
 export { PREVIEW_SHARE_PATH };
-const PREVIEW_TOKEN_RE = /^[A-Za-z0-9.-]{3,160}$/;
-const PREVIEW_COOKIE_PREFIX = 'mosetta-preview.';
-const previewCookieOf = (previewToken: string): string => `${PREVIEW_COOKIE_PREFIX}${previewToken}`;
-
-function previewCookiesOf(request: Request): { previewToken: string; grant: string }[] {
-  const held: { previewToken: string; grant: string }[] = [];
-  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
-    const [key, ...rest] = part.trim().split('=');
-    if (!key.startsWith(PREVIEW_COOKIE_PREFIX)) continue;
-    const previewToken = key.slice(PREVIEW_COOKIE_PREFIX.length);
-    if (!PREVIEW_TOKEN_RE.test(previewToken)) continue;
-    try {
-      held.push({ previewToken, grant: decodeURIComponent(rest.join('=')) });
-    } catch {
-      // safe: ignore malformed percent-encoding in foreign preview cookies
-    }
-  }
-  return held;
-}
 
 const pagePath = (pathname: string): string => `/${splitPath(pathname).join('/')}`;
 const underPage = (path: string, page: string): boolean => path === page || path.startsWith(`${page === '/' ? '' : page}/`);
@@ -166,7 +148,7 @@ export async function tradeViewLink(
   const clean = new URL(url);
   clean.searchParams.delete(PREVIEW_GRANT_PARAM);
   const headers = new Headers({ location: clean.toString(), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
-  if (held.previewToken) headers.append('set-cookie', cookieHeader(previewCookieOf(held.previewToken), key, { maxAge }));
+  if (held.previewToken) setPreviewCookie(headers, request, { token: held.previewToken, key, maxAge });
   if (held.look) headers.append('set-cookie', lookCookie(key, maxAge));
   return new Response(null, { status: 302, headers });
 }

@@ -44,6 +44,37 @@ function makePreview(): NonNullable<IHostConfig['preview']> {
 }
 
 describe('tradeViewLink on editPages (/workbench/*)', () => {
+  it('keeps repeated preview redirects within the cookie budget without touching unrelated cookies', async () => {
+    const jar = new Map([['session', 'owner'], ['mosetta-look', 'look']]);
+    const preview = makePreview();
+    const config = { sessionSecret: SECRET, editPages: ['/workbench'], preview };
+    const open = async (target: string) => {
+      const url = await makeGrantUrl('/', target);
+      const cookie = Array.from(jar, ([name, value]) => `${name}=${value}`).join('; ');
+      const response = await tradeViewLink(new Request(url, { headers: { cookie } }), config, NOW);
+      expect(response?.status).toBe(302);
+      for (const header of response!.headers.getSetCookie()) {
+        const [pair] = header.split(';');
+        const [name, value] = pair.split('=');
+        expect(name.startsWith('mosetta-preview.')).toBe(true);
+        if (header.includes('Max-Age=0;')) {
+          expect(name).not.toBe('mosetta-preview.' + target);
+          jar.delete(name);
+        } else jar.set(name, value);
+      }
+      expect(jar.get('mosetta-preview.' + target)).toBe(new URL(url).searchParams.get(PREVIEW_GRANT_PARAM));
+    };
+    for (let i = 0; i < 20; i++) await open('labCard.r' + (i + 1));
+    expect(jar.has('mosetta-preview.labCard.r1')).toBe(false);
+    expect(jar.has('mosetta-preview.labCard.r19')).toBe(true);
+    const count = jar.size;
+    await open('labCard.r20');
+    expect(jar.size).toBe(count);
+    expect(jar.get('session')).toBe('owner');
+    expect(jar.get('mosetta-look')).toBe('look');
+    expect(Array.from(jar, ([name, value]) => name.length + value.length + 3).reduce((a, b) => a + b)).toBeLessThan(4300);
+  });
+
   it('issues a look only on the selected site and checks its project again when trading the link and using the cookie', async () => {
     const origin = 'https://site.test';
     const projectId = 'project-a';
