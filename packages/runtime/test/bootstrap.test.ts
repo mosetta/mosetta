@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { alignSharedDepId } from '../src/bootstrap';
 import { addSources, canonicalCatalogId, collectTreeRefs, lookupCatalogEntry, TileCatalogIndex, withSlash } from '../src/bootstrapCatalog';
 import type { ITileDescriptor } from '../src/bootstrapCatalog';
 import { StylesheetInjector } from '../src/bootstrapStyles';
@@ -44,6 +45,22 @@ describe('bootstrapCatalog helpers', () => {
 
     expect([...bases.keys()]).toEqual(['root', 'host-tile', 'guest-banner']);
     expect([...lazy]).toEqual([]);
+  });
+
+  it('aligns singleton shared dep IDs before descriptor discovery so upgraded pages avoid stale 404 lookups', () => {
+    const versions = {
+      shared: {
+        '@mosetta/react': { singleton: true, version: '0.0.60' },
+        '@mosetta/react/internal': { singleton: true, version: '0.0.60' },
+      },
+    };
+    expect(alignSharedDepId('deps/@mosetta/react@0.0.60-stage.20261213213543/internal', versions))
+      .toBe('deps/@mosetta/react@0.0.60/internal');
+    expect(alignSharedDepId('deps/@mosetta/react@0.0.60-stage.20261213213543', versions))
+      .toBe('deps/@mosetta/react@0.0.60');
+    expect(alignSharedDepId('deps/unrelated@1.0.0', versions)).toBe('deps/unrelated@1.0.0');
+    expect(alignSharedDepId('@mosetta/landing@0.0.43/hero/component', versions))
+      .toBe('@mosetta/landing@0.0.43/hero/component');
   });
 });
 
