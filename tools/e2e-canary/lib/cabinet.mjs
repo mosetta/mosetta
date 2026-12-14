@@ -114,7 +114,13 @@ export async function retireSiteInCabinet(page, env, subdomain) {
     await expect(dialog).toBeVisible({ timeout: 15_000 });
     await dialog.getByTestId('site-remove-name').fill(subdomain);
     for (let attempt = 1; attempt <= 3; attempt++) {
-      await dialog.getByTestId('site-remove-confirm').click();
+      if (!(await dialog.isVisible())) break;
+      try {
+        await dialog.getByTestId('site-remove-confirm').click();
+      } catch (error) {
+        if (await dialog.isVisible()) throw error;
+        break;
+      }
       const closed = await dialog.waitFor({ state: 'hidden', timeout: 25_000 }).then(() => true).catch(() => false);
       if (closed) break;
       if (attempt < 3) await page.waitForTimeout(3_000);

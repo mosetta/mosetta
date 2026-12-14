@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { INatsWebSocketLike } from '@mosetta/cluster-nats';
 import { publicRegistryFor } from '@mosetta/host-platform/wiring';
+import type { IHranaPipelineRequest } from '@mosetta/sqlite-http';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { VpsClusterCoordinator } from '../src/vpsClusterCoordinator';
 import { VpsDatabaseRegistry } from '../src/vpsDatabaseRegistry';
@@ -292,5 +293,87 @@ describe('VPS multi-node cluster coordination', () => {
     expect(idpRes.status).toBe(200);
     expect(externalFetches).toEqual(['https://idp.mosetta.link/.well-known/openid-configuration']);
     worker.dispose();
+  });
+});
+
+describe('VPS internal database migrations after namespace provisioning', () => {
+  const migration = { name: 'fixture', sql: 'CREATE TABLE fixture (id TEXT)' };
+
+  function registryWithMissingNamespace(message: string, failures = 1) {
+    const config = resolveVpsConfig({
+      SQLD_URL: 'http://sqld:8080',
+      SQLD_NAMESPACE_URL: 'http://ns-router:8082',
+      SQLD_NAMESPACE_MODE: 'path',
+      SQLD_ADMIN_URL: 'http://sqld:8081',
+    });
+    const requests: string[] = [];
+    const transactions: string[][] = [];
+    const emptyResult = { cols: [], rows: [], affected_row_count: 0, last_insert_rowid: null };
+    const registry = new VpsDatabaseRegistry({
+      config,
+      runtime: {},
+      mediaProfile: null,
+      now: Date.now,
+      baseFetch: async (input, init) => {
+        const request = new Request(input, init);
+        const { pathname } = new URL(request.url);
+        requests.push(pathname);
+        if (pathname.startsWith('/v1/namespaces/')) return Response.json({});
+        if (failures > 0) {
+          failures -= 1;
+          return Response.json({ error: message }, { status: 404 });
+        }
+        const payload = await request.json() as IHranaPipelineRequest;
+        const results = payload.requests.map((entry) => {
+          if (entry.type === 'batch') {
+            transactions.push(entry.batch.steps.map(({ stmt }) => stmt.sql));
+            return { type: 'ok', response: { type: 'batch', result: {
+              step_results: entry.batch.steps.map(() => emptyResult),
+              step_errors: entry.batch.steps.map(() => null),
+            } } };
+          }
+          return { type: 'ok', response: { type: entry.type, result: emptyResult } };
+        });
+        return Response.json({ results });
+      },
+    });
+    return { registry, requests, transactions };
+  }
+
+  it.each([
+    'Namespace `internal-fixture` doesn\'t exist',
+    'Replicator error: Requested namespace doesn\'t exist',
+  ])('retries the sqld namespace readiness response (%s) before applying the migration once', async (message) => {
+    const { registry, requests, transactions } = registryWithMissingNamespace(message);
+    await expect(registry.openInternalDatabase('fixture')!.migrate([migration])).resolves.toEqual(['fixture']);
+    expect(requests).toEqual([
+      '/v1/namespaces/internal-fixture/create',
+      '/ns/internal-fixture/v2/pipeline',
+      '/ns/internal-fixture/v2/pipeline',
+      '/ns/internal-fixture/v2/pipeline',
+    ]);
+    expect(transactions).toHaveLength(1);
+    expect(transactions[0]).toContain(migration.sql);
+  });
+
+  it('propagates an unrelated HTTP 404 without retrying migrations', async () => {
+    const { registry, requests, transactions } = registryWithMissingNamespace('route not found');
+    await expect(registry.openInternalDatabase('fixture')!.migrate([migration])).rejects.toMatchObject({ status: 404 });
+    expect(requests).toHaveLength(2);
+    expect(transactions).toHaveLength(0);
+  });
+
+  it('propagates a namespace error once the readiness retries are exhausted', async () => {
+    vi.useFakeTimers();
+    try {
+      const { registry, requests, transactions } = registryWithMissingNamespace('Namespace `internal-fixture` doesn\'t exist', 10);
+      const failure = expect(registry.openInternalDatabase('fixture')!.migrate([migration])).rejects.toMatchObject({ status: 404 });
+      await vi.runAllTimersAsync();
+      await failure;
+      expect(requests).toHaveLength(7);
+      expect(transactions).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
