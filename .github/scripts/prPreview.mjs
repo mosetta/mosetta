@@ -34,7 +34,6 @@ const HOST_LAYER_PREFIXES = [
   'packages/identity/',
   'packages/build/',
   'packages/cli/',
-  'packages/framework/',
   'packages/dev-runtime/',
   'packages/vps/',
   'packages/workerd/',

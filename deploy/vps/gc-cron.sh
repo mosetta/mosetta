@@ -17,7 +17,7 @@ if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
 fi
 
-API_ORIGIN="${MOSETTA_API_ORIGIN:?MOSETTA_API_ORIGIN is required (e.g. https://api.mosetta.link)}"
+API_ORIGIN="${MOSETTA_API_ORIGIN:?MOSETTA_API_ORIGIN is required (e.g. https://api.example.com)}"
 OPERATOR_TOKEN="${MOSETTA_OPERATOR_TOKEN:?MOSETTA_OPERATOR_TOKEN is required}"
 KEEP_REVISIONS="${GC_KEEP_REVISIONS:-10}"
 GRACE_HOURS="${GC_GRACE_HOURS:-24}"

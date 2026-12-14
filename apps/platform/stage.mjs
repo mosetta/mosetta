@@ -8,7 +8,7 @@ import { formatDistributionId } from '../../packages/core/src/naming.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const cli = fileURLToPath(new URL('../../packages/cli/bin/mosetta.mjs', import.meta.url));
-const packages = ['framework', 'editor'].map((name) => {
+const packages = ['editor'].map((name) => {
   const pkg = JSON.parse(readFileSync(path.join(root, '../../packages', name, 'package.json'), 'utf8'));
   return formatDistributionId(pkg.name, pkg.version);
 });
@@ -31,8 +31,8 @@ async function stage(target, check) {
   const pending = platformPlan(await read());
   if (!pending.length) console.log('All pinned platform palettes are already published.');
   for (const next of pending) {
-    // Build as a library so the release includes the versioned Workbench or updater prefab.
-    // Exclude the other local palette to keep each upload within the stage request budget.
+    // Build as a library so the release includes the versioned Workbench prefab.
+    // Exclude any other local palette to keep each upload within the stage request budget.
     const released = await read();
     if (released.has(next)) continue;
     const temp = mkdtempSync(path.join(tmpdir(), 'mosetta-platform-'));

@@ -44,7 +44,6 @@ const KIT_ROOTS = KITS.map((kit) => `mosetta/node_modules/@mosetta/${kit}`);
 const SYSTEM_PALETTE_PACKAGES = [
   ...KITS.map((kit) => [`mosetta/node_modules/@mosetta/${kit}/package.json`, `@mosetta/${kit}`]),
   ['mosetta/packages/editor/package.json', '@mosetta/editor'],
-  ['mosetta/packages/framework/package.json', '@mosetta/framework'],
   ['mosetta/apps/cabinet/package.json', '@mosetta/cabinet'],
 ];
 
@@ -54,7 +53,6 @@ const FORMER_PALETTE_ROOTS = [
   'mosetta/apps/cabinet',
   'mosetta/apps/platform',
   'mosetta/packages/editor',
-  'mosetta/packages/framework',
   'mosetta/examples/merch-shop/merch-store',
   'mosetta/examples/merch-shop/shop-ui-kit',
   'mosetta/packages/integration-tests/test/fixtures/assistantshop',
@@ -70,19 +68,16 @@ const FORMER_PALETTE_ROOTS = [
   'mosetta/packages/integration-tests/test/fixtures/servicesites/shop',
   'mosetta/packages/integration-tests/test/fixtures/typecheck',
   'mosetta/packages/integration-tests/test/fixtures/vpssite',
-  'mosetta-cloud/apps/lab',
 ];
 
 const WORKSPACE_PALETTE_ROOTS = [
   ...KIT_ROOTS,
   'mosetta/packages/editor',
-  'mosetta/packages/framework',
   'mosetta/apps/api',
   'mosetta/apps/cabinet',
   'mosetta/apps/platform',
   'mosetta/examples/merch-shop/merch-store',
   'mosetta/examples/merch-shop/shop-ui-kit',
-  'mosetta-cloud/apps/lab',
 ];
 
 const repositories = [['mosetta', MOSETTA_ROOT], ...(HAS_CLOUD ? [['mosetta-cloud', MOSETTA_CLOUD_ROOT]] : [])];
@@ -286,9 +281,9 @@ describe('Feature 12: Repo-wide invariants across all 24 palettes, kits, apps, e
     });
   });
 
-  describe('Tier 2: Structural validity across all 24 palette roots, blueprints, dependencies & lint gates', () => {
-    it('gives all 24 former palette roots valid semver X.Y.Z, mosetta/exports declarations, and string exports["."]', () => {
-      expect(FORMER_PALETTE_ROOTS).toHaveLength(24);
+  describe('Tier 2: Structural validity across all 22 palette roots, blueprints, dependencies & lint gates', () => {
+    it('gives all 22 former palette roots valid semver X.Y.Z, mosetta/exports declarations, and string exports["."]', () => {
+      expect(FORMER_PALETTE_ROOTS).toHaveLength(22);
       for (const relRoot of FORMER_PALETTE_ROOTS.filter(belongsToCheckout)) {
         const pkg = readJson(path.join(resolveWorkspaceRel(relRoot), 'package.json'));
         expect(SEMVER_RE.test(pkg.version ?? ''), `${relRoot}: non-X.Y.Z version "${pkg.version}"`).toBe(true);
@@ -333,7 +328,6 @@ describe('Feature 12: Repo-wide invariants across all 24 palettes, kits, apps, e
       for (const relRoot of [
         ...KIT_ROOTS,
         'mosetta/packages/editor',
-        'mosetta/packages/framework',
       ]) {
         const pkg = readJson(path.join(resolveWorkspaceRel(relRoot), 'package.json'));
         expect(pkg.files ?? [], `${relRoot}: files[] must not list legacy manifest`).not.toContain(LEGACY_MANIFEST_NAME);

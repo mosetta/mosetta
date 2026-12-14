@@ -17,7 +17,6 @@ const DEFAULT_MOSETTA_HOME_FILES = [
 
 const DEFAULT_CLOUD_HOME_FILES = [
   'apps/assistant/site-content/home.json',
-  'apps/lab/site-content/home.json',
   'apps/landing/system-pages.mjs',
 ];
 

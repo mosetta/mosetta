@@ -87,34 +87,6 @@ docker compose -f deploy/vps/docker-compose.yml --profile builder up -d
 
 The builder service is a trusted broker with access to the local Docker socket. Keep port 8080 on the private platform network. It creates a new, unprivileged container for each job using the broker's image by digest. Jobs have a read-only root filesystem, a 1 GiB temporary filesystem, 2 GiB of RAM, one CPU, and a ten-minute deadline. Source builds can download packages from the public npm registry through a dedicated socket. The job receives neither Docker credentials nor the Docker socket. Set `BUILDER_VERSION=0.0.14` when upgrading an existing installation with a pinned builder version.
 
-For `stage-vps`, select `Deploy stages` in the OSS repository, set `target=stage-vps`, and pass the tested OSS commit as `ref`. The workflow builds the broker image on each host and copies its Compose files, `public-egress.mjs`, and the bundled registry preparation command. The primary prepares the Garage public-reader identity and applies registry migrations. The worker verifies its access and schema. Each node then recreates the broker and egress before switching its edge runtime. Each edge checks the broker's version on its dedicated `mosetta-build-broker` alias and reaches the local egress service. The worker retires the legacy `vps-builder-1` after its new route passes.
-
-The primary uses project `vps` and its operator override before `docker-compose.stage-isolation.yml`. The worker uses project `mosetta-worker` and `.env.worker`. For a manual rollout from the tested OSS checkout, set `STAGE_PRIMARY` and `STAGE_WORKER` to the corresponding SSH aliases. `VPS_USER` and `VPS_SSH_IDENTITY_FILE` override the local SSH configuration when set.
-
-On an existing stage cluster, set the GitHub environment variable `STAGE_MUTABLE_OBJECTS_SQL=1` when you schedule the migration. Keep this value for subsequent deployments. Set the same variable in the shell for a manual deployment:
-
-```sh
-set -e
-stage_build_dir=$(mktemp -d)
-corepack pnpm run vps:bundle
-node packages/cli/bin/mosetta.mjs build --root apps/api --out packages/vps/dist/stage-api --standalone --no-showcase
-mkdir "$stage_build_dir/source"
-git archive HEAD | tar -xf - -C "$stage_build_dir/source"
-(cd "$stage_build_dir/source" && corepack pnpm install --frozen-lockfile && corepack pnpm --filter @mosetta/builder deploy --prod "$stage_build_dir/context")
-export STAGE_BUILDER_ARCHIVE="$stage_build_dir/builder.tgz"
-COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STAGE_BUILDER_ARCHIVE" -C "$stage_build_dir/context" .
-STAGE_MUTABLE_OBJECTS_SQL=1 VPS_PRIMARY="${STAGE_PRIMARY:?}" VPS_WORKER="${STAGE_WORKER:?}" \
-  bash .github/scripts/deployStageVps.sh cluster
-```
-
-The first switch to SQL mode or to a new code-store contract requires a maintenance window. The cluster command prepares both nodes, stops and removes both edge containers, then records SQL mode in the primary's `.env` and worker's `.env.worker` before either edge starts. Compose can subsequently recreate either node with no deployment shell. On the primary, the command validates the change to the Caddyfile selected by Compose and saves the previous file with the suffix `.pre-sql`. Both nodes must pass SQL readiness and serve the same ETag and body SHA-256 for both platform indexes. Conditional requests must return 304. Once both nodes serve the new storage contract, the primary publishes the prebuilt private system API through the shared release implementation. A conflict or incomplete publication keeps the rollout incomplete; repeating the same build is safe.
-
-On subsequent releases the cluster command updates the primary first, verifies its SQL readiness, then updates the worker. This path requires both completion records, live SQL readiness on both nodes, and primary Caddy serving the validated ingress configuration with two independently ready SQL upstreams. Caddy stays running during the rolling update. If either node loses SQL readiness or Caddy's active configuration needs repair, the preflight falls back to the maintenance window procedure.
-
-If interrupted, rerun the cluster command with SQL mode enabled and the same tested checkout. A failed rolling step leaves the peer in service, and a retry selects the procedure using fresh checks. To revert an application change after enabling SQL mode, use a tested checkout that supports the active code-store contract on both nodes, including its release bindings and draft pointers. The old Garage objects may be stale once a writer has used SQL.
-
-The stage workflow runs `stage-data-prepare primary` before restarting the first edge. It requires the existing registry baseline, the four configured Garage buckets and the primary's `GARAGE_ADMIN_TOKEN`. It applies outstanding registry migrations atomically and provisions the dedicated `mosetta-public-read` key. Both nodes use the existing `PLATFORM_INTERNAL_SECRET` to derive that key or the same explicitly provisioned `S3_PUBLIC_READ_ACCESS_KEY_ID` and `S3_PUBLIC_READ_SECRET_ACCESS_KEY` pair. The worker uses `PRIMARY_HOST` on WireGuard and checks both its local SQL replica and the primary. Each node signs bucket HEAD requests to verify public access and private denial. The workflow preserves operator environment files and system-site data.
-
 ### 4. Bootstrap Garage, database migrations, and system projects
 
 ```sh

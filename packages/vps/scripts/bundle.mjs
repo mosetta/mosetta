@@ -76,17 +76,7 @@ async function main() {
     plugins: [workspacePackagesPlugin()],
     logLevel: 'info',
   });
-  await esbuild.build({
-    entryPoints: [path.join(repoRoot, 'deploy', 'vps', 'prepare-stage-data.mjs')],
-    outfile: path.join(pkgDir, 'dist', 'stage-data', 'prepare.mjs'),
-    bundle: true, format: 'esm', platform: 'node', target: 'node22', plugins: [workspacePackagesPlugin()],
-  });
   const stat = fs.statSync(outFile);
-  await esbuild.build({
-    entryPoints: [path.join(repoRoot, 'deploy', 'vps', 'seed-release.mjs')],
-    outfile: path.join(pkgDir, 'dist', 'stage-data', 'seed-release.mjs'),
-    bundle: true, format: 'esm', platform: 'node', target: 'node22', plugins: [workspacePackagesPlugin()],
-  });
   console.log(`Bundled ${path.relative(repoRoot, outFile)} (${(stat.size / 1024).toFixed(1)} KiB)`);
 }
 

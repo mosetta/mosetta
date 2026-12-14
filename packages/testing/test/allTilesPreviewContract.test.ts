@@ -16,7 +16,6 @@ const HEADLESS_IN_FULL_PREVIEW = new Set([
   'node_modules/@mosetta/i18n-kit/tiles/i18n/i18n.component.tsx',
   'node_modules/@mosetta/ui-kit-react/tiles/theme/theme.component.tsx',
   'packages/editor/tiles/previewBridge/previewBridge.component.tsx',
-  'packages/framework/tiles/updater/updater.component.tsx',
 ]);
 
 // Explicitly documented read-only serverAction allowlist for preview mode (empty by default).
@@ -53,9 +52,9 @@ const ALL_TILES = [
 describe('Workspace UI tiles preview contract', () => {
   it('discovers all first-party UI tiles dynamically', () => {
     // Documentation and telemetry tiles now have their own repositories and preview tests.
-    expect(ALL_TILES.length).toBeGreaterThanOrEqual(43);
+    expect(ALL_TILES.length).toBeGreaterThanOrEqual(42);
     expect(ALL_TILES.some((file) => file.includes('/editor/tiles/telemetry'))).toBe(false);
-    for (const [dir, minimum] of [['packages/editor', 10], ['packages/framework', 1], ['apps/cabinet', 6]] as const) {
+    for (const [dir, minimum] of [['packages/editor', 10], ['apps/cabinet', 6]] as const) {
       expect(ALL_TILES.filter((file) => file.startsWith(path.join(REPO_ROOT, dir) + path.sep)).length, dir)
         .toBeGreaterThanOrEqual(minimum);
     }

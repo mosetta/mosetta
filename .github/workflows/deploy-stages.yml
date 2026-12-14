@@ -56,6 +56,7 @@ jobs:
           VPS_SSH_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}
           VPS_PRIMARY: ${{ secrets.VPS_PRIMARY_HOST }}
           VPS_WORKER: ${{ secrets.VPS_WORKER_HOST }}
+          CLOUD_READ_TOKEN: ${{ secrets.MOSETTA_CLOUD_READ_TOKEN }}
           MOSETTA_TOKEN: ${{ secrets.MOSETTA_TOKEN_STAGE_VPS }}
           MOSETTA_OPERATOR_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
           STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
@@ -68,6 +69,9 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           elif [ -z "$VPS_WORKER" ]; then
             echo '::error::Configure VPS_WORKER_HOST so both stage-vps nodes receive the runtime and builder.'
+            exit 1
+          elif [ -z "$CLOUD_READ_TOKEN" ]; then
+            echo '::error::Configure MOSETTA_CLOUD_READ_TOKEN (fine-grained PAT with Contents: Read-only on mosetta/mosetta-cloud) in the stage-vps environment.'
             exit 1
           elif [ -n "$MOSETTA_TOKEN" ] && [ -z "$MOSETTA_OPERATOR_TOKEN" ]; then
             echo '::error::Configure MOSETTA_OPERATOR_TOKEN_STAGE_VPS to publish pages with stage-vps system palettes.'
@@ -89,6 +93,17 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref || github.event.workflow_run.head_sha || github.sha }}
 
+      - name: Checkout private stage-vps overlays
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: mosetta/mosetta-cloud
+          path: .stage-vps-cloud
+          token: ${{ secrets.MOSETTA_CLOUD_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: deploy/stage-vps
+          sparse-checkout-cone-mode: false
+
       - if: steps.check_secrets.outputs.ready == 'true'
         uses: ./.github/actions/setup-tests
 
@@ -96,6 +111,7 @@ jobs:
         if: steps.check_secrets.outputs.ready == 'true'
         run: |
           pnpm run vps:bundle
+          node .stage-vps-cloud/deploy/stage-vps/bundleStageData.mjs --mosetta "$PWD"
           node packages/cli/bin/mosetta.mjs build --root apps/api --out packages/vps/dist/stage-api --standalone --no-showcase
           node packages/telemetry/scripts/bundleIngest.mjs
           pnpm --filter @mosetta/builder deploy --prod "$RUNNER_TEMP/mosetta-stage-builder"
@@ -128,7 +144,11 @@ jobs:
           VPS_USER: ${{ secrets.VPS_SSH_USER || 'root' }}
           STAGE_BUILDER_ARCHIVE: ${{ runner.temp }}/mosetta-stage-builder.tgz
           STAGE_MUTABLE_OBJECTS_SQL: ${{ vars.STAGE_MUTABLE_OBJECTS_SQL || '0' }}
-        run: bash .github/scripts/deployStageVps.sh cluster
+        run: bash .stage-vps-cloud/deploy/stage-vps/deployStageVps.sh cluster
+
+      - name: Remove private stage-vps checkout
+        if: always()
+        run: rm -rf .stage-vps-cloud
 
       - name: Migrate internal databases and reconcile stale stage-vps operations before publishing palettes
         if: steps.check_secrets.outputs.palettes == 'true'

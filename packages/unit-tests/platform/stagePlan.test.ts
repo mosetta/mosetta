@@ -8,12 +8,9 @@ it('requires published npm palettes and only uploads missing local distributions
   const kits = ['@mosetta/blog-kit', '@mosetta/ui-kit-react', '@mosetta/i18n-kit'];
   const released = new Set(kits.map((name) => formatDistributionId(name, manifest.dependencies[name])));
   const pending = platformPlan(released);
-  expect(pending).toHaveLength(2);
-  expect(pending[0]).toMatch(/^@mosetta\/framework@/);
-  expect(pending[1]).toMatch(/^@mosetta\/editor@/);
+  expect(pending).toHaveLength(1);
+  expect(pending[0]).toMatch(/^@mosetta\/editor@/);
   released.add(pending[0]);
-  expect(platformPlan(released)).toEqual([pending[1]]);
-  released.add(pending[1]);
   expect(platformPlan(released)).toEqual([]);
   for (const name of kits) {
     const incomplete = new Set(released);
