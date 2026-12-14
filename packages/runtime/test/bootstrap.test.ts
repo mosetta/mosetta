@@ -391,4 +391,43 @@ describe('StylesheetInjector', () => {
     ]);
     expect(loadedScripts.some((url) => url.startsWith(platformBase))).toBe(false);
   });
+
+  it('aligns singleton shared dep IDs during closureOf so lazy/inline tiles never 404 stale SDK descriptors', async () => {
+    const landingBase = 'https://code.example/projects/landing/';
+    const tileId = '@mosetta/landing@0.0.43/cta/component';
+    const staleReactDep = 'deps/@mosetta/react@0.0.60-stage.20261213213543';
+    const currentReactDep = 'deps/@mosetta/react@0.0.61-stage.20261214172837';
+    const realmCatalog: Record<string, ITileDescriptor> = {
+      [currentReactDep]: { id: currentReactDep, assets: [], dependencies: [] },
+    };
+    const fetchedUrls: string[] = [];
+
+    const index = new TileCatalogIndex({
+      base: 'https://code.example/projects/platform/',
+      realmCatalog,
+      sources: { landing: landingBase },
+      placed: {},
+      versions: {
+        shared: {
+          '@mosetta/react': { singleton: true, version: '0.0.61-stage.20261214172837' },
+        },
+      },
+      fetchImpl: (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        fetchedUrls.push(url);
+        if (url === `${landingBase}@mosetta/landing@0.0.43/cta/cta.component.json`) {
+          return Promise.resolve(new Response(JSON.stringify({
+            id: tileId,
+            assets: ['cta.styles.css'],
+            dependencies: [staleReactDep],
+          }), { status: 200 }));
+        }
+        return Promise.resolve(new Response('Not found', { status: 404 }));
+      },
+    });
+
+    const closure = await index.closureOf(tileId, landingBase);
+    expect([...closure.keys()]).toEqual([tileId, currentReactDep]);
+    expect(fetchedUrls).toEqual([`${landingBase}@mosetta/landing@0.0.43/cta/cta.component.json`]);
+  });
 });

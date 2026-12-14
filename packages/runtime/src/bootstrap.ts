@@ -15,7 +15,7 @@
 // at render time (the STORED doc stays environment-agnostic). Absent → resolved relative to the
 // page's own URL ('.'), which covers SSG/static hosting where the page sits at the provider root.
 import { Errors } from '@mosetta/core';
-import { isDepId, parseBlueprintRef, parseDepId, tileArtifactFilename } from './naming.js';
+import { parseBlueprintRef, tileArtifactFilename } from './naming.js';
 import {
   bootMosettaScripts,
   createBrowserScriptLoader,
@@ -46,7 +46,7 @@ import { StylesheetInjector } from './bootstrapStyles';
 
 export { RuntimeError } from './errors';
 export type { IRuntimeErrorOptions, TRuntimeErrorType } from './errors';
-export { addSources, collectTreeRefs, TileCatalogIndex, withSlash } from './bootstrapCatalog';
+export { addSources, alignSharedDepId, collectTreeRefs, TileCatalogIndex, withSlash } from './bootstrapCatalog';
 export { StylesheetInjector } from './bootstrapStyles';
 export type {
   IClosureEntry,
@@ -236,27 +236,18 @@ async function waitForRootElement(): Promise<HTMLElement> {
   return rootEl;
 }
 
-/** Aligns a `deps/` ID to its singleton `settings.versions.shared` target before descriptor discovery. */
-export function alignSharedDepId(id: string, versions: unknown): string {
-  const shared = (versions as { readonly shared?: Readonly<Record<string, { readonly version?: string }>> } | undefined)?.shared;
-  if (!shared || !isDepId(id)) return id;
-  const parsed = parseDepId(id);
-  if (!parsed) return id;
-  const spec = parsed.subpath ? `${parsed.pkg}/${parsed.subpath}` : parsed.pkg;
-  const version = (shared[spec] ?? shared[parsed.pkg])?.version;
-  if (!version || version === parsed.version) return id;
-  return parsed.subpath ? `deps/${parsed.pkg}@${version}/${parsed.subpath}` : `deps/${parsed.pkg}@${version}`;
-}
-
 async function run(): Promise<IStartResult> {
   const { tree, base, catalog: realmCatalog, sources, placed, moduleLoader } = installLoaderFromPage();
-  const catalog = new TileCatalogIndex({ base, realmCatalog, sources, placed });
+  const catalog = new TileCatalogIndex({
+    base,
+    realmCatalog,
+    sources,
+    placed,
+    versions: tree.settings?.versions,
+  });
   const styles = new StylesheetInjector(catalog);
 
-  moduleLoader.setBeforeLoad((id: string, parentUrl?: string) => catalog.ensureDescriptorBeforeLoad(
-    alignSharedDepId(id, tree.settings?.versions),
-    parentUrl,
-  ));
+  moduleLoader.setBeforeLoad((id: string, parentUrl?: string) => catalog.ensureDescriptorBeforeLoad(id, parentUrl));
 
   const holder = new BootstrapTilesHolder({ base, catalog, styles, moduleLoader });
   await holder.prepare(tree);

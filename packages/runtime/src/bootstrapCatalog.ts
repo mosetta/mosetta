@@ -1,6 +1,9 @@
 import { depCdnPath, entityArtifactPath, formatTileId, isDepId, parseBlueprintRef, tileArtifactFilename, tileArtifactPath } from './naming.js';
 import { extractModuleMatch, versionedUrl } from './resolver.js';
 import type { IModuleLoader } from './loader.js';
+import { addSources, alignSharedDepId, canonicalCatalogId, lookupCatalogEntry, withSlash } from './bootstrapShared';
+
+export { addSources, alignSharedDepId, canonicalCatalogId, lookupCatalogEntry, withSlash };
 
 export interface IPageNode { reference?: string; lazy?: boolean; children?: IPageNode[]; }
 export interface ITileDescriptor {
@@ -29,24 +32,8 @@ export interface ICollectedTreeRefs { readonly bases: Map<string, string>; reado
 export interface IClosureEntry { readonly entity: ITileDescriptor | null; readonly at: string; }
 export interface ITileCatalogIndexOptions {
   readonly base: string; readonly realmCatalog: Record<string, ITileDescriptor>;
-  readonly sources: Record<string, string>; readonly placed: Record<string, string>; readonly fetchImpl?: typeof fetch;
-}
-
-export const withSlash = (url: string): string => (url.endsWith('/') ? url : `${url}/`);
-
-/** Canonicalize a tile blueprint reference or leave dependency/opaque IDs untouched. */
-export function canonicalCatalogId(id: string): string {
-  if (isDepId(id)) return id;
-  const parsed = parseBlueprintRef(id);
-  return parsed ? formatTileId(parsed) : id;
-}
-
-/** Look up a catalog descriptor by exact ID, canonical tile ID, or dep alias sharing `depCdnPath`. */
-export function lookupCatalogEntry(catalog: Readonly<Record<string, ITileDescriptor>>, id: string): ITileDescriptor | undefined {
-  if (catalog[id]) return catalog[id];
-  const cdn = depCdnPath(id);
-  if (cdn) return Object.entries(catalog).find(([k]) => depCdnPath(k) === cdn)?.[1];
-  return catalog[canonicalCatalogId(id)];
+  readonly sources: Record<string, string>; readonly placed: Record<string, string>;
+  readonly versions?: unknown; readonly fetchImpl?: typeof fetch;
 }
 
 function hasInvalidEncodedSlash(url: string): boolean {
@@ -72,17 +59,6 @@ function importerRootOf(parentUrl: string | undefined, fallbackBase: string): st
   return rt >= 0 ? parentUrl.slice(0, rt + 1) : fallbackBase;
 }
 
-/** Merge a page's `providers` table (key → base) into the realm's table with absolute URLs. */
-export function addSources(
-  into: Record<string, string>,
-  table: Record<string, string> | undefined,
-  base: string,
-): void {
-  for (const [key, at] of Object.entries(table ?? {})) {
-    if (typeof at === 'string' && at) into[key] = withSlash(new URL(at, base).href);
-  }
-}
-
 /**
  * Walk a page tree and collect every referenced tile alongside its base URL and lazy status.
  * First occurrence wins; `lazy: true` marks the node and its whole subtree as load-on-demand.
@@ -106,9 +82,7 @@ export function collectTreeRefs(root: IPageNode, base: string): ICollectedTreeRe
   if (extensions && typeof extensions === 'object') {
     for (const entries of Object.values(extensions)) {
       for (const entry of entries ?? []) {
-        if (entry?.reference && !bases.has(entry.reference)) {
-          bases.set(entry.reference, base);
-        }
+        if (entry?.reference && !bases.has(entry.reference)) bases.set(entry.reference, base);
       }
     }
   }
@@ -127,6 +101,8 @@ export class TileCatalogIndex {
 
   private readonly placed: Record<string, string>;
 
+  private readonly versions: unknown;
+
   private readonly fetchImpl: typeof fetch;
 
   private readonly catalog: Map<string, ITileDescriptor | null>;
@@ -144,6 +120,7 @@ export class TileCatalogIndex {
     this.realmCatalog = options.realmCatalog;
     this.sources = options.sources;
     this.placed = options.placed;
+    this.versions = options.versions;
     this.fetchImpl = options.fetchImpl ?? ((...args) => fetch(...args));
     this.catalog = new Map<string, ITileDescriptor | null>(Object.entries(options.realmCatalog));
     for (const [id, entry] of Object.entries(options.realmCatalog)) {
@@ -164,7 +141,12 @@ export class TileCatalogIndex {
     }
   }
 
-  private entryOf(id: string): ITileDescriptor | null | undefined {
+  private alignId(id: string): string {
+    return alignSharedDepId(id, this.versions);
+  }
+
+  private entryOf(rawId: string): ITileDescriptor | null | undefined {
+    const id = this.alignId(rawId);
     const direct = this.catalog.get(id);
     if (direct !== undefined) return direct;
     if (this.realmCatalog[id]) return this.realmCatalog[id];
@@ -178,12 +160,14 @@ export class TileCatalogIndex {
     return this.entryOf(id) !== undefined;
   }
 
-  hasRealmEntry(id: string): boolean {
+  hasRealmEntry(rawId: string): boolean {
+    const id = this.alignId(rawId);
     const cdn = depCdnPath(id);
     return Boolean(this.realmCatalog[id] ?? (cdn && this.byDepCdn.get(cdn)) ?? this.realmCatalog[canonicalCatalogId(id)]);
   }
 
-  sourceBaseOf(id: string, providerBase: string): string {
+  sourceBaseOf(rawId: string, providerBase: string): string {
+    const id = this.alignId(rawId);
     const found = this.foundAt.get(id) ?? this.foundAt.get(canonicalCatalogId(id));
     if (found) return found;
     const entry = this.entryOf(id);
@@ -191,7 +175,8 @@ export class TileCatalogIndex {
     return (entry.provider ? this.sources[entry.provider] : this.base) || providerBase;
   }
 
-  artifactUrl(id: string, file: string, providerBase: string): string {
+  artifactUrl(rawId: string, file: string, providerBase: string): string {
+    const id = this.alignId(rawId);
     const cdn = depCdnPath(id);
     const parsed = cdn ? null : parseBlueprintRef(id);
     let rel: string;
@@ -212,7 +197,8 @@ export class TileCatalogIndex {
     return versionedUrl(rawUrl, this.entryOf(id)?.integrity);
   }
 
-  entityOf(id: string, providerBase: string): Promise<ITileDescriptor | null> {
+  entityOf(rawId: string, providerBase: string): Promise<ITileDescriptor | null> {
+    const id = this.alignId(rawId);
     if (this.catalog.has(id)) return Promise.resolve(this.catalog.get(id) ?? null);
     const known = this.entryOf(id);
     if (known !== undefined) return Promise.resolve(known);
@@ -226,18 +212,19 @@ export class TileCatalogIndex {
 
   async closureOf(root: string, providerBase: string): Promise<Map<string, IClosureEntry>> {
     const seen = new Map<string, IClosureEntry>();
-    const queue: Array<[string, string]> = [[root, providerBase]];
+    const queue: Array<[string, string]> = [[this.alignId(root), providerBase]];
     while (queue.length > 0) {
       const [id, at] = queue.shift()!;
       if (seen.has(id)) continue;
       const entity = await this.entityOf(id, at);
       seen.set(id, { entity, at });
-      for (const dep of entity?.dependencies ?? []) queue.push([dep, this.sourceBaseOf(id, at)]);
+      for (const dep of entity?.dependencies ?? []) queue.push([this.alignId(dep), this.sourceBaseOf(id, at)]);
     }
     return seen;
   }
 
-  async ensureDescriptorBeforeLoad(id: string, parentUrl?: string): Promise<void> {
+  async ensureDescriptorBeforeLoad(rawId: string, parentUrl?: string): Promise<void> {
+    const id = this.alignId(rawId);
     if (this.hasKnown(id)) return;
     const entity = await this.entityOf(id, importerRootOf(parentUrl, this.base));
     if (!entity) return;
