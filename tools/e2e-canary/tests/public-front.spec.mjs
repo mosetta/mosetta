@@ -7,6 +7,11 @@ import { attachPageDiagnostics } from '../lib/diagnostics.mjs';
 
 const pagesOrigin = 'http://mosetta-pages.test';
 
+// The Workshop owns this action even when the optional top-bar shortcut is hidden.
+const workshopLauncher = (page) => page.getByTestId('bar-edit-story')
+  .or(page.getByTestId('story-workshop').getByRole('button', { name: 'Open live editor on this story', exact: true }))
+  .filter({ visible: true }).first();
+
 async function serveGeneratedPage(page, directory) {
   for (const [url, file] of [['/', 'index.html'], ['/app.js', 'app.js'], ['/styles.css', 'styles.css']]) {
     await page.route(pagesOrigin + url, (route) => route.fulfill({ path: join(directory, file) }));
@@ -87,7 +92,7 @@ test.describe('Mosetta Public Front Canary', () => {
       await page.setViewportSize({ width: 900, height: 900 });
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
       await page.goto(env.frontOrigin + '/', { waitUntil: 'networkidle' });
-      await page.getByTestId('bar-edit-story').click();
+      await workshopLauncher(page).click();
       const portal = page.getByTestId('story-editor-portal');
       const hint = portal.getByTestId('story-portal-status');
       await expect(hint).toContainText(/Settings.*customize live.*Publish\./);
@@ -230,8 +235,8 @@ test.describe('Mosetta Public Front Canary', () => {
       const originalHeadingText = (await openingHeading.innerText()).trim();
       expect(originalHeadingText.length).toBeGreaterThan(0);
 
-      // Open the embedded live workshop portal from the top bar edit button.
-      const openEditorBtn = page.getByTestId('bar-edit-story');
+      // Open the embedded live workshop portal from the Workshop section.
+      const openEditorBtn = workshopLauncher(page);
       await expect(openEditorBtn).toBeVisible({ timeout: 20_000 });
       await openEditorBtn.click();
 
@@ -315,13 +320,20 @@ test.describe('Mosetta Public Front Canary', () => {
       const res = await page.goto(`${env.frontOrigin}/`, { waitUntil: 'networkidle' });
       expect(res?.status()).toBe(200);
 
-      // 1. Click editable opening heading directly on the page (zero mode toggle required).
+      // Editing is opt-in on the new landing. Older releases use an inline input.
+      const toggle = page.getByTestId('story-action-button').and(page.locator('[aria-pressed]')).first();
+      const liveMode = await toggle.isVisible();
+      if (liveMode) {
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      }
       const heading = page.locator('[data-test-id="story-editorial-heading"]').first();
       await expect(heading).toBeVisible({ timeout: 20_000 });
       const originalText = (await heading.innerText()).trim();
       await heading.click();
 
-      const inlineInput = page.getByTestId('landing-inline-input');
+      const inlineInput = liveMode ? page.locator('h1[contenteditable="true"]') : page.getByTestId('landing-inline-input');
       await expect(inlineInput).toBeVisible({ timeout: 10_000 });
       await inlineInput.fill(`${originalText} ${marker}`);
       await inlineInput.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
