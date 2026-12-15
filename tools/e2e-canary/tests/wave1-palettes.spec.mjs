@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { signInWithWorkOs } from '../lib/auth.mjs';
-import { retireSiteInCabinet } from '../lib/cabinet.mjs';
+import { retireSiteInCabinet, waitForVpsFixture } from '../lib/cabinet.mjs';
 import { expectTextContrast, inWorkbenchThemes } from '../lib/contrast.mjs';
 import { loadCanaryEnv, requireAccount, uniqueSubdomain } from '../lib/env.mjs';
 import { pickSelectOption, publishCurrentDraft } from '../lib/workbench.mjs';
@@ -172,6 +172,7 @@ test('Wave 1 palette installation, server policy, managed content and release up
     await signInWithWorkOs(page, env, owner);
     attemptedCreate = true;
     await createWaveSite(page, env, subdomain);
+    await waitForVpsFixture(page, env, origin);
     await openPalette(page, origin, blog);
 
     await test.step('@ui:workbench.distributions.native-managed-content Review and install the Blog kit at both sizes and themes', async () => {

@@ -29,7 +29,11 @@ async function openWorkshop(page) {
   await expect(root).toBeVisible({ timeout: 20_000 });
   const close = async () => {
     await root.getByTestId(standalone ? 'story-editor-back' : 'story-portal-close').click();
-    if (standalone) await expect(page).toHaveURL(new URL('/', page.url()).href);
+    if (standalone) {
+      await expect(page).toHaveURL(new URL('/', page.url()).href);
+      // The SSR chapter buttons can receive focus before their handlers are mounted.
+      await expect(page.locator('#root[data-modules-holder]')).toBeAttached();
+    }
     await expect(root).toBeHidden({ timeout: 10_000 });
   };
   return {
@@ -211,8 +215,10 @@ test.describe('Mosetta Public Front Canary', () => {
         for (let i = 0; i < imgCount; i++) {
           const img = images.nth(i);
           if (await img.isVisible()) {
-            const loaded = await img.evaluate((el) => el.complete && el.naturalWidth > 0);
-            expect(loaded, `Visible landing image #${i} failed to load`).toBe(true);
+            if (await img.getAttribute('loading') === 'lazy') await img.scrollIntoViewIfNeeded();
+            await expect(img).toHaveJSProperty('complete', true);
+            const width = await img.evaluate((el) => el.naturalWidth);
+            expect(width, `Visible landing image #${i} failed to load`).toBeGreaterThan(0);
           }
         }
 
