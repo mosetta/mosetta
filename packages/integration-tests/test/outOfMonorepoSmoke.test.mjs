@@ -2,7 +2,8 @@
 // Packs every @mosetta/* package in the external developer dependency closure into npm tarballs
 // (`pnpm pack`), installs them into a clean directory under os.tmpdir() outside the monorepo, and
 // runs the full real CLI journey: `mosetta init` -> `pnpm install` -> `mosetta build` (with
-// typecheck) -> `mosetta dev` -> SSR `/` -> 401 `/workbench` guide -> local developer login ->
+// typecheck) -> starter Vitest suite -> `mosetta add tile --server` (its starter test joins the
+// suite) -> build again -> `mosetta dev` -> SSR `/` -> 401 `/workbench` guide -> local developer login ->
 // `POST /__mosetta_dev__/tiles` -> live rebuild + new SQLite server action -> clean shutdown ->
 // `mosetta eject workbench`.
 import fs from 'node:fs';
@@ -276,6 +277,13 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
     expect(fs.existsSync(path.join(appDir, 'package.json'))).toBe(true);
     expect(fs.existsSync(path.join(appDir, 'README.md'))).toBe(true);
     expect(fs.existsSync(path.join(appDir, 'AGENTS.md'))).toBe(true);
+    // pnpm settings live in the workspace file, in the form every pnpm of 9, 10 and 11+ reads
+    const scaffoldedPkg = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
+    expect(scaffoldedPkg.pnpm?.onlyBuiltDependencies).toBeUndefined();
+    const scaffoldedWorkspace = fs.readFileSync(path.join(appDir, 'pnpm-workspace.yaml'), 'utf8');
+    expect(scaffoldedWorkspace).toContain('packages:');
+    expect(scaffoldedWorkspace).toContain('onlyBuiltDependencies:\n  - esbuild');
+    expect(scaffoldedWorkspace).toContain('allowBuilds:\n  esbuild: true');
 
     // 2. Point the generated project's @mosetta/* dependencies at the packed tarballs and install
     const appPkgPath = path.join(appDir, 'package.json');
@@ -315,6 +323,24 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
       timeout: 120_000,
     });
     expect(testRun.stdout).toContain('2 passed');
+
+    // 3a. `mosetta add tile` comes with a starter test the same suite runs at once, and says what is next
+    const addRun = await runCmd(appMosettaBin, ['add', 'tile', 'sampleCard', '--server'], {
+      cwd: appDir,
+      env: pnpmEnv,
+      timeout: 120_000,
+    });
+    expect(fs.existsSync(path.join(appDir, 'tests', 'sampleCard.test.ts'))).toBe(true);
+    expect(fs.readFileSync(path.join(appDir, 'tests', 'sampleCard.test.ts'), 'utf8')).toContain("from '@mosetta/testing'");
+    expect(addRun.stdout).toContain('pages/home/page.json');
+    expect(addRun.stdout).toContain("import { z } from '@mosetta/settings'");
+    expect(addRun.stdout).toContain('pnpm test  # runs tests/sampleCard.test.ts');
+
+    await runCmd(appMosettaBin, ['build'], { cwd: appDir, env: pnpmEnv, timeout: 120_000 });
+    const testRunWithTile = await runCmd(appVitestBin, ['run'], { cwd: appDir, env: pnpmEnv, timeout: 120_000 });
+    expect(testRunWithTile.stdout).toContain('4 passed');
+    const appCatalog = readThreeTierCatalogFromDir(path.join(appDir, 'dist', 'public'));
+    expect(appCatalog.some((entry) => entry?.id === 'my-app@0.0.1/sampleCard/component')).toBe(true);
 
     // 3b. Verify symlinked --root resolves non-hoisted .pnpm dependencies cleanly (Advisory 5)
     const symlinkRoot = path.join(workDir, 'my-app-symlink');
@@ -387,6 +413,8 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
         'tiles/pricingCard/pricingCard.component.tsx',
         'tiles/pricingCard/pricingCard.server.ts',
       ]));
+      // the workbench's own tile creation is not the CLI's: it brings no test along
+      expect(createdTile.files).not.toContain('tests/pricingCard.test.ts');
 
       // 4e. Wait for live rebuild and invoke the newly created SQLite server action
       await pollUntil(async () => {

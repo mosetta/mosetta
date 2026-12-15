@@ -5,6 +5,7 @@ The `mosetta` command: a development server and the build of a deployable tile p
 ```
 mosetta dev   [--root <dir>] [--port <n>] [--write] [--no-typecheck]
 mosetta build [--root <dir>] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>]
+mosetta add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles] [--no-test]
 mosetta push  [--root <dir>] [--target <name>] [--dry-run] [--draft]
 mosetta login [--target <name> | --cabinet <origin>]
 mosetta mcp   [--cabinet <origin> | --target <name>] [--api <origin>]
@@ -19,11 +20,15 @@ mosetta version <patch|minor|major> [--package <brand|name>]
 - `build` writes `dist/public/` (what browsers may load: tile side artifacts, package tiles,
   stylesheets, the tile host descriptor) and `dist/private/` (server sides, root renderers), gated
   on a clean type check. `--released` leaves out what a platform already holds.
+- `add tile` scaffolds a tile under `tiles/<name>/`, registers it in `package.json#exports` and,
+  where `@mosetta/testing` is a dependency, adds `tests/<name>.test.ts` that `pnpm test` runs at
+  once. It prints the next steps: the page the tile goes on, where `z` comes from, and the test.
 - `push` releases the build through a platform's API: no store key on the machine, the platform
   checks every byte against the build's manifest. `--draft` sends a tile palette's build as a draft
   instead: no version is spent and the site does not change; `--note` says what it is for (by
   default, the last commit's subject). The answer is a link to the site with the draft's blocks,
   which works for anybody who has it for a week. The palette keeps its last 10 drafts.
+
 
 - `mcp` connects an assistant that speaks MCP (Claude Code, Codex, any client that runs a command) to
   an installation's tools — your sites, pages, drafts, blocks and code — signed in as you with the

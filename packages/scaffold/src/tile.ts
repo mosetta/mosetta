@@ -1,6 +1,7 @@
 import { Errors } from '@mosetta/core';
 import { TileServerTemplates } from './templates/tileServerTemplates';
 import type { ITileRenderConfig } from './templates/tileServerTemplates';
+import { TileTestTemplates } from './templates/tileTestTemplates';
 import { TileUiTemplates } from './templates/tileUiTemplates';
 import { ScaffoldValidationError } from './errors';
 import { ScaffoldNames } from './validation';
@@ -12,6 +13,8 @@ export interface IScaffoldTileOptions {
   readonly server?: boolean;
   readonly styles?: boolean;
   readonly description?: string;
+  /** Adds `tests/<name>.test.ts` on `@mosetta/testing` beside the tile (off unless asked). */
+  readonly withTest?: boolean;
 }
 
 export interface IRegisterPackageExportResult {
@@ -60,7 +63,7 @@ function wildcardCoversTile(exportsObj: Record<string, unknown>, exportKey: stri
   return false;
 }
 
-/** Generates portable Mosetta tile files (component, settings, server action, styles). */
+/** Generates portable Mosetta tile files (component, settings, server action, styles, an optional starter test). */
 export class TileScaffold {
   /**
    * Registers a scaffolded tile in `package.json#exports` unless it is already declared
@@ -136,6 +139,10 @@ export class TileScaffold {
 
     if (config.ui && config.styles) {
       files.set(`${dir}/${config.name}.styles.css`, TileUiTemplates.renderStylesFile(config));
+    }
+
+    if (options.withTest === true) {
+      files.set(`tests/${config.name}.test.ts`, TileTestTemplates.renderTestFile(config));
     }
 
     return files;

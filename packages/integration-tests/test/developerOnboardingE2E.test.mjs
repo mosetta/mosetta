@@ -418,7 +418,9 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       'tiles/pricingCard/pricingCard.server.ts',
       'tiles/pricingCard/pricingCard.component.tsx',
       'tiles/pricingCard/pricingCard.styles.css',
+      'tests/pricingCard.test.ts',
     ]));
+    expect(fs.readFileSync(path.join(dir, 'tests/pricingCard.test.ts'), 'utf8')).toContain("from '@mosetta/testing'");
 
     // Duplicate tile must fail atomically with code ALREADY_EXISTS
     await expect(
@@ -458,6 +460,57 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
     expect(wbMeta).toMatchObject({ scopeId: 'common', locked: false, live: 1 });
     expect(wbDoc).toMatchObject({ id: 'workbench', pattern: '/workbench/{...rest}' });
   }, COLD_BUILD_TIMEOUT);
+
+  it('prints next steps that stand on their own, and writes the starter test only where @mosetta/testing is', async () => {
+    const baseDir = makeTempDir('mosetta-onboarding-steps-');
+
+    // init: the non-blocking steps come first and every line enters the project folder itself,
+    // so no command depends on a `cd` surviving from the previous one
+    const dir = path.join(baseDir, 'nested-app');
+    const initLines = [];
+    await initProject({ dir, template: 'starter', yes: true, log: (line) => initLines.push(line) });
+    const initOut = initLines.join('\n');
+    expect(initOut).toContain(`cd "${dir}" && pnpm install`);
+    expect(initOut).not.toMatch(/^\s+(?:pnpm|npx)/m);
+    const at = ['pnpm install', 'pnpm test', 'npx mosetta build', 'npx mosetta add tile pricingCard --server', 'npx mosetta dev --open']
+      .map((step) => initOut.indexOf(step));
+    expect(at.every((index) => index >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(initOut).toContain('blocks until Ctrl+C');
+
+    // init into the current folder needs no `cd` at all
+    const inPlace = makeTempDir('mosetta-onboarding-in-place-');
+    const inPlaceLines = [];
+    await initProject({ cwd: inPlace, dir: '.', template: 'blank', yes: true, log: (line) => inPlaceLines.push(line) });
+    const inPlaceOut = inPlaceLines.join('\n');
+    expect(inPlaceOut).not.toContain('cd ');
+    expect(inPlaceOut).toMatch(/Next steps \(you are already in the project folder\):\n {2}pnpm install/);
+
+    // a new tile: the page it goes on, where `z` comes from, the test that is already there
+    const lines = [];
+    const added = await addTile(dir, { name: 'sampleCard', server: true, log: (line) => lines.push(line) });
+    expect(added.created).toContain('tests/sampleCard.test.ts');
+    const out = lines.join('\n');
+    expect(out).toContain('pages/home/page.json');
+    expect(out).toContain('pages/home/versions/1.json');
+    expect(out).toContain('"id":"sample-card-1","reference":"nested-app@0.0.1/sampleCard","children":[]');
+    expect(out).toContain("import { z } from '@mosetta/settings'");
+    expect(out).toContain('pnpm test  # runs tests/sampleCard.test.ts');
+    expect(out.match(/^\s+\d\. /gm)).toHaveLength(3);
+
+    // without the testing kit in package.json the tile comes without a test, and says so
+    const bareDir = makeTempDir('mosetta-onboarding-no-testing-');
+    fs.writeFileSync(path.join(bareDir, 'package.json'), JSON.stringify({ name: 'bare-app', version: '0.0.1', exports: {} }));
+    const bareLines = [];
+    const bare = await addTile(bareDir, { name: 'solo', server: true, log: (line) => bareLines.push(line) });
+    expect(bare.created.some((file) => file.startsWith('tests/'))).toBe(false);
+    expect(bareLines.join('\n')).toContain('@mosetta/testing is not in package.json');
+    expect(bareLines.join('\n')).toContain('Reference it from a page or a prefab as "bare-app@0.0.1/solo"');
+
+    // and --no-test keeps it out where the kit is there
+    const kept = await addTile(dir, { name: 'quietTile', test: false, log: () => {} });
+    expect(kept.created.some((file) => file.startsWith('tests/'))).toBe(false);
+  });
 
   it('defaults login to Mosetta Cloud, supports --cabinet override, and links publish.default via MCP list_sites', async () => {
     const dir = makeTempDir('mosetta-onboarding-login-');

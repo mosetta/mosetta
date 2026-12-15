@@ -146,6 +146,35 @@ describe('@mosetta/scaffold TileScaffold', () => {
     expect(component).toContain('voteBoxActionToken');
   });
 
+  it('adds a starter test on @mosetta/testing only when asked, shaped by the facets it has', () => {
+    const full = tileScaffold.generate({ name: 'voteBox', server: true, withTest: true });
+    expect([...full.keys()]).toContain('tests/voteBox.test.ts');
+    const test = full.get('tests/voteBox.test.ts')!;
+    expect(test).toContain('from \'@mosetta/testing\'');
+    expect(test).toContain('import voteBoxTile from \'../tiles/voteBox/voteBox.component\';');
+    expect(test).toContain('import voteBoxServer from \'../tiles/voteBox/voteBox.server\';');
+    expect(test).toContain('import { voteBoxActionToken } from \'../tiles/voteBox/voteBoxCommon\';');
+    expect(test).toContain('renderTile(voteBoxTile, {');
+    expect(test).toContain('createActionTestEnv(voteBoxServer)');
+    expect(test).toContain('toBe("Vote box")');
+
+    const bare = tileScaffold.generate({ name: 'badge', server: true, settings: false, withTest: true }).get('tests/badge.test.ts')!;
+    expect(bare).toContain('renderTile(badgeTile, {');
+    expect(bare).not.toContain('__title');
+
+    const clientOnly = tileScaffold.generate({ name: 'note', withTest: true }).get('tests/note.test.ts')!;
+    expect(clientOnly).toContain('import { renderTile } from \'@mosetta/testing\';');
+    expect(clientOnly).not.toContain('createActionTestEnv');
+
+    const serverOnly = tileScaffold.generate({ name: 'auditLog', ui: false, settings: false, server: true, styles: false, withTest: true });
+    expect([...serverOnly.keys()].sort()).toEqual([
+      'tests/auditLog.test.ts',
+      'tiles/auditLog/auditLog.server.ts',
+      'tiles/auditLog/auditLogCommon.ts',
+    ]);
+    expect(serverOnly.get('tests/auditLog.test.ts')).not.toContain('renderTile');
+  });
+
   it('supports server-only tiles and registers exports in package.json', () => {
     const files = tileScaffold.generate({
       name: 'auditLog',
@@ -310,6 +339,12 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
     expect(pkg.devDependencies['@mosetta/editor']).toBeDefined();
     expect(pkg.devDependencies['@mosetta/testing']).toBeDefined();
     expect(pkg.devDependencies.vitest).toBeDefined();
+    // pnpm reads its settings from the workspace file, never from package.json (ignored since pnpm 11)
+    expect(pkg.pnpm).toBeUndefined();
+    const workspace = files.get('pnpm-workspace.yaml')!;
+    expect(workspace).toContain('packages:');
+    expect(workspace).toContain('onlyBuiltDependencies:\n  - esbuild');
+    expect(workspace).toContain('allowBuilds:\n  esbuild: true');
 
     expect(files.get('vitest.config.ts')).toContain('vitest/config');
     const testFiles = [...files.keys()].filter((p) => p.startsWith('tests/') && p.endsWith('.test.ts'));
@@ -336,6 +371,8 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
     expect(readme).toContain('/workbench');
     expect(readme).toContain('npx mosetta dev --open');
     expect(readme).toContain('npx mosetta add tile');
+    expect(readme).toContain('import { z } from \'@mosetta/settings\'');
+    expect(readme).toContain('pnpm test');
     expect(readme).toContain('/workbench/palettes');
     expect(readme).toContain('+ New tile');
     expect(readme).toContain('npx mosetta secret put API_KEY --local');
@@ -351,6 +388,7 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
 
     const agentsMd = files.get('AGENTS.md')!;
     expect(agentsMd).toContain('mosetta add tile');
+    expect(agentsMd).toContain('never from `zod`');
     expect(agentsMd).not.toContain('workerd');
     expect(agentsMd).not.toContain('mosetta.json');
     expect(agentsMd).toContain('.mosetta/publish.json');

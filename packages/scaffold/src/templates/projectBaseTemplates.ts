@@ -82,6 +82,7 @@ export class ProjectBaseTemplates {
 
   static populate(files: Map<string, string>, context: IProjectBaseContext): void {
     files.set('package.json', ProjectBaseTemplates.renderPackageJson(context.name, context.version, context.template));
+    files.set('pnpm-workspace.yaml', ProjectBaseTemplates.renderPnpmWorkspaceYaml());
     files.set('tsconfig.json', ProjectBaseTemplates.renderTsconfigJson());
     files.set('vitest.config.ts', ProjectTestTemplates.renderVitestConfig());
     files.set('config.json', ProjectBaseTemplates.renderConfigJson(context.name));
@@ -127,10 +128,26 @@ export class ProjectBaseTemplates {
         typescript: '^5.7.0',
         vitest: '^3.2.0',
       },
-      pnpm: {
-        onlyBuiltDependencies: ['esbuild'],
-      },
     }, null, 2)}\n`;
+  }
+
+  /**
+   * pnpm reads its settings from this file, never from `package.json#pnpm` (ignored since pnpm 11).
+   * esbuild needs its install script: `onlyBuiltDependencies` is read by pnpm 10, `allowBuilds` by
+   * pnpm 11+, and `packages` keeps the file valid for pnpm 9, which refuses an empty one.
+   */
+  private static renderPnpmWorkspaceYaml(): string {
+    return [
+      '# pnpm reads its settings here; package.json#pnpm is ignored since pnpm 11.',
+      '# `packages` names no folder on purpose: pnpm 9 refuses a workspace file without it.',
+      'packages:',
+      '  - packages/*',
+      'onlyBuiltDependencies:',
+      '  - esbuild',
+      'allowBuilds:',
+      '  esbuild: true',
+      '',
+    ].join('\n');
   }
 
   private static renderTsconfigJson(): string {

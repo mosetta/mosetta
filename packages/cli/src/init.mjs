@@ -163,17 +163,25 @@ export async function initProject({
     ? scaffold.CiScaffold.buildTokenUrl({ provider: chosenCi, project: nameCheck.name })
     : null;
   const relDir = path.relative(cwd, targetDir);
+  // every step enters the project folder by an absolute path, so each line works on its own: in a
+  // shell that keeps `cd` and in one that does not (an agent's), in any order
+  const enter = relDir && relDir !== '.' ? `cd "${targetDir.replaceAll('"', '\\"')}" && ` : '';
   const steps = [
-    ...(relDir && relDir !== '.' ? [`  cd ${relDir}`] : []),
-    '  pnpm install  # or npm install',
-    '  npx mosetta dev --open',
-    '  npx mosetta add tile pricingCard --server',
-    '  npx mosetta login && npx mosetta push --draft',
+    `${enter}pnpm install  # or: npm install`,
+    `${enter}pnpm test  # starter tests: Vitest + @mosetta/testing`,
+    `${enter}npx mosetta build  # typecheck, then build into dist/`,
+    `${enter}npx mosetta add tile pricingCard --server  # a new tile and its starter test`,
+    `${enter}pnpm test && npx mosetta build`,
+    `${enter}npx mosetta dev --open  # serves http://localhost:3000 and /workbench; blocks until Ctrl+C`,
+    `${enter}npx mosetta login && npx mosetta push --draft`,
     ...(chosenCi === 'none'
-      ? ['  npx mosetta ci init github  # or gitlab']
-      : [`  # Create MOSETTA_TOKEN for CI/CD: ${ciTokenUrl}`]),
+      ? [`${enter}npx mosetta ci init github  # or gitlab`]
+      : ['  # Create MOSETTA_TOKEN for CI/CD: ' + ciTokenUrl]),
   ];
-  log(`Created ${result.created.length} file(s) in ${targetDir} (template: ${chosenTemplate}, package: ${nameCheck.name}${chosenCi !== 'none' ? `, ci: ${chosenCi}` : ''}).\n\nNext steps:\n${steps.join('\n')}`);
+  const lead = enter
+    ? 'Next steps — each line enters the project folder itself:'
+    : 'Next steps (you are already in the project folder):';
+  log(`Created ${result.created.length} file(s) in ${targetDir} (template: ${chosenTemplate}, package: ${nameCheck.name}${chosenCi !== 'none' ? `, ci: ${chosenCi}` : ''}).\n\n${lead}\n${steps.map((step) => `  ${step}`).join('\n')}`);
 
   return {
     dir: targetDir,
