@@ -80,12 +80,13 @@ async function setup(name, request) {
 }
 
 async function ready(name, request) {
-  await until(async () => {
+  await until(() => {
     if (docker('inspect', '-f', '{{.State.Running}}', name) !== 'true') throw new Error(name + ' stopped');
-    try { return (await request('https://' + domain + '/__mosetta_vps_health__')).status === 200; }
-    catch { return false; }
+    return docker('logs', name).includes('mosetta ready at ');
   }, 240000);
+  // A client following the startup log must succeed on its first attempt.
   assert.equal((await request('https://' + domain + '/setup')).status, 410);
+  assert.equal((await request('https://' + domain + '/__mosetta_vps_health__')).status, 200);
   return JSON.parse(docker('exec', name, 'mosetta-vps', 'status'));
 }
 

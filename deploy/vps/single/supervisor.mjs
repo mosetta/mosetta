@@ -72,15 +72,15 @@ async function listen(server, port) {
   await once(server, 'listening');
 }
 
-async function ready() {
+async function ready(service, url, probe) {
   for (let i = 0; i < 180; i++) {
     try {
-      const result = await fetch('http://127.0.0.1:9000/__mosetta_vps_health__', { signal: AbortSignal.timeout(2000) });
-      if (result.ok && (await result.json()).ok) return;
-    } catch { /* Wait for the main worker to load its registry. */ }
+      const result = await fetch(url, { signal: AbortSignal.timeout(2000), redirect: 'manual' });
+      if (await probe(result)) return;
+    } catch { /* The process may be running before its listener or dependencies are ready. */ }
     await sleep(500);
   }
-  throw new Error('Edge health check timed out');
+  throw new Error(service + ' health check timed out');
 }
 
 async function passive(input) {
@@ -163,7 +163,7 @@ async function boot(input, previous, owner) {
   });
   await listen(control({ secret, accounts, status, store: objects.store, state, persist }), 9002);
   start('edge-runtime', ['start', '--main-service', '/app/main', '--ip', '127.0.0.1', '--port', '9000', '--graceful-exit-timeout', '2'], runtime);
-  await ready();
+  await ready('Edge', 'http://127.0.0.1:9000/__mosetta_vps_health__', async r => r.ok && (await r.json()).ok);
   const tls = env.MOSETTA_TLS !== 'off';
   start('caddy', ['run', '--config', '/app/Caddyfile'], {
     PATH: process.env.PATH, HOME: '/data/caddy', XDG_DATA_HOME: '/data', XDG_CONFIG_HOME: '/data/caddy',
@@ -171,6 +171,9 @@ async function boot(input, previous, owner) {
     TRANSPORT: tls ? 'secure' : 'ingress',
     LOCAL_ISSUER: /(^|[.])localhost$/.test(env.PLATFORM_DOMAIN) ? 'issuer internal' : '',
   });
+  // Caddy may still be initializing certificate storage after spawn. Both ingress
+  // modes expose this terminal response only once the application routes are live.
+  await ready('Caddy', 'http://127.0.0.1/setup', r => r.status === 410);
   console.info('mosetta ready at ' + runtime.PUBLIC_SCHEME + '://platform.' + env.PLATFORM_DOMAIN);
 }
 
