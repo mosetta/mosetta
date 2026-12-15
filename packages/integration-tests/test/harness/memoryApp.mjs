@@ -135,6 +135,7 @@ export async function buildInMemory(files, {
   mode = 'development',
   buildConfig,
   quiet = true,
+  evaluate = null,
 } = {}) {
   const normalized = normalizeEntries(files);
   const pkgName = pkg ?? brand;
@@ -183,6 +184,8 @@ export async function buildInMemory(files, {
     mode,
     buildConfig,
     quiet,
+    // the host's evaluator: given, server modules are asked what they offer (as `mosetta build` does)
+    evaluate,
     log: quiet ? () => {} : undefined,
   });
 

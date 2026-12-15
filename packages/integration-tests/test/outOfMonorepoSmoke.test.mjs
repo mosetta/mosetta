@@ -342,6 +342,17 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
     const appCatalog = readThreeTierCatalogFromDir(path.join(appDir, 'dist', 'public'));
     expect(appCatalog.some((entry) => entry?.id === 'my-app@0.0.1/sampleCard/component')).toBe(true);
 
+    // 3a'. a project with no tile of its own is refused, not built into an empty dist/
+    const emptyDir = path.join(workDir, 'empty-app');
+    fs.mkdirSync(emptyDir);
+    fs.writeFileSync(path.join(emptyDir, 'package.json'), JSON.stringify({ name: 'empty-app', version: '1.0.0' }));
+    fs.writeFileSync(path.join(emptyDir, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies: {}\n");
+    const emptyBuild = await runCmd(appMosettaBin, ['build', '--standalone', '--no-typecheck'], { cwd: emptyDir, env: pnpmEnv })
+      .catch((error) => error);
+    expect(emptyBuild).toBeInstanceOf(Error);
+    expect(String(emptyBuild.message)).toContain('preflight [NOTHING_TO_BUILD]');
+    expect(fs.existsSync(path.join(emptyDir, 'dist'))).toBe(false);
+
     // 3b. Verify symlinked --root resolves non-hoisted .pnpm dependencies cleanly (Advisory 5)
     const symlinkRoot = path.join(workDir, 'my-app-symlink');
     const symlinkOut = path.join(workDir, 'my-app-symlink-dist');

@@ -19,7 +19,9 @@ mosetta version <patch|minor|major> [--package <brand|name>]
   assets, the content write channel and live reload — while node only builds and watches files.
 - `build` writes `dist/public/` (what browsers may load: tile side artifacts, package tiles,
   stylesheets, the tile host descriptor) and `dist/private/` (server sides, root renderers), gated
-  on a clean type check. `--released` leaves out what a platform already holds.
+  on a clean type check. `--released` leaves out what a platform already holds. A project with no
+  tile, prefab or page of its own is refused with `NOTHING_TO_BUILD` instead of an empty `dist/`.
+  A schema importing `z` from `zod` gets the line to import it from `@mosetta/settings`.
 - `add tile` scaffolds a tile under `tiles/<name>/`, registers it in `package.json#exports` and,
   where `@mosetta/testing` is a dependency, adds `tests/<name>.test.ts` that `pnpm test` runs at
   once. It prints the next steps: the page the tile goes on, where `z` comes from, and the test.

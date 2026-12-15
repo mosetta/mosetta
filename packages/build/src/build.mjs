@@ -36,6 +36,7 @@ import {
   checkCatalogBudget,
   checkClientFacetImports,
   checkServerFacetBundle,
+  explainCapabilityMismatch,
   extractComponentDefaultSettings,
   normalizeComponentExtensions,
 } from './preflight.mjs';
@@ -695,7 +696,8 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   for (const item of builtServerMods) {
     const { sm } = item;
     if (!item.ok) {
-      if (item.e?.fatal) throw item.e;
+      // a refusal the module itself states is said with the file its fix is in
+      if (item.e?.fatal) throw explainCapabilityMismatch(item.e, { fileSystem, file: sm.file, root });
       log(`  ! server side ${sm.name}@${sm.namespace} not bundled (${String(item.e.message || item.e)})`
         + ` — skipped; needs @mosetta/server-action Web-API port`);
       continue;

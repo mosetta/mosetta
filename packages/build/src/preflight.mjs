@@ -1,3 +1,4 @@
+import { path } from './nodeApi.mjs';
 import { BUILTINS, SHIMS } from './specifiers.mjs';
 import { formatBytes } from './format.mjs';
 
@@ -48,6 +49,42 @@ export function createPreflightError(code, message) {
   err.code = code;
   err.fatal = true;
   return err;
+}
+
+const TOKEN_FILE_RE = /Common\.tsx?$/;
+const COMMON_IMPORT_RE = /\bfrom\s+['"]([^'"]*Common)(?:\.tsx?)?['"]/g;
+
+/** Where the fix of a `declares 'block.settings'` mismatch goes: the file the token comes from. */
+function tokenHintOf(fileSystem, file, shown) {
+  const dir = path.dirname(file);
+  const source = String(fileSystem.readFile(file, 'utf8'));
+  const imported = [...source.matchAll(COMMON_IMPORT_RE)]
+    .flatMap(([, specifier]) => ['.ts', '.tsx'].map((ext) => path.resolve(dir, specifier + ext)))
+    .find((candidate) => fileSystem.exists(candidate));
+  if (imported) return `token file: ${shown(imported)} — set blockContext: true on the ServerActionToken it exports`;
+  const beside = fileSystem.readDir(dir)
+    .filter((entry) => !entry.isDirectory && TOKEN_FILE_RE.test(entry.name))
+    .map((entry) => path.join(dir, entry.name))[0];
+  return beside
+    ? `token file: ${shown(beside)} — set blockContext: true on the ServerActionToken that the action's @DiServerAction receives`
+    : `the token is the first argument of the action's @DiServerAction in ${shown(file)}: set blockContext: true on it`;
+}
+
+/**
+ * The isolate's answer to a `block.settings` mismatch names the action, not the file the fix is in.
+ * This appends that file: the token's (`*Common.ts`) when the action declares the capability, the
+ * action's own when the token already carries `blockContext: true`.
+ */
+export function explainCapabilityMismatch(error, { fileSystem, file, root }) {
+  if (error?.code !== 'CAPABILITY_MISMATCH') return error;
+  const shown = (candidate) => path.relative(root, candidate).split(path.sep).join('/');
+  const hint = /declares 'block\.settings'/.test(error.message)
+    ? tokenHintOf(fileSystem, file, shown)
+    : `action file: ${shown(file)} — declare 'block.settings' in the capabilities of that action's @DiServerAction`;
+  const explained = new Error(`${error.message} — ${hint}`);
+  explained.code = error.code;
+  explained.fatal = true;
+  return explained;
 }
 
 /**

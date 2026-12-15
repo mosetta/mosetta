@@ -7,6 +7,7 @@ import { scanCatalog } from '@mosetta/build/scanner';
 import { addBuiltPalettePages } from './buildPalettePages.mjs';
 import { loadBuildConfig, mirrorArtifacts } from './buildConfigLoader.mjs';
 import { frameworkResolutions } from './scanner.mjs';
+import { hasSomethingToBuild } from './staticBuild.mjs';
 import { sectionLog, silentLog } from './log.mjs';
 import { evaluateModule } from './evaluate.mjs';
 
@@ -55,6 +56,7 @@ export async function startDevBuilder({
     });
     const s = await build(realRoot, { mode: 'development', fileSystem, resolver, engine, frameworkDir, buildConfig, log: plog, cache, evaluate: evaluateModule });
     addBuiltPalettePages(s, { fileSystem, root: realRoot });
+    if (!hasSomethingToBuild(s)) plog('no tile, prefab or page found: every route answers 404 until there is one — npx mosetta add tile <name>');
     const { hits, misses } = cache.take();
     if (hits) plog(`cache: ${hits} file(s) reused, ${misses} rebuilt`);
     if (write) mirrorArtifacts(s.fs.files, path.join(root, 'dist'));

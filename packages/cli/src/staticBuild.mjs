@@ -7,6 +7,8 @@
  * package tiles, stylesheets, the tile host descriptor `modules.json`, the pages as HTML), and
  * `dist/private/` holds what only the factory runs (server sides, root renderers). A clean type
  * check gates it — nothing is emitted over a type error (`--no-typecheck` to bypass).
+ * A project with no tile, prefab or page of its own is refused: an empty `dist/` would read as
+ * success while every route of the site answers 404.
  * `--released` points at a tile host descriptor the build goes into: the palettes and packages it
  * already holds are not built again, which is how a project's palette is built over a platform's.
  * A palette's optional root `site-pages.json` is packaged under its exact release version so
@@ -265,6 +267,21 @@ export async function resolveAutoReleased(root, {
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
+/** Whether a build found anything of the project's own to ship: a tile side (client or server), a prefab or a page. */
+export const hasSomethingToBuild = (state) => {
+  const tiles = (state.report?.distributions ?? []).reduce((count, dist) => count + (dist.modules?.length ?? 0), 0);
+  return tiles > 0 || state.prefabs.length > 0 || state.pages.length > 0;
+};
+
+/**
+ * `mosetta build` of a project with no tile, prefab or page of its own is refused: an empty `dist/`
+ * and a quiet exit 0 read as success while the site has nothing to serve (every route answers 404).
+ */
+function assertSomethingToBuild(state) {
+  if (hasSomethingToBuild(state)) return;
+  throw new Error('preflight [NOTHING_TO_BUILD]: nothing to build — this project declares no tile (package.json#exports names no *.component.tsx or *.server.ts) and has no prefab or page, so dist/ would be empty while every route answers 404. Nothing was written: add a tile with `npx mosetta add tile <name> --server`, or start from a scaffold with `npm create mosetta@latest . --yes`, then build again');
+}
+
 /**
  * Wraps `fileSystem` so reads of `<root>/package.json` see `versionOverride` in memory without
  * touching `package.json` on disk (used by `mosetta build --version` and `mosetta push --draft`).
@@ -386,6 +403,7 @@ export async function staticBuild(root, {
     evaluate: evaluateModule,
     released: effectiveReleased,
   });
+  assertSomethingToBuild(state);
   addBuiltPalettePages(state, { fileSystem, root: realRoot, versionOverride });
   const report = renderBuildReport(state.report);
   if (report && !quiet) sectionLog('assets')(report);

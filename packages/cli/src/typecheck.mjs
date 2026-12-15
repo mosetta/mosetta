@@ -22,11 +22,30 @@ function typecheckTargets(root) {
   }
 }
 
+// `zod` is no dependency of a Mosetta project: the SDK exports the schema builder (`z` from
+// `@mosetta/settings`), and a tile importing it from `zod` fails with TS2307. The line is followed
+// by a tip saying where `z` comes from — once per checker run (`tsc --watch` ends a run with
+// "Found N errors"), however many files repeat the mistake.
+const ZOD_IN_TILES_RE = /^(?:.*[/\\])?tiles[/\\][^(]*\(\d+,\d+\): error TS2307: Cannot find module 'zod'/;
+const ZOD_TIP = "Tip: import { z } from '@mosetta/settings' — the SDK exports the schema builder, a project has no zod of its own";
+// how `tsc --watch` ends a run
+const DONE_RE = /Found (\d+) errors?/;
+
 // tsc output line-by-line into the section log (headers/coloring live in the logger)
 function forwardTo(log) {
+  let tipped = false;
   return (chunk) => {
-    const text = String(chunk).replace(/\n+$/, '');
-    if (text.trim()) log(text);
+    const lines = String(chunk).replace(/\n+$/, '').split('\n');
+    const out = [];
+    for (const line of lines) {
+      out.push(line);
+      if (ZOD_IN_TILES_RE.test(line) && !tipped) {
+        out.push(ZOD_TIP);
+        tipped = true;
+      }
+      if (DONE_RE.test(line)) tipped = false;
+    }
+    if (out.join('\n').trim()) log(out.join('\n'));
   };
 }
 
@@ -73,7 +92,6 @@ export function startTypecheckWatch({ root, log = sectionLog('typescript'), onRe
   // `tsc --watch` has no "run started" marker, it just writes to the stream. But its END is
   // explicit — the "Found N errors" line. So we buffer the stream up to that line and report
   // on it: no errors → the status section clears, errors → the accumulated text goes there.
-  const DONE_RE = /Found (\d+) errors?/;
   let buffer = '';
   const collect = (chunk) => {
     forward(chunk);

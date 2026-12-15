@@ -14,6 +14,7 @@ import {
 import { contentPull, contentPush } from '../../cli/src/contentSync.mjs';
 import { parseSiteArgs, siteCommand, siteSummaryLines } from '../../cli/src/site.mjs';
 import { createMemoryDevRuntime } from '../../dev-runtime/src/dev-runtime.ts';
+import { evaluateModule } from '../../cli/src/evaluate.mjs';
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { buildInMemory } from './harness/memoryApp.mjs';
 
@@ -511,6 +512,44 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
     const kept = await addTile(dir, { name: 'quietTile', test: false, log: () => {} });
     expect(kept.created.some((file) => file.startsWith('tests/'))).toBe(false);
   });
+
+  it('names the file a block.settings mismatch is fixed in: the token file, or the action file the other way round', async () => {
+    const dir = makeTempDir('mosetta-onboarding-parity-');
+    await initProject({ dir, template: 'blank', name: 'parity-demo', yes: true, quiet: true });
+    await addTile(dir, { name: 'feedback', server: true, quiet: true });
+    const serverFile = path.join(dir, 'tiles/feedback/feedback.server.ts');
+    const commonFile = path.join(dir, 'tiles/feedback/feedbackCommon.ts');
+    const server = fs.readFileSync(serverFile, 'utf8');
+    const common = fs.readFileSync(commonFile, 'utf8');
+    // the in-RAM workspace resolves no `@mosetta/settings`: the schema is not what is under test
+    const sources = () => {
+      const files = readTreeToMap(dir);
+      files.delete('tiles/feedback/feedback.settings.ts');
+      return files;
+    };
+    const build = () => buildInMemory(sources(), { brand: 'parity-demo', version: '0.0.1', evaluate: evaluateModule });
+
+    // the action declares the capability, its token does not carry blockContext
+    fs.writeFileSync(serverFile, server.replace(
+      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile' })",
+      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile', capabilities: ['block.settings'] })",
+    ));
+    await expect(build())
+      .rejects.toThrow(/action "run" declares 'block\.settings' on @DiServerAction, so its token must set blockContext: true — token file: tiles\/feedback\/feedbackCommon\.ts/);
+
+    // the token carries blockContext, its action does not declare the capability
+    fs.writeFileSync(serverFile, server);
+    fs.writeFileSync(commonFile, common.replace("actionName: 'run',", "actionName: 'run',\n  blockContext: true,"));
+    await expect(build())
+      .rejects.toThrow(/sets blockContext: true on its token.*— action file: tiles\/feedback\/feedback\.server\.ts/);
+
+    // both sides agree again: the build stands
+    fs.writeFileSync(serverFile, server.replace(
+      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile' })",
+      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile', capabilities: ['block.settings'] })",
+    ));
+    await expect(build()).resolves.toMatchObject({ brand: 'parity-demo' });
+  }, COLD_BUILD_TIMEOUT * 2);
 
   it('defaults login to Mosetta Cloud, supports --cabinet override, and links publish.default via MCP list_sites', async () => {
     const dir = makeTempDir('mosetta-onboarding-login-');
