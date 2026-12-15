@@ -19,6 +19,7 @@ import type { ITileDescriptor, TTileDescriptors } from '../scriptEntries';
 import type { IFactoryTileDescriptor } from '../siteComposition';
 import { descriptorOffers } from '../siteEndpoints';
 import { mergeTileHosts } from '../tileHosts';
+import { completeSharedDescriptors } from './sharedDescriptors';
 import { toolLeadOf } from '../versionAlignment';
 
 export type TManifestCache = LruCache<string, readonly ITileDescriptor[]>;
@@ -194,10 +195,14 @@ export async function mergeSiteCatalogs(options: {
   if (parts.some((part) => part.public === null || part.private === null)) return null;
   const merged = mergeTileHosts(parts.map((part) => ({ key: part.key, public: part.public!, private: part.private!, ...(part.over ? { over: part.over } : {}) })));
   for (const warning of merged.warnings) console.warn(`[mosetta factory gate] ${selector}: ${warning}`);
-  const catalog = tileDescriptorsOf(merged.public.entities);
+  const primary = sources.length ? manager.pickIn(sources[0], 'public-code', 'get') : null;
+  const entities = primary
+    ? await completeSharedDescriptors(merged.public.entities, (key) => primary.get(key))
+    : merged.public.entities;
+  const catalog = tileDescriptorsOf(entities);
   const overlays = parts.filter((part) => part.over);
   const snap: IFactoryTileDescriptor = {
-    entities: merged.public.entities,
+    entities,
     catalog,
     graph: fullGraphOf(catalog),
     sources: sources.map((key) => {
