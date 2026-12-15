@@ -22,14 +22,14 @@ import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
 import { devEditorSession } from '../harness/devEditorSession.mjs';
-import { withLatestTools } from '../../../server/src/versionAlignment';
+import { alignPage } from '../../../server/src/versionAlignment';
 import { tileDescriptorsOf } from '../../../server/src/scriptEntries';
 import { readThreeTierCatalogFromDir } from '../helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
-const asServed = (page) => withLatestTools(page, tileDescriptorsOf(readThreeTierCatalogFromDir(distro)));
+const asServed = (page) => alignPage(page, tileDescriptorsOf(readThreeTierCatalogFromDir(distro))).doc;
 const require = createRequire(import.meta.url);
 const HOLDER = '__mosettaModules__';
 

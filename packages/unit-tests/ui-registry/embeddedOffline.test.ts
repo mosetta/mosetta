@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProjectInfoStore } from '../../editor/tiles/workbench/projectInfo';
+import { ProjectInfoStore } from '../../../node_modules/@mosetta/editor/tiles/workbench/projectInfo';
 
 afterEach(() => {
   ProjectInfoStore.reset();

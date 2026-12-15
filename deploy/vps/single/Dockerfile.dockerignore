@@ -4,8 +4,6 @@
 !pnpm-workspace.yaml
 !packages
 !apps/api
-!apps/cabinet
-!apps/platform
 !deploy/vps
 **/node_modules
 **/.env*

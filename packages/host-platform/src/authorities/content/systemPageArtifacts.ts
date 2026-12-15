@@ -6,7 +6,7 @@ import { mergeTileHosts } from '@mosetta/core/internal';
 import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import { formatTileId, parseBlueprintRef, parsePrefabRef, parseTileId, tileArtifactPath } from '@mosetta/core/naming';
 import { IdentityError } from '@mosetta/identity';
-import { tileHostsOf } from '@mosetta/stores';
+import { PRIMARY_TILE_HOST, tileHostsOf } from '@mosetta/stores';
 import type { ConnectorHandle, IStoreConnector, StoreConnectors } from '@mosetta/stores';
 import { allowedPalettesOf, readStoreCatalog } from '../../palettes/storeCatalogReader';
 import { readBoundedResponseBody } from '../resourceReadAuthority';
@@ -73,6 +73,15 @@ export async function availableCatalogs(stores: StoreConnectors, providers: read
         byId.set(entity.id, { handle, entity });
       }
     }
+  }
+  // The editor publishes its live prefab as a library file beside the three-tier
+  // catalog. Bind it only to the primary editor source. pageArtifacts still reads
+  // the JSON and verifies the entire nested dependency graph before any write.
+  if (!disabled.has('@mosetta/editor') && catalogs.some(({ key, public: entries }) => (
+    key === PRIMARY_TILE_HOST && entries.some(({ id }) => parseTileId(id)?.pkg === '@mosetta/editor')
+  ))) {
+    const primary = stores.pickIn(PRIMARY_TILE_HOST, 'public-code', 'get');
+    if (primary) prefabHandles.set('@mosetta/editor/workbench', primary);
   }
   return { byId, prefabHandles };
 }

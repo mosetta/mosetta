@@ -18,9 +18,9 @@ async function expectAddressSurface(address, input, suffix) {
 
 export async function verifyCabinetNewSiteLayout(page, env) {
   await page.goto(env.platformOrigin, { waitUntil: 'domcontentloaded' });
-  const shell = page.getByTestId('cabinet-shell');
-  const toggle = page.getByTestId('cabinet-theme-toggle');
-  const grid = page.getByTestId('cabinet-sites');
+  const shell = page.getByTestId('platform-shell');
+  const toggle = page.getByTestId('platform-theme-toggle');
+  const grid = page.getByTestId('platform-sites');
   const form = grid.getByTestId('cab-new-site');
   const input = form.getByRole('textbox', { name: 'New site' });
   const address = form.getByTestId('cab-new-site-address');

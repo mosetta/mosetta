@@ -62,7 +62,7 @@ function parseAction(moduleId: string, raw: unknown): IPaletteActionOffer | null
   return {
     moduleId,
     name,
-    required: declared ? paletteCapabilitiesOf(capabilities) : ACTION_CAPABILITIES,
+    required: declared ? paletteCapabilitiesOf(capabilities) : ACTION_CAPABILITIES.filter((cap) => cap !== 'admin.api'),
     optional: paletteCapabilitiesOf(optionalCapabilities),
     ...(declared ? {} : { legacy: true }),
   };

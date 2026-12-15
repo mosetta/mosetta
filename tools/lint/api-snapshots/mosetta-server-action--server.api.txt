@@ -194,6 +194,6 @@ export declare abstract class ServerStreamAction<TIn, TEvent> {
   abstract stream(payload: IServerStreamPayload<TIn, TEvent>): Promise<void>;
 }
 export declare const SITE_TOKEN: SingleDiToken<ISiteOfCall>;
-export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound';
+export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound' | 'admin.api';
 export type TDatabaseValue = string | number | boolean | null | ArrayBuffer;
 export declare const TELEMETRY_TOKEN: SingleDiToken<ITelemetry>;

@@ -7,7 +7,7 @@ import type { IFactoryTileDescriptor } from '../../server/src/siteComposition';
 import { tileDescriptorsOf, graphOf } from '../../server/src/scriptEntries';
 import { withoutDistributions } from '../../content/src/units';
 import { editorStandIn, EDITOR_BRIDGE_NODE_ID, withEditorBridge } from '../../server/src/editorBridge';
-import { PreviewStandInTree } from '../../editor/tiles/previewBridge/standIn';
+import { PreviewStandInTree } from '../../../node_modules/@mosetta/editor/tiles/previewBridge/standIn';
 import type { IBlueprint } from '../../server/src/types';
 import type { IBlueprintNodeDoc } from '../../content/src/model';
 

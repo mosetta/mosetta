@@ -115,7 +115,12 @@ export async function scopeContentFixture(permissions: readonly string[]) {
     return { document: await response.json() as unknown, target: requireResourceTarget(JSON.parse(response.headers.get('x-mosetta-resource-target') ?? 'null')) };
   };
   const transport: IManagedContentTransport = {
-    read: async (key) => (await read(key))?.document ?? null,
+    read: async (key) => {
+      const response = await cap.get(key);
+      if (response.status === 404) return null;
+      if (!response.ok) throw new ContentTransportError(response.status, 'Fixture read refused');
+      return response.json();
+    },
     readManaged: read,
     listManaged: (prefix) => cap.list(prefix),
     list: async (prefix) => [...new Set((await cap.list(prefix)).map(({ key }) => key.slice(prefix.length).split('/')[0]))].sort(),

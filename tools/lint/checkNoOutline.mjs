@@ -13,7 +13,7 @@ const OUTLINE_DECL_RE = /(?:^|[{;\s])outline\s*:\s*([^;{}]+)/i;
 const ALLOWED_VALUE_RE = /^(?:none|0(?:px)?)(?:\s*!important)?$/i;
 const ALLOW_RE = /mosetta-allow-outline:\s*\S+/;
 
-const DEFAULT_MOSETTA_DIRS = ['packages/editor', 'packages/ui/css', 'apps/cabinet'];
+const DEFAULT_MOSETTA_DIRS = ['packages/ui/css'];
 
 function walkCss(dir, out = []) {
   if (!fs.existsSync(dir)) return out;

@@ -4,7 +4,7 @@ import { cabinetProjectsActionUrl, checkCreatedSite, LatencyProfiler, waitForRet
 
 test('Cabinet action URLs keep canonical separators and support legacy module IDs at the configured origin', () => {
   const origin = 'https://platform.example';
-  const canonical = '@mosetta/cabinet@0.0.46/projects/server';
+  const canonical = '@mosetta/platform@0.0.46/projects/server';
   const legacy = '_cabinet-projects-server-0_0_46';
   assert.equal(cabinetProjectsActionUrl(origin, canonical, 'myAccount'), `${origin}/api/server-action/${canonical}/myAccount`);
   assert.equal(cabinetProjectsActionUrl(origin, legacy, 'removeSite'), `${origin}/api/server-action/${legacy}/removeSite`);
@@ -31,7 +31,7 @@ test('Cabinet error envelopes count as failed calls and retain safe correlation 
     { ok: false, code: 'IDENTITY_UNAVAILABLE', message: 'detail for internal use' },
     { headers: { 'cf-ray': 'fixture-ray' } },
   )));
-  await assert.rejects(profiler.cabinetAction('cabinet.createSite', 'https://cabinet.example/createSite', { expectedStatus: 200, requestId }), /IDENTITY_UNAVAILABLE/);
+  await assert.rejects(profiler.cabinetAction('cabinet.createSite', 'https://platform.example/createSite', { expectedStatus: 200, requestId }), /IDENTITY_UNAVAILABLE/);
   const report = profiler.summary('fixture', false);
   assert.equal(report.failedCount, 1);
   const [record] = report.records;
@@ -47,7 +47,7 @@ test('Cabinet success keeps the response payload and a successful timing record'
   const profiler = new LatencyProfiler();
   const account = { ok: true, account: { owned: 0, limit: 1 } };
   t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json(account)));
-  assert.deepEqual(await profiler.cabinetAction('cabinet.myAccount', 'https://cabinet.example/myAccount', { expectedStatus: 200 }), account);
+  assert.deepEqual(await profiler.cabinetAction('cabinet.myAccount', 'https://platform.example/myAccount', { expectedStatus: 200 }), account);
   assert.equal(profiler.summary('fixture', true).failedCount, 0);
 });
 

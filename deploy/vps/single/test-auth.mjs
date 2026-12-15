@@ -141,7 +141,7 @@ const cabinet = await owner(platform + '/');
 assert.ok(cabinet.text.includes('<html'), 'Cabinet HTML missing');
 const moved = await owner(platform + '/workbench', { status: 308 });
 const workbench = moved.redirect(moved.target, '/workbench');
-assert.ok(moved.target.startsWith('https://cabinet.'));
+assert.ok(moved.target.startsWith('https://platform.'));
 await connect(owner, moved.target);
 const rendered = await owner(workbench);
 assert.ok(rendered.text.includes('<html') && /workbench/i.test(rendered.text), 'Workbench HTML missing');

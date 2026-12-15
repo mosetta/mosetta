@@ -32,6 +32,7 @@ export function isManagedRoute(pattern: unknown): pattern is string {
 // Only platform releases can occupy these literal slots inside the locked shell.
 // An exact route, draft, or any other locked parent still takes precedence.
 const WORKBENCH_SLOTS = new Map([
+  ['/workbench/{kind}', '@mosetta/editor'], ['/workbench/{kind}/{name}', '@mosetta/editor'],
   ['/workbench/forge', '@mosetta/forge'],
   ...['', '/events', '/metrics', '/catalog'].map((suffix) => [`/workbench/telemetry${suffix}`, '@mosetta/telemetry'] as const),
 ]);
@@ -48,7 +49,7 @@ export function managedRouteConflicts(
     const live = entity.versions.find((release) => release.rev === entity.liveRev)?.pattern;
     if (live && entity.locked) {
       try {
-        if (entity.name === 'workbench' && !entity.paletteOrigin && live === '/workbench/{...rest}') shell = live;
+        if (entity.name === 'workbench' && (!entity.paletteOrigin || entity.paletteOrigin.palette === '@mosetta/editor') && live === '/workbench/{...rest}') shell = live;
         else frozen.push(pathOf(live));
       } catch {
         // fallback: legacy invalid routes still reserve their original spelling.

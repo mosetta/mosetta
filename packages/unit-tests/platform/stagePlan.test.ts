@@ -1,20 +1,12 @@
-import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { platformPlan } from '../../../apps/platform/stage.mjs';
-import { formatDistributionId } from '@mosetta/core/naming';
+import { platformPlan } from '../../../tools/system-pages/stage.mjs';
 
-it('requires published npm palettes and only uploads missing local distributions', () => {
-  const manifest = JSON.parse(readFileSync(new URL('../../../apps/platform/package.json', import.meta.url), 'utf8'));
-  const kits = ['@mosetta/blog-kit', '@mosetta/ui-kit-react', '@mosetta/i18n-kit'];
-  const released = new Set(kits.map((name) => formatDistributionId(name, manifest.dependencies[name])));
-  const pending = platformPlan(released);
-  expect(pending).toHaveLength(1);
-  expect(pending[0]).toMatch(/^@mosetta\/editor@/);
-  released.add(pending[0]);
-  expect(platformPlan(released)).toEqual([]);
-  for (const name of kits) {
-    const incomplete = new Set(released);
-    incomplete.delete(formatDistributionId(name, manifest.dependencies[name]));
-    expect(() => platformPlan(incomplete)).toThrow('Publish ' + name);
+it('requires published independent releases before migrating the platform project', () => {
+  const names = ['@mosetta/blog-kit', '@mosetta/ui-kit-react', '@mosetta/i18n-kit', '@mosetta/editor', '@mosetta/platform'];
+  const palettes = Object.fromEntries(names.map((name) => [name, { latest: '1.2.3' }]));
+  expect(platformPlan({ palettes })).toMatchObject({ editor: '1.2.3', platform: '1.2.3' });
+  for (const name of names) {
+    expect(() => platformPlan({ palettes: { ...palettes, [name]: undefined } })).toThrow('Publish ' + name);
   }
+  expect(() => platformPlan({ palettes: { ...palettes, '@mosetta/platform': { latest: '../' } } })).toThrow('Publish @mosetta/platform');
 });

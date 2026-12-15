@@ -136,4 +136,4 @@ export declare class ServerActionToken<TIn extends {}, TOut> {
   readonly serverModuleName?: string | undefined;
   readonly tags?: readonly string[] | undefined;
 }
-export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound';
+export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound' | 'admin.api';

@@ -163,7 +163,7 @@ const programTokens = new Map<string, { id: string; userId: string; email: strin
 const pendingAuthz = new Map<string, { label: string; userId: string; email: string }>();
 const sites = new Map<string, ISiteState>();
 
-const CABINET_MODULE = '@mosetta/cabinet@0.0.56/projects/server';
+const CABINET_MODULE = '@mosetta/platform@0.0.56/projects/server';
 let baseOrigin = '';
 
 function parseCookies(req: http.IncomingMessage): Record<string, string> {

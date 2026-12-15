@@ -226,6 +226,8 @@ export function providersFor(
   const byOwner = new Map<string, { readonly all: string[]; readonly local: string[] }>();
   for (const brand of project.palettes ?? []) {
     const owner = project.paletteOwners?.[brand] ?? project.subdomain;
+    // The operator project owns the primary store. Do not mount it again as a secondary source.
+    if (owner === 'platform' && brand === '@mosetta/platform') continue;
     const bucket = byOwner.get(owner) ?? { all: [], local: [] };
     if (!bucket.all.includes(brand)) bucket.all.push(brand);
     if (!served.has(brand) && !bucket.local.includes(brand)) bucket.local.push(brand);

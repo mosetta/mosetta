@@ -4,7 +4,7 @@
 #
 # Required env (or /opt/mosetta/deploy/vps/.gc.env with chmod 600):
 #   MOSETTA_API_ORIGIN="https://api.example.com"
-#   MOSETTA_OPERATOR_TOKEN="<program token with @mosetta/cabinet.operate>"
+#   MOSETTA_OPERATOR_TOKEN="<program token with @mosetta/platform.operate>"
 # Optional env:
 #   GC_APPLY=0               # 1 to apply deletions (0 = dry-run)
 #   GC_KEEP_REVISIONS=10     # published rollback window K

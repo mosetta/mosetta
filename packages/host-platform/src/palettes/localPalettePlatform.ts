@@ -12,6 +12,7 @@ import { projectCapabilityAdmissionOf } from '../host/projectCapabilityAdmission
 import type { TProjectCapabilityAdmission } from '../host/projectCapabilityAdmission';
 import { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from '../platform/externalTileHostsHttp';
 import type { IExternalTileHostsHere } from '../platform/externalTileHostsHttp';
+import { editorRecovery, RECOVERY_PATH } from '../platform/editorRecovery';
 import { handlePaletteCapabilities, PALETTE_CAPABILITIES_PATH, paletteReleaseNeedsConsent } from '../platform/paletteCapabilitiesHttp';
 import { handlePaletteExtensions, PALETTE_EXTENSIONS_PATH } from '../platform/paletteExtensionsHttp';
 import { DISTRIBUTIONS_PATH, handlePalettesSwitch } from '../platform/palettesSwitch';
@@ -51,7 +52,7 @@ export interface ILocalPalettePlatform {
 }
 
 export function isLocalPaletteRoute(pathname: string): boolean {
-  return pathname === DISTRIBUTIONS_PATH
+  return pathname === RECOVERY_PATH || pathname === DISTRIBUTIONS_PATH
     || pathname === EXTERNAL_TILE_HOSTS_PATH
     || pathname === PALETTE_CAPABILITIES_PATH
     || pathname === PALETTE_EXTENSIONS_PATH
@@ -177,6 +178,7 @@ export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror:
               status: 403, headers: { 'cache-control': 'no-store' },
             });
           }
+          if (pathname === RECOVERY_PATH) return editorRecovery(request, true);
           if (pathname === DISTRIBUTIONS_PATH) return handlePalettesSwitch(request, {
             disabled: project.disabledDistributions ?? [],
             known: async () => {

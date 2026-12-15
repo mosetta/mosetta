@@ -31,8 +31,8 @@ describe('Workbench Secrets UI with real handleHostSecrets', () => {
     const built = await esbuild.build({
       stdin: {
         contents: `
-          export { SecretsView } from '${source}/editor/tiles/content/secretsView.tsx';
-          export { ProjectInfoStore } from '${source}/editor/tiles/workbench/projectInfo.ts';
+          export { SecretsView } from '${source}/../node_modules/@mosetta/editor/tiles/content/secretsView.tsx';
+          export { ProjectInfoStore } from '${source}/../node_modules/@mosetta/editor/tiles/workbench/projectInfo.ts';
           export { handleHostSecrets } from '${source}/host-platform/src/host/hostSecrets.ts';
           export { ProjectSecrets, MemorySecrets, aesGcmSealer } from '${source}/server/src/secrets/index.ts';
           export { createRoot } from 'react-dom/client';

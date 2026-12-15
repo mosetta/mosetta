@@ -18,8 +18,8 @@ import type { IMigratePalettesResult, IMigratedAttachmentRecord, IMigratedPalett
 export { migrateOperatorGrants, migrateOperatorInternalDatabases, migrateOperatorPalettes };
 export type { IMigrateGrantsResult, IMigrateInternalResult, IMigratePalettesResult, IMigratedAttachmentRecord, IMigratedGrantRecord, IMigratedInternalProject, IMigratedPaletteRecord };
 
-const SYSTEM_SECRET_SUBDOMAINS = ['cabinet', 'assistant', 'docs', 'landing'] as const;
-const SYSTEM_CONTENT_SUBDOMAINS = ['cabinet', 'template', 'docs', 'landing', 'assistant'] as const;
+const SYSTEM_SECRET_SUBDOMAINS = ['platform', 'assistant', 'docs', 'landing'] as const;
+const SYSTEM_CONTENT_SUBDOMAINS = ['platform', 'template', 'docs', 'landing', 'assistant'] as const;
 
 export interface IMigratedScopeRecord {
   readonly subdomain: string;
@@ -108,15 +108,14 @@ export async function migrateOperatorScopes(input: {
     if (!ns || ns.startsWith('@')) continue;
     const entries = await input.secrets.list(project.id);
     const existing = new Set(entries.map((e) => `${e.scope}\n${e.name}`));
-    const syntheticTile = pickUnusedSyntheticTile(entries, ns);
+    const sources = ns === 'platform' ? ['@mosetta/cabinet', 'cabinet', ns] : [ns];
     for (const entry of entries) {
-      const isExact = entry.scope === `/${ns}`;
-      const isTile = entry.scope.startsWith(`/${ns}/`);
-      if (!isExact && !isTile) continue;
-      const toScope = `/@mosetta${entry.scope}`;
+      const source = sources.find((name) => entry.scope === `/${name}` || entry.scope.startsWith(`/${name}/`));
+      if (!source) continue;
+      const toScope = `/@mosetta/${ns}${entry.scope.slice(source.length + 1)}`;
       if (existing.has(`${toScope}\n${entry.name}`)) continue;
-      const tile = isTile ? entry.scope.slice(ns.length + 2) : syntheticTile;
-      const plaintext = entry.secret ? await input.secrets.resolve(project.id, ns, tile, entry.name) : (entry.value ?? '');
+      const tile = entry.scope.slice(source.length + 2) || pickUnusedSyntheticTile(entries, source);
+      const plaintext = entry.secret ? await input.secrets.resolve(project.id, source, tile, entry.name) : (entry.value ?? '');
       if (plaintext === null) throw new IdentityError('IDENTITY_UNAVAILABLE');
       const setRes = await input.secrets.set(project.id, { scope: toScope, name: entry.name, value: plaintext, secret: entry.secret }, entry.updatedBy);
       if (!setRes.ok) throw new IdentityError('INVALID_REQUEST');

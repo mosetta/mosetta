@@ -1,5 +1,5 @@
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
-import { runSystemPageRequest } from '../authorities/content/systemPageRelease';
+import { runSystemPageRequest } from '../authorities/content/operatorWorkbench';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
 import { IdentityError } from '@mosetta/identity';
 import type { FactoryGate } from '@mosetta/server/factoryGate';

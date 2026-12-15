@@ -9,8 +9,8 @@
  *      read strictly on code and cdn (never projects or code-private).
  *   3. Wait for sqld and apply all SQL migrations from packages/tenancy/migrations/ into
  *      _mosetta_migrations via Hrana HTTP v2 (/v2/pipeline).
- *   4. Ensure system `cabinet`, `template`, and `landing` projects (with `common` scopes, default
- *      roles, `cabinet` palette registration, `origin-policy-v1`, and local `dev-owner` grants
+ *   4. Ensure system `platform`, `template`, and `landing` projects (with `common` scopes, default
+ *      roles, `platform` palette registration, `origin-policy-v1`, and local `dev-owner` grants
  *      when `DEV_IDP_ENABLED=1`) exist idempotently.
  *   5. Wait for edge-runtime `/__mosetta_vps_health__` to report `{ ok: true, mode: "vps" }`.
  */
@@ -882,7 +882,7 @@ async function ensureDevOwnerUser(db, env, projectIds, now) {
   }
 
   // The `owner` role carries `[{"permission":"*","scopeId":"*"}]`, which grants full ownership
-  // on every seeded project including `@mosetta/cabinet.operate` on `cabinet`.
+  // on every seeded project including `@mosetta/platform.operate` on `platform`.
   for (const projectId of projectIds) {
     stmts.push({
       sql: 'INSERT OR IGNORE INTO grants (project_id, user_id, role_id) VALUES (?, ?, ?)',
@@ -899,7 +899,7 @@ async function ensureSystemProjects(opts, db, env) {
   const now = new Date().toISOString();
 
   const cabinetId = await ensureSingleSystemProject(db, {
-    subdomain: 'cabinet',
+    subdomain: 'platform',
     preferredId: env.get('CABINET_PROJECT') || '',
     publicOrigin: `https://platform.${platformDomain}`,
     now,
@@ -911,15 +911,15 @@ async function ensureSystemProjects(opts, db, env) {
     envUpdated = true;
   }
 
-  // Register and attach the `@mosetta/cabinet` tile palette to the `cabinet` project idempotently.
+  // Register and attach the `@mosetta/platform` tile palette to the `platform` project idempotently.
   await db.batch([
     {
       sql: 'INSERT INTO tile_palettes (id, brand, project_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (brand) DO NOTHING',
-      params: [`pal_${crypto.randomBytes(12).toString('hex')}`, '@mosetta/cabinet', cabinetId, now],
+      params: [`pal_${crypto.randomBytes(12).toString('hex')}`, '@mosetta/platform', cabinetId, now],
     },
     {
       sql: 'INSERT INTO palette_attachments (project_id, brand, attached_at) VALUES (?, ?, ?) ON CONFLICT (project_id, brand) DO NOTHING',
-      params: [cabinetId, '@mosetta/cabinet', now],
+      params: [cabinetId, '@mosetta/platform', now],
     },
   ]);
 

@@ -284,7 +284,7 @@ describe('registryDatabase', () => {
 
     const migRes = await migrateOperatorGrants({ database: regSql, projectId: 'cab-1' });
     expect(migRes.migrated).toEqual([
-      { grantId: 'g1', projectId: 'cab-1', addedOperations: ['@mosetta/cabinet.operate'] },
+      { grantId: 'g1', projectId: 'cab-1', addedOperations: ['@mosetta/platform.operate'] },
     ]);
     // Second run with no projectId upgrades the remaining assistant.use operation
     const migRes2 = await migrateOperatorGrants({ database: regSql });

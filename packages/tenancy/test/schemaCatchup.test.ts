@@ -151,12 +151,12 @@ describe('reconcileRegistrySchema (0045..0048 pre-squash catchup)', () => {
   it('backfills NULL tile_palettes.id rows when the column already exists', async () => {
     const db = migrated();
     databases.push(db);
-    db.prepare('INSERT INTO projects (id, subdomain, status, mode, storage_bucket, storage_prefix, created_at, namespace) VALUES (\'proj_cab\', \'cabinet\', \'active\', \'shared\', NULL, \'projects/proj_cab/\', \'2026-12-01T00:00:00Z\', \'cabinet\')').run();
-    db.prepare('INSERT INTO tile_palettes (brand, project_id, created_at) VALUES (\'@mosetta/cabinet\', \'proj_cab\', \'2026-12-01T00:00:00Z\')').run();
+    db.prepare('INSERT INTO projects (id, subdomain, status, mode, storage_bucket, storage_prefix, created_at, namespace) VALUES (\'proj_cab\', \'platform\', \'active\', \'shared\', NULL, \'projects/proj_cab/\', \'2026-12-01T00:00:00Z\', \'platform\')').run();
+    db.prepare('INSERT INTO tile_palettes (brand, project_id, created_at) VALUES (\'@mosetta/platform\', \'proj_cab\', \'2026-12-01T00:00:00Z\')').run();
 
     const repaired = await reconcileRegistrySchema(d1Like(db));
     expect(repaired).toEqual(['0045_tile_palettes.backfill_id']);
-    const row = db.prepare('SELECT id FROM tile_palettes WHERE brand = \'@mosetta/cabinet\'').get() as { id: string };
+    const row = db.prepare('SELECT id FROM tile_palettes WHERE brand = \'@mosetta/platform\'').get() as { id: string };
     expect(row.id).toMatch(PALETTE_ID_RE);
     expect(await reconcileRegistrySchema(d1Like(db))).toEqual([]);
   });
@@ -179,7 +179,7 @@ describe('reconcileRegistrySchema (0045..0048 pre-squash catchup)', () => {
     expect(JSON.parse(row.allowances)).toEqual([
       { permission: 'content.edit', scopeId: 'common' },
       { permission: '@mosetta/assistant.use', scopeId: 'common' },
-      { permission: '@mosetta/cabinet.operate', scopeId: '*' },
+      { permission: '@mosetta/platform.operate', scopeId: '*' },
     ]);
     expect(await reconcileRegistrySchema(d1Like(db))).toEqual([]);
   });

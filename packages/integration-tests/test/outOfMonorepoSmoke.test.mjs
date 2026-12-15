@@ -48,9 +48,11 @@ function makeTempDir(prefix) {
 
 function collectWorkspaceClosure(roots) {
   const byName = new Map();
-  for (const entry of fs.readdirSync(PACKAGES_DIR, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const pkgDir = path.join(PACKAGES_DIR, entry.name);
+  const packages = fs.readdirSync(PACKAGES_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory()).map((entry) => path.join(PACKAGES_DIR, entry.name));
+  // Exercise the same external editor archive as the VPS seed and integration fixtures.
+  packages.push(fs.realpathSync(path.join(REPO_ROOT, 'node_modules/@mosetta/editor')));
+  for (const pkgDir of packages) {
     const pkgPath = path.join(pkgDir, 'package.json');
     if (!fs.existsSync(pkgPath)) continue;
     const manifest = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));

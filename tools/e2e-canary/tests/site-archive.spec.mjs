@@ -173,7 +173,7 @@ async function importArchive(page, env, source, target, archive) {
   diagnostics.assertClean('successful site import');
 }
 
-test('@ui:cabinet.site.archive-round-trip downloads a portable archive in the background and restores the site', async ({ browser }, testInfo) => {
+test('@ui:platform.site.archive-round-trip downloads a portable archive in the background and restores the site', async ({ browser }, testInfo) => {
   const env = loadCanaryEnv();
   test.skip(env.target === 'prod', 'The archive canary creates and retires temporary sites on staging or local only.');
   const owner = requireAccount(env.owner, 'owner');

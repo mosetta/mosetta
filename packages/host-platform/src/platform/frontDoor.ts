@@ -16,6 +16,10 @@ export interface ISiteFront {
 /** Private selected-pass transport. The front chooses the configured target, never the browser. */
 export type TSiteForward = (target: Request, send: (request: Request) => Promise<Response>) => Promise<Response>;
 const HOST_RE = /^[a-z0-9.-]+$/;
+// The dashboard and its backing project can share one origin. For the editor
+// the shared project owns authentication, palette policy and content. Never
+// pass credentials through this path when the front aliases another host.
+const PROJECT_EDITOR_PATH = /^\/(?:workbench(?:\/|$)|__mosetta__\/(?:distributions(?:\/|$)|content\/commands$))/;
 const PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource';
 const CABINET_PATH_RE = /^\/(?:workbench|sites|tokens|cli|start)(?:\/|$)|^\/__mosetta__\//;
 export const SITE_WORD_RE = /^\/__mosetta__\/sites\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\/(secrets|site-export|site-import|domains)$/;
@@ -115,6 +119,7 @@ export async function serveSiteFront(
 ): Promise<Response> {
   const [request, front, own, forward] = args;
   const url = new URL(request.url);
+  if (url.host === front.site && PROJECT_EDITOR_PATH.test(url.pathname)) return front.platform.fetch(request);
   const word = SITE_WORD_RE.exec(url.pathname);
   if (word) {
     const origin = request.headers.get('origin');
@@ -126,7 +131,7 @@ export async function serveSiteFront(
     return forwardToSite({ request, siteHost: word[1] + '.' + domain, through: front.platform, forward, path: '/__mosetta__/' + word[2] });
   }
   if (url.pathname !== TELEMETRY_BEACON_PATH && url.pathname.startsWith('/__mosetta__/')) return own(request);
-  if (url.pathname === '/workbench' || url.pathname.startsWith('/workbench/')) return moved('https://' + front.site + url.pathname + url.search, 308);
+  if (url.host !== front.site && (url.pathname === '/workbench' || url.pathname.startsWith('/workbench/'))) return moved('https://' + front.site + url.pathname + url.search, 308);
   return forwardToSite({
     request,
     siteHost: front.site,

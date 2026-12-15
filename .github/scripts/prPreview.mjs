@@ -8,14 +8,9 @@ import path from 'node:path';
 
 export const COMMENT_MARKER = '<!-- mosetta-draft-preview -->';
 
-const DRAFT_PALETTES = [
-  { name: '@mosetta/cabinet', project: 'cabinet', root: 'apps/cabinet', prefixes: ['apps/cabinet/'] },
-];
+const DRAFT_PALETTES = [];
 
-const PLATFORM_BUNDLE_PREFIXES = [
-  'apps/platform/',
-  'packages/editor/',
-];
+const PLATFORM_BUNDLE_PREFIXES = ['tools/system-pages/'];
 
 const HOST_LAYER_PREFIXES = [
   'apps/api/',
@@ -199,8 +194,8 @@ export function renderComment({ palettes, platformAreas, hostAreas, results, tar
 
   if (platformAreas.length > 0) {
     lines.push('> [!NOTE]');
-    lines.push(`> **Platform bundle / kits changed:** ${platformAreas.map((a) => `\`${a}\``).join(', ')}.`);
-    lines.push('> `apps/platform` cannot use `--draft` channels; it is rolled out automatically to `stage-cf` and `stage-vps` right after merge to `main`.');
+    lines.push(`> **System page packaging changed:** ${platformAreas.map((a) => `\`${a}\``).join(', ')}.`);
+    lines.push('> Each system palette publishes its own immutable page bundle before host deployment.');
     lines.push('');
   }
 

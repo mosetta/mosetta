@@ -15,7 +15,7 @@ const ACTION_PREFIX = '/api/server-action/';
 const TRACKED_ACTIONS = new Map([
   ['@mosetta/editor/content', new Set(['listPages', 'paletteRoles'])],
   ['@mosetta/editor/memory', new Set(['readNotes', 'listResources', 'readJournal'])],
-  ['@mosetta/cabinet/projects', new Set(['myAccount'])],
+  ['@mosetta/platform/projects', new Set(['myAccount'])],
 ]);
 const RUNNER_PHASES = new Set(['epoch', 'generation', 'icon', 'block', 'catalog', 'route', 'compose', 'render']);
 

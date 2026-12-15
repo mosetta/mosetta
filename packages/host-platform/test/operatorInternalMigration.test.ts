@@ -44,7 +44,7 @@ describe('migrateOperatorInternalDatabases', () => {
     const db = fakeRegistryDb([
       { id: 'p-1', subdomain: 'assistant' },
       { id: 'p-2', subdomain: 'docs' },
-      { id: 'p-3', subdomain: 'cabinet' },
+      { id: 'p-3', subdomain: 'platform' },
     ]);
     const rpcs = new Map<string, IDatabaseRpc | null>([
       ['p-1', fakeInternalRpc(['root_service_io_0001'])],
@@ -59,7 +59,7 @@ describe('migrateOperatorInternalDatabases', () => {
     });
     expect(result).toEqual({
       updated: [{ id: 'p-1', subdomain: 'assistant', applied: ['root_service_io_0001'] }],
-      skipped: ['docs', 'cabinet'],
+      skipped: ['docs', 'platform'],
     });
 
     const filtered = await migrateOperatorInternalDatabases({

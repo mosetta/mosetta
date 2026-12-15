@@ -24,12 +24,12 @@ import { repositoryReachOf } from './platformWiringProject';
 
 const ORIGIN_POLICY_PROBE_PROJECT: IProjectRecord = {
   id: 'origin-policy-probe',
-  subdomain: 'cabinet',
-  namespace: 'cabinet',
+  subdomain: 'platform',
+  namespace: 'platform',
   status: 'active',
   mode: 'shared',
   storage: { bucket: null, prefix: 'projects/origin-policy-probe/' },
-  palettes: ['@mosetta/cabinet'],
+  palettes: ['@mosetta/platform'],
   servedPalettes: [],
   disabledDistributions: [],
   publicOrigin: null,
@@ -39,7 +39,7 @@ const ORIGIN_POLICY_PROBE_PROJECT: IProjectRecord = {
 
 const EDITOR_CONTENT_MODULE_RE = /^@mosetta\/editor@[^/]+\/(?:content|memory)\/server$/;
 const EDITOR_MEMORY_MODULE_RE = /^@mosetta\/editor@[^/]+\/memory\/server$/;
-const CABINET_PLATFORM_MODULE_RE = /^@mosetta\/cabinet@[^/]+\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/server$/;
+const PLATFORM_MODULE_RE = /^@mosetta\/platform@[^/]+\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/server$/;
 
 export function platformOriginRulesOf(
   rootSourceMode: string | undefined,
@@ -54,12 +54,8 @@ export function platformOriginRulesOf(
     rules.push(
       { slot: 'content', storePrefix, modulePattern: EDITOR_CONTENT_MODULE_RE },
       { slot: 'personal', storePrefix, modulePattern: EDITOR_MEMORY_MODULE_RE },
+      { slot: 'platform', storePrefix, modulePattern: PLATFORM_MODULE_RE },
     );
-  }
-  const cabinetPrivate = providers.find((p) => p.store === 'private-code' && (p.source === '@mosetta/cabinet' || p.source === 'cabinet'));
-  if (cabinetPrivate) {
-    const storePrefix = new ConnectorHandle(cabinetPrivate).urlFor('');
-    rules.push({ slot: 'platform', storePrefix, provider: cabinetPrivate.source, modulePattern: CABINET_PLATFORM_MODULE_RE });
   }
   return rules.length ? rules : undefined;
 }

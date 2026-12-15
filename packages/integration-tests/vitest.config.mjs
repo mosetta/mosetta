@@ -5,8 +5,10 @@ import { defineConfig } from 'vitest/config';
 // (harness/freePort.mjs); tests sharing mutable on-disk state live in the separate
 // integration-exclusive project (vitest.exclusive.config.mjs), run strictly after this one.
 export default defineConfig({
+  esbuild: { tsconfigRaw: { compilerOptions: { experimentalDecorators: true } } },
   test: {
     bail: 1,
+    server: { deps: { inline: [/@mosetta\//] } },
     name: 'integration',
     include: ['test/*.test.mjs'],
     globalSetup: './test/harness/workerdSweep.mjs',

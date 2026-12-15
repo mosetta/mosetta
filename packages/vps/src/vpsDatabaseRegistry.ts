@@ -121,7 +121,7 @@ export function vpsDatabaseGrant(projectId: string, ctx?: IHostContext): TDataba
 
 /**
  * Owns VPS registry SQL connections, per-project Hrana namespace pools, S3 media backend,
- * and cached `cabinet` project ID discovery.
+ * and cached `platform` project ID discovery.
  */
 export class VpsDatabaseRegistry {
   /** Local (or replica) registry SQL handle used for low-latency public site routing. */
@@ -179,7 +179,7 @@ export class VpsDatabaseRegistry {
       return this.discoveredCabinetId.value ?? undefined;
     }
     try {
-      const found = await new SqlRegistry(this.registryDb).bySubdomain('cabinet');
+      const found = await new SqlRegistry(this.registryDb).bySubdomain('platform');
       const id = found?.status === 'active' && found.ready === true ? found.id : null;
       this.discoveredCabinetId = { value: id, at };
       return id ?? undefined;

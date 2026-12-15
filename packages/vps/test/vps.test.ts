@@ -918,7 +918,7 @@ describe('createVpsHostExports', () => {
     const secCap = exportsObj.SecretsCapability({ props: { project: 'proj-1', namespace: 'app', module: 'main' } });
     expect(await secCap.get('TOKEN')).toBe('secret:TOKEN');
 
-    const cabSecCap = exportsObj.SecretsCapability({ props: { project: 'cabinet-uuid', namespace: 'cabinet', module: 'main' } });
+    const cabSecCap = exportsObj.SecretsCapability({ props: { project: 'cabinet-uuid', namespace: 'platform', module: 'main' } });
     await expect(cabSecCap.get('TOKEN')).rejects.toThrow('Cabinet secrets require a typed Root operation');
 
     const outRes = await exportsObj.CallerOutbound!({

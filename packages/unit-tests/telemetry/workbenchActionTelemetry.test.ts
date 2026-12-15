@@ -12,7 +12,7 @@ import { firstParty, hostIdentityFixture } from '../platform/hostIdentityFixture
 const origin = 'https://acme.mosetta.app';
 const actionModule = '@mosetta/editor@0.0.97/content/server';
 const actionPath = '/api/server-action/' + actionModule;
-const cabinetModule = '@mosetta/cabinet@0.0.46/projects/server';
+const cabinetModule = '@mosetta/platform@0.0.46/projects/server';
 const tracePrefix = 'workbench.action.';
 
 async function fixture(host: 'project' | 'cabinet' = 'project') {

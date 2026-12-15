@@ -43,16 +43,13 @@ const KITS = ['ui-kit-react', 'blog-kit', 'i18n-kit'];
 const KIT_ROOTS = KITS.map((kit) => `mosetta/node_modules/@mosetta/${kit}`);
 const SYSTEM_PALETTE_PACKAGES = [
   ...KITS.map((kit) => [`mosetta/node_modules/@mosetta/${kit}/package.json`, `@mosetta/${kit}`]),
-  ['mosetta/packages/editor/package.json', '@mosetta/editor'],
-  ['mosetta/apps/cabinet/package.json', '@mosetta/cabinet'],
+  ['mosetta/node_modules/@mosetta/editor/package.json', '@mosetta/editor'],
 ];
 
 const FORMER_PALETTE_ROOTS = [
   ...KIT_ROOTS,
   'mosetta/apps/api',
-  'mosetta/apps/cabinet',
-  'mosetta/apps/platform',
-  'mosetta/packages/editor',
+  'mosetta/node_modules/@mosetta/editor',
   'mosetta/examples/merch-shop/merch-store',
   'mosetta/examples/merch-shop/shop-ui-kit',
   'mosetta/packages/integration-tests/test/fixtures/assistantshop',
@@ -72,10 +69,8 @@ const FORMER_PALETTE_ROOTS = [
 
 const WORKSPACE_PALETTE_ROOTS = [
   ...KIT_ROOTS,
-  'mosetta/packages/editor',
+  'mosetta/node_modules/@mosetta/editor',
   'mosetta/apps/api',
-  'mosetta/apps/cabinet',
-  'mosetta/apps/platform',
   'mosetta/examples/merch-shop/merch-store',
   'mosetta/examples/merch-shop/shop-ui-kit',
 ];
@@ -144,19 +139,17 @@ function collectBlueprintRefs(node, out = []) {
 describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
   describe('Tier 1: Package manifest, cross-repo zero-stale refs, and sibling name preservation', () => {
     it('keeps extracted apps and kits outside the workspace', () => {
-      for (const dir of ['apps/docs', 'apps/playground', ...KITS.map((kit) => `packages/${kit}`)]) {
+      for (const dir of ['apps/docs', 'apps/playground', 'apps/cabinet', 'apps/platform', 'packages/editor', ...KITS.map((kit) => `packages/${kit}`)]) {
         expect(fs.existsSync(path.join(MOSETTA_ROOT, dir, 'package.json')), dir).toBe(false);
       }
     });
 
     it('uses the pinned npm kits without local dependencies', () => {
-      const platform = readJson(path.join(MOSETTA_ROOT, 'apps/platform/package.json'));
       const { devDependencies } = readJson(path.join(MOSETTA_ROOT, 'package.json'));
       for (const kit of KITS) {
         const name = `@mosetta/${kit}`;
         const pkg = readJson(path.join(MOSETTA_ROOT, 'node_modules', name, 'package.json'));
         expect(pkg.name).toBe(name);
-        expect(platform.dependencies[name]).toBe(pkg.version);
         expect(devDependencies[name]).toBe(pkg.version);
         expect(Object.values(pkg.dependencies)).not.toContainEqual(expect.stringMatching(/^(workspace|link|file):/));
       }
@@ -172,7 +165,7 @@ describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
       expect(hits).toEqual([]);
     });
 
-    it('preserves all 6 other system palette package names unchanged', () => {
+    it('preserves the installed system palette package names unchanged', () => {
       for (const [relPath, expectedName] of SYSTEM_PALETTE_PACKAGES.filter(([rel]) => belongsToCheckout(rel))) {
         const pkg = readJson(resolveWorkspaceRel(relPath));
         expect(pkg.name, relPath).toBe(expectedName);
@@ -281,9 +274,9 @@ describe('Feature 12: Repo-wide invariants across all 24 palettes, kits, apps, e
     });
   });
 
-  describe('Tier 2: Structural validity across all 22 palette roots, blueprints, dependencies & lint gates', () => {
-    it('gives all 22 former palette roots valid semver X.Y.Z, mosetta/exports declarations, and string exports["."]', () => {
-      expect(FORMER_PALETTE_ROOTS).toHaveLength(22);
+  describe('Tier 2: Structural validity across all 20 palette roots, blueprints, dependencies & lint gates', () => {
+    it('gives all 20 former palette roots valid semver X.Y.Z, mosetta/exports declarations, and string exports["."]', () => {
+      expect(FORMER_PALETTE_ROOTS).toHaveLength(20);
       for (const relRoot of FORMER_PALETTE_ROOTS.filter(belongsToCheckout)) {
         const pkg = readJson(path.join(resolveWorkspaceRel(relRoot), 'package.json'));
         expect(SEMVER_RE.test(pkg.version ?? ''), `${relRoot}: non-X.Y.Z version "${pkg.version}"`).toBe(true);
@@ -322,12 +315,11 @@ describe('Feature 12: Repo-wide invariants across all 24 palettes, kits, apps, e
         const pkg = readJson(path.join(resolveWorkspaceRel(relRoot), 'package.json'));
         expect(pkg.dependencies?.[expectedKit], `${relRoot}: missing ${expectedKit} in dependencies`).toBeTruthy();
       };
-      checkKitDep('mosetta/apps/cabinet', '@mosetta/ui-kit-react');
       checkKitDep('mosetta/examples/merch-shop/merch-store', 'shop-ui-kit');
 
       for (const relRoot of [
         ...KIT_ROOTS,
-        'mosetta/packages/editor',
+        'mosetta/node_modules/@mosetta/editor',
       ]) {
         const pkg = readJson(path.join(resolveWorkspaceRel(relRoot), 'package.json'));
         expect(pkg.files ?? [], `${relRoot}: files[] must not list legacy manifest`).not.toContain(LEGACY_MANIFEST_NAME);

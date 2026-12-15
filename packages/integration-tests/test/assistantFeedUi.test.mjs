@@ -42,8 +42,8 @@ describe('PM-0008 Fullscreen Assistant Feed and Playground mode', () => {
     const built = await esbuild.build({
       stdin: {
         contents: `
-          export { AssistantPanel } from '${source}/editor/tiles/workbench/assistant.tsx';
-          export { AssistantFeedModel, LEGACY_ASSISTANT_OPEN_KEY } from '${source}/editor/tiles/workbench/assistantFeedModel.ts';
+          export { AssistantPanel } from '${source}/../node_modules/@mosetta/editor/tiles/workbench/assistant.tsx';
+          export { AssistantFeedModel, LEGACY_ASSISTANT_OPEN_KEY } from '${source}/../node_modules/@mosetta/editor/tiles/workbench/assistantFeedModel.ts';
           export { DiContainer } from '${source}/di/src/di.ts';
           export { ROUTER_TOKEN } from '@mosetta/runtime/client';
           export { createRoot } from 'react-dom/client';

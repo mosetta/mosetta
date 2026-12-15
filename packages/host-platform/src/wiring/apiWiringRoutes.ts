@@ -1,5 +1,5 @@
 import { IdentityError } from '@mosetta/identity';
-import { AccessPolicy } from '@mosetta/server-action/access';
+import { authorizeOperator } from './operatorAuthorization';
 import { databaseOf } from '@mosetta/server-action/server';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { SqlResourceReconciler } from '@mosetta/tenancy';
@@ -209,12 +209,7 @@ export async function handleApiOperatorRoute(request: Request, options: IApiOper
     return Response.json({ ok: false, error: { code: 'INVALID_CONFIG', message: 'Primary registry migration is not configured' } }, { status: 503 });
   }
   const identity = options.createIdentity(request, target.projectsDomain);
-  const authorize = async (): Promise<void> => {
-    const caller = await identity.caller(target.cabinetProjectId, { fresh: true });
-    if (!new AccessPolicy(target.cabinetProjectId, caller.current.scopeIds).can(caller.current, target.operatorPermission, '*')) {
-      throw new IdentityError('FORBIDDEN');
-    }
-  };
+  const authorize = () => authorizeOperator(request, identity, target);
   await authorize();
   if (url.pathname === '/v1/operator/system-pages') return forwardPlatformOperator('/internal/platform/operator/system-pages', systemPageCommand(await request.json().catch(() => null)), options);
   if (url.pathname === '/v1/operator/gc') return forwardPlatformOperator('/internal/platform/operator/gc', parseOperatorGcPayload(await request.json().catch(() => ({})) as Record<string, unknown> | null), options);

@@ -36,9 +36,6 @@
     "packages/di": {
       "minLines": 91.5
     },
-    "packages/editor": {
-      "minLines": 90.5
-    },
     "packages/fs-media": {
       "minLines": 99.5
     },

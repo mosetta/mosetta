@@ -52,7 +52,7 @@ describe('VPS isolate wall-clock and CPU limit policy (PM-0023)', () => {
     expect(isolateLimitsFor('iso:tenant-id|https://code.mosetta.link/:epoch1:sa:@mosetta/api@0.0.23/code/server+src:abc+rt:1', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
     expect(isolateLimitsFor('sa:@acme/shop@1.0.0/code/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
     expect(isolateLimitsFor('sa:@mosetta/api@0.0.23/other/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
-    expect(isolateLimitsFor('sa:@mosetta/cabinet@0.0.48/projects/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
+    expect(isolateLimitsFor('sa:@mosetta/platform@0.0.48/projects/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
     expect(isolateLimitsFor('once:1234', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
   });
 

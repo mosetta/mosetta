@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { formatTileId } from '@mosetta/core/naming';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { version } = JSON.parse(fs.readFileSync(path.join(here, '..', '..', '..', 'editor', 'package.json'), 'utf8'));
+const { version } = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'node_modules', '@mosetta', 'editor', 'package.json'), 'utf8'));
 
 export const EDITOR_VERSION = version;
 

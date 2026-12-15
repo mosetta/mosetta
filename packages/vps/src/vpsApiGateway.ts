@@ -78,7 +78,7 @@ export class VpsApiGateway {
       PLATFORM_DOMAIN: optStr(cfg.platformDomain),
       CABINET_PROJECT: db.currentCabinetProjectIdSync(),
       CABINET_ORIGIN: optStr(cfg.cabinetOrigin),
-      OPERATOR_PERMISSION: optStr(env.OPERATOR_PERMISSION),
+      OPERATOR_PERMISSION: env.OPERATOR_PERMISSION === '@mosetta/cabinet.operate' ? '@mosetta/platform.operate' : optStr(env.OPERATOR_PERMISSION),
       SOURCE_MAP_TOKEN: optStr(env.SOURCE_MAP_TOKEN),
       PALETTE_FRAMEWORK_VERSION: optStr(env.PALETTE_FRAMEWORK_VERSION),
       BUILDER_VERSION: strOr(env.BUILDER_VERSION, '0.0.14'),

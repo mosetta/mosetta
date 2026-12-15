@@ -3,16 +3,16 @@
  * Idempotent system palette and content seeder for Mosetta self-hosted VPS and local Docker stacks.
  *
  * Step A (Code bundles):
- *   Builds `apps/platform`, `apps/cabinet`, and `apps/api` into a temporary directory (always
+ *   Builds installed palettes and `apps/api` into a temporary directory (always
  *   cleaned up in `finally`) and uploads:
- *     - `public/**`  -> S3_BUCKET_CODE (`mosetta-code`) under `projects/platform/`, `projects/cabinet/`, `projects/api/`
+ *     - `public/**`  -> S3_BUCKET_CODE (`mosetta-code`) under `projects/platform/`, `projects/api/`
  *     - `private/**` -> S3_BUCKET_CODE_PRIVATE (`mosetta-code-private`) under the same prefixes
  *
  * Step B (Site content manifests + immutable blobs + SQLite registry metadata):
  *   Publishes initial `ISiteManifest` + `blobs/<sha256>.json` to S3_BUCKET_PROJECTS
  *   (`mosetta-projects`) and synchronizes `project_content_heads`, `resource_ownership`,
  *   `project_content_entities`, and `project_content_versions` in `sqld` for:
- *     - `cabinet`  (real pages from `apps/cabinet/pages/*` aligned to built module versions)
+ *     - `platform`  (optional operator app or the portable Workbench)
  *     - `template` (6 starter entities: `prefabs/theme`, `pages/home`, `pages/mcp`,
  *                   locked `pages/workbench`, `pages/workbenchEditor`, `pages/workbenchList`)
  *     - `landing`  (SSR `pages/home` at `/` using built `@mosetta/editor` + `@mosetta/ui-kit-react`)
@@ -24,11 +24,12 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { attestReleaseStoreRead, RELEASE_STORE_CONTRACT_KEY, releaseSeedBundle } from './seed-release.mjs';
+import { buildSeed, CODE_TARGETS } from './build-seeds.mjs';
 import { withMutableObjects } from './seed-mutable-objects.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
-const CLI_BIN = path.join(REPO_ROOT, 'packages', 'cli', 'bin', 'mosetta.mjs');
+
 
 const SHARED_RUNTIME_VERSIONS = {
   shared: {
@@ -40,12 +41,9 @@ const SHARED_RUNTIME_VERSIONS = {
   },
 };
 
-const CODE_TARGETS = [
-  { name: 'platform', appDir: path.join(REPO_ROOT, 'apps', 'platform'), prefix: 'projects/platform/' },
-  { name: 'cabinet', appDir: path.join(REPO_ROOT, 'apps', 'cabinet'), prefix: 'projects/cabinet/' },
-  { name: 'api', appDir: path.join(REPO_ROOT, 'apps', 'api'), prefix: 'projects/api/' },
-];
-
+const PACKAGES = path.join(REPO_ROOT, 'node_modules', '@mosetta');
+const PLATFORM_APP = process.env.MOSETTA_PLATFORM_APP_DIR;
+const EDITOR_PAGES = path.join(PACKAGES, 'editor', 'site-pages.json');
 // ---------------------------------------------------------------------------
 // CLI argument parsing
 // ---------------------------------------------------------------------------
@@ -392,12 +390,11 @@ async function seedCodeBundles({ s3, codeBucket, codePrivateBucket, force, concu
   const catalogs = {
     platformPublic: null,
     platformPrivate: null,
-    cabinetPublic: null,
-    cabinetPrivate: null,
   };
 
   const toBuild = [];
   for (const target of CODE_TARGETS) {
+    if (!target.appDir) continue;
     if (force) {
       toBuild.push(target);
       continue;
@@ -417,32 +414,19 @@ async function seedCodeBundles({ s3, codeBucket, codePrivateBucket, force, concu
   const tmpRoot = path.join(os.tmpdir(), `mosetta-vps-seed-${process.pid}`);
   fs.mkdirSync(tmpRoot, { recursive: true });
   try {
+    const released = new Set();
     for (const target of toBuild) {
       const outDir = path.join(tmpRoot, target.name);
       const started = Date.now();
       console.log(`seed: building ${path.relative(REPO_ROOT, target.appDir)}...`);
-      const res = spawnSync(
-        process.execPath,
-        [CLI_BIN, 'build', '--root', target.appDir, '--out', outDir, '--no-typecheck'],
-        { cwd: REPO_ROOT, stdio: 'inherit' },
-      );
-      if (res.error) {
-        throw new Error(`Failed to execute mosetta build for ${target.name}: ${res.error.message}`);
-      }
-      if (res.status !== 0) {
-        throw new Error(`mosetta build for ${target.name} exited with code ${res.status}`);
-      }
-
+      await buildSeed(target, outDir, released);
       const publicDir = path.join(outDir, 'public');
       const privateDir = path.join(outDir, 'private');
       const { public: pubCount, private: privCount } = await releaseSeedBundle(s3, codeBucket, codePrivateBucket, target.prefix, outDir, concurrency);
 
-      if (target.name === 'platform') {
-        catalogs.platformPublic = readLocalThreeTierCatalog(publicDir);
-        catalogs.platformPrivate = readLocalThreeTierCatalog(privateDir);
-      } else if (target.name === 'cabinet') {
-        catalogs.cabinetPublic = readLocalThreeTierCatalog(publicDir);
-        catalogs.cabinetPrivate = readLocalThreeTierCatalog(privateDir);
+      if (target.name !== 'api') {
+        (catalogs.platformPublic ??= []).push(...readLocalThreeTierCatalog(publicDir));
+        (catalogs.platformPrivate ??= []).push(...readLocalThreeTierCatalog(privateDir));
       }
 
       const elapsed = ((Date.now() - started) / 1000).toFixed(1);
@@ -557,11 +541,9 @@ async function ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs)
     return entities;
   };
 
-  const [platformPublic, platformPrivate, cabinetPublic, cabinetPrivate] = await Promise.all([
+  const [platformPublic, platformPrivate] = await Promise.all([
     catalogs.platformPublic ?? fetchThreeTier(codeBucket, 'projects/platform/'),
     catalogs.platformPrivate ?? fetchThreeTier(codePrivateBucket, 'projects/platform/'),
-    catalogs.cabinetPublic ?? fetchThreeTier(codeBucket, 'projects/cabinet/'),
-    catalogs.cabinetPrivate ?? fetchThreeTier(codePrivateBucket, 'projects/cabinet/'),
   ]);
 
   const byKey = new Map();
@@ -582,8 +564,6 @@ async function ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs)
 
   ingest(platformPublic);
   ingest(platformPrivate);
-  ingest(cabinetPublic);
-  ingest(cabinetPrivate);
 
   return {
     require(ns, type, name) {
@@ -715,7 +695,7 @@ function sortManifestRoutes(routes) {
 }
 
 // ---------------------------------------------------------------------------
-// Site entity builders (cabinet, template, landing)
+// Site entity builders (platform, template, landing)
 // ---------------------------------------------------------------------------
 function readDiskEntities(appDir, kind, resolver, alignOpts) {
   const baseDir = path.join(appDir, kind);
@@ -748,11 +728,14 @@ function readDiskEntities(appDir, kind, resolver, alignOpts) {
   return entities;
 }
 
-function buildCabinetEntities(resolver, cabinetDir = path.join(REPO_ROOT, 'apps', 'cabinet')) {
-  const alignOpts = { legacyNamespace: '@mosetta/cabinet' };
-  const prefabs = readDiskEntities(cabinetDir, 'prefabs', resolver, alignOpts);
-  const pages = readDiskEntities(cabinetDir, 'pages', resolver, alignOpts);
-  return [...prefabs, ...pages];
+function buildPlatformEntities(resolver, platformDir = PLATFORM_APP, editorPages = EDITOR_PAGES) {
+  const portable = buildTemplateEntities(resolver, editorPages)
+    .filter(({ name }) => name === 'mcp' || name.startsWith('workbench'));
+  if (!platformDir) return [...buildLandingEntities(resolver), ...portable];
+  const alignOpts = { legacyNamespace: '@mosetta/platform' };
+  const prefabs = readDiskEntities(platformDir, 'prefabs', resolver, alignOpts);
+  const pages = readDiskEntities(platformDir, 'pages', resolver, alignOpts);
+  return [...prefabs, ...pages, ...portable];
 }
 
 function buildWelcomeHomeChildren(resolver) {
@@ -976,15 +959,20 @@ function buildWelcomeHomeChildren(resolver) {
   ];
 }
 
-function buildTemplateEntities(resolver, cabinetDir = path.join(REPO_ROOT, 'apps', 'cabinet')) {
+function buildTemplateEntities(resolver, editorPages = EDITOR_PAGES) {
   const pageRootRef = resolver.require('@mosetta/editor', 'component', 'page');
   const hostFallbackRef = resolver.require('@mosetta/editor', 'component', 'hostFallback');
   const mcpServerRef = resolver.require('@mosetta/editor', 'server', 'mcp');
 
-  // The template uses Cabinet's live Workbench routes with the portable editor shell.
-  const workbench = readDiskEntities(cabinetDir, 'pages', resolver, { legacyNamespace: '@mosetta/cabinet' })
-    .filter(({ name }) => /^workbench[A-Za-z]*$/.test(name))
-    .map((page) => ({ ...page, locked: true, doc: { ...page.doc, reference: pageRootRef, fallback: hostFallbackRef } }));
+  const bundle = JSON.parse(fs.readFileSync(editorPages, 'utf8'));
+  if (bundle.format !== 1 || bundle.palette !== '@mosetta/editor') throw new Error('seed: invalid editor declaration');
+  const workbench = bundle.entries
+    .filter(({ name, kind }) => kind === 'pages' && /^workbench[A-Za-z]*$/.test(name))
+    .map(({ name, document }) => ({
+      name, kind: 'pages', locked: true,
+      paletteOrigin: { palette: bundle.palette, version: parseCanonicalBlueprintRef(pageRootRef).version, entry: name },
+      doc: alignDocumentRefs('pages', document, resolver, {}),
+    }));
   if (!workbench.some(({ name }) => name === 'workbench')) throw new Error('seed: missing Workbench declaration');
   const theme = JSON.parse(fs.readFileSync(path.join(SCRIPT_DIR, 'template-theme.json'), 'utf8'));
 
@@ -1078,7 +1066,7 @@ function buildLandingEntities(resolver) {
             reference: textRef,
             children: [],
             settings: {
-              text: 'Self-hosted Mosetta platform is running. Open the cabinet to manage your sites.',
+              text: 'Self-hosted Mosetta platform is running. Open the Workbench to manage your site.',
               tone: 'muted',
               size: 'default',
             },
@@ -1154,6 +1142,7 @@ async function seedSiteContent({ s3, db, projectsBucket, project, entities, forc
       kind: entity.kind,
       name: entity.name,
       locked: entity.locked ? 1 : 0,
+      paletteOrigin: entity.paletteOrigin ? JSON.stringify(entity.paletteOrigin) : null,
       type: entity.type ?? null,
       endpoint: entity.endpoint ?? null,
       blobKey,
@@ -1215,8 +1204,8 @@ async function seedSiteContent({ s3, db, projectsBucket, project, entities, forc
         params: [project.id, item.resourceId, item.kind, `${item.kind}/${item.name}`, item.incarnation, 'common'],
       },
       {
-        sql: 'INSERT INTO project_content_entities (project_id, resource_id, kind, name, live_rev, next_rev, locked, type, endpoint, names_json, deleted) VALUES (?, ?, ?, ?, 1, 2, ?, ?, ?, NULL, 0)',
-        params: [project.id, item.resourceId, item.kind, item.name, item.locked, item.type, item.endpoint],
+        sql: 'INSERT INTO project_content_entities (project_id, resource_id, kind, name, live_rev, next_rev, locked, type, endpoint, names_json, deleted, palette_origin_json) VALUES (?, ?, ?, ?, 1, 2, ?, ?, ?, NULL, 0, ?)',
+        params: [project.id, item.resourceId, item.kind, item.name, item.locked, item.type, item.endpoint, item.paletteOrigin],
       },
       {
         sql: 'INSERT INTO project_content_versions (project_id, resource_id, rev, status, blob_key, blob_sha256, pattern, roots_entry_json, created_at_ms) VALUES (?, ?, 1, \'published\', ?, ?, ?, ?, ?)',
@@ -1280,7 +1269,7 @@ async function main() {
 
   // Step B: Site content manifests + blobs + SQLite rows
   const projectRows = await db.query(
-    'SELECT id, subdomain, namespace, storage_prefix FROM projects WHERE subdomain IN (\'cabinet\', \'template\', \'landing\')',
+    'SELECT id, subdomain, namespace, storage_prefix FROM projects WHERE subdomain IN (\'platform\', \'template\', \'landing\')',
   );
   const bySubdomain = new Map(projectRows.map((row) => [String(row.subdomain), {
     id: String(row.id),
@@ -1289,7 +1278,7 @@ async function main() {
     storage_prefix: String(row.storage_prefix),
   }]));
 
-  for (const required of ['cabinet', 'template', 'landing']) {
+  for (const required of ['platform', 'template', 'landing']) {
     if (!bySubdomain.has(required)) {
       throw new Error(`System project "${required}" not found in sqld. Run bootstrap.mjs first.`);
     }
@@ -1297,7 +1286,7 @@ async function main() {
 
   // Only load module catalogs when at least one site needs seeding.
   const siteNeedMap = new Map();
-  for (const subdomain of ['cabinet', 'template', 'landing']) {
+  for (const subdomain of ['platform', 'template', 'landing']) {
     const project = bySubdomain.get(subdomain);
     if (opts.force) {
       siteNeedMap.set(subdomain, true);
@@ -1319,12 +1308,12 @@ async function main() {
     const resolver = await ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs);
 
     const builders = {
-      cabinet: () => buildCabinetEntities(resolver),
+      platform: () => buildPlatformEntities(resolver),
       template: () => buildTemplateEntities(resolver),
       landing: () => buildLandingEntities(resolver),
     };
 
-    for (const subdomain of ['cabinet', 'template', 'landing']) {
+    for (const subdomain of ['platform', 'template', 'landing']) {
       if (!siteNeedMap.get(subdomain)) continue;
       await seedSiteContent({
         s3,
@@ -1377,16 +1366,17 @@ export async function uploadPrebuiltCodeBundles(envRecord, { seedDir, concurrenc
 }
 
 /**
- * Idempotently seeds Step B system site manifests (`cabinet`, `template`, `landing`)
+ * Idempotently seeds Step B system site manifests (`platform`, `template`, `landing`)
  * using prebuilt three-tier catalogs from `seedDir` (or S3 fallback).
- * Used by `ghcr.io/mosetta/init` so fresh VPS installations have live Cabinet/Template
+ * Used by `ghcr.io/mosetta/init` so fresh VPS installations have live Platform/Template
  * pages on first boot without running `mosetta build` at container runtime.
  */
 export async function seedSystemSiteContent(
   envRecord,
   {
     seedDir = null,
-    cabinetDir = path.join(REPO_ROOT, 'apps', 'cabinet'),
+    platformDir = PLATFORM_APP,
+    editorPages = seedDir && fs.existsSync(path.join(seedDir, 'site-pages.json')) ? path.join(seedDir, 'site-pages.json') : EDITOR_PAGES,
     force = false,
     concurrency = 8,
     fetchImpl = fetch,
@@ -1399,15 +1389,15 @@ export async function seedSystemSiteContent(
     const full = path.join(seedDir, relDir);
     return fs.existsSync(path.join(full, 'index.json')) ? readLocalThreeTierCatalog(full) : null;
   };
-  const catalogs = {
-    platformPublic: readLocalCatalog('platform/public'),
-    platformPrivate: readLocalCatalog('platform/private'),
-    cabinetPublic: readLocalCatalog('cabinet/public'),
-    cabinetPrivate: readLocalCatalog('cabinet/private'),
+  const localCatalog = (side) => {
+    const parts = CODE_TARGETS.filter(({ name }) => name !== 'api')
+      .map(({ name }) => readLocalCatalog(name + '/' + side)).filter(Boolean);
+    return parts.length ? parts.flat() : null;
   };
+  const catalogs = { platformPublic: localCatalog('public'), platformPrivate: localCatalog('private') };
 
   const projectRows = await db.query(
-    'SELECT id, subdomain, namespace, storage_prefix FROM projects WHERE subdomain IN (\'cabinet\', \'template\', \'landing\')',
+    'SELECT id, subdomain, namespace, storage_prefix FROM projects WHERE subdomain IN (\'platform\', \'template\', \'landing\')',
   );
   const bySubdomain = new Map(projectRows.map((row) => [String(row.subdomain), {
     id: String(row.id),
@@ -1417,7 +1407,7 @@ export async function seedSystemSiteContent(
   }]));
 
   const siteNeedMap = new Map();
-  for (const subdomain of ['cabinet', 'template', 'landing']) {
+  for (const subdomain of ['platform', 'template', 'landing']) {
     const project = bySubdomain.get(subdomain);
     if (!project) continue;
     if (force) {
@@ -1440,12 +1430,12 @@ export async function seedSystemSiteContent(
   if ([...siteNeedMap.values()].some(Boolean)) {
     const resolver = await ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs);
     const builders = {
-      cabinet: () => buildCabinetEntities(resolver, cabinetDir),
-      template: () => buildTemplateEntities(resolver, cabinetDir),
+      platform: () => buildPlatformEntities(resolver, platformDir, editorPages),
+      template: () => buildTemplateEntities(resolver, editorPages),
       landing: () => buildLandingEntities(resolver),
     };
 
-    for (const subdomain of ['cabinet', 'template', 'landing']) {
+    for (const subdomain of ['platform', 'template', 'landing']) {
       if (!siteNeedMap.get(subdomain)) continue;
       await seedSiteContent({
         s3,

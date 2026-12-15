@@ -78,6 +78,7 @@ export async function handlePlatformCallerOutbound(
       return await platform.api.fetch(withApiInternalSecret(forwarded, options.internalSecret));
     }
     if (!await isPlatformSite(platform, new URL(forwarded.url).hostname, platform.projectsDomain)) {
+      if (props.localOnly) return new Response(null, { status: 403 });
       return await fetch(forwarded);
     }
     assertContentSourceForCallback(new URL(forwarded.url).pathname, props.content);

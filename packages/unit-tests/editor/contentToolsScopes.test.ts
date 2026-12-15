@@ -1,3 +1,4 @@
+import { ADMIN_API_TOKEN } from '../../server-action/src/admin';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { threeTierResponseFor } from '../catalogFixture';
@@ -9,14 +10,14 @@ import { CONTENT_TRANSPORT_TOKEN } from '../../content/src/transport';
 import type { IContentTransport } from '../../content/src/transport';
 import { CALLER_TOKEN, HostContextCodec } from '../../server-action/src/core/core';
 import type { ICaller, ISiteOfCall } from '../../server-action/src/core/core';
-import { DATABASE_TOKEN, REQUEST_TOKEN, SITE_TOKEN, TILE_HOSTS_TOKEN } from '../../server-action/src/server/server';
+import { DATABASE_TOKEN, REQUEST_TOKEN, TILE_HOSTS_TOKEN } from '../../server-action/src/server/server';
 import { __createSyntheticServerActionToken } from '../../server-action/src/internal';
 import { ProjectAccess } from '../../server-action/src/access/access';
 import { MemoryRegistry } from '../../tenancy/src/tenancy';
 import { handleScopes } from '../../host-platform/src/host-platform';
 import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
-import { CONTENT_TOOLS } from '../../editor/tiles/content/contentTools';
-import { CATALOG_TOKEN, CatalogService } from '../../editor/tiles/content/contentBase';
+import { CONTENT_TOOLS } from '../../../node_modules/@mosetta/editor/tiles/content/contentTools';
+import { CATALOG_TOKEN, CatalogService } from '../../../node_modules/@mosetta/editor/tiles/content/contentBase';
 
 const ROOT = 'shop@1.0.0/page';
 type TArgs = Record<string, unknown>;
@@ -55,7 +56,7 @@ function actions(caller: ICaller, request: Request, site?: ISiteOfCall, backend?
       overrideValue(REQUEST_TOKEN, request),
       overrideValue(CALLER_TOKEN, caller),
       overrideValue(DATABASE_TOKEN, {} as never),
-      overrideValue(SITE_TOKEN, callback),
+      overrideValue(ADMIN_API_TOKEN, callback),
       ...(backend ? [overrideValue(CONTENT_MUTATIONS_TOKEN, new HostContentMutations(callback))] : []),
     ],
   });
@@ -227,7 +228,7 @@ describe('the embedded assistant\'s scope contract', () => {
         overrideValue(REQUEST_TOKEN, request),
         overrideValue(CALLER_TOKEN, { id: 'editor-1', may: [{ projectId: 'p1', permission: 'content.read', scopeId: 'common' }] }),
         overrideValue(DATABASE_TOKEN, {} as never),
-        overrideValue(SITE_TOKEN, HostContextCodec.siteOfRequest(request)),
+        overrideValue(ADMIN_API_TOKEN, HostContextCodec.siteOfRequest(request)),
       ],
     });
 

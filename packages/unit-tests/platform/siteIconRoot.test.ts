@@ -12,8 +12,6 @@ import { IdentitySessionManager, AccessPassIssuer, ProjectCataloguePolicy } from
 import { SiteIconClient, SITE_ICON_COMMAND_PATH } from '../../content/src/siteIconMutations';
 import type { IRootSiteIconBrief } from '../../host-platform/src/authorities';
 import type { IStoreConnector } from '../../stores/src/stores';
-import { SiteIconService } from '../../../apps/cabinet/tiles/site/siteIconLogic';
-import { SiteIconPort } from '../../../apps/cabinet/tiles/site/siteIconStore';
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="red"/></svg>';
 afterEach(()=>vi.restoreAllMocks());
@@ -223,14 +221,5 @@ describe('Root site icon fixed metadata', ()=>{
     } finally {
       await new Promise<void>((resolve, reject)=>server.close(error=>error ? reject(error) : resolve()));
     }
-  });
-  it('cabinet producer sends only intent to the typed platform broker and does not retry unknown replies', async ()=>{
-    const seen: unknown[] = []; const port = new SiteIconPort({ siteIcon: (ask)=>{
-      seen.push(ask); return Promise.resolve({ icon: null });
-    } });
-    expect(await new SiteIconService(port).update({ id: 'actual-target-selector', remove: true })).toEqual({ ok: true, icon: null }); expect(seen).toEqual([{ projectId: 'actual-target-selector', remove: true }]);
-    let sends = 0; expect(await new SiteIconService(new SiteIconPort({ siteIcon: ()=>{
-      sends++; return Promise.reject(new Error('unknown'));
-    } })).update({ id: 'target', draw: true })).toMatchObject({ ok: false }); expect(sends).toBe(1);
   });
 });

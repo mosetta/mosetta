@@ -17,6 +17,8 @@ export interface ICallerDestination {
 /** Private WorkerEntrypoint props, never module data, HTTP metadata or cached WorkerCode. */
 export interface ICallerOutboundProps {
   readonly binding?: import('./paletteService').IPaletteInvocation;
+  /** Administrative requests must stay in the local host or its API binding. */
+  readonly localOnly?: boolean;
   readonly credential: string | null;
   readonly content?: IRootSourceAdmission;
   readonly expiresAtMs: number | null;

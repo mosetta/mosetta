@@ -28,7 +28,7 @@ function walk(dir, predicate, out = []) {
 function collectSourceFiles(mosettaDir, cloudDir, paletteDir) {
   const files = [];
   const roots = [
-    { repo: 'mosetta', base: mosettaDir, dirs: ['apps', 'packages/editor/tiles'] },
+    { repo: 'mosetta', base: mosettaDir, dirs: ['apps', 'node_modules/@mosetta/editor/tiles'] },
   ];
   if (cloudDir && fs.existsSync(cloudDir)) {
     roots.push({ repo: 'mosetta-cloud', base: cloudDir, dirs: ['apps'] });
@@ -70,7 +70,7 @@ function collectTestFiles(mosettaDir, cloudDir, paletteDir) {
 
   if (paletteDir) addFrom(path.basename(paletteDir), paletteDir, 'test', 'unit');
   addFrom('mosetta', mosettaDir, 'packages/unit-tests', 'unit');
-  addFrom('mosetta', mosettaDir, 'packages/editor/test', 'unit');
+  addFrom('mosetta', mosettaDir, 'node_modules/@mosetta/editor/test', 'unit');
   addFrom('mosetta', mosettaDir, 'packages/integration-tests/test', 'integration');
   addFrom('mosetta', mosettaDir, 'tools/e2e-canary/tests', 'e2e');
   const scriptsDir = path.join(mosettaDir, 'tools/e2e-canary/scripts');
@@ -189,9 +189,8 @@ export function scanActionWorkspace({
       const target = actionsById.get(ref.id);
       if (!target) {
         if (
-          !includesAssistant
-          && ref.kind === 'e2e'
-          && ref.id.startsWith('assistant.')
+          ref.kind === 'e2e' && ((!includesAssistant && ref.id.startsWith('assistant.'))
+            || (ref.id.startsWith('platform.') && !paletteDir?.endsWith('/platform')))
         ) {
           continue;
         }

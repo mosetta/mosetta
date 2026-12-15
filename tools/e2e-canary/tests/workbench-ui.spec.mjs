@@ -90,7 +90,7 @@ async function verifyCabinetAuthThemes(page, env, runTag) {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme === 'dark' ? 'light' : 'dark' });
       await page.goto(env.platformOrigin, { waitUntil: 'domcontentloaded' });
-      const toggle = page.getByTestId('cabinet-theme-toggle');
+      const toggle = page.getByTestId('platform-theme-toggle');
       await expect(toggle).toBeVisible();
       if (await toggle.getAttribute('data-theme-value') === theme) await toggle.click();
       await toggle.click();
@@ -116,7 +116,7 @@ async function verifyCabinetAuthThemes(page, env, runTag) {
     await expect(page.getByRole('link', { name: 'API keys' })).toBeInViewport();
     await expectAuthTheme(page, env.authOrigin, '/account', 'dark', () => page.getByRole('button', { name: 'Dark theme', exact: true }).click());
     await page.getByRole('link', { name: 'Projects', exact: true }).click();
-    await expect(page.getByTestId('cabinet-theme-toggle')).toHaveAttribute('data-theme-value', 'dark');
+    await expect(page.getByTestId('platform-theme-toggle')).toHaveAttribute('data-theme-value', 'dark');
   } finally {
     if (initialViewport) await page.setViewportSize(initialViewport);
     await page.emulateMedia({ colorScheme: null });
@@ -147,8 +147,8 @@ async function verifyCabinetSiteLayout(page, env, subdomain) {
     await page.setViewportSize({ width: 900, height: 900 });
     const name = page.getByRole('heading', { name: subdomain, exact: true });
     await expect(name).toBeVisible();
-    const shell = page.getByTestId('cabinet-shell');
-    const toggle = page.getByTestId('cabinet-theme-toggle');
+    const shell = page.getByTestId('platform-shell');
+    const toggle = page.getByTestId('platform-theme-toggle');
     const initialTheme = await shell.getAttribute('data-theme');
     for (const theme of ['dark', 'light']) {
       if (await shell.getAttribute('data-theme') !== theme) await toggle.click();
@@ -192,7 +192,7 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
     let siteCreated = false;
 
     try {
-      await test.step('1. @ui:cabinet.start.interview-and-launch @ui:cabinet.github.error-feedback @ui:cabinet.shell.auth-consent-and-keys Owner signs in and verifies /start Russian flow, /github error UI, and /authorize Deny branch', async () => {
+      await test.step('1. @ui:platform.start.interview-and-launch @ui:platform.github.error-feedback @ui:platform.shell.auth-consent-and-keys Owner signs in and verifies /start Russian flow, /github error UI, and /authorize Deny branch', async () => {
         await signInWithWorkOs(ownerPage, env, ownerCreds);
         await retireLeftoverCanarySites(ownerPage, env);
 
@@ -241,12 +241,12 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
       });
 
       if (env.target !== 'prod') {
-        await test.step('@ui:cabinet.projects.new-site-layout Owner checks the empty site card and address field', async () => {
+        await test.step('@ui:platform.projects.new-site-layout Owner checks the empty site card and address field', async () => {
           await verifyCabinetNewSiteLayout(ownerPage, env);
         });
       }
 
-      await test.step('2. @ui:cabinet.projects.create-limit-and-retire @ui:cabinet.shell.auth-consent-and-keys Owner creates site, verifies 1/1 limit-reached UI (Home & /start), and tests /account program key revoke', async () => {
+      await test.step('2. @ui:platform.projects.create-limit-and-retire @ui:platform.shell.auth-consent-and-keys Owner creates site, verifies 1/1 limit-reached UI (Home & /start), and tests /account program key revoke', async () => {
         await createSiteInCabinet(ownerPage, env, subdomain);
         siteCreated = true;
 
@@ -309,18 +309,18 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         }, { timeout: 15_000, intervals: [1_000, 2_000, 3_000] }).toBe(401);
       });
 
-      await test.step('3. @ui:cabinet.shell.theme-toggle @ui:workbench.shell.theme-toggle @ui:workbench.shell.sidebar-pin @ui:workbench.pages.create-and-delete @ui:workbench.canvas.settings-and-autosave Cabinet/Workbench NovaContour theme persistence, Workbench shell (sidebar pin/fold/unfold, profile menu) and Pages panel (refresh, create /ui-lab, SEO & SSR settings)', async () => {
+      await test.step('3. @ui:platform.shell.theme-toggle @ui:workbench.shell.theme-toggle @ui:workbench.shell.sidebar-pin @ui:workbench.pages.create-and-delete @ui:workbench.canvas.settings-and-autosave Cabinet/Workbench NovaContour theme persistence, Workbench shell (sidebar pin/fold/unfold, profile menu) and Pages panel (refresh, create /ui-lab, SEO & SSR settings)', async () => {
         // Verify Cabinet opens in dark theme by default, toggles to light, persists across reload and into Workbench.
         await ownerPage.goto(`${env.platformOrigin}/`, { waitUntil: 'networkidle' });
-        const cabShell = ownerPage.getByTestId('cabinet-shell');
+        const cabShell = ownerPage.getByTestId('platform-shell');
         await expect(cabShell).toBeVisible({ timeout: 30_000 });
         await expect(cabShell).toHaveAttribute('data-theme', 'dark');
-        const cabThemeBtn = ownerPage.getByTestId('cabinet-theme-toggle');
+        const cabThemeBtn = ownerPage.getByTestId('platform-theme-toggle');
         await expect(cabThemeBtn).toBeVisible({ timeout: 10_000 });
         await cabThemeBtn.click();
         await expect(cabShell).toHaveAttribute('data-theme', 'light');
         await ownerPage.reload({ waitUntil: 'networkidle' });
-        await expect(ownerPage.getByTestId('cabinet-shell')).toHaveAttribute('data-theme', 'light');
+        await expect(ownerPage.getByTestId('platform-shell')).toHaveAttribute('data-theme', 'light');
 
         await waitForVpsFixture(ownerPage, env, siteOrigin);
         await ownerPage.goto(`${siteOrigin}/workbench`, { waitUntil: env.target === 'stage-vps' ? 'domcontentloaded' : 'networkidle' });
@@ -1112,7 +1112,7 @@ test('Workbench Domains manages a custom hostname and fits both themes', async (
     const surface = page.getByTestId('workbench-domains');
     const field = surface.getByTestId('workbench-domain-input');
     const row = surface.getByTestId('workbench-custom-domain').filter({ hasText: domain });
-    await test.step('@ui:cabinet.site.domains-and-portability @ui:workbench.domains.manage-and-read @action:editor.domains.list @action:editor.domains.add @action:editor.domains.verify', async () => {
+    await test.step('@ui:platform.site.domains-and-portability @ui:workbench.domains.manage-and-read @action:editor.domains.list @action:editor.domains.add @action:editor.domains.verify', async () => {
       await verifyCabinetSiteSettings(page, env, subdomain);
       await page.getByTestId('site-domains-workbench-link').click({ noWaitAfter: true });
       await expect(page).toHaveURL(`${siteOrigin}/workbench/domains`, { timeout: 60_000 });
@@ -1163,6 +1163,28 @@ test('Workbench Domains manages a custom hostname and fits both themes', async (
       await row.getByRole('button', { name: 'Disconnect domain' }).click();
       await expect(row).toHaveCount(0);
       await expect(surface.getByText('No custom domains connected yet.')).toBeVisible();
+    });
+
+    await test.step('The host restores a disconnected editor on this temporary stage site', async () => {
+      const recovery = siteOrigin + '/__mosetta__/distributions/recovery';
+      await page.goto(recovery, { waitUntil: 'domcontentloaded' });
+      await expect(page.getByRole('heading', { name: 'Restore Workbench' })).toBeVisible();
+      const disabled = await page.evaluate(async () => {
+        const path = '/__mosetta__/distributions';
+        const policy = await (await fetch(path)).json();
+        if (!policy.owner || !Array.isArray(policy.disabled)) return false;
+        const result = await fetch(path, {
+          method: 'PUT', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ disabled: [...policy.disabled, '@mosetta/editor'] }),
+        });
+        return result.ok && (await result.json()).disabled.includes('@mosetta/editor');
+      });
+      expect(disabled).toBe(true);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByRole('button', { name: 'Restore editor' }).click();
+      await expect(page.getByRole('status')).toContainText('enabled', { timeout: 60_000 });
+      await page.getByRole('link', { name: 'Open Workbench' }).click();
+      await expect(page.getByTestId('workbench-nav-domains')).toBeVisible({ timeout: 60_000 });
     });
   } finally {
     try {

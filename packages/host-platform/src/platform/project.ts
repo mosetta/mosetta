@@ -23,6 +23,7 @@ import { DOMAINS_PATH, handleProjectDomains, MANAGE_DOMAINS_PERMISSION } from '.
 import type { IProjectDomainsHere } from './projectDomainsHttp';
 import { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './externalTileHostsHttp';
 import type { IExternalTileHostsHere } from './externalTileHostsHttp';
+import { editorRecovery, RECOVERY_PATH } from '../platform/editorRecovery';
 import { handlePaletteCapabilities, PALETTE_CAPABILITIES_PATH } from './paletteCapabilitiesHttp';
 import type { IPaletteCapabilitiesHere } from './paletteCapabilitiesHttp';
 import { handlePaletteExtensions, PALETTE_EXTENSIONS_PATH } from './paletteExtensionsHttp';
@@ -132,6 +133,7 @@ type TPlatformRouteHandler = (request: Request, config: IProjectConfig) => Promi
 
 const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
   [REPOSITORIES_PATH]: (request, config) => editorsOrGranted(request, config, REPOSITORIES_GRANT, (session) => handleRepositories(request, personOf(session), config.repositories)),
+  [RECOVERY_PATH]: (request, config) => editorsOnly(request, config, (session) => Promise.resolve(editorRecovery(request, ownsHere(config, session.sub)))),
   [DISTRIBUTIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePalettesSwitch(request, config.palettes, mayHere(config, session.sub, 'palettes.manage'))),
   [EXTERNAL_TILE_HOSTS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleExternalTileHosts(request, config.externalTileHosts, { manage: mayHere(config, session.sub, 'palettes.manage') || mayHere(config, session.sub, 'content.edit', 'common'), owner: ownsHere(config, session.sub), publish: mayHere(config, session.sub, 'content.publish', 'common') })),
   [PALETTE_CAPABILITIES_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteCapabilities(request, config.paletteCapabilities, ownsHere(config, session.sub))),

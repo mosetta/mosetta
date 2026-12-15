@@ -169,7 +169,7 @@ export function limitOf(limit: number | undefined): number {
  * The platform's OWN project, by its address: the one whose site is the cabinet. Its owners are the
  * platform's own people — what only the platform's people may do (publishing its own code) is theirs.
  */
-export const PLATFORM_PROJECT = 'cabinet';
+export const PLATFORM_PROJECT = 'platform';
 
 /**
  * Addresses the platform keeps for itself: its own services, and names a visitor would trust as

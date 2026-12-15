@@ -148,6 +148,22 @@ describe('the cabinet host in front of the platform site', () => {
     expect(siteFrontOf('Cabinet.Mosetta.App', platformSeeing().binding)?.site).toBe('cabinet.mosetta.app');
   });
 
+  it('routes editor and recovery requests to the authenticated project only on its own host', async () => {
+    const { seen, binding } = platformSeeing();
+    const front = siteFrontOf('platform.test', binding)!;
+    const own = () => Promise.resolve(new Response(null, { status: 501 }));
+    for (const path of ['/workbench/pages', '/__mosetta__/distributions/recovery', '/__mosetta__/distributions',
+      '/__mosetta__/distributions/capabilities', '/__mosetta__/content/commands']) {
+      const request = new Request('https://platform.test' + path, { headers: { cookie: 'session' } });
+      expect((await serveSiteFront(request, front, own)).status).toBe(200);
+      expect(seen.at(-1)).toBe(request);
+    }
+    for (const path of ['https://alias.test/__mosetta__/distributions', 'https://platform.test/__mosetta__/distributionsXYZ']) {
+      expect((await serveSiteFront(new Request(path), front, own)).status).toBe(501);
+    }
+    expect(seen).toHaveLength(5);
+  });
+
   it('keeps cabinet endpoints local and redirects workbench editing to the site host', async () => {
     const { own, pages, serve, cookie } = await setup();
     expect(await (await serve(new Request(CABINET + '/__mosetta__/projects', { headers: firstParty(cookie) }))).text()).toBe('own');

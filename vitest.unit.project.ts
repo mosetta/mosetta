@@ -39,7 +39,7 @@ export default defineConfig({
     // Exercise the released kits against this checkout's UI providers and schema helpers.
     // The integration builds and each kit's own CI resolve the unmodified npm closure.
     alias: [
-      ...['ui', 'settings', 'react', 'core', 'di', 'runtime'].flatMap((name) => {
+      ...['ui', 'server-action', 'identity', 'content', 'stores', 'settings', 'react', 'core', 'di', 'runtime'].flatMap((name) => {
         const base = new URL('./packages/' + name + '/', import.meta.url);
         const pkg = JSON.parse(readFileSync(new URL('package.json', base), 'utf8'));
         return Object.entries(pkg.exports as Record<string, string>)
@@ -53,6 +53,7 @@ export default defineConfig({
     ],
   },
   esbuild: {
+    tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
     target: 'es2022',
     jsx: 'automatic',
   },

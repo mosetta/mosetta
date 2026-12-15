@@ -5,9 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   CONVERSATIONS_KEPT, MemoryConversations, MemoryNotes, MemoryTasks, NOTES_MAX, RESOURCES_SEED_KEY, SiteMemory, TASK_KEY,
-} from '../../editor/tiles/memory/memoryLogic';
-import type { IMemoryDatabase, IMemoryDocuments } from '../../editor/tiles/memory/memoryLogic';
-import { RESOURCES_SEED_KEY as CABINET_SEED_KEY, TASK_KEY as CABINET_TASK_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
+} from '../../../node_modules/@mosetta/editor/tiles/memory/memoryLogic';
+import type { IMemoryDatabase, IMemoryDocuments } from '../../../node_modules/@mosetta/editor/tiles/memory/memoryLogic';
+const CABINET_SEED_KEY = 'resources.seed.json';
+const CABINET_TASK_KEY = 'task.json';
 
 const owner = { id: 'u_octocat', via: 'github', login: 'octocat' };
 const helper = { id: 'u_helper', via: 'github', login: 'helper' };

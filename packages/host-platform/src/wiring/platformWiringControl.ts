@@ -82,7 +82,7 @@ export function portablePlatformControlAuthorityOf(options: IPortablePlatformCon
       cabinetProjectId,
       provisioning,
       startServices: options.startServices,
-      setting: (module, name) => platform.secrets ? platform.secrets.resolve(cabinetProjectId, 'cabinet', module, name) : Promise.resolve(null),
+      setting: (module, name) => platform.secrets ? platform.secrets.resolve(cabinetProjectId, '@mosetta/platform', module, name) : Promise.resolve(null),
       creation: (): IPortableProjectCreationRuntime => {
         if (!configured || !options.hasInternalDatabase || !Array.isArray(configured.templateEntities) || !configured.templateEntities.length) {
           throw new IdentityError('INVALID_CONFIG');

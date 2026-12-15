@@ -300,7 +300,7 @@ describe('VPS init container & install.sh', () => {
     });
   });
 
-  it('reconciles pre-squash 0045..0048 schema when 0001_init is already recorded and assigns valid @mosetta/cabinet palette id', async () => {
+  it('reconciles pre-squash 0045..0048 schema when 0001_init is already recorded and assigns valid @mosetta/platform palette id', async () => {
     const pre0045Sql = REGISTRY_MIGRATIONS[0].sql
       .replace(', dismissed_at INTEGER', '')
       .replace('\n, id TEXT);', ');')
@@ -395,7 +395,7 @@ describe('VPS init container & install.sh', () => {
       ).all() as { name: string }[]).map((r) => r.name);
       expect(tableNames).toEqual(['project_domains', 'project_external_tile_hosts']);
 
-      const cabinetPalette = db.prepare('SELECT id, brand FROM tile_palettes WHERE brand = \'@mosetta/cabinet\'').get() as {
+      const cabinetPalette = db.prepare('SELECT id, brand FROM tile_palettes WHERE brand = \'@mosetta/platform\'').get() as {
         id: string;
         brand: string;
       };

@@ -347,20 +347,22 @@ describe('OAuth program site.create consent and atomic ceiling extension', () =>
 describe('stock platform Workbench bootstrap', () => {
   it('creates the same protected Workbench declaration as dev from the authenticated editor route', async () => {
     const f = await creationFixture();
-    await new SqlResourceOwnership(f.sql).seed([{
-      projectId: f.projectId, resourceId: 'editor', incarnation: 'editor-1', kind: 'pages',
-      lookupKey: 'pages/workbenchEditor', scopeId: 'common', accessVersion: 1,
-    }]);
     const version = '2.1.0';
-    const editorRoot = `@mosetta/editor@${version}/page`;
-    const editor = { id: 'editor', reference: editorRoot, pattern: '/workbench/{kind}/{name}', children: [] };
-    const blob = contentBlobOf(editor);
-    f.objects.set(`bucket/${f.projectId}/${blob.key}`, { body: blob.json, etag: '"editor"' });
+    const expected = new WorkbenchScaffold().buildPageDeclaration(version);
+    const editor = { id: 'editor', reference: `@mosetta/editor@${version}/page`, pattern: '/workbench/{kind}/{name}', children: [] };
+    const pages = [expected, { name: 'workbenchEditor', document: editor }];
+    await new SqlResourceOwnership(f.sql).seed(pages.map(({ name }) => ({
+      projectId: f.projectId, resourceId: name, incarnation: name + '-1', kind: 'pages' as const,
+      lookupKey: 'pages/' + name, scopeId: 'common', accessVersion: 1,
+    })));
     const manifest = f.templateManifest();
+    const routes = pages.map(({ name, document }) => {
+      const blob = contentBlobOf(document);
+      f.objects.set(`bucket/${f.projectId}/${blob.key}`, { body: blob.json, etag: '"editor"' });
+      return { pattern: document.pattern, name, rev: 1, blob: blob.key };
+    });
     f.objects.set(`bucket/${f.projectId}/${MANIFEST_PATH}`, {
-      body: JSON.stringify({
-        ...manifest, routes: [...manifest.routes, { pattern: editor.pattern, name: 'workbenchEditor', rev: 1, blob: blob.key }],
-      }),
+      body: JSON.stringify({ ...manifest, routes: [...manifest.routes, ...routes] }),
       etag: '"template"',
     });
     const descriptors = [
@@ -390,7 +392,6 @@ describe('stock platform Workbench bootstrap', () => {
     const projectId = created.receipt.projectId;
     const prefix = `bucket/projects/${projectId}/`;
     const published = JSON.parse(f.objects.get(prefix + MANIFEST_PATH)!.body) as ISiteManifest;
-    const expected = new WorkbenchScaffold().buildPageDeclaration(version);
     expect(published.routes).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'home', pattern: '/' }),
       expect.objectContaining({ name: 'workbenchEditor', pattern: editor.pattern }),
@@ -399,7 +400,7 @@ describe('stock platform Workbench bootstrap', () => {
     expect(published.prefabs).toHaveProperty('banner');
     const base = published.routes.find((route) => route.name === 'workbench')!;
     expect(JSON.parse(f.objects.get(prefix + base.blob)!.body)).toEqual(expected.document);
-    expect(f.db.prepare('SELECT locked FROM project_content_entities WHERE project_id = ? AND name = ?')
-      .get(projectId, base.name)).toEqual({ locked: 1 });
+    expect(f.db.prepare('SELECT locked, palette_origin_json FROM project_content_entities WHERE project_id = ? AND name = ?')
+      .get(projectId, base.name)).toEqual({ locked: 1, palette_origin_json: JSON.stringify({ palette: '@mosetta/editor', version, entry: base.name }) });
   });
 });

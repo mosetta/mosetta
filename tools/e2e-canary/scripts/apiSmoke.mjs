@@ -21,7 +21,7 @@
  * to `$GITHUB_STEP_SUMMARY` when running in GitHub Actions.
  *
  * Live E2E server actions exercised:
- *   @action:cabinet.projects.my-account @action:cabinet.projects.create-site @action:cabinet.projects.remove-site
+ *   @action:platform.projects.my-account @action:platform.projects.create-site @action:platform.projects.remove-site
  *   @action:editor.mcp.endpoint @action:editor.tools.read.scopes @action:editor.tools.read.list
  *   @action:editor.tools.read.read @action:editor.tools.read.blocks
  *   @action:editor.tools.resources.prefab @action:editor.tools.resources.create-page
@@ -747,7 +747,7 @@ export function cabinetProjectsActionUrl(origin, moduleId, actionName) {
   if ((base.protocol !== 'https:' && base.protocol !== 'http:') || base.origin !== origin) {
     throw new Error('Cabinet actions require a fixed HTTP(S) origin');
   }
-  const canonical = /^@mosetta\/cabinet@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\/projects\/server$/u;
+  const canonical = /^@mosetta\/platform@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\/projects\/server$/u;
   const opaqueSegment = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,255}$/u;
   if (typeof moduleId !== 'string' || moduleId !== moduleId.trim() || (!canonical.test(moduleId) && !opaqueSegment.test(moduleId))) {
     throw new Error('Invalid Cabinet projects server-action module');

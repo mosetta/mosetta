@@ -15,7 +15,7 @@ const HEADLESS_IN_FULL_PREVIEW = new Set([
   'node_modules/@mosetta/blog-kit/tiles/script/script.component.tsx',
   'node_modules/@mosetta/i18n-kit/tiles/i18n/i18n.component.tsx',
   'node_modules/@mosetta/ui-kit-react/tiles/theme/theme.component.tsx',
-  'packages/editor/tiles/previewBridge/previewBridge.component.tsx',
+  'node_modules/@mosetta/editor/tiles/previewBridge/previewBridge.component.tsx',
 ]);
 
 // Explicitly documented read-only serverAction allowlist for preview mode (empty by default).
@@ -38,7 +38,7 @@ function hasVisibleContent(container: HTMLElement): boolean {
   return false;
 }
 
-const KIT_DIRS = ['ui-kit-react', 'blog-kit', 'i18n-kit'].map((name) => 'node_modules/@mosetta/' + name);
+const KIT_DIRS = ['ui-kit-react', 'blog-kit', 'i18n-kit', 'editor'].map((name) => 'node_modules/@mosetta/' + name);
 const panel = defineComponentSide<Record<string, unknown>>({
   Component: () => 'Dock child',
   defaultSettings: () => ({}),
@@ -52,9 +52,9 @@ const ALL_TILES = [
 describe('Workspace UI tiles preview contract', () => {
   it('discovers all first-party UI tiles dynamically', () => {
     // Documentation and telemetry tiles now have their own repositories and preview tests.
-    expect(ALL_TILES.length).toBeGreaterThanOrEqual(42);
+    expect(ALL_TILES.length).toBeGreaterThanOrEqual(36);
     expect(ALL_TILES.some((file) => file.includes('/editor/tiles/telemetry'))).toBe(false);
-    for (const [dir, minimum] of [['packages/editor', 10], ['apps/cabinet', 6]] as const) {
+    for (const [dir, minimum] of [['node_modules/@mosetta/editor', 10], ['node_modules/@mosetta/ui-kit-react', 19]] as const) {
       expect(ALL_TILES.filter((file) => file.startsWith(path.join(REPO_ROOT, dir) + path.sep)).length, dir)
         .toBeGreaterThanOrEqual(minimum);
     }

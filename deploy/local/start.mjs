@@ -8,7 +8,7 @@
  *   3. Auto-generation of gitignored `deploy/local/.env.local` on first run
  *   4. `docker compose up -d` using deploy/vps/docker-compose.yml + deploy/local/docker-compose.local.yml
  *   5. Idempotent `deploy/vps/bootstrap.mjs` (Garage layout/buckets/keys + sqld migrations + system projects + health check)
- *   6. Idempotent `deploy/vps/seed.mjs` (platform/cabinet/api code bundles + cabinet/template/landing content manifests)
+ *   6. Idempotent `deploy/vps/seed.mjs` (platform/api code bundles + platform/template/landing content manifests)
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';

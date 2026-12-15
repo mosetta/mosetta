@@ -406,7 +406,7 @@ describe('RootProjectRetirement', () => {
 
     // Seed template and cabinet
     insertProject(db, { id: 'tmpl-1', subdomain: 'template' });
-    insertProject(db, { id: 'cab-1', subdomain: 'cabinet' });
+    insertProject(db, { id: 'cab-1', subdomain: 'platform' });
     insertProject(db, { id: 'p-ded', subdomain: 'ded', mode: 'dedicated' });
     insertProject(db, { id: 'p-inactive', subdomain: 'old', status: 'retired' });
     insertProject(db, { id: 'p-ok', subdomain: 'alpha', ready: 0 });
@@ -416,7 +416,7 @@ describe('RootProjectRetirement', () => {
     await expect(rootProjectRetirement('p-inactive', 'pass-1', 'old', cfg, source)).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
     // Protected projects (cabinet, template, dedicated mode) -> PROJECT_PROTECTED
-    await expect(rootProjectRetirement('cab-1', 'pass-1', 'cabinet', cfg, source)).rejects.toBeInstanceOf(PlatformControlFailure);
+    await expect(rootProjectRetirement('cab-1', 'pass-1', 'platform', cfg, source)).rejects.toBeInstanceOf(PlatformControlFailure);
     await expect(rootProjectRetirement('tmpl-1', 'pass-1', 'template', cfg, source)).rejects.toMatchObject({ code: 'PROJECT_PROTECTED' });
     await expect(rootProjectRetirement('p-ded', 'pass-1', 'ded', cfg, source)).rejects.toMatchObject({ code: 'PROJECT_PROTECTED' });
 

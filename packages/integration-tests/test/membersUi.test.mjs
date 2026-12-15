@@ -23,8 +23,8 @@ describe('people and role pages with current project authority', () => {
     globalThis.__memberMoves = moves;
     const built = await esbuild.build({
       stdin: { contents: `
-        export { RolesView, RolePage } from '${source}/editor/tiles/workbenchHome/rolesView.tsx';
-        export { PeopleView, PersonPage } from '${source}/editor/tiles/workbenchHome/peopleView.tsx';
+        export { RolesView, RolePage } from '${source}/../node_modules/@mosetta/editor/tiles/workbenchHome/rolesView.tsx';
+        export { PeopleView, PersonPage } from '${source}/../node_modules/@mosetta/editor/tiles/workbenchHome/peopleView.tsx';
         export { createRoot } from 'react-dom/client';
         export { act, createElement } from 'react';
         export { windowEvents } from '@mosetta/runtime/dom';

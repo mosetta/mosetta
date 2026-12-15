@@ -1,6 +1,8 @@
+import { platformRendererChanges } from './platformRendererMigration';
 import { contentBlobOf } from '@mosetta/content/manifest';
 import type { IPageDoc } from '@mosetta/content';
 import { rootsEntryOf } from '@mosetta/content/roots';
+import { workbenchOrigin } from '../platform/platformWorkbenchSeed';
 import { IdentityError } from '@mosetta/identity';
 import { StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreCapability, IStoreConnector } from '@mosetta/stores';
@@ -11,7 +13,6 @@ import { SystemPageError } from './systemPageArtifacts';
 import { systemEntryEndpoint, systemPageBundle, systemPageCommand } from './systemPageBundle';
 import type { ISystemPageEntry } from './systemPageBundle';
 
-const PRIVATE_HEADERS = { 'cache-control': 'private, no-store' };
 const entryKey = (entity: Pick<ISystemPageEntry, 'kind' | 'name'>): string => `${entity.kind}/${entity.name}`;
 
 export interface ISystemPageChange {
@@ -38,12 +39,24 @@ interface ISystemPageReceipt {
   }[];
 }
 
-function matchesLive(change: Pick<ISystemPageChange, 'blob' | 'locked' | 'endpoint'>, existing: IContentEntityRecord): boolean {
+function matchesLive(change: Pick<ISystemPageChange, 'blob' | 'locked' | 'endpoint' | 'paletteOrigin'>, existing: IContentEntityRecord): boolean {
   const live = existing.versions.find((release) => release.rev === existing.liveRev);
-  return live?.blobSha256 === change.blob.sha256 && existing.locked === change.locked && existing.endpoint === change.endpoint;
+  return existing.paletteOrigin?.version === change.paletteOrigin?.version && live?.blobSha256 === change.blob.sha256 && existing.locked === change.locked && existing.endpoint === change.endpoint;
 }
 
-function calculateChanges(entries: readonly ISystemPageEntry[], entities: readonly IContentEntityRecord[]): ISystemPageChange[] {
+function acceptSystemPage(
+  incoming: ISystemPageEntry, existing: IContentEntityRecord | undefined, origin: IContentPaletteOrigin | undefined,
+): boolean {
+  if (!existing) return true;
+  const current = existing.paletteOrigin;
+  if (existing.detachedPrefabOrigin || (current && (origin?.palette !== current.palette || origin?.entry !== current.entry))) {
+    throw new SystemPageError('NAME_IN_USE', `Document was installed from another palette: ${entryKey(incoming)}`);
+  }
+  // Workbench pages detached or rerouted locally stay with their owner.
+  return !origin || (existing.locked && !current?.routeOverride);
+}
+
+export function calculateChanges(entries: readonly ISystemPageEntry[], entities: readonly IContentEntityRecord[]): ISystemPageChange[] {
   const declared = new Set(entries.map(entryKey));
   if (declared.size !== entries.length) throw new SystemPageError('INVALID_BUNDLE', 'Duplicate page or prefab');
   const existingByKey = new Map(entities.map((entity) => [entryKey(entity), entity]));
@@ -53,11 +66,10 @@ function calculateChanges(entries: readonly ISystemPageEntry[], entities: readon
     const route = entity.versions.find((release) => release.rev === entity.liveRev)?.pattern;
     if (route) routes.add(route);
   }
-  return entries.map((incoming): ISystemPageChange => {
+  return entries.flatMap((incoming): ISystemPageChange[] => {
     const existing = existingByKey.get(entryKey(incoming));
-    if (existing && (existing.paletteOrigin || existing.detachedPrefabOrigin)) {
-      throw new SystemPageError('NAME_IN_USE', `Document was installed from another palette: ${entryKey(incoming)}`);
-    }
+    const paletteOrigin = workbenchOrigin(incoming, incoming.document);
+    if (!acceptSystemPage(incoming, existing, paletteOrigin)) return [];
     const pattern = incoming.kind === 'pages' ? (incoming.document as IPageDoc).pattern : null;
     if (pattern && routes.has(pattern)) throw new SystemPageError('ROUTE_IN_USE', `Route already occupied: ${pattern}`);
     if (pattern) routes.add(pattern);
@@ -65,8 +77,8 @@ function calculateChanges(entries: readonly ISystemPageEntry[], entities: readon
     const locked = incoming.locked || existing?.locked === true;
     const endpoint = systemEntryEndpoint(incoming);
     const type = incoming.type ?? existing?.type ?? null;
-    const operation = !existing ? 'add' : matchesLive({ blob, locked, endpoint }, existing) ? 'unchanged' : 'publish';
-    return { incoming, existing, pattern, blob, locked, endpoint, type, operation };
+    const operation = !existing ? 'add' : matchesLive({ blob, locked, endpoint, paletteOrigin }, existing) ? 'unchanged' : 'publish';
+    return [{ incoming, existing, pattern, blob, locked, endpoint, type, operation, paletteOrigin }];
   });
 }
 
@@ -179,7 +191,7 @@ export async function publishSystemPages(input: {
   const { command, database } = input;
   const registry = new SqlRegistry(database);
   const [project, registered, cabinet] = await Promise.all([
-    registry.bySubdomain(command.site), registry.palette('@mosetta/' + command.site), registry.bySubdomain('cabinet'),
+    registry.bySubdomain(command.site), registry.palette('@mosetta/' + command.site), registry.bySubdomain('platform'),
   ]);
   if (!project || project.status !== 'active' || !project.ready || project.mode !== 'shared') {
     throw new SystemPageError('NO_SYSTEM_SITE', `System site ${command.site} is not ready`, 404);
@@ -196,32 +208,16 @@ export async function publishSystemPages(input: {
     cabinetOrigin: cabinet?.publicOrigin, existingPrefabs: new Set(prefabs.filter((one) => one.liveRev !== null).map((one) => one.name)),
     fetch: input.fetch,
   });
-  const changes = calculateChanges(bundle.entries, [...pages, ...prefabs]);
+  const provider = providers.find((one) => one.store === 'content' && one.intent === 'read-write');
+  if (!provider) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  const store = new StoreCapabilityCore({ provider, mode: 'read-write' }, input.fetch);
+  const migrated = command.site === 'platform' ? await platformRendererChanges(pages, bundle.entries, store, command.version) : [];
+  const changes = calculateChanges([...bundle.entries, ...migrated], [...pages, ...prefabs]);
   const receipt = changes.map(({ incoming, existing, operation, locked, pattern }) => ({
     kind: incoming.kind, name: incoming.name, operation, locked, pattern,
     revision: operation === 'unchanged' ? existing?.liveRev : existing?.nextRev ?? 1,
   }));
   if (command.action === 'plan') return { digest: bundle.digest, changes: receipt };
-  const provider = providers.find((one) => one.store === 'content' && one.intent === 'read-write');
-  if (!provider) throw new IdentityError('IDENTITY_UNAVAILABLE');
-  const store = new StoreCapabilityCore({ provider, mode: 'read-write' }, input.fetch);
   await commitPageBundleChanges({ database, manifests, store, project, revision: head?.revision ?? null, changes });
   return { digest: bundle.digest, changes: receipt };
-}
-
-export async function runSystemPageRequest(input: {
-  readonly request: Request;
-  readonly database: ISqlDatabase;
-  readonly providers: (project: IProjectRecord) => readonly IStoreConnector[];
-  readonly fetch: typeof fetch;
-}): Promise<Response> {
-  try {
-    const command = systemPageCommand(await input.request.json().catch(() => null));
-    return Response.json({ ok: true, ...(await publishSystemPages({ ...input, command })) }, { headers: PRIVATE_HEADERS });
-  } catch (error) {
-    if (error instanceof SystemPageError || error instanceof IdentityError) {
-      return Response.json({ ok: false, error: { code: error.code, message: error.message } }, { status: error.status, headers: PRIVATE_HEADERS });
-    }
-    throw error;
-  }
 }

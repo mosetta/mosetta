@@ -11,7 +11,7 @@ const IGNORED_DIRS = new Set(['node_modules', 'dist', '.git', 'build', 'test', '
 const NATIVE_SELECT_RE = /<select(?:\s|>|\/|$)/;
 const ALLOW_RE = /mosetta-allow-native-select:\s*\S+/;
 
-const DEFAULT_MOSETTA_DIRS = ['packages/editor', 'packages/ui', 'apps/cabinet'];
+const DEFAULT_MOSETTA_DIRS = ['packages/ui'];
 
 function walkTsx(dir, out = []) {
   if (!fs.existsSync(dir)) return out;

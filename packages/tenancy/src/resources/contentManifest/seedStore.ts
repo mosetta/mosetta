@@ -140,8 +140,8 @@ export class ContentManifestSeedStore {
         + 'VALUES (?, ?, ?, ?, ?, ?, 1, \'live\')',
       ).bind(projectId, entity.resourceId, entity.kind, `${entity.kind}/${entity.name}`, entity.incarnation, entity.scopeId),
       this.db.prepare(
-        'INSERT INTO project_content_entities (project_id, resource_id, kind, name, live_rev, next_rev, locked, type, endpoint, names_json, deleted) '
-        + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)',
+        'INSERT INTO project_content_entities (project_id, resource_id, kind, name, live_rev, next_rev, locked, type, endpoint, names_json, palette_origin_json, deleted) '
+        + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)',
       ).bind(
         projectId,
         entity.resourceId,
@@ -153,6 +153,7 @@ export class ContentManifestSeedStore {
         entity.type ?? null,
         entity.endpoint ?? null,
         namesJson,
+        entity.locked && entity.paletteOrigin ? JSON.stringify(entity.paletteOrigin) : null,
       ),
       ...this.versionStatements({ projectId, resourceId: entity.resourceId, versions, nowMs }),
       ...this.draftStatements({ projectId, resourceId: entity.resourceId, drafts: entity.drafts ?? [], nowMs }),

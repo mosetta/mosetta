@@ -110,7 +110,7 @@ const sampleProjectConfig: IProjectConfig = {
   publicActions: false,
   projectId: 'proj-1',
   platformDomain: 'mosetta.test',
-  cabinetOrigin: 'https://cabinet.mosetta.test',
+  cabinetOrigin: 'https://platform.mosetta.test',
   provisioning: null,
   repositories: null,
   secrets: null,
@@ -405,10 +405,10 @@ describe('platformWiringProject', () => {
     const reach = repositoryReachOf({
       githubApp: { appId: '1', privateKey: 'k' },
       githubInstallations: { list: vi.fn().mockResolvedValue([]) } as never,
-      cabinetOrigin: 'https://cabinet.mosetta.test',
+      cabinetOrigin: 'https://platform.mosetta.test',
     });
-    expect(reach?.connect('/back')).toBe('https://cabinet.mosetta.test/__mosetta__/github/connect?return=%2Fback');
-    expect(reach?.add('/add')).toBe('https://cabinet.mosetta.test/__mosetta__/github/add?return=%2Fadd');
+    expect(reach?.connect('/back')).toBe('https://platform.mosetta.test/__mosetta__/github/connect?return=%2Fback');
+    expect(reach?.add('/add')).toBe('https://platform.mosetta.test/__mosetta__/github/add?return=%2Fadd');
     expect(await reach?.mine({ id: 'u1', via: 'github', login: 'alice' })).toEqual([]);
 
     const registry = {
@@ -439,7 +439,7 @@ describe('platformWiringProject', () => {
       storeTemplate: [pubCodeProvider],
       projectsDomain: 'sites.mosetta.test',
       platformDomain: 'mosetta.test',
-      cabinetOrigin: 'https://cabinet.mosetta.test',
+      cabinetOrigin: 'https://platform.mosetta.test',
       sessionSecret: 'sec',
       authOrigin: 'https://auth.mosetta.test',
       editPages: null,

@@ -18,7 +18,7 @@ On first run, `deploy/local/start.mjs`:
 3. Generates gitignored `deploy/local/.env.local` with random cryptographic keys.
 4. Starts `caddy`, `edge-runtime`, `sqld`, and `garage` via Docker Compose.
 5. Runs `deploy/vps/bootstrap.mjs` idempotently (Garage layout/buckets/keys, 44 `sqld` migrations,
-   system `cabinet` and `template` projects, and health check).
+   system `platform` and `template` projects, and health check).
 
 Pass `--builder` to also start the optional Cloud Forge palette builder container:
 

@@ -21,7 +21,7 @@ import type { IContentSeedEntity, IProjectRecord, ISqlDatabase } from '@mosetta/
 import { enrichDescriptorsWithSettings, loadMergedPublicDescriptors } from '../../palettes/storeCatalogReader';
 import { remapTemplateDocument } from './platformTemplate';
 import type { IProjectTemplateEntity, IProjectTemplateSnapshot } from './platformTemplate';
-import { scaffoldWorkbenchSeed } from './platformWorkbenchSeed';
+import { workbenchOrigin } from './platformWorkbenchSeed';
 import { bufferedResponse, canonicalJson, createGuardedDatabase, normalizeCreateRequest } from './platformCreationSchema';
 import type {
   IPortableProjectCreationRuntime,
@@ -170,6 +170,7 @@ async function validateTemplateEntity(options: IValidateEntityOptions): Promise<
     seed: {
       resourceId: crypto.randomUUID(), incarnation: crypto.randomUUID(), scopeId: 'common',
       kind: entity.kind, name: entity.name, liveRev: 1, nextRev: 2, locked: Boolean(entity.locked),
+      paletteOrigin: workbenchOrigin(entity, published),
       type: entity.type ?? (entity.kind === 'prefabs' ? 'unit' : null),
       endpoint: entity.kind === 'pages' ? endpointSpecOf(published)?.kind ?? null : null,
       versions: [{
@@ -183,7 +184,6 @@ async function validateTemplateEntity(options: IValidateEntityOptions): Promise<
 
 export async function buildTemplateSeedBundle(options: {
   readonly snapshot: IProjectTemplateSnapshot;
-  readonly synthesizeWorkbench?: boolean;
   readonly descriptors: readonly IModuleDescriptor[];
   readonly templateNamespace: string;
   readonly project: IProjectRecord;
@@ -197,9 +197,7 @@ export async function buildTemplateSeedBundle(options: {
   const seenPatterns = new Set<string>();
   const seedEntities: IContentSeedEntity[] = [];
   const blobs = new Map<string, Uint8Array>();
-  const entries = options.synthesizeWorkbench
-    ? [...options.snapshot.entities, scaffoldWorkbenchSeed(options.snapshot)]
-    : options.snapshot.entities;
+  const entries = options.snapshot.entities;
   for (const entity of entries) {
     options.onPhase(`validate:${entity.kind}/${entity.name}`);
     const built = await validateTemplateEntity({

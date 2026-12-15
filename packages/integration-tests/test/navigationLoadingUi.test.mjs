@@ -40,7 +40,7 @@ describe('Workbench navigation loading, race cancellation, shallow fast-path, an
     const built = await esbuild.build({
       stdin: {
         contents: `
-          export { useWorkbenchNavigation, WorkbenchNavOverlays } from '${source}/editor/tiles/workbench/workbenchNavigation.tsx';
+          export { useWorkbenchNavigation, WorkbenchNavOverlays } from '${source}/../node_modules/@mosetta/editor/tiles/workbench/workbenchNavigation.tsx';
           export { createRoot } from 'react-dom/client';
           export { act, createElement } from 'react';
         `,

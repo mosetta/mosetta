@@ -59,7 +59,7 @@ const HEX64 = 'a'.repeat(64);
 describe('platformWiringAuthorities', () => {
   const providersJson = JSON.stringify([
     { name: 'plat-priv', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://priv.test/plat/' } },
-    { name: 'cab-priv', source: 'cabinet', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://priv.test/cab/' } },
+    { name: 'cab-priv', source: 'platform', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://priv.test/cab/' } },
     { name: 'pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://pub.test/' } },
     { name: 'content', store: 'content', intent: 'read-write', connector: { transport: 'web', url: 'https://content.test/{subdomain}/' } },
   ]);
@@ -173,9 +173,9 @@ describe('platformExecution', () => {
     seal: { deploymentId: 'dep-1', revision: 1, pinId: HEX64 },
     admission: {
       mode: 'release' as const,
-      moduleId: '@mosetta/cabinet@1.0.0/server',
+      moduleId: '@mosetta/platform@1.0.0/server',
       sourceUrl: 'https://src.test/s.js',
-      source: { store: 'provider-private' as const, path: 's.js', integrity: 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', provider: 'cabinet' },
+      source: { store: 'provider-private' as const, path: 's.js', integrity: 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', provider: 'platform' },
     },
   };
 
@@ -247,10 +247,10 @@ describe('provisioningStores', () => {
     expect(err.status).toBe(500);
 
     const sharedProj = { subdomain: 'alpha', mode: 'shared' } as IProjectRecord;
-    const dedProj = { subdomain: 'cabinet', mode: 'dedicated' } as IProjectRecord;
+    const dedProj = { subdomain: 'platform', mode: 'dedicated' } as IProjectRecord;
     expect(hostOf(sharedProj, { projectsDomain: 'sites.test', platformDomain: 'mosetta.test' })).toBe('alpha.sites.test');
-    expect(hostOf(dedProj, { projectsDomain: 'sites.test', platformDomain: 'mosetta.test' })).toBe('cabinet.mosetta.test');
-    expect(hostOf(dedProj, { projectsDomain: 'sites.test', platformDomain: null })).toBe('cabinet.sites.test');
+    expect(hostOf(dedProj, { projectsDomain: 'sites.test', platformDomain: 'mosetta.test' })).toBe('platform.mosetta.test');
+    expect(hostOf(dedProj, { projectsDomain: 'sites.test', platformDomain: null })).toBe('platform.sites.test');
 
     // contentDocuments + markSiteChanged
     const store: IContentStore = {
@@ -334,7 +334,7 @@ describe('platformRoutes (project.ts)', () => {
       translator: null,
       projectId: 'proj-1',
       platformDomain: 'mosetta.test',
-      cabinetOrigin: 'https://cabinet.mosetta.test',
+      cabinetOrigin: 'https://platform.mosetta.test',
       provisioning: null,
       repositories: {} as IProjectConfig['repositories'],
       palettes: {} as IProjectConfig['palettes'],
@@ -361,7 +361,7 @@ describe('platformRoutes (project.ts)', () => {
     expect(caps.scopes).toBeDefined();
 
     expect(platformRoutes.describe(config)).toEqual({
-      platformOrigin: 'https://cabinet.mosetta.test',
+      platformOrigin: 'https://platform.mosetta.test',
       forge: FORGE_PREFIX,
     });
     expect(platformRoutes.needsEditors(`${FORGE_PREFIX}/sources`)).toBe(true);

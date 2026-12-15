@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Layer 2 Author SDK API Surface Snapshot Generator & Checker (PM-0031).
+ * Layer 2 Author and Admin SDK API Surface Snapshot Generator & Checker (PM-0031).
  *
  * Uses the TypeScript Compiler API directly (zero extra npm dependencies) to generate
- * deterministic `.api.txt` snapshots for the frozen public Author SDK entrypoints,
+ * deterministic `.api.txt` snapshots for the frozen public Author and Admin SDK entrypoints,
  * excluding symbols marked `@internal`, plus the binary command contract of `@mosetta/cli`.
  *
  * Usage:
@@ -21,7 +21,7 @@ const REPO_ROOT = path.resolve(HERE, '../..');
 const SNAPSHOT_DIR = path.join(HERE, 'api-snapshots');
 
 /**
- * Frozen Tier 1 Author SDK entrypoints (semver 1.0 contract for external tile authors).
+ * Frozen Tier 1 Author and Admin SDK entrypoints (semver 1.0 contract for external tile authors).
  * Everything else in Layer 2 (`@mosetta/server`, `@mosetta/stores`, `@mosetta/identity`,
  * `@mosetta/build`, `@mosetta/router`, `@mosetta/runtime/*`, `@mosetta/content` root,
  * and all `./internal` subpaths) is an internal host seam.
@@ -75,6 +75,13 @@ export const AUTHOR_SDK_ENTRIES = [
     packageDir: 'packages/react',
     entryFile: 'packages/react/src/start.ts',
     tsconfig: 'packages/react/tsconfig.json',
+  },
+  {
+    id: 'mosetta-server-action--admin',
+    specifier: '@mosetta/server-action/admin',
+    packageDir: 'packages/server-action',
+    entryFile: 'packages/server-action/src/admin.ts',
+    tsconfig: 'packages/server-action/tsconfig.json',
   },
   {
     id: 'mosetta-server-action--core',
@@ -406,7 +413,7 @@ function extractTsEntrySnapshot(entry, programCache) {
   }
 
   const header = [
-    `// Author SDK API Snapshot — ${entry.specifier}`,
+    `// ${entry.specifier.endsWith('/admin') ? 'Admin' : 'Author'} SDK API Snapshot — ${entry.specifier}`,
     `// Frozen public surface (${publicBlocks.length} public exports; ${internalCount} @internal excluded)`,
     `// Regenerate intentionally with: pnpm api:update`,
     '',
@@ -478,7 +485,7 @@ function checkDocsAlignment() {
     };
     walk(srcRoot);
     if (!hasDocTag) {
-      errors.push(`${pkgDir}: missing @doc block for Author SDK package`);
+      errors.push(`${pkgDir}: missing @doc block for Author and Admin SDK package`);
     }
   }
   return errors;
@@ -528,7 +535,7 @@ function main() {
       totalInternal += s.internalCount;
       console.log(`  ${s.specifier.padEnd(32)} public=${String(s.publicCount).padStart(3)}  @internal=${String(s.internalCount).padStart(3)}`);
     }
-    console.log(`Total Author SDK (${snapshots.length} entrypoints): ${totalPublic} public exports, ${totalInternal} @internal excluded.`);
+    console.log(`Total Author and Admin SDK (${snapshots.length} entrypoints): ${totalPublic} public exports, ${totalInternal} @internal excluded.`);
   }
 
   if (update) {
@@ -544,7 +551,7 @@ function main() {
         fs.unlinkSync(path.join(SNAPSHOT_DIR, existing));
       }
     }
-    console.log(`api-surface: updated ${snapshots.length} Author SDK snapshot(s) in tools/lint/api-snapshots/`);
+    console.log(`api-surface: updated ${snapshots.length} Author and Admin SDK snapshot(s) in tools/lint/api-snapshots/`);
     if (docErrors.length > 0) {
       for (const err of docErrors) console.error(`api-surface [doc]: ${err}`);
       process.exit(1);
@@ -586,13 +593,13 @@ function main() {
   if (failures.length > 0) {
     console.error(`api-surface: ${failures.length} check(s) failed:`);
     for (const f of failures) console.error(`\n${f}`);
-    console.error('\nIf this public Author SDK change is intentional, run: pnpm api:update');
+    console.error('\nIf this public Author and Admin SDK change is intentional, run: pnpm api:update');
     process.exit(1);
   }
 
   const totalPublic = snapshots.reduce((sum, s) => sum + s.publicCount, 0);
   const totalInternal = snapshots.reduce((sum, s) => sum + s.internalCount, 0);
-  console.log(`api-surface: OK (${snapshots.length} Author SDK entrypoints, ${totalPublic} frozen public exports, ${totalInternal} @internal excluded)`);
+  console.log(`api-surface: OK (${snapshots.length} Author and Admin SDK entrypoints, ${totalPublic} frozen public exports, ${totalInternal} @internal excluded)`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

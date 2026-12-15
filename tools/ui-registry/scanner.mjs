@@ -250,8 +250,7 @@ export function collectWorkspaceTargets({ mosettaDir, cloudDir = null, paletteDi
   const testFiles = [];
 
   const mosettaTileDirs = [
-    path.join(mosettaDir, 'packages/editor/tiles'),
-    path.join(mosettaDir, 'apps/cabinet/tiles'),
+    path.join(mosettaDir, 'node_modules/@mosetta/editor/tiles'),
     ...(paletteDir ? [path.join(paletteDir, 'tiles')] : []),
   ];
   for (const dir of mosettaTileDirs) {
@@ -259,7 +258,7 @@ export function collectWorkspaceTargets({ mosettaDir, cloudDir = null, paletteDi
     uiFiles.push(...walkFiles(dir, isUiSourceFile));
   }
 
-  const embeddedDir = path.join(mosettaDir, 'packages/editor/src/embedded');
+  const embeddedDir = path.join(mosettaDir, 'node_modules/@mosetta/editor/src/embedded');
   const embeddedEntry = path.join(embeddedDir, 'embeddedEditor.tsx');
   if (fs.existsSync(embeddedEntry)) requiredSurfaceFiles.push(embeddedEntry);
   uiFiles.push(...walkFiles(embeddedDir, isUiSourceFile));
@@ -267,7 +266,7 @@ export function collectWorkspaceTargets({ mosettaDir, cloudDir = null, paletteDi
   for (const dir of [
     path.join(mosettaDir, 'packages/integration-tests/test'),
     path.join(mosettaDir, 'packages/unit-tests'),
-    path.join(mosettaDir, 'packages/editor/test'),
+    path.join(mosettaDir, 'node_modules/@mosetta/editor/test'),
     ...(paletteDir ? [path.join(paletteDir, 'test')] : []),
   ]) {
     for (const file of walkFiles(dir, isTestFile)) {
@@ -305,7 +304,7 @@ export function scanWorkspace({
     // The public canary exercises Landing even when its private checkout is absent.
     ignoredExternalRefPrefixes: paletteDir && fs.existsSync(path.join(paletteDir, 'package.json'))
       && JSON.parse(fs.readFileSync(path.join(paletteDir, 'package.json'), 'utf8')).name === '@mosetta/landing'
-      ? [] : ['landing.'],
+      ? ['platform.'] : ['landing.', 'platform.'],
     baseDir,
   });
 }

@@ -37,7 +37,7 @@ describe('managed Workbench application routes', () => {
   it('leaves old telemetry pages out of new system projects only', () => {
     const templateEntities = ['workbench', 'workbenchEditor', 'workbenchTelemetry', 'workbenchTelemetryEvents',
       'workbenchTelemetryMetrics', 'workbenchTelemetryCatalog'].map((name) => ({ kind: 'pages' as const, name, locked: true }));
-    expect(workbenchTemplateEntries({ configurationId: 'mosetta-template-v1', templateEntities })).toEqual([templateEntities[1]]);
+    expect(workbenchTemplateEntries({ configurationId: 'mosetta-template-v1', templateEntities })).toEqual(templateEntities.slice(0, 2));
     expect(workbenchTemplateEntries({ configurationId: 'custom', templateEntities })).toEqual(templateEntities);
   });
 

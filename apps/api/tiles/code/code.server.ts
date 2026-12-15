@@ -35,7 +35,7 @@ interface IActionEnv {
 }
 
 const decoder = new TextDecoder();
-const SYSTEM_PAGE_PALETTES = new Set(['@mosetta/cabinet', '@mosetta/docs', '@mosetta/landing', '@mosetta/assistant']);
+const SYSTEM_PAGE_PALETTES = new Set(['@mosetta/platform', '@mosetta/docs', '@mosetta/landing', '@mosetta/assistant']);
 const SYSTEM_PAGE_RELEASE_CONCURRENCY = 32;
 
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), {

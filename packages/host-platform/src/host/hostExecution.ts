@@ -20,6 +20,7 @@ import type { IHostConfig } from './hostConfigTypes';
 import { COLLECTOR } from '../palettes/installedServices';
 import { serviceExecution } from './paletteService';
 import { requiresPaletteConsent } from './paletteMcp';
+import { SETTINGS_MIGRATE_PATH } from '../authorities/content/migrationIsolateRunner';
 import { DOMAINS_PATH } from '../platform/projectDomainsHttp';
 import { EXTERNAL_CODE_PATH } from '../palettes/externalCodeStore';
 
@@ -58,7 +59,7 @@ export function hostCallbackDestinations(
     { path: '/__mosetta__/preview/share', methods: ['POST'] },
     { path: '/__mosetta__/preview/open', methods: ['GET'] },
     ...(content && domainMethod ? [{ path: DOMAINS_PATH, methods: [domainMethod] }] : []),
-    ...(content ? [{ path: SITE_ICON_COMMAND_PATH, methods: ['POST'] }, { path: CONTENT_COMMAND_PATH, methods: ['POST'] }, { path: PROJECT_MEMORY_PATH, methods: ['POST'] }, ...['upload', 'complete', 'publish', 'share'].map((name) => ({ path: '/__mosetta__/media/' + name, methods: ['POST'] })), { path: '/__mosetta__/media/resource', prefix: true, methods: ['GET', 'HEAD'] }] : []),
+    ...(content ? [{ path: SETTINGS_MIGRATE_PATH, methods: ['POST'] }, { path: SITE_ICON_COMMAND_PATH, methods: ['POST'] }, { path: CONTENT_COMMAND_PATH, methods: ['POST'] }, { path: PROJECT_MEMORY_PATH, methods: ['POST'] }, ...['upload', 'complete', 'publish', 'share'].map((name) => ({ path: '/__mosetta__/media/' + name, methods: ['POST'] })), { path: '/__mosetta__/media/resource', prefix: true, methods: ['GET', 'HEAD'] }] : []),
   ] }];
   if (code) {
     const paths = [
@@ -125,9 +126,11 @@ export async function evaluateCapabilities(
   for (const cap of target.optionalCapabilities ?? []) {
     if (!policy || (await policy(target, cap))) granted.add(cap);
   }
+  const localRead = ['listPages', 'loadPage', 'loadPageDraft', 'projectConfig', 'refreshLiveSite', 'toolListPages', 'toolReadPage', 'toolReadNode'].includes(target.actionName ?? '')
+    && parseTileId(target.moduleId)?.pkg === '@mosetta/editor';
   return {
     needsStore: granted.has('content.read'),
-    needsOutbound: granted.has('host.outbound'),
+    needsOutbound: granted.has('host.outbound') || (granted.has('admin.api') && !localRead),
     stripBlock: !granted.has('block.settings'),
   };
 }
@@ -230,6 +233,7 @@ function actionCallbackDestinations(config: IHostExecutionConfig, input: IAction
 
 function buildCallbackOutbound(request: Request, config: IHostExecutionConfig, input: IActionCallback): ReturnType<typeof callerOutboundThrough> {
   return callerOutboundThrough(input.ctx, {
+    ...(input.target.capabilities?.includes('admin.api') ? { localOnly: true } : {}),
     credential: input.child?.accessToken ?? null,
     ...(input.content ? { content: input.content } : {}),
     expiresAtMs: input.child ? input.child.expiresAt * 1000 : null,
@@ -242,8 +246,13 @@ function callableExports(ctx: IHostContext | undefined): boolean {
   return typeof ctx?.exports?.CallerOutbound === 'function';
 }
 
-function checkCallerProject(caller: IIdentityRequestCaller | null, projectId: string): void {
+function hasProjectAccess(caller: IIdentityRequestCaller | null): boolean {
+  return Boolean(caller?.current.may.length);
+}
+
+function checkCallerProject(caller: IIdentityRequestCaller | null, projectId: string, target: IExecutionTarget): Response | null {
   if (caller && caller.current.projectId !== projectId) throw new IdentityError('INVALID_CONFIG');
+  return target.capabilities?.includes('admin.api') && !hasProjectAccess(caller) ? capabilityForbiddenResponse('admin.api') : null;
 }
 
 function maySkipCallback(evaluation: ICapabilityEvaluation, available: boolean): boolean {
@@ -265,7 +274,8 @@ export function hostExecutionOf(
     if (maySkipCallback(evaluated, available)) return { request, callerOutbound: null, ...blockFlag };
     if (!config.projectId) throw new IdentityError('INVALID_CONFIG');
     const caller = await measure('callback.caller', () => identity.callbackCaller());
-    checkCallerProject(caller, config.projectId);
+    const refusal = checkCallerProject(caller, config.projectId, target);
+    if (refusal) return refusal;
     const url = new URL(request.url);
     const palette = parseTileId(target.moduleId)?.pkg;
     if (palette === COLLECTOR.palette) {
@@ -275,7 +285,7 @@ export function hostExecutionOf(
       origin: url.origin,
       ctx,
       target,
-      hasAllowances: Boolean(caller?.current.may.length),
+      hasAllowances: hasProjectAccess(caller),
       skipStore: !evaluated.needsStore,
       skipCallback: !evaluated.needsOutbound,
       measure,

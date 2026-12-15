@@ -29,9 +29,6 @@
   "ignore": [
     "@mosetta/api",
     "@mosetta/builder",
-    "@mosetta/editor",
-    "@mosetta/cabinet",
-    "@mosetta/platform",
     "@mosetta/integration-tests",
     "@mosetta/unit-tests"
   ]

@@ -25,7 +25,8 @@ function decisionsOf(release: TAvailableRelease, policy?: IPaletteCapabilityPoli
   const sameRelease = policy?.version === release.version;
   return ACTION_CAPABILITIES.filter((name) => required.has(name) || optional.has(name)).map((name) => {
     const needsConsent = required.has(name) && (
-      external && !sameRelease || !policy && requiresPaletteConsent(release.palette) || Boolean(policy && !policy.required.includes(name))
+      name === 'admin.api' && !sameRelease && !['@mosetta/editor', '@mosetta/platform'].includes(release.palette)
+      || external && !sameRelease || !policy && requiresPaletteConsent(release.palette) || Boolean(policy && !policy.required.includes(name))
     );
     const previouslyGranted = policy ? policy.granted.includes(name) : !external;
     return { name, required: required.has(name), granted: previouslyGranted && !needsConsent && (!external || sameRelease), needsConsent };

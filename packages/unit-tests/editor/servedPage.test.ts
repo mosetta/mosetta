@@ -7,8 +7,8 @@ import {
   ServedPageAnalyzer,
   ServedPageParser,
   ServedPageRules,
-} from '../../editor/tiles/pageModules/servedPage';
-import type { ICatalogItem, IFileSize, IOrder } from '../../editor/tiles/pageModules/servedPage';
+} from '../../../node_modules/@mosetta/editor/tiles/pageModules/servedPage';
+import type { ICatalogItem, IFileSize, IOrder } from '../../../node_modules/@mosetta/editor/tiles/pageModules/servedPage';
 import { DEFAULT_SHARED } from '../../server/src/versionAlignment';
 
 const CDN = 'https://cdn.example/platform';

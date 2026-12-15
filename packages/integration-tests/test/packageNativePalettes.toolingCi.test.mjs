@@ -179,19 +179,18 @@ function makeVpsSeedCatalogs() {
   const platformPrivate = [
     mkEntry('@mosetta/editor@0.0.1/mcp/server'),
   ];
-  const cabinetPublic = [
-    mkEntry('@mosetta/cabinet@0.0.1/home/component'),
-    mkEntry('@mosetta/cabinet@0.0.1/main/component'),
-    mkEntry('@mosetta/cabinet@0.0.1/fallback/component'),
-    mkEntry('@mosetta/cabinet@0.0.1/login/component'),
-  ];
-  const cabinetPrivate = [];
-  return { platformPublic, platformPrivate, cabinetPublic, cabinetPrivate };
+  platformPublic.push(
+    mkEntry('@mosetta/platform@0.0.1/home/component'),
+    mkEntry('@mosetta/platform@0.0.1/main/component'),
+    mkEntry('@mosetta/platform@0.0.1/fallback/component'),
+    mkEntry('@mosetta/platform@0.0.1/login/component'),
+  );
+  return { platformPublic, platformPrivate };
 }
 
 function createVpsSeedFetchMock({
   projects = [
-    { id: 'proj-cab', subdomain: 'cabinet', namespace: 'cabinet', storage_prefix: 'cabinet' },
+    { id: 'proj-cab', subdomain: 'platform', namespace: 'platform', storage_prefix: 'platform' },
     { id: 'proj-tpl', subdomain: 'template', namespace: 'template', storage_prefix: 'template' },
     { id: 'proj-lnd', subdomain: 'landing', namespace: 'landing', storage_prefix: 'landing' },
   ],
@@ -918,10 +917,11 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       const mosettaResult = classifyMosettaChanges([
         'apps/cabinet/package.json',
         'packages/editor/package.json',
+        'tools/system-pages/stage.mjs',
         'packages/core/src/naming.ts',
       ]);
-      expect(mosettaResult.palettes.map((palette) => palette.name)).toEqual(['@mosetta/cabinet']);
-      expect(mosettaResult.platformAreas).toContain('packages/editor');
+      expect(mosettaResult.palettes.map((palette) => palette.name)).toEqual([]);
+      expect(mosettaResult.platformAreas).toEqual(['tools/system-pages']);
       expect(classifyMosettaChanges(['apps/docs/guides/intro.md', 'packages/blog-kit/package.json'])).toEqual({
         palettes: [], platformAreas: [], hostAreas: [],
       });
@@ -988,7 +988,8 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
 
       const mosettaDeploy = fs.readFileSync(workflowPaths[0], 'utf8');
       expect(mosettaDeploy).toContain('MOSETTA_TOKEN');
-      expect(mosettaDeploy).toMatch(/MOSETTA_CABINET|MOSETTA_TARGET|--cabinet|--target-path/);
+      expect(mosettaDeploy).toContain('tools/system-pages/stage.mjs stage-vps check');
+      expect(mosettaDeploy).not.toMatch(/apps\/(platform|cabinet)/);
     });
 
     it('flushes system pages only after accepting the packed palette, with a separate operator credential', () => {
@@ -996,12 +997,15 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       for (const { root, expected } of workflows) {
         const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'deploy-stages.yml'), 'utf8');
         const steps = workflow.split(/^      - /m);
-        const flushes = steps.flatMap((step, index) => step.includes('release.mjs flush --app') ? [index] : []);
+        const flushes = steps.flatMap((step, index) => /stage\.mjs stage-(cf|vps) flush/.test(step) ? [index] : []);
         expect(flushes, root).toHaveLength(expected);
         for (const index of flushes) {
-          const publish = steps[index - 1];
+          const preflight = steps.findIndex((step) => /stage\.mjs stage-(cf|vps) check/.test(step));
+          expect(preflight).toBeGreaterThan(0);
+          expect(preflight).toBeLessThan(index);
+          const publish = steps[preflight];
           const flush = steps[index];
-          expect(publish, root).toMatch(/ pack --app "\$app"\s*\n.*push --root "\$app" .*--no-build/m);
+          expect(publish, root).not.toContain('apps/platform');
           expect(publish, root).not.toContain('|| echo');
           expect(publish, root).not.toContain('MOSETTA_OPERATOR_TOKEN');
           expect(flush, root).toMatch(/MOSETTA_OPERATOR_TOKEN: \$\{\{ secrets\.(?:MOSETTA_API_TOKEN|MOSETTA_OPERATOR_TOKEN_STAGE(?:_VPS)?) \}\}/);
@@ -1040,7 +1044,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
 
     it('packs Workbench with the app frame and the matching platform block versions', async () => {
       const pack = path.join(MOSETTA_ROOT, 'tools', 'system-pages', 'release.mjs');
-      const editor = readJson(path.join(MOSETTA_ROOT, 'packages', 'editor', 'package.json')).version;
+      const editor = readJson(path.join(MOSETTA_ROOT, 'node_modules', '@mosetta', 'editor', 'package.json')).version;
       // An external system app uses the editor frame and the public system-pages declaration.
       const external = tracker.makeTempDir('system-external-');
       writeFiles(external, {
@@ -1058,7 +1062,10 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
         `,
       });
       const ui = readJson(path.join(MOSETTA_ROOT, 'node_modules', '@mosetta', 'ui-kit-react', 'package.json')).version;
-      const apps = [path.join(MOSETTA_ROOT, 'apps', 'cabinet'), external];
+      const platform = tracker.makeTempDir('system-platform-');
+      fs.copyFileSync(path.join(external, 'system-pages.mjs'), path.join(platform, 'system-pages.mjs'));
+      writeFiles(platform, { 'package.json': JSON.stringify({ name: '@mosetta/platform', version: '1.0.0' }) });
+      const apps = [platform, external];
       for (const app of apps) {
         const { name, version } = readJson(path.join(app, 'package.json'));
         const dist = tracker.makeTempDir('system-palette-pages-');
@@ -1069,7 +1076,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
         expect(packed.status, packed.stderr).toBe(0);
         const { entries } = readJson(path.join(release, 'site-pages.json'));
         const workbench = entries.find((entry) => entry.name === 'workbench');
-        const root = name === '@mosetta/cabinet' ? `${name}@${version}/main` : `@mosetta/editor@${editor}/page`;
+        const root = `@mosetta/editor@${editor}/page`;
         expect(workbench).toMatchObject({
           locked: true,
           document: { reference: root, children: [{ reference: '@mosetta/editor@live/workbench/prefab' }] },
@@ -1087,38 +1094,33 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       }
     });
 
-    it('F13-T1.6 deploy/vps/seed.mjs seeds cabinet, template, and landing using canonical <pkg>@<ver>/<tile> and <pkg>@live/<name>/prefab refs', async () => {
+    it('F13-T1.6 deploy/vps/seed.mjs seeds platform, template, and landing using canonical <pkg>@<ver>/<tile> and <pkg>@live/<name>/prefab refs', async () => {
       const seedDir = tracker.makeTempDir('pnp-f13-vps-seed-');
-      const cabinetDir = tracker.makeTempDir('pnp-f13-vps-cab-');
+      const platformDir = tracker.makeTempDir('pnp-f13-vps-cab-');
       const catalogs = makeVpsSeedCatalogs();
 
       const seedFiles = {};
       for (const [prefix, list] of [
         ['platform/public', catalogs.platformPublic],
         ['platform/private', catalogs.platformPrivate],
-        ['cabinet/public', catalogs.cabinetPublic],
-        ['cabinet/private', catalogs.cabinetPrivate],
       ]) {
         for (const [rel, body] of threeTierFiles(list)) {
           seedFiles[`${prefix}/${rel}`] = body;
         }
       }
       writeFiles(seedDir, seedFiles);
-      writeFiles(cabinetDir, {
+      writeFiles(platformDir, {
         'pages/home/page.json': JSON.stringify({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } }),
         'pages/home/versions/1.json': JSON.stringify({
           id: 'home',
-          reference: '@mosetta/cabinet@0.0.1/home',
+          reference: '@mosetta/platform@0.0.1/home',
           pattern: '/',
           settings: {},
           children: [],
         }),
       });
 
-      const pages = path.join(MOSETTA_ROOT, 'apps', 'cabinet', 'pages');
-      for (const name of fs.readdirSync(pages).filter((entry) => entry.startsWith('workbench'))) {
-        fs.cpSync(path.join(pages, name), path.join(cabinetDir, 'pages', name), { recursive: true });
-      }
+      fs.copyFileSync(path.join(MOSETTA_ROOT, 'node_modules', '@mosetta', 'editor', 'site-pages.json'), path.join(seedDir, 'site-pages.json'));
       const { fetchImpl, s3Puts } = createVpsSeedFetchMock();
       const seeded = await seedSystemSiteContent(
         {
@@ -1127,22 +1129,22 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
           S3_INTERNAL_ENDPOINT: 'http://127.0.0.1:3900',
           SQLD_PRIMARY_URL: 'http://127.0.0.1:8080',
         },
-        { seedDir, cabinetDir, force: true, fetchImpl },
+        { seedDir, platformDir, force: true, fetchImpl },
       );
 
-      expect(seeded).toEqual(['cabinet', 'template', 'landing']);
+      expect(seeded).toEqual(['platform', 'template', 'landing']);
       expect(s3Puts.length).toBeGreaterThan(0);
       for (const put of s3Puts) {
         expect(LEGACY_NS_RE.test(put.body), `${put.pathname}: legacy ns`).toBe(false);
       }
       const allBodies = s3Puts.map((p) => p.body).join('\n');
-      expect(allBodies).toContain('@mosetta/cabinet@0.0.1/home');
+      expect(allBodies).toContain('@mosetta/platform@0.0.1/home');
       expect(allBodies).toContain('@mosetta/editor@0.0.1/page');
       expect(allBodies).toContain('template@live/theme/prefab');
       const template = s3Puts.filter(({ pathname }) => pathname.includes('/template/')).map((put) => put.body).join('\n');
       expect(template).toContain('@mosetta/editor@live/workbench/prefab');
       expect(template).toContain('@mosetta/editor@0.0.1/workbenchHome');
-      expect(template).not.toContain('@mosetta/cabinet@');
+      expect(template).not.toContain('@mosetta/platform@');
     });
   });
 
@@ -1211,7 +1213,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
 
     it('F13-T2.3 Compose & platform tools contain zero legacy ns, legacy manifest, or stale docs name', () => {
       const files = [
-        path.join(MOSETTA_ROOT, 'apps', 'cabinet', 'system-pages.mjs'),
+        path.join(MOSETTA_ROOT, 'tools', 'system-pages', 'release.mjs'),
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'cabinet', 'compose.mjs'),
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'landing', 'compose.mjs'),
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'platform', 'systemProject.mjs'),
@@ -1226,7 +1228,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
 
       expect(fs.readFileSync(files[0], 'utf8')).toContain('systemPages');
       if (HAS_CLOUD) {
-        expect(fs.readFileSync(files[1], 'utf8')).toContain('@mosetta/cabinet');
+        expect(fs.readFileSync(files[1], 'utf8')).toContain('@mosetta/platform');
         expect(fs.readFileSync(files[2], 'utf8')).toContain('system-pages.mjs');
         expect(fs.readFileSync(files[3], 'utf8')).toContain('@mosetta/editor');
       }
@@ -1256,12 +1258,12 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       }
 
       const skippedBody = renderMosettaComment({
-        palettes: [{ name: '@mosetta/cabinet', root: 'apps/cabinet' }],
+        palettes: [{ name: '@mosetta/platform', root: 'platform' }],
         platformAreas: [],
         hostAreas: [],
         results: new Map([
-          ['@mosetta/cabinet:stage-cf', { status: 'skipped', detail: 'no token' }],
-          ['@mosetta/cabinet:stage-vps', { status: 'error', detail: 'network timeout' }],
+          ['@mosetta/platform:stage-cf', { status: 'skipped', detail: 'no token' }],
+          ['@mosetta/platform:stage-vps', { status: 'error', detail: 'network timeout' }],
         ]),
       });
       expect(skippedBody).toContain('<!-- mosetta-draft-preview -->');
@@ -1269,7 +1271,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       expect(skippedBody).toContain('Failed');
     });
 
-    it('F13-T2.5 deploy/vps/init/entrypoint.mjs applyMigrations & bootstrap.mjs register @mosetta/cabinet in tile_palettes.brand with zero legacy tokens', async () => {
+    it('F13-T2.5 deploy/vps/init/entrypoint.mjs applyMigrations & bootstrap.mjs register @mosetta/platform in tile_palettes.brand with zero legacy tokens', async () => {
       const migrationsDir = tracker.makeTempDir('pnp-f13-mig-');
       const recorded = [];
       const fetchImpl = async (_input, init = {}) => {
@@ -1301,7 +1303,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
 
       const paletteInserts = recorded.filter((q) => q.sql.includes('INSERT') && q.sql.includes('tile_palettes'));
       expect(paletteInserts.length).toBeGreaterThan(0);
-      expect(paletteInserts.some((q) => q.args.includes('@mosetta/cabinet'))).toBe(true);
+      expect(paletteInserts.some((q) => q.args.includes('@mosetta/platform'))).toBe(true);
       expect(paletteInserts.some((q) => q.args.includes('cabinet'))).toBe(false);
 
       for (const rel of ['deploy/vps/init/entrypoint.mjs', 'deploy/vps/bootstrap.mjs']) {
@@ -1315,7 +1317,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       const emptySeedDir = tracker.makeTempDir('pnp-f13-empty-seed-');
       const cabDir = tracker.makeTempDir('pnp-f13-empty-cab-');
       const emptySeedFiles = {};
-      for (const prefix of ['platform/public', 'platform/private', 'cabinet/public', 'cabinet/private']) {
+      for (const prefix of ['platform/public', 'platform/private']) {
         for (const [rel, body] of threeTierFiles([])) {
           emptySeedFiles[`${prefix}/${rel}`] = body;
         }
@@ -1330,13 +1332,13 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
 
       const failMock = createVpsSeedFetchMock({ alreadySeeded: false });
       await expect(
-        seedSystemSiteContent(env, { seedDir: emptySeedDir, cabinetDir: cabDir, force: true, fetchImpl: failMock.fetchImpl }),
+        seedSystemSiteContent(env, { seedDir: emptySeedDir, platformDir: cabDir, force: true, fetchImpl: failMock.fetchImpl }),
       ).rejects.toThrow(/@mosetta\/editor|@mosetta\/ui-kit-react/);
 
       const seededMock = createVpsSeedFetchMock({ alreadySeeded: true });
       const res = await seedSystemSiteContent(env, {
         seedDir: emptySeedDir,
-        cabinetDir: cabDir,
+        platformDir: cabDir,
         force: false,
         fetchImpl: seededMock.fetchImpl,
       });

@@ -8,9 +8,9 @@ import type { IProjectRecord, ISqlDatabase, ISqlStatement } from '@mosetta/tenan
 import { readStoreCatalog } from '../../palettes/storeCatalogReader';
 import { upgradePinnedTileRef } from './operatorInternalMigration';
 
-const SYSTEM_PALETTES = ['@mosetta/cabinet', '@mosetta/docs', '@mosetta/landing', '@mosetta/assistant'] as const;
+const SYSTEM_PALETTES = ['@mosetta/platform', '@mosetta/docs', '@mosetta/landing', '@mosetta/assistant'] as const;
 const SYSTEM_PALETTE_OWNERS: Readonly<Record<string, string>> = {
-  '@mosetta/cabinet': 'cabinet',
+  '@mosetta/platform': 'platform',
   '@mosetta/docs': 'docs',
   '@mosetta/landing': 'landing',
   '@mosetta/assistant': 'assistant',
@@ -25,7 +25,7 @@ const LEGACY_BRAND_TO_PKG: Readonly<Record<string, string>> = {
   'mosetta-i18n': '@mosetta/i18n-kit',
   'mosetta-framework': '@mosetta/framework',
   'mosetta-api': '@mosetta/api',
-  cabinet: '@mosetta/cabinet',
+  cabinet: '@mosetta/platform',
   docs: '@mosetta/docs',
   landing: '@mosetta/landing',
   assistant: '@mosetta/assistant',
@@ -162,7 +162,7 @@ export function rewriteLegacyDoc(
 }
 
 const SYSTEM_PALETTE_BRAND_MAP: Readonly<Record<string, string>> = {
-  cabinet: '@mosetta/cabinet',
+  cabinet: '@mosetta/platform',
   docs: '@mosetta/docs',
   'docs-site': '@mosetta/docs',
   landing: '@mosetta/landing',

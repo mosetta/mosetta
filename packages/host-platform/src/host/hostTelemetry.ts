@@ -44,8 +44,8 @@ export function isExternalServerAction(pathname: string): boolean {
   if (!pathname.startsWith('/api/server-action/')) return false;
   return !pathname.startsWith('/api/server-action/@mosetta/editor@')
     && !pathname.startsWith('/api/server-action/@mosetta/editor/')
-    && !pathname.startsWith('/api/server-action/@mosetta/cabinet@')
-    && !pathname.startsWith('/api/server-action/@mosetta/cabinet/');
+    && !pathname.startsWith('/api/server-action/@mosetta/platform@')
+    && !pathname.startsWith('/api/server-action/@mosetta/platform/');
 }
 
 /** Initialize per-request edge telemetry tracing for public host traffic (no-op when disabled). */

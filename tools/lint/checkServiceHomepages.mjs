@@ -12,7 +12,7 @@ export const PLACEHOLDER_PATTERNS = [
 ];
 
 const DEFAULT_MOSETTA_HOME_FILES = [
-  'apps/cabinet/pages/home/versions',
+  'node_modules/@mosetta/editor/site-pages.json',
 ];
 
 const DEFAULT_CLOUD_HOME_FILES = [

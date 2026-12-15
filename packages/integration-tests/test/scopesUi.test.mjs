@@ -35,7 +35,7 @@ describe('scope screens with the project registry', () => {
     globalThis.__scopeMoves = moves;
     const built = await esbuild.build({
       stdin: { contents: `
-        export { ScopesView, ScopePage, ScopePicker } from '${source}/editor/tiles/content/scopesView.tsx';
+        export { ScopesView, ScopePage, ScopePicker } from '${source}/../node_modules/@mosetta/editor/tiles/content/scopesView.tsx';
         export { createRoot } from 'react-dom/client';
         export { act, createElement } from 'react';
         export { windowEvents } from '@mosetta/runtime/dom';

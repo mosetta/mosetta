@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { AppError } from '@mosetta/core';
 import { aesGcmSealer, MemorySecrets, ProjectSecrets } from '../../server/src/secrets';
 import { handleHostSecrets, SECRETS_PATH } from '../../host-platform/src/host/hostSecrets';
-import { SecretsPolicy, SecretsRequestError, WorkbenchSecretsClient } from '../../../packages/editor/tiles/content/secretsClient';
-import { SECRETS_SEGMENT, WorkbenchAddress } from '../../../packages/editor/tiles/workbench/workbenchAddress';
-import { PagesPanelModel } from '../../../packages/editor/tiles/pagesPanel/pagesPanelModel';
+import { SecretsPolicy, SecretsRequestError, WorkbenchSecretsClient } from '../../../node_modules/@mosetta/editor/tiles/content/secretsClient';
+import { SECRETS_SEGMENT, WorkbenchAddress } from '../../../node_modules/@mosetta/editor/tiles/workbench/workbenchAddress';
+import { PagesPanelModel } from '../../../node_modules/@mosetta/editor/tiles/pagesPanel/pagesPanelModel';
 
 const SEAL_KEY = btoa('s'.repeat(32));
 

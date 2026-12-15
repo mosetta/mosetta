@@ -9,8 +9,8 @@ import { MessageChannel } from 'node:worker_threads';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { previewSlots, tileScopeClass } from '@mosetta/react/internal';
-import { PreviewAgent, PreviewDomInspector } from '../../editor/tiles/previewBridge/previewAgent';
-import { PREVIEW_HELLO, PREVIEW_PORT, PREVIEW_PROTOCOL_VERSION } from '../../editor/tiles/previewBridge/previewBridgeCommon';
+import { PreviewAgent, PreviewDomInspector } from '../../../node_modules/@mosetta/editor/tiles/previewBridge/previewAgent';
+import { PREVIEW_HELLO, PREVIEW_PORT, PREVIEW_PROTOCOL_VERSION } from '../../../node_modules/@mosetta/editor/tiles/previewBridge/previewBridgeCommon';
 
 const CARD_REF = 'shop@0.0.1/card/component';
 const EMPTY_REF = 'shop@0.0.1/empty/component';

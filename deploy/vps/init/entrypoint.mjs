@@ -7,8 +7,8 @@
  *   1. Waits for Garage v2 Admin API (`http://garage:3903`) and initializes layout, S3 key
  *      (via ImportKey matching `.env`), 4 buckets, permissions, and s3_web public access.
  *   2. Waits for `sqld` (`http://sqld:8080/v2/pipeline`), applies all SQL migrations from
- *      `/app/migrations/*.sql` idempotently, and ensures system projects (`cabinet`, `template`).
- *   3. Uploads prebuilt system code bundles (`/opt/mosetta-seed/{platform,cabinet,api}`) to S3
+ *      `/app/migrations/*.sql` idempotently, and ensures system projects (`platform`, `template`).
+ *   3. Uploads prebuilt system code bundles (`/opt/mosetta-seed/{editor,ui-kit-react,blog-kit,i18n-kit,api}`) to S3
  *      (`S3_BUCKET_CODE` + `S3_BUCKET_CODE_PRIVATE`) if present.
  */
 import crypto from 'node:crypto';
@@ -20,7 +20,6 @@ import { legacyGaragePublicReader } from '../../../packages/vps/src/garagePublic
 
 const DEFAULT_MIGRATIONS_DIR = process.env.MOSETTA_MIGRATIONS_DIR || '/app/migrations';
 const DEFAULT_SEED_DIR = process.env.MOSETTA_SEED_DIR || '/opt/mosetta-seed';
-const DEFAULT_CABINET_APP_DIR = process.env.MOSETTA_CABINET_APP_DIR || '/opt/mosetta-seed/cabinet-app';
 
 const DEFAULT_SYSTEM_ROLES = [
   {
@@ -530,13 +529,13 @@ export async function applyMigrations(env, { migrationsDir = DEFAULT_MIGRATIONS_
     }
   }
 
-  // Ensure baseline system projects (`cabinet`, `template`, `landing`), scopes, roles,
+  // Ensure baseline system projects (`platform`, `template`, `landing`), scopes, roles,
   // cabinet palette attachment, and origin source policy exist idempotently.
   const now = new Date().toISOString();
   const platformDomain = (env.PLATFORM_DOMAIN || 'mosetta.localhost').trim();
   const systemProjects = [
     {
-      subdomain: 'cabinet',
+      subdomain: 'platform',
       preferredId: env.CABINET_PROJECT?.trim() || '',
       publicOrigin: `https://platform.${platformDomain}`,
     },
@@ -559,7 +558,7 @@ export async function applyMigrations(env, { migrationsDir = DEFAULT_MIGRATIONS_
     ], fetchImpl);
     const existingId = existing[0]?.response?.result?.rows?.[0]?.[0]?.value;
     const projectId = existingId ? String(existingId) : (sys.preferredId || crypto.randomUUID());
-    if (sys.subdomain === 'cabinet') cabinetId = projectId;
+    if (sys.subdomain === 'platform') cabinetId = projectId;
 
     const stmts = [];
     if (!existingId) {
@@ -598,11 +597,11 @@ export async function applyMigrations(env, { migrationsDir = DEFAULT_MIGRATIONS_
     await hranaExec(sqldUrl, authToken, [
       {
         sql: 'INSERT INTO tile_palettes (id, brand, project_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (brand) DO NOTHING',
-        args: [`pal_${crypto.randomBytes(12).toString('hex')}`, '@mosetta/cabinet', cabinetId, now],
+        args: [`pal_${crypto.randomBytes(12).toString('hex')}`, '@mosetta/platform', cabinetId, now],
       },
       {
         sql: 'INSERT INTO palette_attachments (project_id, brand, attached_at) VALUES (?, ?, ?) ON CONFLICT (project_id, brand) DO NOTHING',
-        args: [cabinetId, '@mosetta/cabinet', now],
+        args: [cabinetId, '@mosetta/platform', now],
       },
     ], fetchImpl);
   }
@@ -654,11 +653,11 @@ export async function runInit(env = process.env, options = {}) {
   await applyMigrations(env, options);
   const uploaded = await uploadPrebuiltSeeds(env, options);
   const seedDir = options.seedDir ?? DEFAULT_SEED_DIR;
-  const cabinetDir = options.cabinetDir ?? DEFAULT_CABINET_APP_DIR;
+  const platformDir = options.platformDir ?? env.MOSETTA_PLATFORM_APP_DIR;
   if (uploaded > 0 || fs.existsSync(seedDir)) {
     const seededSites = await seedSystemSiteContent(env, {
       seedDir,
-      cabinetDir,
+      platformDir,
       fetchImpl: options.fetchImpl,
     });
     if (seededSites.length > 0) {

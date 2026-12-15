@@ -124,7 +124,7 @@ function insertSystemProject(
     .run(options.id, options.ownerId);
 }
 
-async function setupMigrationHarness() {
+async function setupMigrationHarness(legacy = false) {
   const raw = migrated();
   databases.push(raw);
   const sql = d1Like(raw);
@@ -135,7 +135,8 @@ async function setupMigrationHarness() {
   const assistantId = 'proj_assistant';
   const templateId = 'proj_template';
   const docsId = 'proj_docs';
-  insertSystemProject(raw, { id: cabinetId, subdomain: 'cabinet', namespace: 'cabinet', ownerId: operator.id });
+  const system = legacy ? 'cabinet' : 'platform';
+  insertSystemProject(raw, { id: cabinetId, subdomain: system, namespace: system, ownerId: operator.id });
   insertSystemProject(raw, { id: assistantId, subdomain: 'assistant', namespace: 'assistant', ownerId: operator.id });
   insertSystemProject(raw, { id: templateId, subdomain: 'template', namespace: 'template', ownerId: operator.id });
   insertSystemProject(raw, { id: docsId, subdomain: 'docs', namespace: 'docs', ownerId: operator.id });
@@ -150,7 +151,7 @@ async function setupMigrationHarness() {
 
   const operations = [
     ...SITE_PERMISSIONS,
-    { name: '@mosetta/cabinet.operate', target: 'project' as const, title: 'Operate', about: 'Operate' },
+    { name: legacy ? '@mosetta/cabinet.operate' : '@mosetta/platform.operate', target: 'project' as const, title: 'Operate', about: 'Operate' },
     { name: '@mosetta/assistant.use', target: 'project' as const, title: 'Use assistant', about: 'Use assistant' },
   ];
   const capabilities = new CurrentProjectAccess(sessions, sessions, {
@@ -199,10 +200,9 @@ async function setupMigrationHarness() {
     { id: '@mosetta/editor@0.0.96/hostFallback/component' },
     { id: '@mosetta/editor@0.0.96/workbenchHome/component' },
     { id: '@mosetta/ui-kit-react@0.0.9/heading/component' },
-  ];
-  const cabinetCatalog = [
-    { id: '@mosetta/cabinet@0.0.46/main/component' },
-    { id: '@mosetta/cabinet@0.0.46/projects/component' },
+
+    { id: '@mosetta/platform@0.0.46/main/component' },
+    { id: '@mosetta/platform@0.0.46/projects/component' },
   ];
 
   const contentFetch: typeof fetch = async (input, init) => {
@@ -212,9 +212,6 @@ async function setupMigrationHarness() {
     if (method === 'GET' && code !== undefined) return new Response(code, { headers: { 'content-type': 'application/json' } });
     if (url.startsWith('https://code.test/projects/platform/') && method === 'GET') {
       return threeTierResponseFor(url.slice('https://code.test/projects/platform/'.length), platformCatalog);
-    }
-    if (url.startsWith('https://code.test/projects/cabinet/') && method === 'GET') {
-      return threeTierResponseFor(url.slice('https://code.test/projects/cabinet/'.length), cabinetCatalog);
     }
     const parsedUrl = new URL(url);
     if (parsedUrl.origin !== 'https://s3.test' || !parsedUrl.pathname.startsWith('/content/')) return new Response(null, { status: 404 });
@@ -260,7 +257,7 @@ async function setupMigrationHarness() {
       body: JSON.stringify(body ?? {}),
     }),
     {
-      target: () => ({ cabinetProjectId: cabinetId, operatorPermission: '@mosetta/cabinet.operate', open: () => rpcOf(raw) }),
+      target: () => ({ cabinetProjectId: cabinetId, operatorPermission: '@mosetta/platform.operate', open: () => rpcOf(raw) }),
       createIdentity: (req) => new IdentityApiAccess(req, { IDENTITY_ISSUER: policy.issuer, IDENTITY_AUDIENCE: policy.audience, IDENTITY_AUTHORITY: binding }),
       internalSecret: INTERNAL_SECRET,
       platformBinding: () => ({ fetch: platformFetch }),
@@ -295,13 +292,52 @@ async function setupMigrationHarness() {
 }
 
 describe('POST /v1/operator/system-pages', () => {
+  it('refreshes only the original locked editor routes, checks the release digest and resumes by cursor', async () => {
+    const f = await setupMigrationHarness();
+    const app = 'https://code.test/projects/platform/';
+    const palette = '@mosetta/editor';
+    const version = '0.0.97';
+    const entries = [
+      ['workbench', '/workbench/{...rest}'], ['workbenchEditor', '/workbench/{kind}/{name}'], ['workbenchList', '/workbench/{kind}'],
+    ].map(([name, pattern]) => ({ name, kind: 'pages', document: { id: name, pattern, reference: palette + '@' + version + '/page',
+      children: [{ id: 'shell', reference: '@mosetta/editor@live/workbench/prefab', children: [] }] } }));
+    const bytes = JSON.stringify({ format: 1, palette, version, entries });
+    const digest = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(bytes))).toString('hex');
+    for (const [key, body] of threeTierStoreFiles([{ id: `${palette}@${version}/page/component`, integrity: 'sha256-fixture' }])) {
+      f.codeStore.set(app + key, JSON.stringify(body));
+    }
+    f.codeStore.set(app + `${palette}@${version}/page/page.component.js`, 'export default {}');
+    f.codeStore.set(app + `${palette}@${version}/site-pages.json`, bytes);
+    f.codeStore.set(app + 'prefabs/@mosetta/editor/workbench.json', JSON.stringify({
+      root: { id: 'workbench', reference: palette + '@' + version + '/page', children: [] },
+    }));
+    const id = f.templateId;
+    f.raw.prepare('INSERT INTO project_content_heads(project_id,revision,generation,config_json,synced_revision,updated_at_ms) VALUES (?,1,\'g\',\'{}\',1,1)').run(id);
+    for (const { name, document } of entries) {
+      f.raw.prepare('INSERT INTO resource_ownership VALUES(?,?,\'pages\',?,?,\'common\',1,\'live\')').run(id, name, 'pages/' + name, name);
+      f.raw.prepare(`INSERT INTO project_content_entities(project_id,resource_id,kind,name,live_rev,next_rev,locked,palette_origin_json)
+        VALUES(?,?,'pages',?,1,2,?,?)`).run(id, name, name, Number(name !== 'workbenchList'),
+        name === 'workbenchList' ? null : JSON.stringify({ palette, version: '0.0.96', entry: name }));
+      f.raw.prepare('INSERT INTO project_content_versions VALUES(?,?,1,\'published\',\'blob\',\'sha\',?,NULL,1)')
+        .run(id, name, name === 'workbenchEditor' ? '/custom' : document.pattern);
+    }
+    const apply = (cursor: string, hash = digest) => f.callOperator('system-pages', undefined,
+      { action: 'apply', site: 'editor', version, cursor, digest: hash });
+    expect((await apply('', '0'.repeat(64)))?.status).toBe(409);
+    expect(await (await apply(''))?.json()).toEqual({ ok: true, updated: 1, next: id });
+    expect(await (await apply(id))?.json()).toEqual({ ok: true, updated: 0, next: null });
+    expect(f.raw.prepare('SELECT name,live_rev FROM project_content_entities ORDER BY name').all()).toEqual([
+      { name: 'workbench', live_rev: 2 }, { name: 'workbenchEditor', live_rev: 1 }, { name: 'workbenchList', live_rev: 1 },
+    ]);
+  });
+
   it('validates the live palette before atomically refreshing system pages and preserving drafts', async () => {
     const f = await setupMigrationHarness();
-    const palette = '@mosetta/cabinet';
+    const palette = '@mosetta/platform';
     const version = '0.0.47';
     expect(await f.registry.ensurePalette(f.cabinetId, palette, undefined, { allowPlatformReserved: true })).toMatchObject({ ok: true });
 
-    const app = 'https://code.test/projects/cabinet/';
+    const app = 'https://code.test/projects/platform/';
     const platform = 'https://server-code.test/projects/platform/';
     const module = '@mosetta/editor@0.0.96/mcp/mcp.server.mjs';
     const entries = [
@@ -313,14 +349,14 @@ describe('POST /v1/operator/system-pages', () => {
       } },
     ];
     const seedRelease = (release: string, documents: readonly unknown[]) => {
-      for (const [key, body] of threeTierStoreFiles([{ id: `${palette}@${release}/main/component`, integrity: 'sha256-fixture' }])) {
+      for (const [key, body] of threeTierStoreFiles([{ id: `${palette}@${release}/main/component`, integrity: 'sha256-fixture' }, { id: '@mosetta/editor@0.0.96/page/component', integrity: 'sha256-fixture' }])) {
         f.codeStore.set(app + key, JSON.stringify(body));
       }
       f.codeStore.set(app + `${palette}@${release}/main/main.component.js`, 'export default {}');
       f.codeStore.set(app + `${palette}@${release}/site-pages.json`, JSON.stringify({ format: 1, palette, version: release, entries: documents }));
     };
-    const plan = (release = version) => f.callOperator('system-pages', undefined, { action: 'plan', site: 'cabinet', version: release });
-    const apply = (digest: string, release = version) => f.callOperator('system-pages', undefined, { action: 'apply', site: 'cabinet', version: release, digest });
+    const plan = (release = version) => f.callOperator('system-pages', undefined, { action: 'plan', site: 'platform', version: release });
+    const apply = (digest: string, release = version) => f.callOperator('system-pages', undefined, { action: 'apply', site: 'platform', version: release, digest });
     const entities = () => f.raw.prepare('SELECT name, live_rev, locked, endpoint FROM project_content_entities WHERE project_id = ? ORDER BY name').all(f.cabinetId);
     seedRelease(version, entries);
     f.codeStore.set('https://code.test/projects/platform/@mosetta/editor@0.0.96/page/page.component.js', 'export default {}');
@@ -328,7 +364,7 @@ describe('POST /v1/operator/system-pages', () => {
       f.codeStore.set(platform + key, JSON.stringify(body));
     }
 
-    await expect(f.callOperator('system-pages', f.tenSession.accessToken, { action: 'plan', site: 'cabinet', version })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.callOperator('system-pages', f.tenSession.accessToken, { action: 'plan', site: 'platform', version })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     const missing = await plan();
     expect(missing?.status).toBe(409);
     expect(await missing?.json()).toMatchObject({ error: { code: 'MISSING_REFERENCE', message: expect.stringContaining('server artifact') } });
@@ -375,6 +411,26 @@ describe('POST /v1/operator/system-pages', () => {
 });
 
 describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and SQLite reserved palette claim', () => {
+  it('accepts the old operator only for the initial registry migration on the old project', async () => {
+    const f = await setupMigrationHarness(true);
+    const token = (await f.manager.open({
+      personId: f.operator.id, kind: 'program', label: 'stage bootstrap',
+      grant: { id: 'legacy', ceiling: [{ projectId: f.cabinetId, permission: '@mosetta/cabinet.operate', scopeId: '*' }] },
+    })).accessToken;
+    await expect(f.callOperatorMigrate('?migrateScopes=1', token)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(f.callOperatorMigrate('', f.tenSession.accessToken)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect((await f.callOperatorMigrate('', token))?.status).toBe(200);
+    f.raw.exec(REGISTRY_MIGRATIONS.find((step) => step.name === '0017_platform_project')!.sql);
+    const stale = await f.manager.open({
+      personId: f.operator.id, kind: 'program', label: 'stale',
+      grant: { id: 'legacy2', ceiling: [{ projectId: f.cabinetId, permission: '@mosetta/cabinet.operate', scopeId: '*' }] },
+    });
+    await expect(f.callOperatorMigrate('', stale.accessToken)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect((await f.sessions.grant('legacy'))?.ceiling).toEqual([
+      { projectId: f.cabinetId, permission: '@mosetta/platform.operate', scopeId: '*' },
+    ]);
+  });
+
   it('confirms the primary migration journal when every requested step was already applied', async () => {
     const f = await setupMigrationHarness();
     const response = await f.callOperatorMigrate('');
@@ -416,7 +472,7 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
       { subdomain: 'assistant', fromScope: '/assistant', toScope: '/@mosetta/assistant', name: 'OPENAI_API_KEY' },
       { subdomain: 'assistant', fromScope: '/assistant', toScope: '/@mosetta/assistant', name: 'ONBOARDING_MODEL' },
       { subdomain: 'assistant', fromScope: '/assistant/chat', toScope: '/@mosetta/assistant/chat', name: 'CHAT_KEY' },
-      { subdomain: 'cabinet', fromScope: '/cabinet', toScope: '/@mosetta/cabinet', name: 'PLATFORM_PROVIDERS' },
+      { subdomain: 'platform', fromScope: '/cabinet', toScope: '/@mosetta/platform', name: 'PLATFORM_PROVIDERS' },
     ]));
     expect(body.migrated.some((m) => m.name === 'ROOT_KEY' || m.name === 'HOST_ONLY' || m.name === 'EXISTING_KEY')).toBe(false);
 
@@ -427,7 +483,7 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     expect(await freshReader.resolve(f.assistantId, '@mosetta/assistant', 'assistant', 'ONBOARDING_MODEL')).toBe('gpt-4.1-mini');
     expect(await freshReader.resolve(f.assistantId, '@mosetta/assistant', 'assistant', 'EXISTING_KEY')).toBe('keep-existing');
     expect(await freshReader.held(f.assistantId, 'HOST_ONLY')).toBe('host-secret');
-    expect(await freshReader.resolve(f.cabinetId, '@mosetta/cabinet', 'registry', 'PLATFORM_PROVIDERS')).toBe('[{"store":"content"}]');
+    expect(await freshReader.resolve(f.cabinetId, '@mosetta/platform', 'registry', 'PLATFORM_PROVIDERS')).toBe('[{"store":"content"}]');
     expect(HOST_HELD_SCOPE).toBe('/@host');
 
     // Second invocation is idempotent
@@ -455,7 +511,7 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
       return resourceId;
     };
 
-    f.raw.prepare('INSERT INTO project_content_heads (project_id, revision, generation, config_json, synced_revision, updated_at_ms) VALUES (?, 1, \'1-seed\', \'{"namespace":"cabinet"}\', 1, 1000)')
+    f.raw.prepare('INSERT INTO project_content_heads (project_id, revision, generation, config_json, synced_revision, updated_at_ms) VALUES (?, 1, \'1-seed\', \'{"namespace":"platform"}\', 1, 1000)')
       .run(f.cabinetId);
     f.raw.prepare('INSERT INTO project_content_heads (project_id, revision, generation, config_json, synced_revision, updated_at_ms) VALUES (?, 1, \'1-seed\', \'{"namespace":"template"}\', 1, 1000)')
       .run(f.templateId);
@@ -518,7 +574,7 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     };
     expect(body.ok).toBe(true);
     expect(body.updated).toEqual([
-      { id: f.cabinetId, subdomain: 'cabinet', entities: ['pages/home', 'pages/workbench'], revision: 2 },
+      { id: f.cabinetId, subdomain: 'platform', entities: ['pages/home', 'pages/workbench'], revision: 2 },
     ]);
     expect(body.skipped).toEqual(['assistant', 'docs', 'template']);
 
@@ -543,9 +599,9 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     const migratedHome = JSON.parse(f.objectStore.get(`projects/${f.cabinetId}/${homeVersions[1].blob_key}`)!.body) as {
       reference: string; children: { reference: string }[];
     };
-    expect(migratedHome.reference).toBe('@mosetta/cabinet@0.0.46/main');
-    expect(migratedHome.children[0].reference).toBe('cabinet@live/theme/prefab');
-    expect(migratedHome.children[1].reference).toBe('@mosetta/cabinet@0.0.46/projects');
+    expect(migratedHome.reference).toBe('@mosetta/platform@0.0.46/main');
+    expect(migratedHome.children[0].reference).toBe('platform@live/theme/prefab');
+    expect(migratedHome.children[1].reference).toBe('@mosetta/platform@0.0.46/projects');
 
     // Verify manifest.json synced to R2 with revision 2 and zero legacy markers
     const manifestRaw = f.objectStore.get(`projects/${f.cabinetId}/manifest.json`)?.body ?? '';
@@ -560,7 +616,7 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     const second = await (await f.callOperatorMigrate('?migrateContent=1'))!.json() as { ok: boolean; updated: unknown[]; skipped: string[] };
     expect(second.ok).toBe(true);
     expect(second.updated).toEqual([]);
-    expect(second.skipped).toEqual(['assistant', 'cabinet', 'docs', 'template']);
+    expect(second.skipped).toEqual(['assistant', 'docs', 'platform', 'template']);
   });
 
   it('enforces operatorPermission on cabinetProjectId inside apiEnsurePalette and apiCodeIoPort', async () => {
@@ -571,7 +627,7 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
       await catalogues.bindSource(id, (await catalogues.source(id)).sourceGeneration, sourceKey);
     }
 
-    // Grant tenant ownership on docs ONLY (no @mosetta/cabinet.operate on cabinet)
+    // Grant tenant ownership on docs ONLY (no @mosetta/platform.operate on cabinet)
     f.raw.prepare('INSERT INTO grants (project_id, user_id, role_id) VALUES (?, ?, \'owner\')').run(f.docsId, f.tenant.id);
 
     const permissions = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json(EMPTY_STORE_INDEX)), Date.now, 10_000);
@@ -587,7 +643,7 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
       providers: (project) => providersFor(f.storeTemplate, project),
       permissions,
       cabinetProjectId: f.cabinetId,
-      operatorPermission: '@mosetta/cabinet.operate',
+      operatorPermission: '@mosetta/platform.operate',
       sources: { bind: () => Promise.resolve(null), check: () => Promise.reject(new IdentityError('FORBIDDEN')) },
       target: (_project, name) => {
         if (!name.startsWith('palettes/')) return null;
@@ -649,7 +705,7 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
       targets: new Map(),
       projectRegistry: f.registry,
       cabinetProjectId: f.cabinetId,
-      operatorPermission: '@mosetta/cabinet.operate',
+      operatorPermission: '@mosetta/platform.operate',
       palettes: {
         template: [
           { name: 'palette-code', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://s3.test', bucket: 'code', prefix: 'projects/{subdomain}/', credentials: { accessKeyId: 'k', secretAccessKey: 's' } } },
@@ -739,7 +795,7 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     });
     const cliGrantId = 'grant_legacy_cli';
 
-    // Tenant grant with content.read only must not receive @mosetta/cabinet.operate
+    // Tenant grant with content.read only must not receive @mosetta/platform.operate
     await f.manager.open({
       personId: f.tenant.id,
       kind: 'program',
@@ -784,13 +840,13 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     // Non-operator is rejected with FORBIDDEN (403)
     await expect(f.callOperatorMigrate('?migrateGrants=1', f.tenSession.accessToken)).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
-    // Before migration: CLI grant lacks @mosetta/cabinet.operate & @mosetta/assistant.use
+    // Before migration: CLI grant lacks @mosetta/platform.operate & @mosetta/assistant.use
     const cliCaller = (projectId: string, fresh = false) => new IdentityApiAccess(
       new Request('https://api.test/v1/code/platform/plan', { method: 'POST', headers: { authorization: `Bearer ${cliTokens.accessToken}` } }),
       apiEnv,
     ).caller(projectId, fresh ? { fresh: true } : undefined);
     const beforeCabinet = await cliCaller(f.cabinetId);
-    expect(new AccessPolicy(f.cabinetId, beforeCabinet.current.scopeIds).can(beforeCabinet.current, '@mosetta/cabinet.operate', '*')).toBe(false);
+    expect(new AccessPolicy(f.cabinetId, beforeCabinet.current.scopeIds).can(beforeCabinet.current, '@mosetta/platform.operate', '*')).toBe(false);
     expect(new AccessPolicy(f.cabinetId, beforeCabinet.current.scopeIds).can(beforeCabinet.current, 'code.release', '*')).toBe(true);
 
     const res = await f.callOperatorMigrate('?migrateGrants=1');
@@ -806,14 +862,14 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     };
     expect(body.ok).toBe(true);
     expect(body.migrated).toEqual([
-      { grantId: cliGrantId, projectId: f.cabinetId, addedOperations: ['@mosetta/cabinet.operate'] },
+      { grantId: cliGrantId, projectId: f.cabinetId, addedOperations: ['@mosetta/platform.operate'] },
       { grantId: cliGrantId, projectId: f.assistantId, addedOperations: ['@mosetta/assistant.use'] },
     ]);
 
-    // After migration (with fresh=true bypassing 10s CurrentProjectAccessCache): GrantCeilings & identity.caller grant @mosetta/cabinet.operate, @mosetta/assistant.use, and retain code.release/code.edit
+    // After migration (with fresh=true bypassing 10s CurrentProjectAccessCache): GrantCeilings & identity.caller grant @mosetta/platform.operate, @mosetta/assistant.use, and retain code.release/code.edit
     const afterCabinet = await cliCaller(f.cabinetId, true);
     const cabinetPolicy = new AccessPolicy(f.cabinetId, afterCabinet.current.scopeIds);
-    expect(cabinetPolicy.can(afterCabinet.current, '@mosetta/cabinet.operate', '*')).toBe(true);
+    expect(cabinetPolicy.can(afterCabinet.current, '@mosetta/platform.operate', '*')).toBe(true);
     expect(cabinetPolicy.can(afterCabinet.current, 'code.release', '*')).toBe(true);
     expect(cabinetPolicy.can(afterCabinet.current, 'code.edit', '*')).toBe(true);
 
@@ -823,8 +879,8 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     const migratedGrant = await f.sessions.grant(cliGrantId);
     expect(GrantCeilings.current(migratedGrant!.ceiling, f.cabinetId, ['common'], [
       ...SITE_PERMISSIONS,
-      { name: '@mosetta/cabinet.operate', target: 'project' },
-    ]).map((one) => one.permission)).toEqual(expect.arrayContaining(['@mosetta/cabinet.operate', 'code.release', 'code.edit']));
+      { name: '@mosetta/platform.operate', target: 'project' },
+    ]).map((one) => one.permission)).toEqual(expect.arrayContaining(['@mosetta/platform.operate', 'code.release', 'code.edit']));
 
     // Untouched tenant, revoked, and expired grants
     expect((await f.sessions.grant(tenantGrantId))!.ceiling).toEqual([
@@ -877,13 +933,13 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     expect(body.ok).toBe(true);
     expect(body.migratedPalettes.map((p) => ({ fromBrand: p.fromBrand, toBrand: p.toBrand, action: p.action }))).toEqual([
       { fromBrand: 'assistant', toBrand: '@mosetta/assistant', action: 'migrated' },
-      { fromBrand: 'cabinet', toBrand: '@mosetta/cabinet', action: 'migrated' },
+      { fromBrand: 'cabinet', toBrand: '@mosetta/platform', action: 'migrated' },
       { fromBrand: 'docs', toBrand: '@mosetta/docs', action: 'migrated' },
       { fromBrand: 'docs-site', toBrand: '@mosetta/docs', action: 'merged' },
       { fromBrand: 'landing', toBrand: '@mosetta/landing', action: 'migrated' },
     ]);
     expect(body.migratedAttachments).toEqual(expect.arrayContaining([
-      { projectId: f.cabinetId, fromBrand: 'cabinet', toBrand: '@mosetta/cabinet', action: 'migrated' },
+      { projectId: f.cabinetId, fromBrand: 'cabinet', toBrand: '@mosetta/platform', action: 'migrated' },
       { projectId: landingId, fromBrand: 'landing', toBrand: '@mosetta/landing', action: 'migrated' },
       { projectId: f.assistantId, fromBrand: 'assistant', toBrand: '@mosetta/assistant', action: 'migrated' },
       { projectId: f.docsId, fromBrand: 'docs', toBrand: '@mosetta/docs', action: 'migrated' },
@@ -896,9 +952,9 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
       .all() as { id: string; brand: string; project_id: string }[];
     expect(palettes.map((p) => p.brand)).toEqual([
       '@mosetta/assistant',
-      '@mosetta/cabinet',
       '@mosetta/docs',
       '@mosetta/landing',
+      '@mosetta/platform',
     ]);
     for (const p of palettes) {
       expect(p.id).toMatch(/^pal_[0-9a-f]+$/i);
@@ -911,13 +967,13 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     expect(tenantSite?.servedPalettes).toEqual(['@mosetta/assistant']);
 
     // Verify projects.namespace stayed unscoped
-    const namespaces = f.raw.prepare('SELECT subdomain, namespace FROM projects WHERE subdomain IN (\'cabinet\', \'docs\', \'landing\', \'assistant\') ORDER BY subdomain')
+    const namespaces = f.raw.prepare('SELECT subdomain, namespace FROM projects WHERE subdomain IN (\'platform\', \'docs\', \'landing\', \'assistant\') ORDER BY subdomain')
       .all() as { subdomain: string; namespace: string }[];
     expect(namespaces).toEqual([
       { subdomain: 'assistant', namespace: 'assistant' },
-      { subdomain: 'cabinet', namespace: 'cabinet' },
       { subdomain: 'docs', namespace: 'docs' },
       { subdomain: 'landing', namespace: 'landing' },
+      { subdomain: 'platform', namespace: 'platform' },
     ]);
 
     // Second invocation is idempotent
@@ -962,10 +1018,10 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     };
     expect(combined.ok).toBe(true);
     expect(combined.migrated.map((m) => m.grantId)).toEqual(['grant_combined']);
-    expect(combined.migratedPalettes.map((m) => m.toBrand)).toEqual(['@mosetta/cabinet']);
-    expect(combined.migratedAttachments.map((m) => m.toBrand)).toEqual(['@mosetta/cabinet']);
+    expect(combined.migratedPalettes.map((m) => m.toBrand)).toEqual(['@mosetta/platform']);
+    expect(combined.migratedAttachments.map((m) => m.toBrand)).toEqual(['@mosetta/platform']);
 
-    // ProjectPermissionCatalogues treats 404 on projects/cabinet/index.json as empty once projects/platform/index.json is package-native
+    // ProjectPermissionCatalogues treats 404 on projects/docs/index.json as empty once projects/platform/index.json is package-native
     const platformDist = [{
       id: '@mosetta/editor@0.0.96/__palette__/distribution',
       reference: { type: 'distribution', namespace: '@mosetta/editor', version: '0.0.96' },
@@ -979,7 +1035,7 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     }, Date.now, 0);
     const snap = await cleanPermissions.snapshot([
       { name: 'platform', source: 'host', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/platform/' } },
-      { name: 'palettes/@mosetta/cabinet:public-code', source: 'cabinet', palettes: ['@mosetta/cabinet'], store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/cabinet/' } },
+      { name: 'palettes/@mosetta/docs:public-code', source: 'docs', palettes: ['@mosetta/docs'], store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/docs/' } },
     ]);
     expect(snap.entries.some((e) => e.name === 'code.release')).toBe(true);
 
@@ -1091,7 +1147,7 @@ describe('managed pages and prefabs of an attached palette', () => {
     });
     const updatedBlog = await manifests.readEntity(project.id, 'pages', 'teamBlog');
     const blob = f.objectStore.get(`projects/${project.id}/${updatedBlog!.versions[1].blobKey}`);
-    expect(JSON.parse(blob!.body)).toMatchObject({ children: [{ reference: 'cabinet@live/teamIntro/prefab' }] });
+    expect(JSON.parse(blob!.body)).toMatchObject({ children: [{ reference: 'platform@live/teamIntro/prefab' }] });
     expect(await manifests.readEntity(project.id, 'pages', 'copy')).toMatchObject({ liveRev: 1, locked: false });
     expect(await manifests.readEntity(project.id, 'pages', 'article')).toMatchObject({ liveRev: 1, locked: false });
   });
@@ -1170,7 +1226,6 @@ describe('ordinary content publication with a pinned external catalog', () => {
     const providers = (target: Parameters<typeof providersFor>[1]) => providersFor(f.storeTemplate, target);
     const store = externalReadStore(providers(project), f.contentFetch)!;
     f.codeStore.set('https://code.test/projects/platform/index.json', JSON.stringify(EMPTY_STORE_INDEX));
-    f.codeStore.set('https://code.test/projects/cabinet/index.json', JSON.stringify(EMPTY_STORE_INDEX));
     const descriptor = {
       id: reference + '/component', integrity: pin.integrity,
       reference: { namespace: palette, version, name: 'main', type: 'component' },

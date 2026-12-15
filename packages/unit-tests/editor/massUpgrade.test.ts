@@ -5,15 +5,15 @@ import {
   applyUpgradeToTree,
   planBatchRollback,
   planProjectUpgrade,
-} from '../../editor/src/upgrades/upgrades';
-import type { ITargetBlockCatalogInfo, IUpgradeBatch } from '../../editor/src/upgrades/upgrades';
+} from '../../../node_modules/@mosetta/editor/src/upgrades/upgrades';
+import type { ITargetBlockCatalogInfo, IUpgradeBatch } from '../../../node_modules/@mosetta/editor/src/upgrades/upgrades';
 import {
   ApplyPaletteUpgradeAction,
   ListUpgradeBatchesAction,
   PlanPaletteUpgradeAction,
   RollbackUpgradeBatchAction,
   UpgradeDependenciesService,
-} from '../../editor/tiles/content/contentUpgradeActions';
+} from '../../../node_modules/@mosetta/editor/tiles/content/contentUpgradeActions';
 import { McpUpgradeToolset } from '../../mcp/src/tools/mcpUpgradeToolset';
 import { formatUpgradeSummary, parseUpgradeArgs, runUpgradeCommand } from '../../cli/src/upgrade.mjs';
 import { ProjectAccess } from '../../server-action/src/access/access';

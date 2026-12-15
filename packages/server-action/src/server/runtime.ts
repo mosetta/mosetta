@@ -16,6 +16,7 @@ import {
   ServerSerializer,
 } from '../core/core';
 import type { IBlock, ICaller, IEndpointCall } from '../core/core';
+import { ADMIN_API_TOKEN } from '../admin';
 import { CallerFetchError } from '../core/callerFetch';
 import { ServerActionInvariantError } from '../errors';
 import { PersonalMemoryClient, PersonalMemoryError, PERSONAL_MEMORY_TOKEN } from '../core/personalMemory';
@@ -120,6 +121,11 @@ export class ServerRequestScope {
     di.registerValueOfToken(DATABASE_TOKEN, databaseOf(cfg.DATABASE));
     di.registerValueOfToken(PLATFORM_TOKEN, platformOf(cfg.PLATFORM));
     di.registerValueOfToken(REQUEST_TOKEN, request);
+    di.registerValueOfToken(ADMIN_API_TOKEN, HostContextCodec.siteOfRequest(request, cfg.CALLER_OUTBOUND ?? {
+      fetch: () => {
+        throw new CallerFetchError(403, 'ADMIN_API_DENIED', 'Administrative delegation is unavailable');
+      },
+    }));
     di.registerValueOfToken(SITE_TOKEN, HostContextCodec.siteOfRequest(request, cfg.CALLER_OUTBOUND));
     di.registerValueOfToken(PERSONAL_MEMORY_TOKEN, new PersonalMemoryClient(cfg.PERSONAL_MEMORY ?? null));
   }

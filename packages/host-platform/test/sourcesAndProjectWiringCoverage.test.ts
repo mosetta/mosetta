@@ -493,17 +493,17 @@ describe('platformWiringControl and projectWiring', () => {
     // portableProjectConfigOf requires CABINET_PROJECT when cabinet host
     expect(() => portableProjectConfigOf({
       PROVIDERS: templateJson,
-      CABINET_SITE: 'https://cabinet.test',
+      CABINET_SITE: 'https://platform.test',
     }, { registryDb: null })).toThrow(ProjectConfigError);
 
     const projCfg = portableProjectConfigOf({
       PROVIDERS: templateJson,
       PUBLIC_ORIGIN: 'https://app.test/',
-      CABINET_ORIGIN: 'https://cabinet.test/',
+      CABINET_ORIGIN: 'https://platform.test/',
       PROJECT_ID: 'proj-d1',
     }, { registryDb: null });
     expect(projCfg.projectId).toBe('proj-d1');
-    expect(projCfg.cabinetOrigin).toBe('https://cabinet.test');
+    expect(projCfg.cabinetOrigin).toBe('https://platform.test');
 
     // serveDedicatedProject short-circuits & error handling
     const disc = await serveDedicatedProject(new Request('https://app.test/.well-known'), {

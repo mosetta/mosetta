@@ -45,7 +45,7 @@ export async function handleDevNativePalettePages(command: IDevNativePaletteComm
   const { palette, version, key } = selectedRelease(input);
   const project = requireDevContentProject(env);
   const [pages, decision] = await Promise.all([readBundle(env, key), policy?.(palette, version)]);
-  const bundle = { url: `${origin}/`, pin: { palette, version }, pages };
+  const bundle = { native: true as const, url: `${origin}/`, pin: { palette, version }, pages };
   const allowServerActions = decision?.serverAllowed === true;
   try {
     if (action === 'managedReleaseOffer') {

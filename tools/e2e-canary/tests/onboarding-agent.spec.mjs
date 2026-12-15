@@ -123,7 +123,7 @@ test.describe('Mosetta Live Onboarding + Assistant Canary', () => {
         await signInWithWorkOs(ownerPage, env, ownerCreds);
       });
 
-      await test.step('2. @ui:cabinet.start.interview-and-launch @action:cabinet.start.move-in Walk through /start onboarding interview with deterministic autotest prompt', async () => {
+      await test.step('2. @ui:platform.start.interview-and-launch @action:platform.start.move-in Walk through /start onboarding interview with deterministic autotest prompt', async () => {
         await ownerPage.goto(`${env.platformOrigin}/start`, { waitUntil: 'domcontentloaded' });
         const interview = ownerPage.getByTestId('interview');
         await expect(interview).toBeVisible({ timeout: 30_000 });

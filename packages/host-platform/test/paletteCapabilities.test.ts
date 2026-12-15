@@ -182,3 +182,32 @@ describe('palette capability HTTP configuration', () => {
     expect(invalidate).toHaveBeenCalledExactlyOnceWith(project.subdomain);
   });
 });
+
+describe('delegated administration', () => {
+  const admin: IExecutionTarget = { ...target, capabilities: ['admin.api'], optionalCapabilities: [] };
+  const editor = { ...admin, moduleId: '@mosetta/editor@1.2.0/content/server' };
+  const policy = { source: 'host', palette: name, version: '1.2.0', required: ['admin.api'], granted: ['admin.api'], revision: 1 } as const;
+
+  it('requires explicit consent for the exact release of another palette and applies revocation to built-ins', async () => {
+    const admit = projectCapabilityAdmissionOf(() => Promise.resolve(project));
+    expect(await admit(admin)).toMatchObject({ status: 403 });
+    expect(await admit(editor)).toMatchObject({ evaluation: { needsOutbound: true } });
+    expect(await admit({ ...editor, source: { ...editor.source, provider: 'ext/demo' } })).toMatchObject({ status: 403 });
+    const approved = projectCapabilityAdmissionOf(() => Promise.resolve({ ...project, paletteCapabilities: [policy] }));
+    expect(await approved(admin)).toMatchObject({ evaluation: { needsOutbound: true } });
+    expect(await approved({ ...admin, moduleId: name + '@1.2.1/stats/server' })).toMatchObject({ status: 403 });
+    const revoked = projectCapabilityAdmissionOf(() => Promise.resolve({
+      ...project, paletteCapabilities: [{ ...policy, palette: '@mosetta/editor', granted: [] }],
+    }));
+    expect(await revoked(editor)).toMatchObject({ status: 403 });
+    expect(await revoked({ ...editor, actionName: 'listPages', capabilities: ['admin.api', 'content.read'] })).toMatchObject({ status: 403 });
+  });
+
+  it('never promotes an optional request or a platform action with a missing declaration', async () => {
+    const admit = projectCapabilityAdmissionOf(() => Promise.resolve(project));
+    expect(await admit({ ...editor, capabilities: [], optionalCapabilities: ['admin.api'] })).toMatchObject({ status: 403 });
+    expect(await admit({ ...admin, moduleId: '@mosetta/platform@1.0.0/projects/server', capabilities: [] })).toMatchObject({ status: 403 });
+    expect(await admit({ ...editor, actionName: 'listPages', capabilities: ['content.read', 'admin.api'] }))
+      .toMatchObject({ evaluation: { needsStore: true, needsOutbound: false } });
+  });
+});

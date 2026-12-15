@@ -2,7 +2,7 @@
 import { act, createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Modal, Select } from '../src/ui';
+import { ConfirmDialog, Modal, Select } from '../src/ui';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,6 +19,35 @@ describe('Modal + Select interaction inside QuickPicker popover', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it('prevents a second destructive operation or dismissal during a pending confirmation', () => {
+    let calls = 0;
+    let cancelled = 0;
+    const render = (busy: boolean) => act(() => root.render(createElement(ConfirmDialog, {
+      open: true, title: 'Remove site', confirmLabel: 'Remove', busy, busyLabel: 'Removing…',
+      onConfirm: () => {
+        calls++;
+      },
+      onCancel: () => {
+        cancelled++;
+      },
+    })));
+    const confirm = () => document.querySelector<HTMLButtonElement>('[data-test-id="confirm-dialog-confirm"]')!;
+    render(false);
+    act(() => confirm().click());
+    render(true);
+    expect(confirm().textContent).toBe('Removing…');
+    act(() => {
+      confirm().click();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect([calls, cancelled]).toEqual([1, 0]);
+    render(false);
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(cancelled).toBe(1);
   });
 
   it('keeps Move modal and parent QuickPicker open when clicking inputs or portaled Select options inside the modal', () => {

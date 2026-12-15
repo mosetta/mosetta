@@ -149,7 +149,7 @@ export function sqlDatabaseRpc(db: ISqlDatabase & { readonly exec?: (sql: string
 }
 
 const LEGACY_GRANT_OPERATION_MAP: Readonly<Record<string, string>> = {
-  'cabinet.operate': '@mosetta/cabinet.operate',
+  'cabinet.operate': '@mosetta/platform.operate',
   'assistant.use': '@mosetta/assistant.use',
 };
 
@@ -199,7 +199,7 @@ function upgradeGrantCeiling(
   return { ceilingJson: JSON.stringify(validated), addedByProject };
 }
 
-/** Operator-only migration: adds `@mosetta/cabinet.operate` and `@mosetta/assistant.use` to active legacy grant ceilings. */
+/** Operator-only migration: adds `@mosetta/platform.operate` and `@mosetta/assistant.use` to active legacy grant ceilings. */
 export async function migrateOperatorGrants(input: {
   readonly database: ISqlDatabase;
   readonly projectId?: string;

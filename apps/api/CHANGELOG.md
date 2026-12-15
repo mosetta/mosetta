@@ -1,5 +1,9 @@
 # @mosetta/api
 
+## 0.0.46
+
+- Publish the platform application under the primary system project.
+
 ## 0.0.45
 
 - Build the code publication action with the standalone event emitter.

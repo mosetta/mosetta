@@ -66,16 +66,18 @@
  * Declarative host capabilities a server action may request on `@DiServerAction` / `@DiServerStreamAction`.
  * - `'block.settings'` — read the calling block's settings (`IBlock`) from the page/draft via `x-mosetta-block-origin`
  * - `'content.read'` — private site content store read grant (`ResourceStoreCapability`)
+ * - `'admin.api'` — local administrative operations delegated for this action and caller
  * - `'host.outbound'` — delegated host/API callback pass (`SITE_TOKEN.fetch`, content mutations, project memory)
  *
  * Reserved for future extensions without breaking the contract: `'db'`, `'telemetry'`, `'secrets'`.
  */
-export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound';
+export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound' | 'admin.api';
 
 export const ACTION_CAPABILITIES: readonly TActionCapability[] = [
   'block.settings',
   'content.read',
   'host.outbound',
+  'admin.api',
 ] as const;
 
 /** a permission operation declared by an action or endpoint for its palette's catalogue */

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { IBlueprint } from '@mosetta/core';
 import { EDITOR_BRIDGE_NODE_ID, requestedEditorBridge, withEditorBridge } from '../../server/src/editorBridge';
-import { PreviewDomInspector } from '../../editor/tiles/previewBridge/previewAgentDom';
-import { PreviewBridgeProtocol } from '../../editor/tiles/previewBridge/previewBridgeCommon';
+import { PreviewDomInspector } from '../../../node_modules/@mosetta/editor/tiles/previewBridge/previewAgentDom';
+import { PreviewBridgeProtocol } from '../../../node_modules/@mosetta/editor/tiles/previewBridge/previewBridgeCommon';
 
 describe('PreviewBridgeProtocol <-> server requestedEditorBridge / withEditorBridge contract', () => {
   it('accepts PreviewBridgeProtocol.bridgeIdOf(...) end-to-end and preserves the agent across live edits', () => {

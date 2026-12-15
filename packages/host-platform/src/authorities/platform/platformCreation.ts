@@ -10,7 +10,7 @@ import { portableProjectMemoryForPlatformInitialization } from '../projectMemory
 import type { IPortableProjectMemoryRuntime } from '../projectMemory/projectMemoryRuntime';
 import { PlatformActor } from './platformActor';
 import { readProjectTemplate } from './platformTemplate';
-import { usesScaffoldWorkbench, workbenchTemplateEntries } from './platformWorkbenchSeed';
+import { workbenchTemplateEntries } from './platformWorkbenchSeed';
 import {
   bootstrapProjectManifest,
   bufferedResponse,
@@ -197,7 +197,7 @@ export class PortableRootProjectCreation {
       phase = 'validate-template';
       const { seedEntities, blobs } = await buildTemplateSeedBundle({
         snapshot, descriptors, templateNamespace: template.source.project.namespace, project, database,
-        synthesizeWorkbench: usesScaffoldWorkbench(this.runtime), runtime: this.runtime, onPhase: (nextPhase) => {
+        runtime: this.runtime, onPhase: (nextPhase) => {
           phase = nextPhase;
         },
       });

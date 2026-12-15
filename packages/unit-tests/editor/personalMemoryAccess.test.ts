@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { personalMemoryAccess } from '../../editor/tiles/memory/personalAccess';
+import { personalMemoryAccess } from '../../../node_modules/@mosetta/editor/tiles/memory/personalAccess';
 import { ProjectAccess } from '../../server-action/src/access/access';
 import { pageCallerWord } from '../../server/src/siteComposition';
 import { createTestDi, overrideValue, useTestDiCleanup } from '../../testing/src/testing';
@@ -8,7 +8,7 @@ import type { IPersonalMemory, IPersonalConversation } from '../../server-action
 import { CALLER_TOKEN, PERSONAL_MEMORY_TOKEN } from '../../server-action/src/core/core';
 import type { ICaller } from '../../server-action/src/core/core';
 import { __createSyntheticServerActionToken } from '../../server-action/src/internal';
-import memory from '../../editor/tiles/memory/memory.server';
+import memory from '../../../node_modules/@mosetta/editor/tiles/memory/memory.server';
 import { z } from 'zod';
 
 type TInput = Record<string, unknown>;

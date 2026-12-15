@@ -93,7 +93,8 @@ export class VpsCabinetHost {
   private buildCabinetEnv(cabinetId: string | undefined): IPortableProjectEnv {
     const { config: cfg, providers, loader, authorities, platformFetcher } = this.opts;
     const { env } = cfg;
-    const cabinetSite = normalizeHostname(env.CABINET_SITE, cfg.projectsDomain ? `cabinet.${cfg.projectsDomain}` : '');
+    const configuredSite = env.CABINET_SITE === `cabinet.${cfg.projectsDomain}` ? undefined : env.CABINET_SITE;
+    const cabinetSite = normalizeHostname(configuredSite, cfg.projectsDomain ? `platform.${cfg.projectsDomain}` : '');
     const landingSite = normalizeHostname(env.LANDING_SITE, cfg.projectsDomain ? `landing.${cfg.projectsDomain}` : '');
     const platformHost = cfg.projectsDomain || cfg.platformDomain || 'platform.internal';
     return {

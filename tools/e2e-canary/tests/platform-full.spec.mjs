@@ -35,12 +35,12 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         await signInWithWorkOs(ownerPage, env, ownerCreds);
       });
 
-      await test.step('2. @ui:cabinet.projects.create-limit-and-retire Owner creates a new site in Cabinet', async () => {
+      await test.step('2. @ui:platform.projects.create-limit-and-retire Owner creates a new site in Cabinet', async () => {
         await createSiteInCabinet(ownerPage, env, subdomain);
         siteCreated = true;
       });
 
-      await test.step('3. @ui:cabinet.site.domains-and-portability Owner verifies the Cabinet settings handoffs', async () => {
+      await test.step('3. @ui:platform.site.domains-and-portability Owner verifies the Cabinet settings handoffs', async () => {
         await verifyCabinetSiteSettings(ownerPage, env, subdomain);
       });
 
@@ -69,7 +69,7 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         await ownerPage.setViewportSize(viewport);
       });
 
-      await test.step('4. @ui:cabinet.shell.auth-consent-and-keys @action:api.code.plan @action:api.code.push @action:editor.content.list-pages @action:editor.content.load-page @action:editor.content.list-components @action:editor.content.palette-roles @action:editor.content.published-prefabs @action:editor.content.create-page @action:editor.content.save-page-draft @action:editor.content.publish-page Owner mints project program token via /account consent UI, verifies MCP, and releases custom client+server palette', async () => {
+      await test.step('4. @ui:platform.shell.auth-consent-and-keys @action:api.code.plan @action:api.code.push @action:editor.content.list-pages @action:editor.content.load-page @action:editor.content.list-components @action:editor.content.palette-roles @action:editor.content.published-prefabs @action:editor.content.create-page @action:editor.content.save-page-draft @action:editor.content.publish-page Owner mints project program token via /account consent UI, verifies MCP, and releases custom client+server palette', async () => {
         const token = await mintProjectProgramToken(ownerPage, env, {
           subdomain,
           label: `Canary ${subdomain}`,

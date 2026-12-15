@@ -14,7 +14,7 @@ const ARROW_SPACE_RE = /(?<=[^\s{(]) [↗→←]/;
 const LOOSE_DOT_RE = /(?<=[^\s{(]) ·/;
 const ALLOW_RE = /mosetta-allow-typography:\s*\S+/;
 
-const DEFAULT_MOSETTA_DIRS = ['packages/editor', 'packages/ui', 'apps/cabinet'];
+const DEFAULT_MOSETTA_DIRS = ['packages/ui'];
 
 function walkTsx(dir, out = []) {
   if (!fs.existsSync(dir)) return out;

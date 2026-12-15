@@ -96,7 +96,7 @@ export function runtimeEnv(env, secrets, supervisorToken) {
   const runtime = {
     ...env, PORT: '9000', PUBLIC_SCHEME: scheme, VPS_SUPERVISOR_TOKEN: supervisorToken,
     EGRESS_HOST: egress.hostname, EGRESS_PORT: egress.port || '80',
-    OPERATOR_PERMISSION: env.OPERATOR_PERMISSION || '@mosetta/cabinet.operate',
+    OPERATOR_PERMISSION: env.OPERATOR_PERMISSION || '@mosetta/platform.operate',
     IDENTITY_AUDIENCE: env.IDENTITY_AUDIENCE || 'mosetta:vps',
     S3_INTERNAL_ENDPOINT: 'http://127.0.0.1:9003', S3_MUTABLE_OBJECTS_SQL: '1',
     S3_ACCESS_KEY_ID: secrets.FS_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY: secrets.FS_SECRET_ACCESS_KEY,

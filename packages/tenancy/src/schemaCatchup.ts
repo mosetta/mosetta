@@ -169,7 +169,7 @@ function collectProjectTablesCatchup(plan: ICatchupPlan): void {
 
 const LEGACY_ROLE_OPERATIONS: Readonly<Record<string, string>> = {
   'assistant.use': '@mosetta/assistant.use',
-  'cabinet.operate': '@mosetta/cabinet.operate',
+  'cabinet.operate': '@mosetta/platform.operate',
 };
 
 interface ILegacyRoleRow {

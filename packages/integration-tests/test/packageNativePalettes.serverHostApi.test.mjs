@@ -126,23 +126,23 @@ async function importServicesInvocation() {
 }
 
 async function importEditorEmbedded() {
-  return import('../../editor/src/embedded/embeddedRuntime.ts');
+  return import('../../../node_modules/@mosetta/editor/src/embedded/embeddedRuntime.ts');
 }
 
 async function importEditorRoleRoutes() {
-  return import('../../editor/tiles/content/roleRoutes.ts');
+  return import('../../../node_modules/@mosetta/editor/tiles/content/roleRoutes.ts');
 }
 
 async function importEditorApiClient() {
-  return import('../../editor/tiles/content/apiClient.ts');
+  return import('../../../node_modules/@mosetta/editor/tiles/content/apiClient.ts');
 }
 
 async function importEditorBlockDrafts() {
-  return import('../../editor/tiles/canvas/blockDrafts.ts');
+  return import('../../../node_modules/@mosetta/editor/tiles/canvas/blockDrafts.ts');
 }
 
 async function importEditorPaletteServerClient() {
-  return import('../../editor/tiles/content/paletteServerClient.ts');
+  return import('../../../node_modules/@mosetta/editor/tiles/content/paletteServerClient.ts');
 }
 
 async function importMcp() {

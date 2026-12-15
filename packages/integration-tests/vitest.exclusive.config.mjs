@@ -8,8 +8,10 @@ import { defineConfig } from 'vitest/config';
 // fileParallelism when invoked through the root `projects` list, so the pnpm script also
 // passes --no-file-parallelism explicitly; keep both in sync.
 export default defineConfig({
+  esbuild: { tsconfigRaw: { compilerOptions: { experimentalDecorators: true } } },
   test: {
     bail: 1,
+    server: { deps: { inline: [/@mosetta\//] } },
     name: 'integration-exclusive',
     include: ['test/exclusive/*.test.mjs'],
     globalSetup: './test/harness/workerdSweep.mjs',

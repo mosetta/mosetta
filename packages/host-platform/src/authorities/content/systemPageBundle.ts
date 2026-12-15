@@ -14,12 +14,13 @@ import { availableCatalogs, checkPageArtifact, pageArtifacts, readSystemPageJson
 const SCHEMAS = createContentSchemas(serverSchemaBuilder);
 const MAX_ENTRIES = 256;
 const VERSION = /^\d{1,8}\.\d{1,8}\.\d{1,8}$/;
-const SITE_NAMES = new Set(['cabinet', 'docs', 'landing', 'assistant']);
+const SITE_NAMES = new Set(['platform', 'docs', 'landing', 'assistant']);
 
 export interface ISystemPageCommand {
   readonly site: string;
   readonly version: string;
   readonly action: 'plan' | 'apply';
+  readonly cursor?: string;
   readonly digest?: string;
 }
 
@@ -31,12 +32,25 @@ export interface ISystemPageEntry {
   readonly document: IPageDoc | IPrefabDoc;
 }
 
+function editorCommand(value: Record<string, unknown>): ISystemPageCommand {
+  const { version, action, digest, cursor } = value;
+  if (Object.keys(value).some((key) => !['site', 'version', 'action', 'digest', 'cursor'].includes(key))
+    || typeof cursor !== 'string' || cursor.length > 200 || typeof version !== 'string' || !VERSION.test(version)
+    || action !== 'apply' || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new IdentityError('INVALID_REQUEST');
+  return { site: 'editor', version, action, digest, cursor };
+}
+
+function validSystemAction(action: unknown, digest: unknown): action is ISystemPageCommand['action'] {
+  return action === 'plan' && digest === undefined || action === 'apply' && typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest);
+}
+
 export function systemPageCommand(value: unknown): ISystemPageCommand {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new IdentityError('INVALID_REQUEST');
   const { site, version, action, digest } = value as Record<string, unknown>;
+  if (site === 'editor') return editorCommand(value as Record<string, unknown>);
   if (Object.keys(value).some((key) => !['site', 'version', 'action', 'digest'].includes(key))
     || typeof site !== 'string' || !SITE_NAMES.has(site) || typeof version !== 'string' || !VERSION.test(version)
-    || !(action === 'plan' && digest === undefined || action === 'apply' && typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest))) {
+    || !validSystemAction(action, digest)) {
     throw new IdentityError('INVALID_REQUEST');
   }
   return { site, version, action, ...(typeof digest === 'string' ? { digest } : {}) };

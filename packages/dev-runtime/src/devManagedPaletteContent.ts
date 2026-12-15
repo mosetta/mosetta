@@ -2,6 +2,7 @@ import { ContentError, ContentRepository, endpointSpecOf, pageReferences, prefab
 import type { IContentMeta, IPageDoc, IPrefabDoc, TContentKind, TContentSchemas } from '@mosetta/content';
 import { contentBlobOf } from '@mosetta/content/manifest';
 import { metaPath, versionPath } from '@mosetta/content/paths';
+import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import { parseBlueprintRef } from '@mosetta/core/naming';
 import {
   isManagedRoute, makeManagedPaletteChanges, managedPageOffers, managedRouteConflicts,
@@ -16,6 +17,7 @@ import { parseValidatedDocument, resourceTargetDto } from './devContentValidatio
 import { detectVirtualWorkbench } from './devVirtualWorkbench';
 
 export interface IDevPaletteBundle {
+  readonly native?: true;
   readonly pin: { readonly palette: string; readonly version: string };
   readonly url: string;
   readonly pages: Uint8Array | null;
@@ -36,7 +38,7 @@ export interface IDevManagedContentContext {
 function asManagedRelease(bundle: IDevPaletteBundle, assetBase?: string): IManagedPaletteRelease {
   const { palette, version } = bundle.pin;
   return {
-    palette, version, assetBase: assetBase ?? bundle.url,
+    palette, version, source: bundle.native ? PRIMARY_TILE_HOST : undefined, assetBase: assetBase ?? bundle.url,
     bytes: bundle.pages ?? new TextEncoder().encode(JSON.stringify({ format: 1, palette, version, entries: [] })),
   };
 }
@@ -127,9 +129,10 @@ export async function planDevPalettePages(context: IDevManagedContentContext, in
   ]);
   const changes = makeManagedPaletteChanges({ entries: bundle.entries, entities, release, selection, namespace: projectNamespaceOf(config) ?? 'dev' });
   const edited: IResource[] = [];
+  const editor = release.source === PRIMARY_TILE_HOST && release.palette === '@mosetta/editor';
   for (const change of changes) {
     if (change.operation === 'unchanged') continue;
-    if (change.incoming.kind === 'pages' && change.incoming.name === 'workbench' && await detectVirtualWorkbench(context.env)) {
+    if (!editor && change.incoming.kind === 'pages' && change.incoming.name === 'workbench' && await detectVirtualWorkbench(context.env)) {
       throw new SystemPageError('NAME_IN_USE', 'The Workbench page is already present');
     }
     requireServerApproval(change, release.palette, input.access.allowServerActions);

@@ -12,7 +12,7 @@
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
-    "@mosetta/editor": "workspace:*",
+    "@mosetta/editor": "https://codeload.github.com/mosetta/editor/tar.gz/03847118037ea8216bd8e2677c7a0053abdb76c7",
     "@mosetta/react": "workspace:*",
     "@mosetta/router": "workspace:*",
     "@mosetta/runtime": "workspace:*",

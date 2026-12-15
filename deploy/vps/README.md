@@ -217,7 +217,9 @@ node deploy/vps/bootstrap.mjs
    via Garage `s3_web` on `mosetta-code` and `mosetta-cdn`.
 3. Recreates `edge-runtime` if new S3 credentials were written to `.env`.
 4. Applies all SQL migrations from `packages/tenancy/migrations/` onto `sqld`.
-5. Ensures the system `cabinet` and `template` projects exist.
+5. Ensures the system `platform`, `template`, and `landing` projects exist. The public image seeds the
+   portable editor from its package's `site-pages.json`. To include a separate system application
+   in a source installation, set `MOSETTA_PLATFORM_APP_DIR` to its installed checkout before seeding.
 6. Verifies `GET /__mosetta_vps_health__` returns `{ ok: true, mode: "vps", devIdp: false }`.
 
 ## Switching to External S3

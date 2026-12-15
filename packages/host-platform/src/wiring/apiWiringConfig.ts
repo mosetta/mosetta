@@ -166,6 +166,7 @@ export function apiAuthorizationProvidersOf(
   const grouped = new Map<string, string[]>();
   for (const brand of record.palettes ?? []) {
     const owner = record.paletteOwners?.[brand] ?? record.subdomain;
+    if (owner === 'platform' && brand === '@mosetta/platform') continue;
     const list = grouped.get(owner) ?? [];
     list.push(brand);
     grouped.set(owner, list);

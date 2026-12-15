@@ -156,6 +156,22 @@ function callbackOf(execution: IRequestExecution): ICallerFetch {
 }
 
 describe('host execution callback authority', () => {
+  it.each(['anonymous', 'revoked', 'member'])('binds local administration only to a current caller (%s)', async (kind) => {
+    const f = await fixture({ anonymous: kind === 'anonymous', ttlMs: 0 });
+    if (kind === 'revoked') await f.removeAlice();
+    const execute = hostExecutionOf(f.identityPort, f.config, f.ctx);
+    const result = await execute(f.admitted(), { ...TARGET, capabilities: ['admin.api'] });
+    if (kind === 'member') {
+      expect(result).toHaveProperty('callerOutbound');
+      expect(f.captured[0]).toMatchObject({ localOnly: true, credential: expect.any(String) });
+      expect(f.delegate).toHaveBeenCalledTimes(1);
+    } else {
+      expect(result).toMatchObject({ status: 403 });
+      expect(f.create).not.toHaveBeenCalled();
+      expect(f.delegate).not.toHaveBeenCalled();
+    }
+  });
+
   it('grants the exact custom-domain method to an admitted domains action on a supporting host', async () => {
     const f = await fixture();
     const bind = vi.fn().mockResolvedValue({ slot: 'content', seal: {}, admission: {} });

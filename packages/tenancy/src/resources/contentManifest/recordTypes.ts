@@ -96,6 +96,7 @@ export interface IContentSeedDraft {
 }
 
 export interface IContentSeedEntity {
+  readonly paletteOrigin?: IContentPaletteOrigin;
   readonly resourceId: string;
   readonly incarnation: string;
   readonly scopeId: string;

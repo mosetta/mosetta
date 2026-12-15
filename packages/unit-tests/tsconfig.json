@@ -2,6 +2,7 @@
   "extends": "../core/tsconfig.base.json",
   "compilerOptions": {
     "types": ["vitest/globals"],
+    "paths": { "react": ["../react/node_modules/@types/react/index.d.ts"] },
     "noEmit": true,
     // tests import TS sources of sibling packages directly (vitest transforms them)
     "rootDir": "../.."

@@ -35,6 +35,24 @@ function missingConsent(target: IExecutionTarget, source: string, stored?: IPale
   return source !== PRIMARY_TILE_HOST || !stored || !target.capabilities?.includes('host.outbound');
 }
 
+// Private system releases have operator defaults. A user palette needs consent to
+// this exact release. The content authority still independently checks the source.
+function adminAllowed(
+  ...[target, source, parsed, policy]: [IExecutionTarget, string, ReturnType<typeof parseTileId>, IPaletteCapabilityPolicy | undefined]
+): boolean {
+  if (target.optionalCapabilities?.includes('admin.api')) return false;
+  const admin = target.capabilities?.includes('admin.api');
+  if (parsed?.pkg === '@mosetta/platform' && target.endpoint === null && !admin) return false;
+  if (!admin) return true;
+  if (!parsed || source !== PRIMARY_TILE_HOST || target.source.store !== 'provider-private') return false;
+  return parsed.pkg === '@mosetta/editor' || parsed.pkg === '@mosetta/platform' || policy?.version === parsed.version;
+}
+
+function policyFor(stored?: IPaletteCapabilityPolicy): import('./hostExecution').TCapabilityPolicy | undefined {
+  if (!stored) return undefined;
+  return (target, cap) => stored.granted.includes(cap) && (!target.capabilities?.includes(cap) || stored.required.includes(cap));
+}
+
 /** Enforces grants for the real routed module and source on the project's action snapshot. */
 export function projectCapabilityAdmissionOf(readProject: () => Promise<IProjectRecord | null>): TProjectCapabilityAdmission {
   return async (target) => {
@@ -49,14 +67,13 @@ export function projectCapabilityAdmissionOf(readProject: () => Promise<IProject
       || (requiresPaletteConsent(parsed.pkg) && missingConsent(target, source, stored)))) {
       return deny('PALETTE_NOT_CONNECTED', 'The palette is not enabled for this project');
     }
+    if (!adminAllowed(target, source, parsed, stored)) return capabilityForbiddenResponse('admin.api');
     const external = source.startsWith('ext/');
     if (external) {
       const failure = externalApprovalFailure(project, source, parsed, stored, target);
       if (failure) return failure;
     }
-    const evaluation = await evaluateCapabilities(target, stored ? (_target, cap) => (
-      stored.granted.includes(cap) && (!target.capabilities?.includes(cap) || stored.required.includes(cap))
-    ) : undefined);
+    const evaluation = await evaluateCapabilities(target, policyFor(stored));
     if (evaluation.denied) return capabilityForbiddenResponse(evaluation.denied);
     return { evaluation, external, controlled: Boolean(stored) };
   };

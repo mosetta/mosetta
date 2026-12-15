@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { flush } from './flush.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { sharedPages, sharedVersions } from './shared.mjs';
 import { parseDepId } from '../../packages/core/src/naming.mjs';
 import { findHomepagePlaceholderViolations } from '../lint/checkServiceHomepages.mjs';
 
-const apps = new Set(['cabinet', 'docs', 'landing', 'assistant']);
+const apps = new Set(['platform', 'docs', 'landing', 'assistant']);
 const versionRe = /^\d+\.\d+\.\d+$/;
 const cli = fileURLToPath(new URL('../../packages/cli/bin/mosetta.mjs', import.meta.url));
 const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -23,7 +24,7 @@ async function readJson(file) {
 async function build(app, dist, { palette, project, target, cabinet, api }) {
   if (!target || !cabinet || !api) throw new Error('System build requires --target, --cabinet, and --api');
   const { resolveAutoReleased } = await import('../../packages/cli/src/staticBuild.mjs');
-  const targetPath = `palettes/${palette}`;
+  const targetPath = palette === '@mosetta/platform' ? 'platform' : `palettes/${palette}`;
   const known = await resolveAutoReleased(app, { target, cabinet, api, targetPath, project });
   // Hydrated tiles can resolve package stylesheets from the system project's code store.
   const released = Array.from(known?.ids ?? []).filter((id) => !parseDepId(id)?.subpath?.endsWith('.css'));
@@ -33,7 +34,7 @@ async function build(app, dist, { palette, project, target, cabinet, api }) {
     await writeFile(descriptor, JSON.stringify({ released }));
     execFileSync(process.execPath, [
       cli, 'build', '--root', app, '--out', dist, '--target', target, '--cabinet', cabinet,
-      '--api', api, '--target-path', targetPath, '--project', project, '--released', descriptor,
+      '--api', api, '--target-path', targetPath, '--project', project, '--released', descriptor, '--no-showcase',
     ], { stdio: 'inherit' });
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -44,7 +45,7 @@ async function pack(app, dist, palette, version) {
   const directory = path.join(dist, 'public', `${palette}@${version}`);
   const release = await readJson(path.join(directory, 'manifest.json'));
   if (release.pkg !== palette || release.release !== version) throw new Error('Build the matching palette version before packing its pages');
-  const { editorVersion, uiVersion } = await sharedVersions();
+  const { editorVersion, uiVersion, workbench } = await sharedVersions(app);
   const files = new Map();
   const module = await import(pathToFileURL(path.join(app, 'system-pages.mjs')).href);
   const declaration = await module.systemPages({
@@ -60,7 +61,7 @@ async function pack(app, dist, palette, version) {
       return 'mosetta-palette-asset:' + name;
     },
   });
-  const entries = [...declaration, ...await sharedPages({ palette, version, editorVersion, uiVersion })];
+  const entries = [...declaration, ...sharedPages({ editorVersion, workbench })];
   entries.sort((a, b) => `${a.kind}/${a.name}`.localeCompare(`${b.kind}/${b.name}`));
   if (new Set(entries.map((entry) => `${entry.kind}/${entry.name}`)).size !== entries.length) {
     throw new Error('A system page is declared more than once');
@@ -84,37 +85,6 @@ async function pack(app, dist, palette, version) {
   // The static build's loose page files are outside the palette's write scope.
   await rm(path.join(dist, 'public', 'pages'), { recursive: true, force: true });
   console.log(`Packed ${entries.length} system documents in ${palette}@${version}`);
-}
-
-async function flush(params, { api, plan, bundlePath }) {
-  const url = new URL(api);
-  if (url.href !== url.origin + '/' || !['api.mosetta.dev', 'api.mosetta.link', 'api.mosetta.org'].includes(url.hostname)
-    || url.protocol !== 'https:' || url.port) throw new Error('Use an exact https://api.mosetta.{dev,link,org} origin');
-  const token = process.env.MOSETTA_OPERATOR_TOKEN?.trim();
-  if (!token) throw new Error('MOSETTA_OPERATOR_TOKEN is required');
-  const run = async (input) => {
-    const res = await fetch(new URL('/v1/operator/system-pages', url), {
-      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      redirect: 'error', body: JSON.stringify({ ...params, ...input }), signal: AbortSignal.timeout(120_000),
-    });
-    const result = await res.json().catch(() => null);
-    if (!res.ok || result?.ok !== true) {
-      const { code = 'UNKNOWN', message } = result?.error ?? {};
-      const detail = typeof message === 'string' ? `: ${JSON.stringify(message.slice(0, 400))}` : '';
-      throw new Error(`System pages ${input.action} failed (${res.status} ${code})${detail}`);
-    }
-    return result;
-  };
-  const preview = await run({ action: 'plan' });
-  if (bundlePath) {
-    const bytes = await readFile(bundlePath).catch((error) => {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    });
-    if (bytes && preview.digest !== digestOf(bytes)) throw new Error('The released pages differ from the packed palette');
-  }
-  if (plan) return console.log(JSON.stringify(preview));
-  console.log(JSON.stringify(await run({ action: 'apply', digest: preview.digest })));
 }
 
 const { values, positionals } = parseArgs({
