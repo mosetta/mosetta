@@ -3,7 +3,7 @@ import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import { PALETTE_CAPABILITIES_PATH } from './paletteCapabilitiesHttp';
 import { DISTRIBUTIONS_PATH } from './palettesSwitch';
 
-export const RECOVERY_PATH = '/__mosetta__/distributions/recovery';
+export { RECOVERY_PATH } from '../host/gateKeeper';
 
 // Served before site composition. No tile, asset, service worker or action from the broken
 // release is needed. Every write goes through the normal owner or publisher admission.

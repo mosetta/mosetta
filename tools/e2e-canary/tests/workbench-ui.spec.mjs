@@ -1167,7 +1167,8 @@ test('Workbench Domains manages a custom hostname and fits both themes', async (
 
     await test.step('The host restores a disconnected editor on this temporary stage site', async () => {
       const recovery = siteOrigin + '/__mosetta__/distributions/recovery';
-      await page.goto(recovery, { waitUntil: 'domcontentloaded' });
+      const response = await page.goto(recovery, { waitUntil: 'domcontentloaded' });
+      expect(response.status()).toBe(200);
       await expect(page.getByRole('heading', { name: 'Restore Workbench' })).toBeVisible();
       const disabled = await page.evaluate(async () => {
         const path = '/__mosetta__/distributions';

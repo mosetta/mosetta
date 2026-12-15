@@ -17,6 +17,7 @@ export type TGateConfig = IHostConfig;
 // The gate reads the selected credential through one event-local identity port. Public page
 // routing stays anonymous; protected execution obtains fresh bounded access later.
 
+export const RECOVERY_PATH = '/__mosetta__/distributions/recovery';
 const ACTIONS_PREFIX = '/api/server-action/';
 const PREVIEW_PARAM = 'previewToken';
 export { IDENTITY_HEADER };

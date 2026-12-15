@@ -13,7 +13,7 @@ import { BROWSER_SESSION_COOKIE } from '@mosetta/server-action/core';
 import { ProjectAccess } from '@mosetta/server-action/access';
 import { splitPath } from '@mosetta/server/routes';
 import { cookieValues } from '@mosetta/host-platform/tokens';
-import { hostSessionOf, withIdentity } from '@mosetta/host-platform/host';
+import { hostSessionOf, RECOVERY_PATH, withIdentity } from '@mosetta/host-platform/host';
 import type { IHostConfig, IHostIdentity, IHostSession } from '@mosetta/host-platform/host';
 import { IdentityBrowserHttp, BROWSER_IDENTITY_PATH } from '../browser/browserHttp';
 import { AuthErrorBoundary } from '../errors';
@@ -113,6 +113,9 @@ export class IdentityHostAccess implements IHostIdentity {
     ) {
       return false;
     }
+    // A disconnected editor cannot link to the host's read-only recovery form.
+    // Allow address-bar navigation only. Callbacks and writes still require firstParty().
+    if (url.pathname === RECOVERY_PATH && request.method === 'GET' && request.headers.get('sec-fetch-site') === 'none') return true;
     const path = pagePath(url.pathname);
     return this.editPages.some((page) => path === page || path.startsWith((page === '/' ? '' : page) + '/'));
   }

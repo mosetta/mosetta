@@ -62,7 +62,7 @@ function palettesOf(
   const base = codeBase.endsWith('/') ? codeBase : `${codeBase}/`;
   let known = knownPalettes.get(base);
   if (!known) {
-    known = platformDistributions(base);
+    known = platformDistributions(base, 'installed');
     knownPalettes.set(base, known);
   }
   return {

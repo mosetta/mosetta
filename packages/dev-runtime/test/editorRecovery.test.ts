@@ -8,7 +8,7 @@ const bootstrap = 'e'.repeat(96);
 const path = '/__mosetta__/distributions/recovery';
 
 function brokenEditor() {
-  const index = JSON.stringify({ version: 1, palettes: { [palette]: { latest: version, versions: [version] } } });
+  const index = JSON.stringify({ version: 1, palettes: { [palette]: { latest: version, versions: [version], internal: true } } });
   const base = { version: 1, pkg: palette, release: version };
   const id = palette + '@' + version;
   const actions = [{ name: 'save', capabilities: ['admin.api', 'content.read'], input: { type: 'object' } }];

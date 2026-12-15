@@ -46,13 +46,13 @@ export interface IProjectPorts extends IHostPorts {
 const DISTRIBUTIONS_TTL_MS = 60_000;
 
 /** Reads the platform's public catalog of distributions and caches it for one minute. */
-export function platformDistributions(base: string): () => Promise<readonly IPlatformDistribution[]> {
+export function platformDistributions(base: string, context: 'setup' | 'installed' = 'setup'): () => Promise<readonly IPlatformDistribution[]> {
   let kept: { at: number; list: readonly IPlatformDistribution[] } | null = null;
   return async () => {
     if (kept && Date.now() - kept.at < DISTRIBUTIONS_TTL_MS) return kept.list;
     const res = await fetch(`${base}${STORE_INDEX_KEY}`);
     if (!res.ok) throw new HostPlatformUnavailableError(`the platform's catalog: ${res.status}`);
-    kept = { at: Date.now(), list: platformDistributionsOf(await res.json(), base) };
+    kept = { at: Date.now(), list: platformDistributionsOf(await res.json(), base, context) };
     return kept.list;
   };
 }

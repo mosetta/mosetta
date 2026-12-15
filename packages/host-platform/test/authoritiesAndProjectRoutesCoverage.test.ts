@@ -275,14 +275,19 @@ describe('provisioningStores', () => {
 
     // platformDistributionsOf & distributionsIssue
     expect(platformDistributionsOf(null, 'https://cdn.test/')).toEqual([]);
-    const dists = platformDistributionsOf({
+    const indexForSwitch = {
       version: 1,
       palettes: {
         '@mosetta/base': { latest: '1.0.0', versions: ['1.0.0'], title: 'Base', base: true, description: 'Core', icon: 'i.svg', cover: 'c.png', source: 'https://github.com/m/b' },
+        '@mosetta/editor': { latest: '1.0.0', versions: ['1.0.0'], internal: true },
         '@mosetta/internal': { latest: '1.0.0', versions: ['1.0.0'], internal: true },
         '@mosetta/blog': { latest: '2.0.0', versions: ['2.0.0'] },
       },
-    }, 'https://cdn.test/');
+    };
+    const dists = platformDistributionsOf(indexForSwitch, 'https://cdn.test/');
+    const installed = platformDistributionsOf(indexForSwitch, 'https://cdn.test/', 'installed');
+    expect(distributionsIssue(installed, ['@mosetta/editor'])).toBeNull();
+    expect(distributionsIssue(installed, ['@mosetta/internal'])?.code).toBe('UNKNOWN_DISTRIBUTION');
     expect(dists).toHaveLength(2);
     expect(dists[0]).toMatchObject({ namespace: '@mosetta/base', base: true, iconUrl: 'https://cdn.test/@mosetta/base@1.0.0/i.svg' });
     expect(dists[1]).toMatchObject({ namespace: '@mosetta/blog', title: '@mosetta/blog', base: false });

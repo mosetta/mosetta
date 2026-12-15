@@ -188,7 +188,7 @@ export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror:
                 await reply.body?.cancel();
                 return [];
               }
-              return platformDistributionsOf(await reply.json(), base);
+              return platformDistributionsOf(await reply.json(), base, 'installed');
             },
             set: (disabled) => registry.setDisabledDistributions(PROJECT_ID, disabled),
           }, true);

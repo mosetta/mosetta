@@ -157,8 +157,8 @@ export async function markSiteChanged(store: IContentStore): Promise<void> {
   await contentDocuments(store).write(GENERATION_PATH, { at: new Date().toISOString(), id: crypto.randomUUID() });
 }
 
-/** The store `index.json`'s palettes as an owner chooses them — internal distributions left out. */
-export function platformDistributionsOf(rawIndex: unknown, base: string): IPlatformDistribution[] {
+/** Only an existing project with a host recovery door can disconnect its internal editor. */
+export function platformDistributionsOf(rawIndex: unknown, base: string, context: 'setup' | 'installed' = 'setup'): IPlatformDistribution[] {
   const index = parseStoreIndex(rawIndex);
   if (!index) return [];
   const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
@@ -167,7 +167,7 @@ export function platformDistributionsOf(rawIndex: unknown, base: string): IPlatf
   );
   const out: IPlatformDistribution[] = [];
   for (const [namespace, entry] of Object.entries(index.palettes)) {
-    if (entry.internal === true) continue;
+    if (entry.internal === true && !(context === 'installed' && namespace === '@mosetta/editor')) continue;
     const optional = Object.fromEntries(Object.entries({
       description: text(entry.description),
       iconUrl: file(namespace, entry.latest, entry.icon),

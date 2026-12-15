@@ -168,6 +168,25 @@ describe('Root source-qualified invocation ports', () => {
     expect(f.platform).toHaveLength(0);
   });
 
+  it('recognises the owner on direct recovery navigation without delegating the browser credential', async () => {
+    const { env } = await fixture('anonymous');
+    const path = '/__mosetta__/distributions/recovery';
+    const headers = { cookie: BROWSER_SESSION_COOKIE + '=' + COOKIE, 'sec-fetch-site': 'none',
+      'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+    const access = (route: string, init?: RequestInit) => new IdentityHostAccess(
+      new Request(SITE + route, { headers, ...init }), PROJECT, env,
+    );
+    const navigation = access(path);
+    expect((await navigation.caller())?.person.id).toBe('alice');
+    expect(await navigation.callbackCaller()).toBeNull();
+    expect(await navigation.bindInvocation(() => ({ fetch: () => Promise.resolve(new Response()) }))).toBeNull();
+    expect(await access(path + '/other').caller()).toBeNull();
+    expect(await access(path, { method: 'POST' }).caller()).toBeNull();
+    for (const [name, value] of [['sec-fetch-site', 'cross-site'], ['sec-fetch-dest', 'iframe'], ['origin', 'https://other.test']] as const) {
+      expect(await access(path, { headers: { ...headers, [name]: value } }).caller()).toBeNull();
+    }
+  });
+
   it('freezes explicit credential selection and excludes the cross-site editor navigation cookie exception from native ports', async () => {
     const f = await fixture('program');
     await f.run();
