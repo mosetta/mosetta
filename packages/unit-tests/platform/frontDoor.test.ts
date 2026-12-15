@@ -50,6 +50,30 @@ describe('the front door', () => {
     expect(seen[0].headers.get('accept')).toBe('text/html');
   });
 
+  it('forwards anonymous batches to the site that served the page without redirecting the browser', async () => {
+    const { seen, binding } = platformSeeing(() => new Response(null, { status: 202 }));
+    const door = frontDoorOf('front.test', 'https://cabinet.test', 'site.test', binding)!;
+    const front = siteFrontOf('site.test', binding)!;
+    const batch = (origin: string) => new Request(origin + '/__mosetta__/t', {
+      method: 'POST', headers: { origin, cookie: 'private', authorization: 'private' }, body: 'batch',
+    });
+    const apex = await serveFrontDoor(batch('https://front.test'), door);
+    const cabinet = await serveSiteFront(batch('https://cabinet.test'), front, () => Promise.resolve(new Response(null, { status: 404 })));
+    expect([apex.status, cabinet.status]).toEqual([202, 202]);
+    expect(seen).toHaveLength(2);
+    for (const request of seen) {
+      expect(request.url).toBe('https://site.test/__mosetta__/t');
+      expect(request.headers.get('origin')).toBe('https://site.test');
+      expect(request.headers.has('cookie')).toBe(false);
+      expect(request.headers.has('authorization')).toBe(false);
+      expect(await request.text()).toBe('batch');
+    }
+    const foreign = batch('https://front.test');
+    foreign.headers.set('origin', 'https://external.test');
+    await serveFrontDoor(foreign, door);
+    expect(seen[2].headers.get('origin')).toBe('https://external.test');
+  });
+
   it('a redirect of the landing keeps the visitor on this host', async () => {
     const { binding } = platformSeeing((request) => new Response(null, { status: 301, headers: { location: new URL('/new', request.url).toString() } }));
     const door = frontDoorOf('mosetta.org', CABINET, 'landing.mosetta.app', binding)!;

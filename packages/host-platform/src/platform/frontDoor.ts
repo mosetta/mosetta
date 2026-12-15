@@ -1,3 +1,4 @@
+import { TELEMETRY_BEACON_PATH } from '../host/hostTelemetry';
 import type { IHttpFetcher } from '../internal/internalAuth';
 
 /** Public landing/front routing contains no asserted identity or caller credential. */
@@ -100,6 +101,10 @@ async function forwardToSite(options: IForwardToSiteOptions): Promise<Response> 
 export async function serveFrontDoor(request: Request, door: IFrontDoor): Promise<Response> {
   const url = new URL(request.url);
   const cabinet = door.cabinetOrigin + url.pathname + url.search;
+  // A page posts its batch to the origin that served it. Redirecting drops the browser's beacon.
+  if (door.landing && url.pathname === TELEMETRY_BEACON_PATH) {
+    return forwardToSite({ request, siteHost: door.landing.host, through: door.landing.platform });
+  }
   if (CABINET_PATH_RE.test(url.pathname)) return moved(cabinet, 308);
   return door.landing ? forwardToSite({ request, siteHost: door.landing.host, through: door.landing.platform }) : moved(cabinet, 302);
 }
@@ -120,7 +125,7 @@ export async function serveSiteFront(
     const domain = front.site.split('.').slice(1).join('.');
     return forwardToSite({ request, siteHost: word[1] + '.' + domain, through: front.platform, forward, path: '/__mosetta__/' + word[2] });
   }
-  if (url.pathname.startsWith('/__mosetta__/')) return own(request);
+  if (url.pathname !== TELEMETRY_BEACON_PATH && url.pathname.startsWith('/__mosetta__/')) return own(request);
   if (url.pathname === '/workbench' || url.pathname.startsWith('/workbench/')) return moved('https://' + front.site + url.pathname + url.search, 308);
   return forwardToSite({
     request,
