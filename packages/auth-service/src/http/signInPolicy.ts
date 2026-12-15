@@ -49,3 +49,17 @@ export function parseLongSessionSubjects(raw: string | undefined): ReadonlySet<s
   const subjects = new Set(raw.split(',').map((entry) => entry.trim()).filter(Boolean).slice(0, 32));
   return subjects.size > 0 ? subjects : undefined;
 }
+
+export async function parseE2eBody(request: Request): Promise<{ email: string; subject: string; login: string } | null> {
+  let raw: { email?: unknown; name?: unknown; subject?: unknown };
+  try {
+    raw = (await request.json()) as { email?: unknown; name?: unknown; subject?: unknown };
+  } catch {
+    // safe: malformed JSON body is rejected with HTTP 400 INVALID_REQUEST
+    return null;
+  }
+  const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  const subject = typeof raw.subject === 'string' && raw.subject.trim() ? raw.subject.trim() : `e2e:${email}`;
+  const login = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : email;
+  return { email, subject, login };
+}

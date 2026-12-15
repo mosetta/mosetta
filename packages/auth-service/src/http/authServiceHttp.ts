@@ -10,7 +10,7 @@ import { IdentityDeviceHttp } from './deviceHttp';
 import { IdentityInvitationHttp } from './invitationHttp';
 import type { IIdentityRuntime } from './runtime';
 import { IdentitySignIn } from './signIn';
-import type { IIdentitySignInConfig } from './signIn';
+import type { TIdentitySignInConfig } from './signIn';
 
 export interface IAuthServiceHttpDependencies {
   readonly origin: string;
@@ -18,7 +18,7 @@ export interface IAuthServiceHttpDependencies {
   readonly runtime: () => IIdentityRuntime;
   readonly sessions: () => IBrowserSessionStore;
   readonly invitations: (token: string) => SqlProjectInvitations;
-  readonly signInConfig: (runtime: IIdentityRuntime) => IIdentitySignInConfig;
+  readonly signInConfig: (runtime: IIdentityRuntime) => TIdentitySignInConfig;
   readonly clientIp?: (request: Request) => string | undefined;
 }
 
@@ -57,7 +57,7 @@ export class AuthServiceHttp {
 
   private async dispatchSignedInUi(request: Request, runtime: IIdentityRuntime): Promise<Response> {
     const config = this.deps.signInConfig(runtime);
-    const signIn = new IdentitySignIn(config);
+    const signIn = new IdentitySignIn(config, this.deps.clientIp);
     const invitation = await new IdentityInvitationHttp(config.origin, (token) => this.deps.invitations(token), signIn).handle(request);
     if (invitation) return invitation;
     const account = await new IdentityAccountHttp(config.origin, config.home, signIn, runtime.account, runtime.accountRecords, runtime.authorization).handle(request);

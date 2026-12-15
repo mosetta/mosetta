@@ -9,7 +9,8 @@
   ],
   "exports": {
     ".": "./src/auth-service.ts",
-    "./consumer": "./src/consumerEntry.ts"
+    "./consumer": "./src/consumerEntry.ts",
+    "./node": "./src/local/nodeScrypt.ts"
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",
@@ -30,5 +31,8 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "devDependencies": {
+    "@types/node": "*"
   }
 }

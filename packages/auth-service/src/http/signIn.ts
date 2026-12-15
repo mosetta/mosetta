@@ -6,24 +6,24 @@ import { BrowserSessionLocator } from '../browser/browserSessionStore';
 import type { IBrowserSessionBinding, IBrowserSessionStore } from '../browser/browserSessionStore';
 import { AuthCookies } from '../cookies/cookies';
 import { AuthErrorBoundary } from '../errors';
+import type { LocalCredentials } from '../local/localCredentials';
+import { LocalSignInHttp } from '../local/localSignInHttp';
 import type { VerifiedOidcPeople } from '../oidc/verifiedPeople';
 import { IdentityReplies } from '../transport/transport';
 import { signedOutPage, signInFailedPage } from '../ui/identityPage';
 import { AuthHttpProtocol } from './httpProtocol';
 import type { IIdentityRuntime } from './runtime';
-import { constantTimeEqual, E2E_SECRET_MIN_LEN, resolveE2eSignInConfig } from './signInPolicy';
+import { constantTimeEqual, E2E_SECRET_MIN_LEN, parseE2eBody, resolveE2eSignInConfig } from './signInPolicy';
 import type { IE2eSignInConfig } from './signInPolicy';
 
 export { resolveE2eSignInConfig };
 export type { IE2eSignInConfig };
 
-export interface IIdentitySignInConfig {
+interface ISignInBase {
   readonly origin: string;
   readonly home: string;
-  readonly provider: OidcProvider;
   readonly sessions: IBrowserSessionStore;
   readonly runtime: IIdentityRuntime;
-  readonly people: Pick<VerifiedOidcPeople, 'signIn'>;
   readonly revokeUpstream?: (personId: string) => Promise<void>;
   /** Operator-configured OIDC subjects or person IDs that receive 365-day browser sessions (e.g. E2E canary accounts). */
   readonly longSessionSubjects?: ReadonlySet<string>;
@@ -33,15 +33,34 @@ export interface IIdentitySignInConfig {
   readonly e2eSignIn?: IE2eSignInConfig;
 }
 
+export interface IIdentitySignInConfig extends ISignInBase {
+  readonly provider: OidcProvider;
+  readonly people: Pick<VerifiedOidcPeople, 'signIn'>;
+  readonly local?: never;
+}
+
+export type TIdentitySignInConfig = IIdentitySignInConfig | (ISignInBase & { readonly provider?: never; readonly local: LocalCredentials });
+
 const attemptCookie = (state: string): string => IDENTITY_COOKIE_PREFIX + 'oidc-' + state;
-const SIGN_IN_PATHS = new Set(['/start', '/callback/oidc', '/logout', '/signed-out', '/e2e/sign-in']);
+const SIGN_IN_PATHS = new Set(['/start', '/login', '/callback/oidc', '/logout', '/signed-out', '/e2e/sign-in']);
 const E2E_SESSION_TTL_SECONDS = 3600;
 
 /** Interactive root sign-in. OIDC credentials stay between the provider and the trusted host. */
 export class IdentitySignIn {
   private readonly selected = new WeakMap<Request, Promise<{ access: string; binding: IBrowserSessionBinding | null } | null>>();
 
-  constructor(private readonly config: IIdentitySignInConfig) {}
+  readonly local?: LocalSignInHttp;
+
+  constructor(private readonly config: TIdentitySignInConfig, clientIp?: (request: Request) => string | undefined) {
+    const store = config.local;
+    if (store) this.local = new LocalSignInHttp({
+      store, origin: config.origin, clientIp,
+      complete: async (proof, target) => {
+        const session = await this.completeSignIn(proof.person_id, { label: 'Browser', check: () => store.assertCurrent(proof) });
+        return AuthHttpProtocol.redirect(this.returnTo(target), { status: 303, cookies: [session.cookie] });
+      },
+    });
+  }
 
   private returnTo(candidate: string | null): string {
     if (!candidate || candidate.length > 4096) return this.config.home;
@@ -113,6 +132,7 @@ export class IdentitySignIn {
   }
 
   private async start(url: URL): Promise<Response> {
+    if (!this.config.provider) throw new IdentityError('INVALID_CONFIG');
     const started = await this.config.provider.begin(this.config.origin + '/callback/oidc', this.returnTo(url.searchParams.get('return')));
     // Reaching /start means there is no active Mosetta session (first visit, expired, or after Sign out).
     // Ask the upstream OIDC provider to show its sign-in screen so switching accounts works after Sign out.
@@ -125,7 +145,7 @@ export class IdentitySignIn {
 
   private async completeSignIn(
     personId: string,
-    options: { readonly label: string; readonly ttlSeconds?: number; readonly onInstall?: () => void },
+    options: { readonly label: string; readonly ttlSeconds?: number; readonly onInstall?: () => void; readonly check?: () => Promise<void> },
   ): Promise<{ readonly cookie: string; readonly expiresAt: number }> {
     const tokens = await this.config.runtime.manager.open({
       personId,
@@ -136,6 +156,7 @@ export class IdentitySignIn {
     const identifier = IdentitySecrets.random();
     options.onInstall?.();
     try {
+      await options.check?.();
       const slot = await BrowserSessionLocator.open(this.config.sessions, this.config.origin, identifier);
       IdentityReplies.value(await slot.install(tokens));
     } catch (error) {
@@ -155,7 +176,7 @@ export class IdentitySignIn {
     const stateValid = AuthHttpProtocol.isOpaqueToken(state);
     let browserToken: string | null = null;
     try {
-      if (!stateValid) throw new IdentityError('INVALID_SIGN_IN');
+      if (!stateValid || !this.config.provider) throw new IdentityError('INVALID_SIGN_IN');
       browserToken = AuthCookies.value(request, attemptCookie(state));
       phase = 'provider';
       const signed = await this.config.provider.finish(url.searchParams, browserToken ?? '');
@@ -213,20 +234,6 @@ export class IdentitySignIn {
     return Response.json({ error: { code } }, { status, headers: { 'cache-control': 'no-store' } });
   }
 
-  private static async parseE2eBody(request: Request): Promise<{ email: string; subject: string; login: string } | null> {
-    let raw: { email?: unknown; name?: unknown; subject?: unknown };
-    try {
-      raw = (await request.json()) as { email?: unknown; name?: unknown; subject?: unknown };
-    } catch {
-      // safe: malformed JSON body is rejected with HTTP 400 INVALID_REQUEST
-      return null;
-    }
-    const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
-    const subject = typeof raw.subject === 'string' && raw.subject.trim() ? raw.subject.trim() : `e2e:${email}`;
-    const login = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : email;
-    return { email, subject, login };
-  }
-
   private async e2eSignIn(request: Request): Promise<Response> {
     const e2e = this.config.e2eSignIn;
     if (!e2e || e2e.secret.length < E2E_SECRET_MIN_LEN || e2e.audience === 'mosetta:prod') {
@@ -235,7 +242,7 @@ export class IdentitySignIn {
     if (request.method !== 'POST') return AuthHttpProtocol.methodNotAllowed('POST');
     const match = /^Bearer[ \t]+(\S+)$/i.exec(request.headers.get('authorization') ?? '');
     if (!match || !constantTimeEqual(match[1], e2e.secret)) return IdentitySignIn.e2eError(403, 'FORBIDDEN');
-    const parsed = await IdentitySignIn.parseE2eBody(request);
+    const parsed = await parseE2eBody(request);
     if (!parsed) return IdentitySignIn.e2eError(400, 'INVALID_REQUEST');
     if (!parsed.email || !e2e.allowlist.has(parsed.email)) return IdentitySignIn.e2eError(403, 'FORBIDDEN');
     const person = await this.config.runtime.people.signIn({ issuer: e2e.issuer, subject: parsed.subject, login: parsed.login });
@@ -273,9 +280,13 @@ export class IdentitySignIn {
     if (!SIGN_IN_PATHS.has(url.pathname)) return null;
     if (url.origin !== this.config.origin) return new Response(null, { status: 404 });
     if (url.pathname === '/e2e/sign-in') return this.e2eSignIn(request);
-    const method = url.pathname === '/logout' ? 'POST' : 'GET';
-    if (request.method !== method) return AuthHttpProtocol.methodNotAllowed(method);
     try {
+      if (this.local && url.pathname !== '/logout' && url.pathname !== '/signed-out') {
+        return await this.local.handle(request, url, this.returnTo(url.searchParams.get('return')));
+      }
+      if (url.pathname === '/login') return new Response(null, { status: 404 });
+      const method = url.pathname === '/logout' ? 'POST' : 'GET';
+      if (request.method !== method) return AuthHttpProtocol.methodNotAllowed(method);
       if (url.pathname === '/signed-out') return signedOutPage('/start');
       if (url.pathname === '/start') return await this.start(url);
       if (url.pathname === '/callback/oidc') return await this.finish(request, url);

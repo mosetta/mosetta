@@ -91,7 +91,7 @@ export {
 } from './http/runtime';
 export type { IAuthRuntimeConfig, IAuthSignInOptions, IIdentityRuntime } from './http/runtime';
 export { IdentitySignIn } from './http/signIn';
-export type { IIdentitySignInConfig } from './http/signIn';
+export type { IIdentitySignInConfig, TIdentitySignInConfig } from './http/signIn';
 export { IDENTITY_ACCOUNT_PATH, IdentityAccountHttp } from './http/accountHttp';
 export { IdentityAuthorizeHttp } from './http/authorizeHttp';
 export { IdentityDeviceHttp } from './http/deviceHttp';
@@ -129,3 +129,7 @@ export { hostSessionOf } from './consumer/hostIdentity';
 export type { IHostIdentity, IHostSession } from './consumer/hostIdentity';
 export { IdentityApiAccess, apiCallerJson, apiIdentityDiscovery, apiIdentityFailure } from './consumer/apiAccess';
 export type { IApiIdentity } from './consumer/apiAccess';
+
+export { LocalCredentials } from './local/localCredentials';
+export type { TLocalPasswordDeriver } from './local/localCredentials';
+export { createLocalSignInConfig } from './local/localSignInConfig';

@@ -19,7 +19,7 @@ export class IdentityInvitationHttp {
   constructor(
     private readonly origin: string,
     private readonly runtime: (token: string) => SqlProjectInvitations,
-    private readonly signIn?: Pick<IdentitySignIn, 'access'>,
+    private readonly signIn?: Pick<IdentitySignIn, 'access' | 'local'>,
   ) {}
 
   private async access(request: Request): Promise<string | null> {
@@ -91,6 +91,7 @@ export class IdentityInvitationHttp {
     if (secrets.length !== 1 || !AuthHttpProtocol.isOpaqueToken(secrets[0])) throw new IdentityError('INVALID_REQUEST');
     const token = await this.access(request);
     if (!token) {
+      if (this.signIn?.local) return this.signIn.local.invite(request, secrets[0]);
       return AuthHttpProtocol.redirect(this.origin + '/start?return=' + encodeURIComponent(this.origin + '/invite'), { status: 303 });
     }
     const invitations = this.runtime(token);
