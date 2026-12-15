@@ -39,6 +39,9 @@
     "packages/editor": {
       "minLines": 90.5
     },
+    "packages/fs-media": {
+      "minLines": 99.5
+    },
     "packages/github": {
       "minLines": 98.5
     },

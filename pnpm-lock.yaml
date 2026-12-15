@@ -471,6 +471,18 @@ importers:
         specifier: '*'
         version: 19.2.3(@types/react@19.2.17)
 
+  packages/fs-media:
+    dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mosetta/s3-media':
+        specifier: workspace:*
+        version: link:../s3-media
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
+
   packages/github:
     dependencies:
       '@mosetta/core':
