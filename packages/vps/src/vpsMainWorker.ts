@@ -4,7 +4,7 @@ import { scheduleMediaMaintenance } from '@mosetta/media';
 // - Zero Durable Objects: all host state is mediated through stateless portable ports
 //   (`IDatabaseRpc`, `IStoreCapability`, `IRateLimiter`, `IBrowserSessionBinding`, `IWorkerLoader`).
 // - Per-request capabilities stay bound until streaming/SSE responses finish or abort (`AbortSignal`).
-// - `devIdp` is strictly for `deploy/local` development; production VPS deployments use real OIDC.
+// - `devIdp` is strictly for `deploy/local` development; single-container deployments support local and external sign-in.
 // - Optional multi-node clustering (`NATS_URL` / `SQLD_SHARDS`) binds cluster traffic exclusively to
 //   `CLUSTER_BIND_IP` and degrades transparently to single-node local behavior when unset.
 import type { IIdentityConsumerEnv } from '@mosetta/auth-service';
@@ -157,7 +157,8 @@ function createVpsLoader(options: {
   return runtime.loader ?? new EdgeRuntimeWorkerLoader(runtime.edgeHost, {
     isolatesDir: env.EDGE_ISOLATES_DIR?.trim() || '/var/lib/mosetta/isolates',
     maxWarmIsolates: parsePositiveInt(env.EDGE_MAX_WARM_ISOLATES, 64),
-    capPort: egressPort(env.EDGE_EGRESS_PORT, parsePositiveInt(env.PORT, 9000)),
+    capHost: env.EGRESS_HOST,
+    capPort: egressPort(env.EGRESS_PORT ?? env.EDGE_EGRESS_PORT, parsePositiveInt(env.PORT, 9000)),
     now: runtime.now,
     publicReadOrigins: [cfg.codeOrigin, cfg.cdnOrigin].filter(Boolean),
     publicReadFetch,

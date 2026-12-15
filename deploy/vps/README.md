@@ -1,16 +1,130 @@
-# Self-Hosted VPS Deployment
+# Self-host mosetta on one VPS
 
-Run the full Mosetta platform on any Linux VPS (or single VM) with Docker Compose — zero
-Cloudflare bindings, zero Durable Objects.
+Point the domain and its wildcard DNS record at the server. Allow TCP ports 80 and 443.
+The default image includes the edge runtime, sqld, Caddy and one Node supervisor.
 
-## Quick Install (Docker Only — Recommended)
+```sh
+docker run -d --name mosetta --restart unless-stopped --stop-timeout 45 \
+  -p 80:80 -p 443:443 -v mosetta_data:/data ghcr.io/mosetta/mosetta
+docker logs mosetta
+```
 
-No `git`, `Node.js`, or `pnpm` is required on the VPS. Point `A` records for `<PLATFORM_DOMAIN>`
-and `*.<PLATFORM_DOMAIN>` at your VPS IP and run:
+The installer runs the same image. Set `MOSETTA_ENV_FILE` to pass a private Docker env file.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/mosetta/mosetta/main/deploy/vps/install.sh | sh
 ```
+
+## First sign-in
+
+Use a trusted connection for setup. Before the server knows its domain the wizard uses HTTP.
+For example, run `ssh -L 8088:127.0.0.1:80 user@your-vps` from your laptop and open
+`http://127.0.0.1:8088/setup`. Enter the token printed in the container log, the domain
+(without a scheme), owner email and a password of 12–256 characters. Wait for the ready
+message and open `https://platform.example.com`. Caddy obtains certificates on demand.
+The wizard closes after submission. Once configured, `/setup` returns 410.
+Invite team members in the cabinet. A new member opens the invitation, sets a password,
+then confirms the offered roles. No mail server is required.
+
+```sh
+docker exec -it mosetta mosetta-vps reset-password person@example.com
+docker exec mosetta mosetta-vps status
+docker exec mosetta mosetta-vps config
+```
+
+Reset reads a new password from the terminal or stdin and revokes existing sessions.
+For OIDC, register `https://auth.example.com/callback/oidc` with the provider. Use the
+issuer, client ID, client secret and the owner's exact subject (`sub`) in the wizard.
+To switch an existing installation, first link each account with a trusted subject.
+Then configure the provider and restart. Password login is disabled while OIDC is enabled.
+
+```sh
+docker exec mosetta mosetta-vps link-oidc person@example.com https://idp.example.com subject-id
+# Put OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in a private JSON object.
+docker exec -i mosetta mosetta-vps configure < private-oidc.json
+docker restart -t 45 mosetta
+```
+
+The CLI talks to a token-protected API on 127.0.0.1:9002. GET /status reports processes,
+limits, sqldBytes, cacheBytes and diskFreeBytes. GET /config reads infrastructure settings.
+POST /config accepts a JSON patch for OIDC, TLS, cache size, public origins, egress,
+builder and telemetry URLs. Changes take effect on restart. Environment variables take
+precedence. Keep ports 8080–8082 and 9000–9004 private. User workers have only the
+egress destination on 127.0.0.1:9001. Use `EGRESS_URL` for an external compatible HTTP proxy.
+`MOSETTA_TLS=off` serves HTTP behind a TLS-terminating ingress that preserves Host.
+Browser origins still use HTTPS.
+
+## Storage and recovery
+
+By default, keep the entire volume. It holds the database, object tree and index, config,
+secrets and certificates. Schedule your own volume snapshots. The single image has no
+backup daemon. For passive S3 recovery, create five **distinct** buckets and provide a
+private env file at first boot with `docker run --env-file /secure/mosetta.env ...`.
+Replace the example bucket names with your own. Keep the master key and credentials off
+the VPS as well. A fresh key can be generated with `openssl rand -hex 32`.
+
+```ini
+S3_ENDPOINT=https://s3.example.com
+S3_REGION=us-east-1
+S3_ACCESS_KEY_ID=<access-key>
+S3_SECRET_ACCESS_KEY=<secret>
+S3_BUCKET_PROJECTS=mosetta-projects
+S3_BUCKET_CODE=mosetta-code
+S3_BUCKET_CODE_PRIVATE=mosetta-code-private
+S3_BUCKET_CDN=mosetta-cdn
+S3_BUCKET_STATE=mosetta-state
+MOSETTA_MASTER_KEY=<random-key-at-least-32-characters>
+FS_CACHE_MAX_MB=512
+```
+
+Use a dedicated private state bucket per installation. Grant bucket listing, read, write
+and delete access. Keep projects and private code private. Only the public code and CDN
+buckets may be served by a CDN. Set `CODE_PUBLIC_ORIGIN` and `CDN_PUBLIC_ORIGIN` to its
+HTTPS origins. Configure GET/HEAD CORS, ETag and cache headers there. Code pointers
+are committed in SQL, then projected asynchronously to the same bucket keys. Allow for
+propagation time. Every key has a one-second cooldown, including after failed writes.
+
+With S3 alone, files are written through and the disk cache is bounded. The database and
+installation settings still require local persistence. Adding a master key at first boot
+enables authenticated encryption of config and secrets in `meta/state.enc`, continuous
+sqld bottomless replication and metadata backups. The key protects the settings object.
+Use bucket access controls and storage encryption for database and object data.
+
+After a node failure, ensure the old primary is stopped. Wait 30 seconds for its lease
+to expire, then run the same image with the same env file and an empty volume. The
+supervisor recovers settings and keys, sqld restores namespaces on demand and files
+are fetched from S3. Replication is asynchronous with a one-second batch interval.
+Writes still in flight can be lost. Stores without atomic conditional creation log a
+warning and use node identity and expiry checks. Guarantee a single writer externally
+on those stores. Keep versioning or independent snapshots to recover accidental deletions.
+
+## Scaling and upgrades
+
+- A primary keeps its databases under `/data/sqld`. Defaults include 32 MiB replication
+  logs, a 300-second checkpoint interval, 25% soft and 30% hard SQLite heap limits, and
+  16–32 active namespaces on small machines. Override via `SQLD_MAX_LOG_SIZE`,
+  `SQLD_CHECKPOINT_INTERVAL_S`, `SQLD_SOFT_HEAP_LIMIT_MB`, `SQLD_HARD_HEAP_LIMIT_MB`,
+  `SQLD_MAX_ACTIVE_NAMESPACES`, `SQLD_MAX_CONCURRENT_CONNECTIONS`, `SQLD_MAX_CONCURRENT_REQUESTS`,
+  `SQLD_MAX_RESPONSE_SIZE`, `SQLD_MAX_TOTAL_RESPONSE_SIZE` and `TOKIO_WORKER_THREADS`.
+- On a private network, enable `SQLD_GRPC_LISTEN_ADDR` on the primary. Use the same S3
+  recovery settings and `SQLD_PRIMARY_GRPC_URL=http://primary:5001` on the worker.
+  Replicas never run bottomless or seed the registry. Restrict gRPC to trusted workers.
+  Supply `SQLD_PRIMARY_URL` and `SQLD_ADMIN_URL` when using separate primary HTTP services.
+- For an external database, set `SQLD_URL` to the Hrana base URL, plus `SQLD_AUTH_TOKEN`
+  if needed. Configure `SQLD_ADMIN_URL` and `SQLD_NAMESPACE_URL` for namespace provisioning
+  and routing. No local sqld runs. For ephemeral containers share S3, installation keys
+  and configuration across nodes. Keep database backups with the database operator.
+- Set `BUILDER_URL` to a separate trusted build broker for server-side palette builds.
+  Only that broker needs a Docker socket. New palettes use the published author SDK
+  shipped with the UI kit. `TELEMETRY_INGEST_URL` points to an optional external service.
+- To upgrade, pull the image, stop the old container with `docker stop -t 45 mosetta`,
+  remove the stopped container and repeat the original run command with the same volume
+  and settings. Registry migrations and system seeds run during startup.
+
+## Compose deployment for clusters
+
+For the existing multi-container stack with Garage and optional Pocket ID use
+`sh install.sh cluster`. The compose commands below apply to this stack.
 
 The interactive installer generates all cryptographic secrets into `/opt/mosetta/.env`, optionally
 enables the built-in **Pocket ID** OIDC server (`--profile idp`) and automated offsite S3 backups

@@ -80,6 +80,7 @@ export class VpsApiGateway {
       CABINET_ORIGIN: optStr(cfg.cabinetOrigin),
       OPERATOR_PERMISSION: optStr(env.OPERATOR_PERMISSION),
       SOURCE_MAP_TOKEN: optStr(env.SOURCE_MAP_TOKEN),
+      PALETTE_FRAMEWORK_VERSION: optStr(env.PALETTE_FRAMEWORK_VERSION),
       BUILDER_VERSION: strOr(env.BUILDER_VERSION, '0.0.14'),
       NPM_REGISTRY: optStr(env.NPM_REGISTRY),
       ROOT_SOURCE_MODE: strOr(env.ROOT_SOURCE_MODE, 'origin'),
@@ -171,7 +172,9 @@ export class VpsApiGateway {
       authenticate: () => identity.person(),
       tools: (caller, toolReq) => {
         const reachOpts = { clientIp: caddyClientIp, clientIpHeader: VPS_CLIENT_IP_HEADER, scheme };
-        const gateway = `http://${EGRESS_HOST}:${egressPort(this.opts.config.env.EDGE_EGRESS_PORT, Number(this.opts.config.env.PORT ?? 9000))}/fetch`;
+        const { env } = this.opts.config;
+        const port = egressPort(env.EGRESS_PORT ?? env.EDGE_EGRESS_PORT, Number(env.PORT ?? 9000));
+        const gateway = `http://${env.EGRESS_HOST ?? EGRESS_HOST}:${port}/fetch`;
         const publicFetch: typeof fetch = (input, init) => {
           const request = new Request(input, init);
           const origin = new URL(request.url).origin;

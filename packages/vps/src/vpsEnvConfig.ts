@@ -230,7 +230,10 @@ function resolveS3Config(
 > {
   const s3InternalEndpoint = normalizeOrigin(env.S3_INTERNAL_ENDPOINT, '');
   const s3PublicEndpoint = normalizeOrigin(env.S3_PUBLIC_ENDPOINT, '');
-  const s3ProviderEndpoint = s3InternalEndpoint ? s3ProviderEndpointOf(s3InternalEndpoint) : s3PublicEndpoint;
+  // The release policy requires a distinct operator-owned HTTPS origin. Resolve it only
+  // inside the trusted host and keep the physical loopback endpoint for media and seed.
+  const s3ProviderEndpoint = env.VPS_SUPERVISOR_TOKEN ? 'https://fs-media.internal'
+    : s3InternalEndpoint ? s3ProviderEndpointOf(s3InternalEndpoint) : s3PublicEndpoint;
   const s3InternalVirtualOrigin = s3InternalEndpoint.startsWith('http://')
     ? new URL(s3ProviderEndpoint).origin
     : '';

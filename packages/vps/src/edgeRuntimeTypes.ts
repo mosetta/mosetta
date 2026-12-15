@@ -59,6 +59,7 @@ export interface IEdgeRuntimeLoaderOptions {
   /** Maximum number of warm isolates retained in the LRU cache (default: `64`). */
   readonly maxWarmIsolates?: number;
   /** Private egress port serving `/__mosetta_vps_cap__` (default: `9001`). */
+  readonly capHost?: string;
   readonly capPort?: number;
   /** Memory limit in MB passed to `createUserWorker` (default: `128`). */
   readonly memoryLimitMb?: number;

@@ -202,10 +202,15 @@ export class VpsInternalLoopback {
   private forwardVirtualS3(req: Request, url: URL): Promise<Response> {
     const target = new URL(url.href);
     target.protocol = 'http:';
+    const headers = new Headers(req.headers);
+    if (this.cfg.env.VPS_SUPERVISOR_TOKEN) {
+      target.host = new URL(this.cfg.s3InternalEndpoint).host;
+      headers.set('x-mosetta-fs-origin', 'provider');
+    }
     const hasBody = req.method !== 'GET' && req.method !== 'HEAD' && req.body !== null;
     const init: RequestInit & { duplex?: 'half' } = {
       method: req.method,
-      headers: req.headers,
+      headers,
       ...(hasBody ? { body: req.body, duplex: 'half' as const } : {}),
     };
     return this.baseFetch(new Request(target.href, init));

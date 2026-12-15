@@ -1,0 +1,15 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages
+!apps/api
+!apps/cabinet
+!apps/platform
+!deploy/vps
+**/node_modules
+**/.env*
+**/dist
+**/.mosetta/cache
+**/.git
+**/coverage

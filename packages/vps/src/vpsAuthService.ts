@@ -4,6 +4,7 @@ import {
   createIdentityRuntime,
   createInvitationRuntime,
   createSignInConfig,
+  createLocalSignInConfig,
   identityAddressListOf,
   identityConfigOf,
   identityInternalSecretOf,
@@ -64,6 +65,8 @@ function buildAuthEnv(
 
 /** Handles `auth.<PLATFORM_DOMAIN>` requests via `@mosetta/auth-service` (`AuthServiceHttp`). */
 export class VpsAuthRouter {
+  private readonly supervisorToken?: string;
+
   private readonly authEnv: IPortableIdentityEnv;
 
   private readonly registryDb: ISqlDatabase | null;
@@ -75,6 +78,7 @@ export class VpsAuthRouter {
   private browserSessionStore: SqlBrowserSessionStore | null = null;
 
   constructor(options: IVpsAuthRouterOptions) {
+    this.supervisorToken = options.config.env.VPS_SUPERVISOR_TOKEN;
     this.authEnv = buildAuthEnv(options.config, options.devIdp, options.platformFetcher);
     this.registryDb = options.registryDb;
     this.fetchImpl = options.fetchImpl;
@@ -128,7 +132,22 @@ export class VpsAuthRouter {
     config: ReturnType<typeof identityConfigOf>,
     current: Parameters<typeof createSignInConfig>[1],
     sessions: SqlBrowserSessionStore,
-  ): ReturnType<typeof createSignInConfig> {
+  ): ReturnType<typeof createLocalSignInConfig> {
+    const token = this.supervisorToken;
+    if (!this.authEnv.OIDC_ISSUER && token) {
+      return createLocalSignInConfig(config, current, {
+        sessions,
+        cabinetOrigin: this.authEnv.CABINET_ORIGIN,
+        derive: async (password, salt) => {
+          const res = await this.fetchImpl('http://127.0.0.1:9002/derive', {
+            method: 'POST', headers: { authorization: `Bearer ${token}` },
+            body: JSON.stringify({ password, salt }), redirect: 'error',
+          });
+          if (!res.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
+          return res.text();
+        },
+      });
+    }
     if (!this.authEnv.OIDC_ISSUER || !this.authEnv.OIDC_CLIENT_ID || !this.authEnv.OIDC_CLIENT_SECRET) {
       throw new IdentityError('INVALID_CONFIG');
     }

@@ -67,9 +67,13 @@ export interface IVpsEnv {
   readonly DEV_IDP_ORIGIN?: string;
   readonly DEV_IDP_PRIVATE_JWK?: string;
   readonly BUILDER_URL?: string;
+  readonly PALETTE_FRAMEWORK_VERSION?: string;
   readonly BUILDER_VERSION?: string;
   readonly EDGE_ISOLATES_DIR?: string;
   readonly EDGE_MAX_WARM_ISOLATES?: string;
+  readonly EGRESS_HOST?: string;
+  readonly EGRESS_PORT?: string;
+  readonly VPS_SUPERVISOR_TOKEN?: string;
   readonly EDGE_EGRESS_PORT?: string;
   readonly CABINET_PROJECT?: string;
   readonly CABINET_SITE?: string;

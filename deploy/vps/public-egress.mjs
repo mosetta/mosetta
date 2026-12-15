@@ -86,9 +86,9 @@ export async function fetchExternal(url, { method, headers, body, redirect, sign
   throw new Error('Too many redirects');
 }
 
-export function egressServer() {
+export function egressServer(host = 'edge-runtime') {
   const capPath = '/__mosetta_vps_cap__';
-  const upstreamCap = new URL(capPath, 'http://edge-runtime:' + (process.env.MAIN_PORT ?? '9000'));
+  const upstreamCap = new URL(capPath, 'http://' + host + ':' + (process.env.MAIN_PORT ?? '9000'));
   return http.createServer(async (req, res) => {
     const cancel = new AbortController();
     res.once('close', () => cancel.abort());
@@ -120,4 +120,4 @@ export function egressServer() {
   });
 }
 
-if (import.meta.filename === process.argv[1]) egressServer().listen(Number(process.env.EGRESS_PORT ?? 9001), '0.0.0.0');
+if (import.meta.filename === process.argv[1]) egressServer().listen(Number(process.env.EGRESS_PORT ?? 9001), process.env.EGRESS_HOST ?? '0.0.0.0');

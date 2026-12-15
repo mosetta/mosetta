@@ -1,0 +1,68 @@
+{
+	admin off
+	auto_https disable_redirects
+	on_demand_tls {
+		ask http://127.0.0.1:9000/__mosetta_vps_tls_ask__
+	}
+}
+
+(application) {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	@internal path /__mosetta_vps_tls_ask__* /__mosetta_vps_cap__* /internal/* /bootstrap/owner
+	handle @internal {
+		respond 403
+	}
+	@setup path /setup /setup/*
+	handle @setup {
+		respond 410
+	}
+	@objects host code.{$PLATFORM_DOMAIN} cdn.{$PLATFORM_DOMAIN} s3.{$PLATFORM_DOMAIN}
+	handle @objects {
+		header {
+			Access-Control-Allow-Origin *
+			Access-Control-Allow-Methods "GET, HEAD, PUT, OPTIONS"
+			Access-Control-Allow-Headers *
+			Access-Control-Expose-Headers "ETag, Content-Range"
+		}
+		@options method OPTIONS
+		respond @options 204
+		reverse_proxy 127.0.0.1:9004
+	}
+	handle {
+		reverse_proxy 127.0.0.1:9000 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {$PUBLIC_SCHEME}
+		}
+	}
+}
+
+(secure) {
+	http:// {
+		@setup path /setup /setup/*
+		handle @setup {
+			respond 410
+		}
+		handle {
+			redir https://{host}{uri} 308
+		}
+	}
+	https:// {
+		tls {
+			on_demand
+			{$LOCAL_ISSUER}
+		}
+		import application
+	}
+}
+
+(ingress) {
+	:80 {
+		import application
+	}
+}
+
+import {$TRANSPORT}

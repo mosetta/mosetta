@@ -1097,6 +1097,9 @@ importers:
       '@mosetta/core':
         specifier: workspace:*
         version: link:../core
+      '@mosetta/fs-media':
+        specifier: workspace:*
+        version: link:../fs-media
       '@mosetta/host-platform':
         specifier: workspace:*
         version: link:../host-platform

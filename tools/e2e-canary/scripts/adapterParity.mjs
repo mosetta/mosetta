@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * PM-0032 Unified 3-Adapter Contract Parity Suite (`dev-runtime` <-> `stage-vps` <-> `stage-cf`).
+ * Unified Adapter Contract Parity Suite.
  *
- * Runs the exact same 18 end-to-end contract scenarios against any of the 3 adapters with
+ * Runs the exact same 18 end-to-end contract scenarios against every adapter with
  * ZERO provider-specific skips (`if (isVps) skip` is forbidden — failures are reported honestly):
  *
  *   --adapter dev-runtime   Spawns pure-Node devRuntimeParityHost.ts on 127.0.0.1:0 (PR gate)
+ *   --adapter single-vps    Local Docker HTTP on 127.0.0.1:$E2E_VPS_HTTP_PORT with E2E_SIGN_IN_SECRET
  *   --adapter stage-vps     Runs against https://mosetta.link via POST /e2e/sign-in
  *   --adapter stage-cf      Runs against https://mosetta.dev via POST /e2e/sign-in
  *   --out <path>            Writes structured parity JSON report for Quality Dashboard
@@ -21,6 +22,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { loadCanaryEnv, SYNTHETIC_PNG, uniqueSubdomain } from '../lib/env.mjs';
 import { createMcpClient } from '../lib/mcp.mjs';
+import { singleVpsFetch } from '../lib/singleVpsFetch.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
@@ -114,7 +116,7 @@ function decodeHtmlEntities(str) {
     .replaceAll('&amp;', '&');
 }
 
-async function httpFetch(url, { jar, method = 'GET', headers = {}, body, redirect = 'manual', timeoutMs = 30_000, sameOrigin = true } = {}) {
+async function fetchWithCookies(fetchImpl, url, { jar, method = 'GET', headers = {}, body, redirect = 'manual', timeoutMs = 30_000, sameOrigin = true } = {}) {
   const reqHeaders = new Headers(headers);
   if (jar) {
     const cookie = jar.headerFor(url);
@@ -123,7 +125,7 @@ async function httpFetch(url, { jar, method = 'GET', headers = {}, body, redirec
       reqHeaders.set('sec-fetch-site', 'same-origin');
     }
   }
-  const res = await fetch(url, {
+  const res = await fetchImpl(url, {
     method,
     headers: reqHeaders,
     body,
@@ -141,7 +143,7 @@ function parseJson(text, label) {
   }
 }
 
-async function establishSession(jar, origin, authOrigin, { requireEditor = false } = {}) {
+async function establishSession(httpFetch, jar, origin, authOrigin, { requireEditor = false } = {}) {
   let currentUrl = `${origin}/__mosetta__/identity/start?return=%2F`;
   for (let hop = 0; hop < 12; hop++) {
     const step = await httpFetch(currentUrl, { jar, redirect: 'manual' });
@@ -169,7 +171,7 @@ async function establishSession(jar, origin, authOrigin, { requireEditor = false
   return data;
 }
 
-async function mintProgramToken(jar, authOrigin, { subdomain, label }) {
+async function mintProgramToken(httpFetch, jar, authOrigin, { subdomain, label }) {
   const start = await httpFetch(`${authOrigin}/account/program/start`, {
     jar,
     method: 'POST',
@@ -229,7 +231,7 @@ async function mintProgramToken(jar, authOrigin, { subdomain, label }) {
   return parsed.access_token;
 }
 
-async function revokeProgramToken(jar, authOrigin, label) {
+async function revokeProgramToken(httpFetch, jar, authOrigin, label) {
   const acct = await httpFetch(`${authOrigin}/account`, { jar });
   if (acct.status !== 200) return false;
   const cards = acct.text.match(/<article\b[^>]*data-test-id="identity-account-family"[^>]*>[\s\S]*?<\/article>/gi) ?? [];
@@ -337,8 +339,8 @@ function parseCliArgs(argv) {
     else if (argv[i] === '--out') outPath = argv[++i];
   }
   if (adapter === 'stage') adapter = 'stage-cf';
-  if (!['dev-runtime', 'stage-vps', 'stage-cf'].includes(adapter)) {
-    throw new Error(`Invalid --adapter "${adapter}". Expected: dev-runtime | stage-vps | stage-cf`);
+  if (!['dev-runtime', 'single-vps', 'stage-vps', 'stage-cf'].includes(adapter)) {
+    throw new Error(`Invalid --adapter "${adapter}". Expected: dev-runtime | single-vps | stage-vps | stage-cf`);
   }
   return { adapter, outPath };
 }
@@ -346,6 +348,7 @@ function parseCliArgs(argv) {
 async function runAdapterParity({ adapter, outPath }) {
   let devHost = null;
   let endpoints;
+  let fetchImpl = fetch;
   let e2eSecret = process.env.E2E_SIGN_IN_SECRET || '';
   let operatorToken = process.env.MOSETTA_OPERATOR_TOKEN || '';
 
@@ -361,7 +364,10 @@ async function runAdapterParity({ adapter, outPath }) {
       siteOrigin: (sub) => `${devHost.origin}/__site/${sub}`,
     };
   } else {
-    const env = loadCanaryEnv({ ...process.env, E2E_TARGET: adapter });
+    const env = adapter === 'single-vps'
+      ? loadCanaryEnv({ ...process.env, E2E_TARGET: 'local', LOCAL_ORIGIN_SCHEME: 'https', LOCAL_HTTPS_PORT: '443' })
+      : loadCanaryEnv({ ...process.env, E2E_TARGET: adapter });
+    if (adapter === 'single-vps') fetchImpl = singleVpsFetch(env.frontOrigin, process.env.E2E_VPS_HTTP_PORT);
     e2eSecret = env.e2eSignInSecret;
     if (!e2eSecret) throw new Error(`E2E_SIGN_IN_SECRET is required for --adapter ${adapter}`);
     endpoints = {
@@ -373,6 +379,7 @@ async function runAdapterParity({ adapter, outPath }) {
     };
   }
 
+  const httpFetch = fetchWithCookies.bind(null, fetchImpl);
   const results = [];
   const runScenario = async (id, fn) => {
     const meta = PARITY_SCENARIOS.find((s) => s.id === id);
@@ -449,7 +456,7 @@ async function runAdapterParity({ adapter, outPath }) {
         body: JSON.stringify({ email: 'testowner@mosetta.dev' }),
       });
       if (signIn.status !== 200) throw new Error(`Owner /e2e/sign-in returned ${signIn.status}`);
-      await establishSession(ownerJar, endpoints.platformOrigin, endpoints.authOrigin);
+      await establishSession(httpFetch, ownerJar, endpoints.platformOrigin, endpoints.authOrigin);
       const desc = await httpFetch(`${endpoints.platformOrigin}/api/server-action/`, { jar: ownerJar, headers: { accept: 'application/json' } });
       if (desc.status !== 200) throw new Error(`Cabinet /api/server-action/ returned ${desc.status}`);
       const mods = parseJson(desc.text, 'cabinet.actions');
@@ -483,9 +490,9 @@ async function runAdapterParity({ adapter, outPath }) {
           await sleep(3_000);
         }
       }
-      await establishSession(ownerJar, siteOrigin, endpoints.authOrigin, { requireEditor: true });
-      accessToken = await mintProgramToken(ownerJar, endpoints.authOrigin, { subdomain, label: tokenLabel });
-      mcp = createMcpClient(endpoints.apiOrigin, accessToken);
+      await establishSession(httpFetch, ownerJar, siteOrigin, endpoints.authOrigin, { requireEditor: true });
+      accessToken = await mintProgramToken(httpFetch, ownerJar, endpoints.authOrigin, { subdomain, label: tokenLabel });
+      mcp = createMcpClient(endpoints.apiOrigin, accessToken, fetchImpl);
       await mcp.rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'parity', version: '1.0.0' } });
       const blocks = await mcp.callTool('list_blocks', { site: subdomain });
       const blockList = blocks?.blocks ?? blocks?.items ?? [];
@@ -758,7 +765,7 @@ async function runAdapterParity({ adapter, outPath }) {
         body: JSON.stringify({ email: 'testeditor@mosetta.dev' }),
       });
       if (edSignIn.status !== 200) throw new Error(`Editor /e2e/sign-in returned ${edSignIn.status}`);
-      await establishSession(editorJar, siteOrigin, endpoints.authOrigin, { requireEditor: false });
+      await establishSession(httpFetch, editorJar, siteOrigin, endpoints.authOrigin, { requireEditor: false });
       const edMembers = await httpFetch(`${siteOrigin}/__mosetta__/members`, { jar: editorJar });
       if (edMembers.status !== 403) throw new Error(`Non-member editor /members expected 403, got ${edMembers.status}`);
 
@@ -946,7 +953,7 @@ async function runAdapterParity({ adapter, outPath }) {
 
     // 18. Token revocation & site cleanup
     await runScenario('token_revocation_and_cleanup', async () => {
-      const revoked = await revokeProgramToken(ownerJar, endpoints.authOrigin, tokenLabel);
+      const revoked = await revokeProgramToken(httpFetch, ownerJar, endpoints.authOrigin, tokenLabel);
       if (!revoked) throw new Error('Failed to revoke program token via /account/revoke');
       let saw401 = false;
       const deadline = Date.now() + 20_000;
@@ -978,7 +985,7 @@ async function runAdapterParity({ adapter, outPath }) {
     });
   } finally {
     if (accessToken) {
-      await revokeProgramToken(ownerJar, endpoints.authOrigin, tokenLabel).catch(() => {});
+      await revokeProgramToken(httpFetch, ownerJar, endpoints.authOrigin, tokenLabel).catch(() => {});
     }
     if (createdSiteId && projectsModuleId) {
       await callCabinet('removeSite', { id: createdSiteId, confirm: subdomain }).catch(() => {});

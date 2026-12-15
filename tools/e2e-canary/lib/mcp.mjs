@@ -1,9 +1,9 @@
-export function createMcpClient(apiOrigin, accessToken) {
+export function createMcpClient(apiOrigin, accessToken, fetchImpl = fetch) {
   let requestId = 1;
   let sessionId = null;
 
   async function rpc(method, params = {}) {
-    const response = await fetch(`${apiOrigin}/mcp`, {
+    const response = await fetchImpl(`${apiOrigin}/mcp`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${accessToken}`,

@@ -44,6 +44,7 @@ export interface IPortableApiEnv extends IPortableProjectEnv {
   readonly SCREENSHOT_SERVICE_TOKEN?: string;
   readonly CLOUDFLARE_API_TOKEN?: string;
   readonly CLOUDFLARE_ACCOUNT_ID?: string;
+  readonly PALETTE_FRAMEWORK_VERSION?: string;
   readonly BUILDER_VERSION?: string;
   readonly NPM_REGISTRY?: string;
   readonly OPERATOR_PERMISSION?: string;
@@ -54,6 +55,7 @@ export interface IPortableApiEnv extends IPortableProjectEnv {
 /** Portable sites reach config used by API & MCP tools. */
 export interface IPortableSitesConfig {
   readonly projectsDomain: string;
+  readonly paletteFrameworkVersion?: string;
   readonly platformCode: string;
   readonly registry: IProjectRegistry;
   readonly platform: IServiceBinding | null;
@@ -188,7 +190,7 @@ function sitesConfigOf(env: IPortableApiEnv, projectRegistry: IProjectRegistry |
   const projectsDomain = (env.PROJECTS_DOMAIN ?? '').trim().toLowerCase();
   const platformCode = (env.PLATFORM_CODE ?? '').trim();
   if (!projectsDomain || !platformCode || !projectRegistry) return null;
-  return { projectsDomain, platformCode, registry: projectRegistry, platform: env.PLATFORM ?? null, browser: apiPhotographerOf(env) };
+  return { projectsDomain, platformCode, paletteFrameworkVersion: env.PALETTE_FRAMEWORK_VERSION, registry: projectRegistry, platform: env.PLATFORM ?? null, browser: apiPhotographerOf(env) };
 }
 
 /** Assembles a portable API config from env + Layer 1 ports. */

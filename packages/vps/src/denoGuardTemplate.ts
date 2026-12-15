@@ -8,6 +8,7 @@ import {
 } from './edgeRuntimeTypes';
 
 export interface IDenoGuardTemplateOptions {
+  readonly capHost?: string;
   readonly capPort: number;
   readonly publicReadOrigins: readonly string[];
   readonly publicReadToken: string;
@@ -67,7 +68,7 @@ export function isBlockedInternalUrl(rawUrl: string): boolean {
 
 /** Renders the `__mosetta_guard.ts` module loaded first by every user isolate to lock `globalThis.fetch`. */
 export function renderDenoGuardSource(options: IDenoGuardTemplateOptions): string {
-  const capEndpoint = `http://${EGRESS_HOST}:${options.capPort}${VPS_CAPABILITY_PATH}`;
+  const capEndpoint = `http://${options.capHost ?? EGRESS_HOST}:${options.capPort}${VPS_CAPABILITY_PATH}`;
   return `const rawFetch = globalThis.fetch.bind(globalThis);
 const CAP_URL = ${JSON.stringify(capEndpoint)};
 const PUBLIC_FETCH_URL = ${JSON.stringify(new URL('/fetch', capEndpoint).href)};

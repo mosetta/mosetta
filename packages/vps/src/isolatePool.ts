@@ -7,6 +7,7 @@ import { hashName } from './vpsEncoding';
 
 export interface IWarmIsolatePoolOptions {
   readonly host: IEdgeRuntimeHost;
+  readonly capHost?: string;
   readonly capPort: number;
   readonly materializer: IsolateMaterializer;
   readonly isolatesDir: string;
@@ -120,7 +121,7 @@ export class WarmIsolatePool {
 
   constructor(options: IWarmIsolatePoolOptions) {
     this.host = options.host;
-    this.allowedHost = EGRESS_HOST + ':' + options.capPort;
+    this.allowedHost = (options.capHost ?? EGRESS_HOST) + ':' + options.capPort;
     this.materializer = options.materializer;
     this.isolatesDir = options.isolatesDir;
     this.maxWarmIsolates = options.maxWarmIsolates;

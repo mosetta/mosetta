@@ -55,8 +55,15 @@ async function releasedFor(target: IPublishTarget, sites: IPortableSitesConfig |
   return target.palette && sites ? [...own, ...await platformReleased(sites.platformCode)] : own;
 }
 
-async function templateFor(platformCode: string, brand: string): Promise<Record<string, string> | null> {
-  const versions = frameworkVersionsOf(await platformReleased(platformCode));
+async function templateFor(sites: IPortableSitesConfig, brand: string): Promise<Record<string, string> | null> {
+  const ids = await platformReleased(sites.platformCode);
+  // A host built from source may also serve an unreleased editor SDK. Only pin a
+  // published authoring SDK when the exact dependency is in this host's catalog.
+  const pin = sites.paletteFrameworkVersion;
+  const versions = frameworkVersionsOf(ids);
+  if (versions && pin && ids.includes(`deps/@mosetta/react@${pin}`)) {
+    return paletteTemplate(brand, { ...versions, framework: pin });
+  }
   return versions ? paletteTemplate(brand, versions) : null;
 }
 
@@ -182,7 +189,7 @@ export function createApiHost(
       const session = new CodeIoSession(port);
       return Object.assign(session.private, { finish: () => session.finish(), abandon: () => session.abandon() });
     },
-    templateOf: ready.sites ? (brand) => templateFor(ready.sites!.platformCode, brand) : null,
+    templateOf: ready.sites ? (brand) => templateFor(ready.sites!, brand) : null,
     build: ready.builder ? async (...buildArgs: Parameters<NonNullable<IApiHost['build']>>) => {
       const [name, build, permission, projectHint] = buildArgs;
       const target = name.startsWith('palettes/') && ready.palettes ? await paletteTargetOf(ready.palettes, name.slice(9), projectHint, isOperator) : ready.targets.get(name);

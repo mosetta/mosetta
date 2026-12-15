@@ -3,9 +3,9 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/mosetta/mosetta/main/deploy/vps/install.sh | sh
-#   sh install.sh [install | upgrade | add-worker]
+#   sh install.sh [install | cluster | upgrade | add-worker]
 #
-# Non-interactive overrides:
+# Compose overrides (cluster):
 #   MOSETTA_DIR=/opt/mosetta PLATFORM_DOMAIN=example.com PROJECTS_DOMAIN=example.com
 #   ENABLE_POCKET_ID=1 ENABLE_BACKUP=0 MOSETTA_VERSION=latest
 
@@ -280,9 +280,27 @@ cmd_add_worker() {
   info "  cd ${MOSETTA_DIR} && docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile"
 }
 
+install_single() {
+  command -v docker >/dev/null 2>&1 || fail "Install Docker first."
+  image="ghcr.io/mosetta/mosetta:${MOSETTA_VERSION}"
+  name="${MOSETTA_CONTAINER:-mosetta}"
+  if docker container inspect "$name" >/dev/null 2>&1; then
+    fail "Container $name already exists. Recreate it with the same data volume to upgrade."
+  fi
+  set -- --name "$name" --restart unless-stopped --stop-timeout 45 \
+    -p "${HTTP_PORT:-80}:80" -p "${HTTPS_PORT:-443}:443" -v "${MOSETTA_VOLUME:-mosetta_data}:/data"
+  if [ -n "${MOSETTA_ENV_FILE:-}" ]; then
+    set -- "$@" --env-file "$MOSETTA_ENV_FILE"
+  fi
+  docker run -d "$@" "$image"
+  info "Read the one-time setup token via docker logs $name"
+  info "Use a trusted connection or SSH tunnel to /setup on port 80."
+}
+
 case "$CMD" in
-  install) cmd_install ;;
+  install) install_single ;;
+  cluster) cmd_install ;;
   upgrade) cmd_upgrade ;;
   add-worker) cmd_add_worker ;;
-  *) fail "Unknown command '${CMD}'. Usage: install.sh [install | upgrade | add-worker]" ;;
+  *) fail "Unknown command '${CMD}'. Usage: install.sh [install | cluster | upgrade | add-worker]" ;;
 esac

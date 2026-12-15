@@ -115,11 +115,13 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
     });
     const materializer = new IsolateMaterializer({
       host: this.host,
+      capHost: options.capHost,
       capPort: options.capPort ?? DEFAULT_EGRESS_PORT,
       publicReadOrigins,
       publicReadToken: this.bridge.publicReadToken,
     });
     this.pool = new WarmIsolatePool({
+      capHost: options.capHost,
       capPort: options.capPort ?? DEFAULT_EGRESS_PORT,
       host: this.host,
       materializer,

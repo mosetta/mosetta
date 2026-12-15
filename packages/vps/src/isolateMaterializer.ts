@@ -6,6 +6,7 @@ import { VpsRuntimeError } from './errors';
 
 export interface IIsolateMaterializerOptions {
   readonly host: IEdgeRuntimeHost;
+  readonly capHost?: string;
   readonly capPort: number;
   readonly publicReadOrigins: readonly string[];
   readonly publicReadToken: string;
@@ -42,6 +43,8 @@ export function validateModuleFilename(name: string): string {
 export class IsolateMaterializer {
   private readonly host: IEdgeRuntimeHost;
 
+  private readonly capHost?: string;
+
   private readonly capPort: number;
 
   private readonly publicReadOrigins: readonly string[];
@@ -50,6 +53,7 @@ export class IsolateMaterializer {
 
   constructor(options: IIsolateMaterializerOptions) {
     this.host = options.host;
+    this.capHost = options.capHost;
     this.capPort = options.capPort;
     this.publicReadOrigins = options.publicReadOrigins;
     this.publicReadToken = options.publicReadToken;
@@ -85,6 +89,7 @@ export class IsolateMaterializer {
     await this.host.writeFile(
       `${dir}/__mosetta_guard.ts`,
       renderDenoGuardSource({
+        capHost: this.capHost,
         capPort: this.capPort,
         publicReadOrigins: this.publicReadOrigins,
         publicReadToken: this.publicReadToken,
