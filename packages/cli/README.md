@@ -31,6 +31,8 @@ mosetta version <patch|minor|major> [--package <brand|name>]
   default, the last commit's subject). The answer is a link to the site with the draft's blocks,
   which works for anybody who has it for a week. The palette keeps its last 10 drafts.
 
+The `mosetta` package on npm (`npx mosetta …`, `npm i -g mosetta`) is a shortcut to this one:
+it hands every command to `@mosetta/cli`.
 
 - `mcp` connects an assistant that speaks MCP (Claude Code, Codex, any client that runs a command) to
   an installation's tools — your sites, pages, drafts, blocks and code — signed in as you with the
