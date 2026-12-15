@@ -7,10 +7,37 @@ import { attachPageDiagnostics } from '../lib/diagnostics.mjs';
 
 const pagesOrigin = 'http://mosetta-pages.test';
 
-// The Workshop owns this action even when the optional top-bar shortcut is hidden.
-const workshopLauncher = (page) => page.getByTestId('bar-edit-story')
-  .or(page.getByTestId('story-workshop').getByRole('button', { name: 'Open live editor on this story', exact: true }))
-  .filter({ visible: true }).first();
+// Background requests can continue after startup. The runtime exposes this
+// attribute after preparing the page modules.
+async function openLanding(page, origin) {
+  const response = await page.goto(origin + '/', { waitUntil: 'load' });
+  expect(response?.status()).toBe(200);
+  await expect(page.locator('#root[data-modules-holder]')).toBeAttached();
+}
+
+// Stages can serve either the dedicated editor page or the earlier embedded portal.
+async function openWorkshop(page) {
+  const section = page.getByTestId('story-workshop');
+  const label = { name: 'Open live editor on this story', exact: true };
+  const entry = section.getByRole('link', label).or(section.getByRole('button', label))
+    .or(page.getByTestId('bar-edit-story')).filter({ visible: true }).first();
+  await expect(entry).toBeVisible({ timeout: 20_000 });
+  const standalone = await entry.getAttribute('href') === '/editor';
+  await entry.click();
+  if (standalone) await expect(page).toHaveURL(new URL('/editor', page.url()).href);
+  const root = page.getByTestId(standalone ? 'story-editor-page' : 'story-editor-portal');
+  await expect(root).toBeVisible({ timeout: 20_000 });
+  const close = async () => {
+    await root.getByTestId(standalone ? 'story-editor-back' : 'story-portal-close').click();
+    if (standalone) await expect(page).toHaveURL(new URL('/', page.url()).href);
+    await expect(root).toBeHidden({ timeout: 10_000 });
+  };
+  return {
+    root, close,
+    status: root.getByTestId(standalone ? 'story-editor-status' : 'story-portal-status'),
+    reset: root.getByTestId(standalone ? 'story-editor-reset' : 'story-portal-reset'),
+  };
+}
 
 async function serveGeneratedPage(page, directory) {
   for (const [url, file] of [['/', 'index.html'], ['/app.js', 'app.js'], ['/styles.css', 'styles.css']]) {
@@ -91,14 +118,13 @@ test.describe('Mosetta Public Front Canary', () => {
       test.skip(env.target !== 'stage' && env.target !== 'stage-vps', 'Stage landing layout regression');
       await page.setViewportSize({ width: 900, height: 900 });
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-      await page.goto(env.frontOrigin + '/', { waitUntil: 'networkidle' });
-      await workshopLauncher(page).click();
-      const portal = page.getByTestId('story-editor-portal');
-      const hint = portal.getByTestId('story-portal-status');
+      await openLanding(page, env.frontOrigin);
+      const workshop = await openWorkshop(page);
+      const hint = workshop.status;
       await expect(hint).toContainText(/Settings.*customize live.*Publish\./);
       await page.evaluate(() => document.fonts.ready);
       expect(await hint.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-      await portal.getByTestId('story-portal-close').click();
+      await workshop.close();
 
       const timeline = page.getByTestId('story-timeline');
       const ruler = timeline.getByRole('navigation', { name: 'Story chapters' });
@@ -172,8 +198,7 @@ test.describe('Mosetta Public Front Canary', () => {
 
     try {
       await test.step('1. @ui:landing.opening.public-front Load public landing page in anonymous browser', async () => {
-        const res = await page.goto(`${env.frontOrigin}/`, { waitUntil: 'networkidle' });
-        expect(res?.status()).toBe(200);
+        await openLanding(page, env.frontOrigin);
 
         const heading = page.locator('h1').first();
         await expect(heading).toBeVisible({ timeout: 20_000 });
@@ -226,8 +251,7 @@ test.describe('Mosetta Public Front Canary', () => {
     const marker = `WORKSHOP_CANARY_${Date.now()}`;
 
     try {
-      const res = await page.goto(`${env.frontOrigin}/`, { waitUntil: 'networkidle' });
-      expect(res?.status()).toBe(200);
+      await openLanding(page, env.frontOrigin);
 
       // Capture the original opening heading text before editing.
       const openingHeading = page.locator('h1').first();
@@ -235,14 +259,8 @@ test.describe('Mosetta Public Front Canary', () => {
       const originalHeadingText = (await openingHeading.innerText()).trim();
       expect(originalHeadingText.length).toBeGreaterThan(0);
 
-      // Open the embedded live workshop portal from the Workshop section.
-      const openEditorBtn = workshopLauncher(page);
-      await expect(openEditorBtn).toBeVisible({ timeout: 20_000 });
-      await openEditorBtn.click();
-
-      const portal = page.getByTestId('story-editor-portal');
-      await expect(portal).toBeVisible({ timeout: 20_000 });
-      const embedded = portal.getByTestId('embedded-editor');
+      const workshop = await openWorkshop(page);
+      const embedded = workshop.root.getByTestId('embedded-editor');
       await expect(embedded).toBeVisible({ timeout: 20_000 });
 
       // Wait for the real tree and canvas inside the embedded editor to load.
@@ -280,11 +298,9 @@ test.describe('Mosetta Public Front Canary', () => {
       await expect(publishModal).toBeVisible({ timeout: 15_000 });
       await publishModal.getByTestId('publish-modal-confirm').click();
       await expect(publishModal).toBeHidden({ timeout: 20_000 });
-      await expect(portal.getByTestId('story-portal-status')).toContainText(/Published rev/i, { timeout: 20_000 });
+      await expect(workshop.status).toContainText(/Published rev/i, { timeout: 20_000 });
 
-      // Close workshop portal and verify the modified text is rendered live on the outer landing page.
-      await portal.getByTestId('story-portal-close').click();
-      await expect(portal).toBeHidden({ timeout: 10_000 });
+      await workshop.close();
       await expect(page.locator('h1').first()).toContainText(marker, { timeout: 20_000 });
 
       await testInfo.attach('public-workshop-edited.png', {
@@ -292,14 +308,10 @@ test.describe('Mosetta Public Front Canary', () => {
         contentType: 'image/png',
       });
 
-      // Reset story back to original via portal Reset button and confirm marker disappears and original heading remains.
-      await openEditorBtn.click();
-      await expect(portal).toBeVisible({ timeout: 20_000 });
-      const resetBtn = portal.getByTestId('story-portal-reset');
-      await expect(resetBtn).toBeVisible({ timeout: 15_000 });
-      await resetBtn.click();
-      await portal.getByTestId('story-portal-close').click();
-      await expect(portal).toBeHidden({ timeout: 10_000 });
+      const reopened = await openWorkshop(page);
+      await expect(reopened.reset).toBeVisible({ timeout: 15_000 });
+      await reopened.reset.click();
+      await reopened.close();
       await expect(page.locator('body')).not.toContainText(marker, { timeout: 20_000 });
       await expect(page.locator('h1').first()).toContainText(originalHeadingText, { timeout: 15_000 });
 
@@ -317,11 +329,10 @@ test.describe('Mosetta Public Front Canary', () => {
     const marker = `INLINE_CANARY_${Date.now()}`;
 
     try {
-      const res = await page.goto(`${env.frontOrigin}/`, { waitUntil: 'networkidle' });
-      expect(res?.status()).toBe(200);
+      await openLanding(page, env.frontOrigin);
 
       // Editing is opt-in on the new landing. Older releases use an inline input.
-      const toggle = page.getByTestId('story-action-button').and(page.locator('[aria-pressed]')).first();
+      const toggle = page.locator('[data-inline-edit-toggle="true"]').first();
       const liveMode = await toggle.isVisible();
       if (liveMode) {
         await expect(toggle).toHaveAttribute('aria-pressed', 'false');
@@ -359,7 +370,7 @@ test.describe('Mosetta Public Front Canary', () => {
       await expect(bar).toBeVisible();
 
       // 4. Reload (F5): sessionStorage restores inline edit, added block, and deleted Workshop.
-      await page.reload({ waitUntil: 'networkidle' });
+      await page.reload({ waitUntil: 'domcontentloaded' });
       await expect(page.locator('[data-test-id="story-editorial-heading"]').first()).toContainText(marker, { timeout: 20_000 });
       await expect(page.getByTestId('story-note').first()).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId('story-workshop')).toHaveCount(0);
