@@ -20,6 +20,7 @@ export type TMosaicEnvelope = IBlueprint & { hostBase: string; ssrRendered: bool
 
 /** The per-request head channel carried on the root's props. */
 export interface IShellChannel {
+  readonly holder?: ILinkedClosure['holder'];
   addToHead(...args: [key: string, tag: string, attributes: Record<string, string>, html?: string]): void;
   beginAction(): void;
   completeAction(): void;
@@ -33,6 +34,8 @@ export interface IShellRequest {
   readonly boot: IBrowserBoot;
   readonly app: { Component: unknown } | null;
   readonly channel: IShellChannel;
+  /** Report recoverable errors before the buffered response reaches the host cache. */
+  onError(error: unknown, tile?: string): void;
   waitHead(): Promise<void>;
   headTags(): ReadonlyArray<[string, IHeadEntry]>;
   readonly signal: AbortSignal;
@@ -74,6 +77,7 @@ export interface IHeldModule {
 }
 
 export interface ILinkedClosure {
+  readonly holder: { getModule(ref: string): IHeldModule | undefined };
   readonly app: { Component: unknown } | null;
 }
 
@@ -87,6 +91,7 @@ export interface ILineTileDescriptor {
 }
 
 export interface IShellOptions {
+  readonly holder?: ILinkedClosure['holder'];
   readonly envelope: TMosaicEnvelope;
   readonly preview: boolean;
   readonly degraded?: boolean;

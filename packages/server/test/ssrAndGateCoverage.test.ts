@@ -6,6 +6,7 @@ import { BLOCK_HEADER, ENDPOINT_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER, SI
 import { MANIFEST_PATH } from '@mosetta/content/manifest';
 import { GONE_PREFIX, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { ROOTS_PATH } from '@mosetta/content/roots';
+import type { TModuleFactory, TFactoryRegistry } from '@mosetta/runtime/loader';
 import type { ConnectorHandle } from '@mosetta/stores';
 import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import { contentObject, devPathOf, handleContent, listContentKeys } from '../src/devContent';
@@ -20,14 +21,13 @@ import { LruCache } from '../src/internal/lruCache';
 import { SITE_ICON_HEADER } from '../src/seo';
 import { ServerTiming } from '../src/serverTiming';
 import { ACTION_ROUTE_PREFIX, CACHE_KEY_PARAM } from '../src/siteComposition';
-import { ClosureLinker, createTileDescriptorLoader, heldModuleOf, linkClosure, linkIdsOf, tileHostBasesOf } from '../src/ssr/closureLinker';
+import { ClosureLinker, createTileDescriptorLoader, heldModuleOf, linkIdsOf, tileHostBasesOf } from '../src/ssr/closureLinker';
 import { readPreviewDocument, renderPreviewDocument } from '../src/ssr/previewLoader';
 import type { IHeldModule, ISsrBinding } from '../src/ssr/types';
 import type { IBlueprint, IResponseCache } from '../src/types';
 
 afterEach(() => {
   vi.restoreAllMocks();
-  delete (globalThis as Record<string, unknown>).__mosettaModules__;
 });
 
 function createMemoryFetcher(files: Record<string, unknown>): IFetcher {
@@ -82,7 +82,82 @@ function createMemoryFetcher(files: Record<string, unknown>): IFetcher {
   };
 }
 
+const PAGE_REF = '@mosetta/editor@1.0.0/page';
+const PAGE_ID = `${PAGE_REF}/component`;
+const TILE_ID = '@acme/docs@1.0.0/article/component';
+
+function pageRegistry(factory: TModuleFactory, tile?: TModuleFactory): TFactoryRegistry {
+  return { [PAGE_ID]: [factory, []], ...(tile ? { [TILE_ID]: [tile, []] } : {}) };
+}
+
+function pageLinker(registry: TFactoryRegistry, label = 'single'): ClosureLinker {
+  return new ClosureLinker({
+    registry,
+    binding: { substitutions: { react: { label } }, renderShell: vi.fn() },
+    base: 'https://cdn.test/',
+    versions: undefined,
+  });
+}
+
 describe('ssr/closureLinker', () => {
+  it('keeps simultaneous renders on the same tile ID bound to their own linker', async () => {
+    const registry = pageRegistry((require, exports) => {
+      exports.Component = () => null;
+      exports.react = require('deps/react@19.0.0');
+    });
+    const first = pageLinker(registry, 'first');
+    const pending = first.link([PAGE_ID], PAGE_REF);
+    const second = pageLinker(registry, 'second');
+    const [left, right] = await Promise.all([pending, second.link([PAGE_ID], PAGE_REF)]);
+    expect(left.holder.getModule(PAGE_REF)?.module).toMatchObject({ react: { label: 'first' } });
+    expect(right.holder.getModule(PAGE_REF)?.module).toMatchObject({ react: { label: 'second' } });
+    expect(globalThis).not.toHaveProperty('__mosettaModules__');
+  });
+
+  it('retries a transient factory failure without mutating an earlier render', async () => {
+    let calls = 0;
+    const registry = pageRegistry((_, exports) => {
+      exports.Component = () => null;
+    }, (_, exports) => {
+      if (++calls === 1) throw new Error('transient tile failure');
+      exports.content = 'article';
+    });
+    const linker = pageLinker(registry);
+    const ids = [PAGE_ID, TILE_ID];
+    const [failed, retried] = await Promise.all([linker.link(ids, PAGE_REF), linker.link(ids, PAGE_REF)]);
+    expect(failed.holder.getModule(TILE_ID)?.error).toMatchObject({
+      appErrorType: 'SSR_TILE_LINK_FAILED',
+      details: { reference: TILE_ID },
+      parentError: { message: 'transient tile failure' },
+    });
+    expect(retried.holder.getModule(TILE_ID)?.module).toEqual({ content: 'article' });
+    expect((await linker.link(ids, PAGE_REF)).app).toBe(retried.app);
+    expect(calls).toBe(2);
+  });
+
+  it('surfaces a broken root with its reference and recovers on the next request', async () => {
+    let calls = 0;
+    const registry = pageRegistry((_, exports) => {
+      if (++calls === 1) throw new Error('transient root failure');
+      exports.Component = () => null;
+    });
+    const linker = pageLinker(registry);
+    await expect(linker.link([PAGE_ID], PAGE_REF)).rejects.toMatchObject({
+      appErrorType: 'SSR_TILE_LINK_FAILED',
+      details: { reference: PAGE_ID },
+      parentError: { message: 'transient root failure' },
+    });
+    expect((await linker.link([PAGE_ID], PAGE_REF)).app?.Component).toBeTypeOf('function');
+  });
+
+  it('reports an invalid root component instead of silently serving an empty shell', async () => {
+    const registry = pageRegistry(vi.fn());
+    await expect(pageLinker(registry).link([PAGE_ID], PAGE_REF)).rejects.toMatchObject({
+      appErrorType: 'SSR_TILE_LINK_FAILED',
+      details: { reference: PAGE_ID },
+    });
+  });
+
   it('computes SSR closure IDs, resolves tile host bases, and memoizes descriptor loading', async () => {
     const view = {
       doc: {
@@ -153,20 +228,12 @@ describe('ssr/closureLinker', () => {
       renderShell: () => Promise.resolve(new ReadableStream()),
     };
 
-    const result = await linkClosure(binding, {
-      base: 'https://cdn.test/',
-      ids: [],
-      versions: undefined,
-      rootRef: '@acme/app@1.0.0/main/component',
-    });
-    expect(result).toEqual({ app: null });
-    const holder = (globalThis as Record<string, { getModule(ref: string): IHeldModule | undefined }>).__mosettaModules__;
-    expect(holder.getModule('@acme/app@1.0.0/main/component')).toBeUndefined();
-
     // Queue recovers after a failing module import so subsequent link calls still work
     const linker = new ClosureLinker({ binding, base: 'https://cdn.test/', versions: undefined });
     await expect(linker.link(['nonexistent-module-for-test'], '@acme/app@1.0.0/main/component')).rejects.toThrow();
-    expect(await linker.link([], '@acme/app@1.0.0/main/component')).toEqual({ app: null });
+    const result = await linker.link([], '@acme/app@1.0.0/main/component');
+    expect(result.app).toBeNull();
+    expect(result.holder.getModule('@acme/app@1.0.0/main/component')).toBeUndefined();
   });
 });
 
@@ -313,7 +380,7 @@ describe('ssr/previewLoader', () => {
       view,
       route,
       languages,
-      link: () => Promise.resolve({ app: { Component: () => null } }),
+      link: () => Promise.resolve({ app: { Component: () => null }, holder: { getModule: vi.fn() } }),
     });
     expect(resSsr.status).toBe(200);
     expect(renderedEnvelopes.at(-1)).toEqual({ ssrRendered: true, hasApp: true });

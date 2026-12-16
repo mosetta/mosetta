@@ -116,6 +116,7 @@ describe('the site isolate', () => {
     expect(first.status).toBe(200);
     expect(first.headers.get('server-timing') ?? '', 'the runner learned what the page lacked').toMatch(/recompose;dur=0;desc="learned=[1-9]\d*"/);
     const html = await first.text();
+    expect(html).not.toContain('<!--$!-->');
     expect(html, 'the library prefab\'s block is on the page').toContain('data-mosetta-node="wb/workbench-shell"');
     const second = await get('/site-wb');
     expect(second.status).toBe(200);
@@ -130,7 +131,8 @@ describe('the site isolate', () => {
       expect(res.status).toBe(200);
       const html = await res.text();
       expect(html, 'rendered on its own root').toContain(`"reference":"${EDITOR_ROOT}"`);
-      expect(html, 'by the server').toContain('On the editor root');
+      expect(html).not.toContain('<!--$!-->');
+      expect(html.split('<script id="pageContent"')[0], 'by the server').toContain('On the editor root');
     }
     expect((await get('/framed')).status, 'the main engine\'s pages are still its own').toBe(200);
   });

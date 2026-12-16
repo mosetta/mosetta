@@ -6,11 +6,11 @@ import { DEFAULT_LANGUAGES } from '@mosetta/content/i18n';
 import { withOptionalSlash } from '../internal/httpHelpers';
 import { withOverrides } from '../previewOverride';
 import { alignPage } from '../versionAlignment';
-import { createTileDescriptorLoader, linkClosure } from './closureLinker';
+import { ClosureLinker, createTileDescriptorLoader } from './closureLinker';
 import { resolveSlotExtensions } from './extensions';
 import { renderLiveDocument } from './shellHtml';
 import { SiteRequestHandler } from './siteHandler';
-import type { ILinkedClosure, IRootRenderer, IShellChannel, IShellRequest, ISiteLineEnv, ISsrBinding, ITileHostSnapshot } from './types';
+import type { IRootRenderer, IShellChannel, IShellRequest, ISiteLineEnv, ISsrBinding, ITileHostSnapshot } from './types';
 
 export type { IRootRenderer, IShellChannel, IShellRequest, ISiteLineEnv, ISsrBinding, ITileHostSnapshot };
 
@@ -18,7 +18,8 @@ export type { IRootRenderer, IShellChannel, IShellRequest, ISiteLineEnv, ISsrBin
 export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
   const tileDescriptorFor = createTileDescriptorLoader();
   const siteHandler = new SiteRequestHandler(binding);
-  let linked: Promise<ILinkedClosure> | null = null;
+  // Reuse successful imports within a PAGE environment, never a failed promise or a previous root.
+  const pageLinkers = new WeakMap<ISiteLineEnv, ClosureLinker>();
 
   return {
     async fetch(request: Request, env?: ISiteLineEnv): Promise<Response> {
@@ -48,13 +49,14 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
           tileHostBases: descriptor.tileHostBases,
           view,
           languages: env.LANGUAGES ?? DEFAULT_LANGUAGES,
-          link: (ids) => (linked ??= linkClosure(binding, {
-            base,
-            ids,
-            versions: pageMeta.settings?.versions,
-            rootRef: pageMeta.reference,
-            baseOf: descriptor.baseOf,
-          })),
+          link: (ids) => {
+            let linker = pageLinkers.get(env);
+            if (!linker) {
+              linker = new ClosureLinker({ binding, base, versions: pageMeta.settings?.versions, baseOf: descriptor.baseOf });
+              pageLinkers.set(env, linker);
+            }
+            return linker.link(ids, pageMeta.reference);
+          },
         });
       }
       return new Response('ssr: nothing to render — neither a site nor a page', { status: 500 });

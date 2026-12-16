@@ -1,4 +1,5 @@
 import { SingleDiToken } from '@mosetta/di';
+import type { ITilesHolder } from './tokens';
 
 // The head-writing channel — ONE API, two worlds:
 // - during a server render the app receives the ssr module's per-request HeadChannel as the
@@ -18,6 +19,8 @@ export interface IHeadWriter {
 // what the server threads through the Component prop (the ssr module wraps its per-request
 // HeadChannel); the action counter and requestOrigin feed the server-actions slice
 export interface ISsrRenderChannel extends IHeadWriter {
+  /** The modules linked for this render and its page's version policy. */
+  readonly holder?: ITilesHolder;
   beginAction(): void;
   completeAction(): void;
   /**

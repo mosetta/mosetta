@@ -14,7 +14,9 @@ import * as jsxRuntime from 'react/jsx-runtime';
 import * as reactDom from 'react-dom/server.edge';
 import { renderToReadableStream } from 'react-dom/server.edge';
 import { createRootRenderer } from '@mosetta/server/ssr';
-import { FULL_APP_PREVIEW } from '@mosetta/runtime/client';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
+import * as di from '@mosetta/di';
+import * as runtimeClient from '@mosetta/runtime/client';
 import type { IShellRequest, IRootRenderer } from '@mosetta/server/ssr';
 import { isRightToLeft } from '@mosetta/core/internal';
 
@@ -95,7 +97,7 @@ function shellElement(request: IShellRequest): ReactElement {
     ? createElement(Root, {
       moduleTreeNode: envelope,
       ssrChannel: request.channel,
-      ...(preview ? { preview: { type: FULL_APP_PREVIEW } } : {}),
+      ...(preview ? { preview: { type: runtimeClient.FULL_APP_PREVIEW } } : {}),
     })
     : null;
 
@@ -121,13 +123,27 @@ function shellElement(request: IShellRequest): ReactElement {
 export function defineSsrSide(): IRootRenderer {
   return createRootRenderer({
     substitutions: {
+      // A published palette can select an older client that reads only the browser global.
+      // Keep the DI container and its SSR channel on the same runtime as the renderer.
+      // Its global scope is identity-based, so tile hooks must see the same DI instance.
+      '@mosetta/runtime/client': runtimeClient,
+      '@mosetta/di': di,
       react: react,
       'react/jsx-runtime': jsxRuntime,
       'react-dom': reactDom,
       'react-dom/client': reactDom,
     },
     async renderShell(request: IShellRequest): Promise<ReadableStream> {
-      const stream = await renderToReadableStream(shellElement(request), { signal: request.signal });
+      const stream = await renderToReadableStream(shellElement(request), {
+        signal: request.signal,
+        onError(error, info) {
+          // BlueprintNodeRenderer sets the tile reference as the component display name.
+          const tile = info?.componentStack?.split('\n')
+            .map((line) => line.trim().split(/\s+/)[1])
+            .find((name) => name && parseBlueprintRef(name));
+          request.onError(error, tile);
+        },
+      });
       await stream.allReady;
       return stream;
     },

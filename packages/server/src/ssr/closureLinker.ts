@@ -1,7 +1,8 @@
 import { Errors } from '@mosetta/core';
 import { createModuleLoader } from '@mosetta/runtime/loader';
-import type { IModuleLoader } from '@mosetta/runtime/loader';
+import type { IModuleLoader, TFactoryRegistry } from '@mosetta/runtime/loader';
 import { formatTileId, isDepId, parseBlueprintRef, parseDepId } from '@mosetta/runtime/naming';
+import { ServerProtocolError } from '../errors';
 import { withOptionalSlash } from '../internal/httpHelpers';
 import { canonicalDepSpecifier, collectSsrRefs, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from '../router/closure';
 import { fullGraphOf, tileDescriptorsOf } from '../scriptEntries';
@@ -11,7 +12,6 @@ import type { IBlueprint } from '../types';
 import type { IAlignedPage } from '../versionAlignment';
 import type { IHeldModule, ILineTileDescriptor, ILinkedClosure, ISiteLineEnv, ISsrBinding, ITileHostSnapshot } from './types';
 
-const HOLDER = '__mosettaModules__';
 const CATALOG_MODULE_RE = /^[A-Za-z0-9_.-]+\.js$/;
 
 /** Computes the effective SSR module closure for an aligned page, excluding CSS and runtime-substituted packages. */
@@ -78,6 +78,8 @@ export function createTileDescriptorLoader(): (env: ISiteLineEnv | undefined) =>
 /** Options for constructing a `ClosureLinker`. */
 export interface IClosureLinkerOptions {
   readonly binding: ISsrBinding;
+  /** Pre-registered factories for an in-memory composition without native sibling imports. */
+  readonly registry?: TFactoryRegistry;
   readonly base: string;
   readonly versions: unknown;
   readonly baseOf?: (id: string) => string | undefined;
@@ -93,17 +95,17 @@ export function heldModuleOf(held: ReadonlyMap<string, IHeldModule>, ref: unknow
 }
 
 /**
- * Links composed isolate sibling modules through `@mosetta/runtime/loader` and exposes them
- * via the well-known module holder global read by `createAppContainer`.
+ * Shares successful loads within a version policy. Each render receives its own closure
+ * so retries cannot change an in-flight render's errors or expose another page's tiles.
  */
 export class ClosureLinker {
   private readonly loader: IModuleLoader;
 
   private readonly imported = new Set<string>();
 
-  private readonly held = new Map<string, IHeldModule>();
+  private readonly loaded = new Map<string, IHeldModule>();
 
-  private queue: Promise<unknown> = Promise.resolve();
+  private queue: Promise<void> = Promise.resolve();
 
   constructor(options: IClosureLinkerOptions) {
     const substitutions = new Map<string, Record<string, unknown>>();
@@ -112,22 +114,24 @@ export class ClosureLinker {
       const key = parsed ? canonicalDepSpecifier(parsed) : canonicalDepSpecifier(specifier);
       substitutions.set(key, (ns ?? {}) as Record<string, unknown>);
     }
+    if (options.registry) {
+      for (const id of Object.keys(options.registry)) this.imported.add(id);
+    }
     this.loader = createModuleLoader({
+      registry: options.registry,
       base: options.base,
       config: options.versions,
       substitutions,
       baseOf: options.baseOf,
       warn: () => undefined,
     });
-    (globalThis as Record<string, unknown>)[HOLDER] = {
-      getModule: (ref: string): IHeldModule | undefined => heldModuleOf(this.held, ref),
-    };
   }
 
   /** Links `ids` sequentially alongside any previously linked modules and resolves the root's app. */
   link(ids: readonly string[], rootRef: unknown): Promise<ILinkedClosure> {
     const run = this.queue.then(() => this.linkNow(ids, rootRef));
-    this.queue = run.catch(() => undefined);
+    // Keep only the ordering barrier, never the previous render or its errors.
+    this.queue = run.then(() => undefined, () => undefined);
     return run;
   }
 
@@ -139,28 +143,41 @@ export class ClosureLinker {
       await import(specifier);
       this.imported.add(id);
     }
+    const held = new Map<string, IHeldModule>();
     for (const id of ids) {
-      if (isDepId(id) || this.held.has(id)) continue;
-      try {
-        const ns = (await this.loader.import(id)) as { default?: unknown };
-        this.held.set(id, { reference: id, module: ns.default });
-      } catch (caught) {
-        // fallback: a broken tile is carried as error data for the client error-boundary contract
-        this.held.set(id, { reference: id, error: Errors.toError(caught) });
-      }
+      if (isDepId(id) || held.has(id)) continue;
+      held.set(id, this.loaded.get(id) ?? await this.loadTile(id));
     }
-    const rootModule = heldModuleOf(this.held, rootRef)?.module;
-    const app = rootModule && typeof (rootModule as { Component?: unknown }).Component === 'function'
-      ? (rootModule as { Component: unknown })
-      : null;
-    return { app };
+    const root = heldModuleOf(held, rootRef);
+    if (root?.error) throw root.error;
+    if (root && typeof (root.module as { Component?: unknown } | undefined)?.Component !== 'function') {
+      throw new ServerProtocolError({
+        appErrorType: 'SSR_TILE_LINK_FAILED',
+        message: `Missing root Component on [${root.reference}]`,
+        details: { reference: root.reference },
+      });
+    }
+    return {
+      app: root ? root.module as { Component: unknown } : null,
+      holder: { getModule: (ref: string) => heldModuleOf(held, ref) },
+    };
   }
-}
 
-/** Links a single-page isolate's closure once. */
-export function linkClosure(
-  binding: ISsrBinding,
-  options: { readonly base: string; readonly ids: readonly string[]; readonly versions: unknown; readonly rootRef: unknown; readonly baseOf?: (id: string) => string | undefined },
-): Promise<ILinkedClosure> {
-  return new ClosureLinker({ binding, base: options.base, versions: options.versions, baseOf: options.baseOf }).link(options.ids, options.rootRef);
+  private async loadTile(id: string): Promise<IHeldModule> {
+    try {
+      const ns = await this.loader.import(id);
+      const tile = { reference: id, module: ns.default };
+      this.loaded.set(id, tile);
+      return tile;
+    } catch (caught) {
+      // fallback: only this render sees the failure, via the tile error boundary.
+      const error = new ServerProtocolError({
+        appErrorType: 'SSR_TILE_LINK_FAILED',
+        message: `Failed to link tile [${id}]`,
+        details: { reference: id },
+        parentError: Errors.toError(caught),
+      });
+      return { reference: id, error };
+    }
+  }
 }

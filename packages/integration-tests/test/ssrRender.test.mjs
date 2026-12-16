@@ -2,7 +2,7 @@
 // named-register modules + deps), the page closure composed as siblings (temp dir + file://, the
 // workerd module-registry emulation), the mini-System linking through the version-policy resolver,
 // and the app's Component STREAMED into #root. Pins: markup of a real component inside #root,
-// node-settings flow, asset URLs from the substituted import.meta.url, css links, holder global,
+// node-settings flow, asset URLs from the substituted import.meta.url, css links, per-render holder,
 // and the degrade-to-shell path on broken closures.
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { build } from '../../build/src/build.mjs';
 import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
@@ -54,7 +54,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
   let contentSrv = null;
 
   // compose an isolate exactly like the runner would: entry + closure siblings in a fresh dir
-  async function composeSsr({ clientModules = CLIENT_MODULES, drop = [] } = {}) {
+  async function composeSsr({ clientModules = CLIENT_MODULES, drop = [], failOnce } = {}) {
     const dir = path.join(tmp, String(dirSeq++));
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'module.js'), state.fs.get(`private/${artifactKeyOf(SSR)}`));
@@ -65,6 +65,17 @@ describe('SSR render stage 3 (real server render into #root)', () => {
       const dest = path.join(dir, name);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, code);
+      if (name === failOnce + '.js') {
+        // Simulate a transient failure during factory execution after native module registration.
+        fs.appendFileSync(dest, `
+          const entry = globalThis.__mosetta__[${JSON.stringify(failOnce)}];
+          const original = entry[0];
+          entry[0] = (...args) => {
+            entry[0] = original;
+            throw new Error('transient tile failure');
+          };
+        `);
+      }
     }
     return (await import(pathToFileURL(path.join(dir, 'module.js')).href)).default;
   }
@@ -182,6 +193,49 @@ describe('SSR render stage 3 (real server render into #root)', () => {
       'a module write under the RESERVED key was ignored — the cache script is not clobbered').toBeTruthy();
   });
 
+  it('flags and logs a failed Suspense boundary, then retries the tile in the same PAGE isolate', async () => {
+    const ssr = await composeSsr({ failOnce: HELLO });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const render = () => ssr.fetch(new Request(requestOrigin, { headers: { 'x-mosetta-trace-id': 'ssr-retry' } }), ENV);
+    try {
+      const first = await render();
+      const html = await first.text();
+      expect(html).toContain('<!--$!-->');
+      expect(html).toContain('headmeta-box');
+      expect(first.headers.get('x-mosetta-degraded')).toBe('1');
+      expect(error).toHaveBeenCalledWith('[mosetta ssr] render error', expect.objectContaining({
+        traceId: 'ssr-retry', tile: HELLO, message: 'transient tile failure',
+      }));
+      const retry = await render();
+      expect(retry.headers.has('x-mosetta-degraded')).toBe(false);
+      const full = await retry.text();
+      expect(full).toContain('hello-box');
+      expect(full).not.toContain('<!--$!-->');
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('isolates overlapping PAGE renders with different version policies and tile sets', async () => {
+    const ssr = await composeSsr();
+    const pages = [0, 1].map((i) => ({
+      PROVIDERS,
+      PAGE: {
+        ...PAGE, children: [PAGE.children[i]],
+        settings: { versions: { shared: { demo: { version: `1.0.${i}` } } } },
+      },
+    }));
+    const render = async (i) => {
+      const response = await ssr.fetch(new Request(requestOrigin), pages[i]);
+      const html = await response.text();
+      expect(response.headers.has('x-mosetta-degraded')).toBe(false);
+      expect(html).not.toContain('<!--$!-->');
+      expect(html).toContain(i ? 'headmeta-box' : 'hello-box');
+    };
+    await Promise.all([render(0), render(1)]);
+    await Promise.all([render(1), render(0)]);
+  });
+
   it('degrades a broken closure (missing sibling) to the empty-#root shell, never 500', async () => {
     const ssr = await composeSsr({ drop: [`${HELLO}.js`] });
     const res = await ssr.fetch(new Request('http://render:3000/'), ENV);
@@ -249,9 +303,17 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     expect(first.includes('window.__mosettaPreview=true'), 'preview mark still present').toBeTruthy();
     expect(first.includes('"ssrRendered":true'), 'envelope: the server rendered the preview').toBeTruthy();
 
+    // A PAGE render on the same warm engine must not replace the SITE linker's holder.
+    const other = await ssr.fetch(new Request(requestOrigin), {
+      PROVIDERS, PAGE: { ...PAGE, children: [PAGE.children[1]] },
+    });
+    expect(await other.text()).toContain('headmeta-box');
+
     // the draft mutates under its id (autosave) — the SAME isolate must show the edit
     draft.children[0].settings.greeting = 'ssr-edited-greeting';
     const second = await (await ssr.fetch(new Request(`${requestOrigin}/prev?previewToken=prev.draft-seven7`), env)).text();
+    expect(second).not.toContain('<!--$!-->');
+    expect(second).toContain('hello-box');
     expect(second.includes('ssr-edited-greeting') && !second.slice(second.indexOf('<div id="root"')).includes('"greeting":"ssr-greetings"'),
       'per-request doc: the settings edit is server-rendered by the SAME cached isolate').toBeTruthy();
     contentSrv.close();

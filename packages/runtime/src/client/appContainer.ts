@@ -19,10 +19,8 @@ import type { TPreviewType } from './tokens';
 import { DomHeadWriter, HEAD_WRITER_TOKEN, IHeadWriter, ISsrRenderChannel } from './headWriter';
 import { browserRouterHost, ClientRouter, InertRouter, IRouter, ROUTER_TOKEN } from './router';
 
-// The WELL-KNOWN global the modules holder lives under. The browser bootstrap
-// (@mosetta/runtime) publishes it, the server ssr module publishes its isolate twin — the app
-// container reads it by name in both worlds (an app Component renders on the server too, so it
-// cannot go through DOM attributes).
+// The browser bootstrap publishes its holder here. SSR passes a request-local holder
+// through the channel so concurrent renders can use independent version policies.
 export const MODULES_HOLDER_GLOBAL = '__mosettaModules__';
 
 interface IBrowserModulesHolder extends Record<string, ITilesHolder> {}
@@ -103,7 +101,7 @@ export interface ICreateAppContainerOptions {
  */
 export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, parentDi, preview }: ICreateAppContainerOptions): DiContainer {
   const di = new DiContainer();
-  di.registerValueOfToken(TILES_HOLDER_TOKEN, extractClientModulesHolder(MODULES_HOLDER_GLOBAL));
+  di.registerValueOfToken(TILES_HOLDER_TOKEN, ssrChannel?.holder ?? extractClientModulesHolder(MODULES_HOLDER_GLOBAL));
   di.registerValueOfToken(PAGE_MANAGER_TOKEN, new DefaultPageManager(moduleTreeNode as IBlueprint));
   di.registerValueOfToken(HEAD_WRITER_TOKEN, headWriter ?? ssrChannel ?? new DomHeadWriter());
   di.registerValueOfToken(SSR_RENDER_CHANNEL_TOKEN, ssrChannel ?? null);

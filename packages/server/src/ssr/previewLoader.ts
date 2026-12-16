@@ -126,10 +126,10 @@ export async function renderPreviewDocument(options: {
   if (!link || !ids.length) return renderShellDocument(binding, request, previewShell(false));
   try {
     const closure = await link(ids);
-    return await renderShellDocument(binding, request, { ...previewShell(closure.app !== null), app: closure.app });
+    return await renderShellDocument(binding, request, { ...previewShell(closure.app !== null), ...closure, degraded: closure.app === null });
   } catch (caught) {
     // fallback: preview SSR failure degrades to the client shell so the canvas still loads
     console.error('[mosetta ssr] preview server render failed — degrading to the shell:', caught);
-    return renderShellDocument(binding, request, previewShell(false));
+    return renderShellDocument(binding, request, { ...previewShell(false), degraded: true });
   }
 }

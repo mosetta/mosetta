@@ -7,11 +7,12 @@
 import { languageOfPath, metaInLanguage } from '@mosetta/content/i18n-host';
 import type { ILanguages } from '@mosetta/content/i18n';
 import type { IPageMeta } from '@mosetta/content/articleLists';
+import { AppError } from '@mosetta/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core/internal';
 import type { IRouteMatch } from '@mosetta/core';
 import { DEGRADED_HEADER } from '@mosetta/router/core';
 import { parseBlueprintRef } from '@mosetta/runtime/naming';
-import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
+import { RequestTrace, TelemetrySanitizer, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry-core';
 import { SsrTimeoutError } from '../errors';
 import { MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER } from '../factory/shared';
 import { safeScriptJson } from '../internal/httpHelpers';
@@ -112,7 +113,10 @@ export function collectPageBoot(view: IAlignedPage<IBlueprint>, tileHostBases: R
 export async function renderShellDocument(binding: ISsrBinding, request: Request, options: IShellOptions): Promise<Response> {
   const channel = new HeadChannel(RENDER_TIMEOUT_MS);
   for (const t of options.seo ?? []) channel.addToHead(t.key, t.tag, t.attributes);
+  let degraded = options.degraded;
+  let traceId = request.headers.get(TRACE_ID_HEADER)?.trim();
   const shellChannel: IShellChannel = {
+    holder: options.holder,
     addToHead: channel.addToHead.bind(channel),
     beginAction: channel.beginAction.bind(channel),
     completeAction: channel.completeAction.bind(channel),
@@ -129,6 +133,18 @@ export async function renderShellDocument(binding: ISsrBinding, request: Request
     boot: options.boot,
     app: options.app,
     channel: shellChannel,
+    onError(error, tile) {
+      degraded = true;
+      traceId ||= TraceIdGenerator.newTraceId();
+      const failure = AppError.isAnyAppError(error) ? error : undefined;
+      const reference = failure?.details?.reference;
+      console.error('[mosetta ssr] render error', {
+        traceId,
+        tile: typeof reference === 'string' ? reference : tile ?? options.envelope.reference,
+        appErrorType: failure?.appErrorType,
+        ...TelemetrySanitizer.extractErrorInfo(failure?.parentError ?? error),
+      });
+    },
     waitHead: () => channel.waitSettled(),
     headTags: () => channel.entries(),
     signal: abort.signal,
@@ -141,10 +157,12 @@ export async function renderShellDocument(binding: ISsrBinding, request: Request
     const stream = await Promise.race([produce, hardDeadline]);
     const html = await withBootTail(stream, () => bootTailHtml(withShippedSettings(options.envelope, channel.shipped()), options.boot));
     const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
-    if (options.degraded || channel.forced) headers.set(DEGRADED_HEADER, '1');
+    if (degraded || channel.forced) {
+      headers.set(DEGRADED_HEADER, '1');
+      headers.set('cache-control', 'no-store');
+    }
     if (options.matchedRoute) headers.set(MATCHED_ROUTE_HEADER, options.matchedRoute);
     if (options.matchedPage) headers.set(MATCHED_PAGE_HEADER, options.matchedPage);
-    const traceId = request.headers.get(TRACE_ID_HEADER)?.trim();
     if (traceId) headers.set(TRACE_ID_HEADER, traceId);
     return new Response(html, { headers });
   } finally {
@@ -232,7 +250,7 @@ export async function renderLiveDocument(options: {
     const closure = await link(linkIds);
     return await renderShellDocument(binding, request, {
       ...shellOf(closure.app !== null),
-      app: closure.app,
+      ...closure,
       degraded: partial || closure.app === null,
     });
   } catch (caught) {
