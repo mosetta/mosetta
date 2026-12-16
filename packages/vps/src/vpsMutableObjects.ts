@@ -1,3 +1,4 @@
+import { initializeBindingClock, ReleaseBindingInventory } from './releaseBindingInventory';
 import { parseSiteManifest } from '@mosetta/content/manifest';
 import { S3Client } from '@mosetta/s3-media';
 import { mutableObjectResponse, SqlMutableObjects } from '@mosetta/sqlite-http/mutableObjects';
@@ -54,6 +55,8 @@ function matchTarget(url: URL, endpoint: string): [bucket: string, key: string] 
 
 /** Joins VPS' trusted store transport and public code reader to the same primary database. */
 export class VpsMutableObjects {
+  private clock?: Promise<void>;
+
   private readonly raw: S3Client;
 
   private readonly objects: SqlMutableObjects;
@@ -82,8 +85,15 @@ export class VpsMutableObjects {
 
   async ready(): Promise<void> {
     await this.objects.ready();
+    this.clock ??= initializeBindingClock(this.db).catch((error) => {
+      this.clock = undefined;
+      throw error;
+    });
+    await this.clock;
     await this.db.prepare('SELECT 1 FROM vps_mutable_objects LIMIT 1').first();
   }
+
+  readonly bindingInventory = (): Promise<ReleaseBindingInventory> => ReleaseBindingInventory.read(this.db, this.cfg);
 
   publicIndex(key: string, request: Request, legacy: TReadLegacyObject): Promise<Response> | null {
     if (!isCodePointer(key) || !READ_METHODS.has(request.method)) return null;

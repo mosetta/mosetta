@@ -264,7 +264,7 @@ async function handleOperatorInternalPost(
   if (!secret || request.headers.get(INTERNAL_SECRET_HEADER) !== secret) return new Response(null, { status: 403 });
   const { database, providers, secrets: configSecrets } = options.previewReadConfig();
   if (isSystemPages) return runSystemPageRequest({ request, database, providers, fetch: options.contentFetch() });
-  if (isGc) return runOperatorGcRequest({ request, database, providers, contentFetch: options.contentFetch() });
+  if (isGc) return runOperatorGcRequest({ request, database, providers, contentOnly: true, contentFetch: options.contentFetch() });
   return runOperatorMigrationRequest({
     request,
     isRebuild,

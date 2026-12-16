@@ -1,3 +1,4 @@
+import type { IGcBindingInventory } from '@mosetta/host-platform';
 import { EGRESS_HOST, egressPort, fetchThroughGateway } from './publicFetch';
 import {
   IdentityApiAccess,
@@ -50,6 +51,7 @@ export interface IVpsApiGatewayOptions {
   readonly identityConsumerEnv: IIdentityConsumerEnv;
   readonly baseFetch: typeof fetch;
   readonly storeFetch?: typeof fetch;
+  readonly bindingInventory?: () => Promise<IGcBindingInventory>;
   readonly publicReadFetch?: (request: Request) => Promise<Response>;
   readonly getPlatformCtx: () => IHostContext;
 }
@@ -123,7 +125,7 @@ export class VpsApiGateway {
 
   readonly apiCodeIoConfigOf = (): ReturnType<typeof portableApiCodeIoConfigOf> => {
     const { db, identityConsumerEnv } = this.opts;
-    return portableApiCodeIoConfigOf({
+    const config = portableApiCodeIoConfigOf({
       env: this.apiEnvOf(),
       database: db.strongRegistryDb,
       configured: this.apiConfigOf(),
@@ -131,6 +133,7 @@ export class VpsApiGateway {
       verifier: identityVerifierOf(identityConsumerEnv),
       ttlMs: identityConsumerConfigOf(identityConsumerEnv).ttlMs,
     });
+    return { ...config, bindingInventory: this.opts.bindingInventory };
   };
 
   readonly handle = async (request: Request): Promise<Response> => {

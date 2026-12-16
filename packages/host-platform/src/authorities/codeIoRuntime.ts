@@ -1,3 +1,4 @@
+import type { IGcBindingInventory } from '../gc/gcTypes';
 import type { IReleaseArtifactBinding } from '@mosetta/build/release-artifacts';
 import { IdentityError, IdentitySecrets } from '@mosetta/identity';
 import type { AccessPassVerifier, IAccessProof } from '@mosetta/identity';
@@ -32,6 +33,7 @@ export interface IRootCodeIoConfig extends IRootResourceRuntimeConfig {
   readonly cabinetProjectId: string;
   readonly operatorPermission?: string | null;
   readonly storeFetch?: typeof fetch;
+  readonly bindingInventory?: () => Promise<IGcBindingInventory>;
   readonly sources: IRootSourcePolicyPort;
   /** Return null if the actual primary descriptor no longer owns this configured target. */
   target(project: IProjectRecord, name: string): { readonly public: IStoreConnector; readonly private: IStoreConnector } | null;

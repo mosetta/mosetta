@@ -63,7 +63,7 @@ async function setup(target = 'palettes/project', withSourcePin = false, retry?:
     if (request.method !== 'PUT') throw new Error('Unexpected physical method');
     if (path === '/code/private/index.json' && control.interruptPrivate) return new Response(null, { status: 503 });
     if (/^\/code\/private\/releases\/[^/]+\.json$/.test(path) && control.interruptTrace) return new Response(null, { status: 503 });
-    const artifact = !path.includes('/releases/reservations/') && decodeURIComponent(path).includes('project@');
+    const artifact = decodeURIComponent(path).includes('project@');
     if (!(control.weakArtifacts && artifact && !path.includes('/releases/bindings/'))) {
       if (request.headers.get('if-none-match') === '*' && objects.has(path)) return new Response(null, { status: 412 });
       if (request.headers.has('if-match') && (!objects.has(path) || request.headers.get('if-match') !== '"fixture"')) return new Response(null, { status: 412 });
@@ -222,7 +222,6 @@ describe.each(['fs', 's3'] as const)('palette publication retry via %s', (adapte
         target: { name: 'palettes/project', palette: 'project', providers: [], requireClean: false },
       });
       const originalWrites = [...storage.writes];
-      expect(originalWrites.some((key) => key.startsWith('private/releases/reservations/'))).toBe(true);
       const changed = await pushPalette('modified');
       if (stop === 'public/index.json' || stop === 'private/index.json') {
         expect(await (await retry(await pushPalette('original')))?.json()).toMatchObject({ error: { code: 'RELEASE_IN_PROGRESS' } });

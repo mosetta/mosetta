@@ -198,7 +198,6 @@ function sweepContentAndMedia(ctx: ISweepCtx): void {
 
 export function emptyCategoryCounts(): IGcCategoryCounts {
   return {
-    reservationReceipt: { objects: 0, bytes: 0 },
     incompleteBinding: { objects: 0, bytes: 0 },
     paletteRelease: { objects: 0, bytes: 0 },
     orphanDep: { objects: 0, bytes: 0 },

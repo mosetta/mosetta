@@ -4,14 +4,19 @@ import { rememberPrunedBindings } from './gcBindings';
 import { STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import type { IStoreConnector } from '@mosetta/stores';
 import { GcMetadataReader, GcMetadataSweeper } from '@mosetta/tenancy';
-import type { IGcProjectSqlState, IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
+import type { IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
 import {
   collectPaletteVersionsFromDoc,
   isSystemSubdomain,
   planProjectGc,
   summarizeGcPlans,
 } from './gcPlanner';
-import { GcStoreClient } from './gcStoreClient';
+import type { GcStoreClient } from './gcStoreClient';
+import { HostPlatformUnavailableError } from '../errors';
+import { listGcProjects } from './gcListings';
+import type { IGcListing, IGcStores } from './gcListings';
+import { collectContent, combineGcPlans } from './gcDelegation';
+import type { TLoadContent } from './gcDelegation';
 import {
   clampOptionalInt,
   DEFAULT_GC_DRAFT_TTL_MS,
@@ -19,6 +24,7 @@ import {
   DEFAULT_GC_KEEP_REVISIONS,
 } from './gcTypes';
 import type {
+  IGcBindingInventory,
   IGcDraftPoolLike,
   IGcObjectInfo,
   IGcProjectPlan,
@@ -39,31 +45,9 @@ export interface IRunOperatorGcOptions {
   readonly graceWindowMs?: number;
   readonly draftTtlMs?: number;
   readonly nowMs?: number;
-}
-
-interface IProjectStores {
-  readonly publicCode: GcStoreClient | null;
-  readonly privateCode: GcStoreClient | null;
-  readonly content: GcStoreClient | null;
-  readonly media: GcStoreClient | null;
-}
-
-function openProjectStores(
-  connectors: readonly IStoreConnector[],
-  fetchImpl: typeof fetch,
-): IProjectStores {
-  const find = (kind: TGcStorePlane): GcStoreClient | null => {
-    const listable = (c: IStoreConnector): boolean => c.store === kind && c.connector.transport !== 'web';
-    const conn = connectors.find((c) => listable(c) && c.intent === 'read-write')
-      ?? connectors.find(listable);
-    return conn ? new GcStoreClient(conn, fetchImpl) : null;
-  };
-  return {
-    publicCode: find('public-code'),
-    privateCode: find('private-code'),
-    content: find('content'),
-    media: find('media'),
-  };
+  readonly bindingInventory?: () => Promise<IGcBindingInventory>;
+  readonly loadContent?: TLoadContent;
+  readonly referenceProjects?: ReadonlySet<string>;
 }
 
 async function readSourceBlobShas(
@@ -72,7 +56,7 @@ async function readSourceBlobShas(
   keepSnapshots: number,
 ): Promise<Set<string>> {
   const shas = new Set<string>();
-  if (!privateCode) return shas;
+  if (!privateCode || !privateObjects.some((obj) => obj.key.startsWith('sources/blobs/'))) return shas;
   const byPkg = new Map<string, { head?: string; snaps: { n: number; key: string }[] }>();
   for (const obj of privateObjects) {
     const m = SOURCE_SNAPSHOT_RE.exec(obj.key);
@@ -105,37 +89,41 @@ async function readReferencedPaletteVersions(
   if (!content) return referenced;
   await putAll([...blobKeys], async (blobKey) => {
     const doc = await content.readJson<unknown>(blobKey);
-    if (doc) collectPaletteVersionsFromDoc(doc.value, referenced);
+    if (!doc) throw new HostPlatformUnavailableError('Missing a reachable content blob during GC');
+    collectPaletteVersionsFromDoc(doc.value, referenced);
   }, 3);
   return referenced;
 }
 
-async function buildProjectSnapshot(
-  sqlState: IGcProjectSqlState,
-  stores: IProjectStores,
-  policy: { readonly nowMs: number; readonly keepRevisions: number; readonly graceWindowMs: number; readonly draftTtlMs: number },
-): Promise<IGcProjectSnapshot> {
-  // Active uploads exclude the entire code plane. Avoid scanning its history
-  // or reading every content revision for a plan that cannot sweep code.
-  const code = sqlState.hasActiveIoOperation ? { publicCode: null, privateCode: null } : stores;
-  const [publicCodeObjects, privateCodeObjects, contentObjects, mediaPrivateObjects] = await Promise.all([
-    code.publicCode ? code.publicCode.list('') : Promise.resolve<readonly IGcObjectInfo[]>([]),
-    code.privateCode ? code.privateCode.list('') : Promise.resolve<readonly IGcObjectInfo[]>([]),
-    stores.content ? stores.content.list('blobs/') : Promise.resolve<readonly IGcObjectInfo[]>([]),
-    stores.media ? stores.media.list('__mosetta_media__/') : Promise.resolve<readonly IGcObjectInfo[]>([]),
-  ]);
+function referencesOf(listing: IGcListing, content?: IGcProjectPlan, requested?: ReadonlySet<string>): Promise<Set<string>> {
+  if (content) return Promise.resolve(new Set(content.keptPaletteReleases));
+  const { state, stores } = listing;
+  if (state.hasActiveIoOperation || (requested && !requested.has(state.project.id))) return Promise.resolve(new Set());
+  if (requested && !stores.content && state.reachableContentBlobKeys.length) throw new HostPlatformUnavailableError('Missing GC content provider');
+  return readReferencedPaletteVersions(stores.content, state.reachableContentBlobKeys);
+}
 
+async function buildProjectSnapshot(
+  listing: IGcListing,
+  policy: { readonly nowMs: number; readonly keepRevisions: number; readonly graceWindowMs: number; readonly draftTtlMs: number },
+  split: { content?: IGcProjectPlan; requested?: ReadonlySet<string> },
+): Promise<IGcProjectSnapshot> {
+  const { state: sqlState, stores, publicCodeObjects, privateCodeObjects, contentObjects, mediaPrivateObjects } = listing;
+  const hasActiveIoOperation = sqlState.hasActiveIoOperation || split.content?.protectedByActiveIo === true;
+  const code = hasActiveIoOperation || (!publicCodeObjects.length && !privateCodeObjects.length)
+    ? { publicCode: null, privateCode: null } : stores;
+  const drafts = publicCodeObjects.some((obj) => obj.key.startsWith('drafts/'));
   const [catalog, draftPoolRes, reachableSourceBlobShas, referencedPaletteVersions] = await Promise.all([
     readGcCatalog(code, publicCodeObjects, privateCodeObjects),
-    code.publicCode?.readJson<IGcDraftPoolLike>('drafts/pool.json') ?? Promise.resolve(null),
+    drafts ? code.publicCode?.readJson<IGcDraftPoolLike>('drafts/pool.json') : null,
     readSourceBlobShas(code.privateCode, privateCodeObjects, policy.keepRevisions),
-    readReferencedPaletteVersions(sqlState.hasActiveIoOperation ? null : stores.content, sqlState.reachableContentBlobKeys),
+    referencesOf(listing, split.content, split.requested),
   ]);
   return {
     projectId: sqlState.project.id,
     subdomain: sqlState.project.subdomain,
     isSystemProject: isSystemSubdomain(sqlState.project.subdomain),
-    hasActiveIoOperation: sqlState.hasActiveIoOperation,
+    hasActiveIoOperation,
     ...policy,
     publicCodeObjects,
     privateCodeObjects,
@@ -148,9 +136,9 @@ async function buildProjectSnapshot(
     draftPool: draftPoolRes?.value ?? null,
     activeMediaStagingKeys: new Set(sqlState.activeMediaStagingKeys),
     savedMediaKeys: new Set(sqlState.savedMediaKeys),
-    expiredContentDrafts: sqlState.expiredContentDrafts,
-    expiredMediaTickets: sqlState.expiredMediaTickets,
-    expiredMediaLeases: sqlState.expiredMediaLeases,
+    expiredContentDrafts: split.content ? [] : sqlState.expiredContentDrafts,
+    expiredMediaTickets: split.content ? [] : sqlState.expiredMediaTickets,
+    expiredMediaLeases: split.content ? [] : sqlState.expiredMediaLeases,
   };
 }
 
@@ -168,7 +156,7 @@ async function pruneIndexVersions(store: GcStoreClient | null, prunedReleases: R
   if (changed) await store.putJsonIfMatch(STORE_INDEX_KEY, { ...loaded.value, palettes: nextPalettes }, loaded.etag);
 }
 
-async function applyProjectSweeps(plan: IGcProjectPlan, stores: IProjectStores, db: ISqlDatabase): Promise<{ readonly deletedObjects: number; readonly deletedBytes: number; readonly deletedSqlRows: number }> {
+async function applyProjectSweeps(plan: IGcProjectPlan, stores: IGcStores, db: ISqlDatabase): Promise<{ readonly deletedObjects: number; readonly deletedBytes: number; readonly deletedSqlRows: number }> {
   let deletedObjects = 0;
   let deletedBytes = 0;
   const storeMap: Record<TGcStorePlane, GcStoreClient | null> = { 'public-code': stores.publicCode, 'private-code': stores.privateCode, content: stores.content, media: stores.media };
@@ -191,14 +179,18 @@ async function applyProjectSweeps(plan: IGcProjectPlan, stores: IProjectStores, 
   return { deletedObjects, deletedBytes, deletedSqlRows };
 }
 
-/** Runs portable mark-and-sweep GC across all (or one) projects. Dry-run by default (`apply !== true`). */
-export async function runOperatorGc(options: IRunOperatorGcOptions): Promise<IGcRunResult> {
+function policyOf(options: IRunOperatorGcOptions) {
   const apply = options.apply === true;
   const nowMs = options.nowMs ?? Date.now();
   const keepRevisions = Math.max(1, Math.min(100, options.keepRevisions ?? DEFAULT_GC_KEEP_REVISIONS));
   const graceWindowMs = Math.max(0, options.graceWindowMs ?? DEFAULT_GC_GRACE_WINDOW_MS);
   const draftTtlMs = Math.max(graceWindowMs, options.draftTtlMs ?? DEFAULT_GC_DRAFT_TTL_MS);
 
+  return { apply, nowMs, keepRevisions, graceWindowMs, draftTtlMs };
+}
+
+async function prepareGc(options: IRunOperatorGcOptions, policy: ReturnType<typeof policyOf>) {
+  const { nowMs, keepRevisions, graceWindowMs, draftTtlMs } = policy;
   const sqlSnapshot = await GcMetadataReader.readSnapshot(options.database, {
     nowMs,
     keepRevisions,
@@ -207,16 +199,28 @@ export async function runOperatorGc(options: IRunOperatorGcOptions): Promise<IGc
     projectSubdomain: options.projectSubdomain,
   });
 
-  const plans: IGcProjectPlan[] = [];
-  let deletedObjects = 0;
-  let deletedBytes = 0;
-  let deletedSqlRows = 0;
+  const inventory = await options.bindingInventory?.();
+  const grouped = !inventory && !options.projectSubdomain && Boolean(options.loadContent || options.referenceProjects);
+  const listings = await listGcProjects(sqlSnapshot.projects, { ...options, inventory, grouped });
+  const content = options.loadContent ? await collectContent(listings, options.loadContent, nowMs) : undefined;
+  return { content, listings, inventory };
+}
 
-  for (const sqlState of sqlSnapshot.projects) {
-    const stores = openProjectStores(options.providers(sqlState.project), options.contentFetch);
-    const snapshot = await buildProjectSnapshot(sqlState, stores, { nowMs, keepRevisions, graceWindowMs, draftTtlMs });
+/** Runs portable mark-and-sweep GC across all (or one) projects. Dry-run by default (`apply !== true`). */
+export async function runOperatorGc(options: IRunOperatorGcOptions): Promise<IGcRunResult> {
+  const policy = policyOf(options);
+  const { apply, nowMs, keepRevisions, graceWindowMs, draftTtlMs } = policy;
+  const { listings, content, inventory } = await prepareGc(options, policy);
+  const plans: IGcProjectPlan[] = [];
+  let { deletedObjects, deletedBytes, deletedSqlRows } = content?.summary ?? { deletedObjects: 0, deletedBytes: 0, deletedSqlRows: 0 };
+
+  for (const listing of listings) {
+    const { stores } = listing;
+    const remote = content?.plans.get(listing.state.project.id);
+    const snapshot = await buildProjectSnapshot(listing, { nowMs, keepRevisions, graceWindowMs, draftTtlMs },
+      { content: remote, requested: options.referenceProjects });
     const plan = planProjectGc(snapshot);
-    plans.push(plan);
+    plans.push(remote ? combineGcPlans(plan, remote) : plan);
     if (apply) {
       await rememberPrunedBindings(snapshot, plan.prunedPaletteReleases, stores.privateCode);
       const applied = await applyProjectSweeps(plan, stores, options.database);
@@ -226,6 +230,7 @@ export async function runOperatorGc(options: IRunOperatorGcOptions): Promise<IGc
     }
   }
 
+  if (apply) await inventory?.flush();
   return {
     ok: true,
     dryRun: !apply,
@@ -252,23 +257,36 @@ export function parseOperatorGcPayload(raw: Record<string, unknown> | null): Rec
 /** HTTP handler for `/internal/platform/operator/gc`. Defaults strictly to `dryRun: true`. */
 export async function runOperatorGcRequest(input: {
   readonly request: Request;
+  readonly contentOnly?: boolean;
   readonly database: ISqlDatabase;
   readonly providers: (project: IProjectRecord) => readonly IStoreConnector[];
   readonly contentFetch: typeof fetch;
 }): Promise<Response> {
   const raw = await input.request.json().catch(() => null) as Record<string, unknown> | null;
-  const apply = raw?.apply === true && raw?.dryRun !== true;
-  const projectSubdomain = typeof raw?.project === 'string' && raw.project.trim() ? raw.project.trim() : undefined;
+  const payload = parseOperatorGcPayload(raw);
+  const apply = payload.apply === true;
+  const projectSubdomain = typeof payload.project === 'string' ? payload.project : undefined;
   const keepRevisions = clampOptionalInt(raw?.keepRevisions, 1, 100);
   const graceHours = clampOptionalInt(raw?.graceWindowHours, 0, 24 * 90);
+  if (input.contentOnly && (!Array.isArray(raw?.referenceProjects) || typeof raw.nowMs !== 'number')) {
+    return new Response(null, { status: 400 });
+  }
   const result = await runOperatorGc({
     database: input.database,
-    providers: input.providers,
+    providers: input.contentOnly
+      ? (project) => input.providers(project).filter((provider) => provider.store === 'content' || provider.store === 'media')
+      : input.providers,
+    ...(input.contentOnly ? { referenceProjects: new Set(raw!.referenceProjects as string[]), nowMs: raw!.nowMs as number } : {}),
     contentFetch: input.contentFetch,
     apply,
     projectSubdomain,
     keepRevisions,
     ...(graceHours !== undefined ? { graceWindowMs: graceHours * 60 * 60 * 1000 } : {}),
   });
+  if (input.contentOnly) {
+    // The API recomputes category totals. Avoid sending the same empty tables for every project.
+    const projects = result.projects.map((plan) => ({ ...plan, byCategory: undefined }));
+    return Response.json({ ...result, projects, contentOnly: true }, { headers: { 'cache-control': 'private, no-store' } });
+  }
   return Response.json(result, { headers: { 'cache-control': 'private, no-store' } });
 }

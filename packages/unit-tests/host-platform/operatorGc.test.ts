@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { recordReservation } from '../../host-platform/src/authorities/releaseInventory';
 import { bindArtifacts } from '../../build/src/releaseArtifacts.mjs';
 import { FsMediaStore } from '../../fs-media/src/fsMedia';
 import { ConnectorHandle } from '../../stores/src/stores';
@@ -498,7 +497,7 @@ describe('operator gc for interrupted palette releases', () => {
     ]);
   });
 
-  it.each(['R2', 'FS', 'SQL-backed markers'])('sweeps only abandoned file sets through %s, in dry-run and repeatable apply', async (backend) => {
+  it.each(['R2', 'FS'])('sweeps only abandoned file sets through %s, in dry-run and repeatable apply', async (backend) => {
     const root = mkdtempSync(join(tmpdir(), 'binding-gc-'));
     const fs = backend === 'FS' ? new FsMediaStore({ root, credentials }) : null;
     try {
@@ -516,19 +515,7 @@ describe('operator gc for interrupted palette releases', () => {
         ['@mosetta/kit@1.0.0/manifest.json', manifest], [shared, 'live'], [registered, 'saved'], [detached, 'orphan'],
       ]);
       const priv = new Map([[`${lost}/title/title.server.js`, 'server'], ['backend@1.0.0/a.js', 'private']]);
-      // The hosted path writes the discovery record before each CAS, even when LIST
-      // does not expose the modification time or the reservation itself.
-      let receipts = 0;
-      const tracked = (store: ConnectorHandle) => ({
-        get: (key: string) => store.get(key),
-        async put(key: string, body: string, meta: { ifNoneMatch: '*'; contentType: string }) {
-          await recordReservation(store, key, new TextEncoder().encode(body).length);
-          receipts++;
-          return store.put(key, body, meta);
-        },
-      });
-      const pair = backend === 'R2' ? stores : { public: tracked(stores.public), private: tracked(stores.private) };
-      await bindArtifacts(pair, { public: pub, private: priv }, 2);
+      await bindArtifacts(stores, { public: pub, private: priv }, 2);
       pub.delete(`${lost}/missing.js`);
       for (const [k, v] of pub) expect((await stores.public.put(k, v)).ok).toBe(true);
       for (const [k, v] of priv) expect((await stores.private.put(k, v)).ok).toBe(true);
@@ -538,15 +525,6 @@ describe('operator gc for interrupted palette releases', () => {
       await stores.public.put('deps/index.json', JSON.stringify({ version: 1, entries: { 'deps/saved@1.0.0': { id: 'deps/saved@1.0.0' } } }));
       await stores.private.put('releases/bindings/contract/v1.json', '{}');
 
-      const transport = options.contentFetch;
-      if (backend === 'SQL-backed markers') {
-        options.contentFetch = async (input, init) => {
-          const res = await transport(input, init);
-          if (!new Request(input, init).url.includes('list-type=2')) return res;
-          const xml = (await res.text()).replace(/<Contents><Key>projects\/demo\/releases\/bindings\/.*?<\/Contents>/g, '');
-          return new Response(xml, res);
-        };
-      }
       const before = await Promise.all([stores.public.list(''), stores.private.list('')]);
       const nowMs = Date.now() + 2 * day;
       const start = queries();
@@ -557,13 +535,12 @@ describe('operator gc for interrupted palette releases', () => {
       expect(dry.summary.byCategory.incompleteBinding.objects).toBe(4);
       expect(dry.summary.byCategory.paletteRelease.objects).toBe(2);
       expect(dry.summary.byCategory.orphanDep.objects).toBe(1);
-      expect(dry.summary.byCategory.reservationReceipt.objects).toBe(receipts);
-      expect(dry.summary.totalDeleteObjects).toBe(7 + receipts);
+      expect(dry.summary.totalDeleteObjects).toBe(7);
       expect(dry.summary.deletedObjects).toBe(0);
       expect(await Promise.all([stores.public.list(''), stores.private.list('')])).toEqual(before);
 
       const applied = await runOperatorGc({ ...options, nowMs, apply: true });
-      expect(applied.summary.deletedObjects).toBe(7 + receipts);
+      expect(applied.summary.deletedObjects).toBe(7);
       for (const store of [stores.public, stores.private]) {
         const keys = (await store.list('')).map((item) => item.key);
         expect(keys).not.toContain(marker(lost));

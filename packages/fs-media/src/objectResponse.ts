@@ -66,7 +66,7 @@ export function listing(index: ObjectIndex, bucket: string, query: URLSearchPara
     }
     previous = name;
     contents.push(split < 0
-      ? `<Contents><Key>${xml(name)}</Key><Size>${row.size}</Size><ETag>${xml(row.etag)}</ETag></Contents>`
+      ? `<Contents><Key>${xml(name)}</Key><LastModified>${index.lastModified(row).toISOString()}</LastModified><Size>${row.size}</Size><ETag>${xml(row.etag)}</ETag></Contents>`
       : `<CommonPrefixes><Prefix>${xml(name)}</Prefix></CommonPrefixes>`);
   }
   const cursor = next ? `<NextContinuationToken>${next}</NextContinuationToken>` : '';

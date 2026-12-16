@@ -254,6 +254,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     identityConsumerEnv,
     baseFetch,
     storeFetch: loopback.fetch,
+    bindingInventory: mutableObjects?.bindingInventory,
     getPlatformCtx: () => platformHostRef.platformCtx,
   });
   apiGatewayRef = apiGateway;

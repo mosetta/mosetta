@@ -1,3 +1,4 @@
+import type { IStoreConnector } from '@mosetta/stores';
 import type { IGcContentDraftRow, IGcExpiredMediaLeaseRow, IGcExpiredMediaTicketRow } from '@mosetta/tenancy';
 
 export const DEFAULT_GC_KEEP_REVISIONS = 10;
@@ -5,8 +6,7 @@ export const DEFAULT_GC_GRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_GC_DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type TGcSweepCategory
-  = | 'reservationReceipt'
-    | 'incompleteBinding'
+  = | 'incompleteBinding'
     | 'paletteRelease'
     | 'orphanDep'
     | 'orphanSourceBlob'
@@ -87,7 +87,6 @@ export interface IGcProjectSnapshot {
 }
 
 export interface IGcCategoryCounts {
-  readonly reservationReceipt: { readonly objects: number; readonly bytes: number };
   readonly incompleteBinding: { readonly objects: number; readonly bytes: number };
   readonly paletteRelease: { readonly objects: number; readonly bytes: number };
   readonly orphanDep: { readonly objects: number; readonly bytes: number };
@@ -147,4 +146,11 @@ export interface IGcRunResult {
 export function clampOptionalInt(value: unknown, min: number, max: number): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   return Math.max(min, Math.min(max, Math.floor(value)));
+}
+
+/** Optional authoritative overlay for stores whose conditional objects are not visible in LIST. */
+export interface IGcBindingInventory {
+  merge(provider: IStoreConnector, objects: readonly IGcObjectInfo[]): readonly IGcObjectInfo[];
+  deferDelete(provider: IStoreConnector, key: string): boolean;
+  flush(): Promise<void>;
 }

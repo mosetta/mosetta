@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -133,6 +133,21 @@ describe('FsMediaStore', () => {
     symlinkSync(join(root, 'secret'), join(root, bucket, 'link'));
     await expect(store.put(bucket, 'link', 'oops')).rejects.toThrow();
     expect(readFileSync(join(root, 'secret'), 'utf8')).toBe('untouched');
+  });
+
+  it('lists the persisted modification time and refuses a replaced file link', async () => {
+    await store.put(bucket, key, 'v1');
+    close(store);
+    const path = join(root, bucket, key);
+    const modified = new Date('2026-01-02T03:04:05.000Z');
+    utimesSync(path, modified, modified);
+    store = open();
+    expect(await (await store.get(bucket, key)).text()).toBe('v1');
+    expect(await (await store.list(bucket)).text()).toContain(`<LastModified>${modified.toISOString()}</LastModified>`);
+
+    rmSync(path);
+    symlinkSync(join(root, '.objects.sqlite'), path);
+    await expect(store.list(bucket)).rejects.toThrow(/Unsafe object file/);
   });
 
   it('lists escaped keys and distinct common prefixes with pagination', async () => {

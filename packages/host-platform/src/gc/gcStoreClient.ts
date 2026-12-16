@@ -1,7 +1,7 @@
 import { HostPlatformUnavailableError } from '../errors';
 import { ConnectorHandle, signRequest } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import type { IGcObjectInfo } from './gcTypes';
+import type { IGcBindingInventory, IGcObjectInfo } from './gcTypes';
 
 const CONTENTS_RE = /<Contents>([\s\S]*?)<\/Contents>/g;
 const KEY_RE = /<Key>([\s\S]*?)<\/Key>/;
@@ -61,7 +61,7 @@ function parseXmlListing(body: string): IParsedS3Page {
   while ((match = CONTENTS_RE.exec(body)) !== null) {
     const block = match[1];
     const keyM = KEY_RE.exec(block);
-    if (!keyM) continue;
+    if (!keyM) throw new HostPlatformUnavailableError('GC refused a listing without an object key');
     const sizeM = SIZE_RE.exec(block);
     const etagM = ETAG_RE.exec(block);
     const lmM = LAST_MODIFIED_RE.exec(block);
@@ -75,13 +75,18 @@ function parseXmlListing(body: string): IParsedS3Page {
   }
   const truncated = TRUNCATED_RE.exec(body)?.[1]?.toLowerCase() === 'true';
   const nextM = NEXT_TOKEN_RE.exec(body);
+  if (truncated && !nextM?.[1]) throw new HostPlatformUnavailableError('GC refused a truncated listing without a cursor');
   return { objects, nextToken: truncated && nextM ? unescapeXml(nextM[1]) : null };
 }
 
 /** Parses S3 ListObjectsV2 XML (preserving `<LastModified>`) or dev JSON listings. */
 export function parseGcListing(body: string): IParsedS3Page {
   const trimmed = body.trim();
-  return trimmed.startsWith('{') || trimmed.startsWith('[') ? parseJsonListing(trimmed) : parseXmlListing(body);
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return parseJsonListing(trimmed);
+  if (!trimmed.includes('<ListBucketResult') || !(trimmed.endsWith('</ListBucketResult>') || trimmed.endsWith('/>'))) {
+    throw new HostPlatformUnavailableError('GC refused an invalid bucket listing');
+  }
+  return parseXmlListing(body);
 }
 
 /** Portable store facade used by the GC runner across R2 (via objectStoreFetch) and S3/Garage. */
@@ -93,6 +98,7 @@ export class GcStoreClient {
   constructor(
     readonly connector: IStoreConnector,
     fetchImpl: typeof fetch,
+    private readonly inventory?: IGcBindingInventory,
   ) {
     this.handle = new ConnectorHandle(connector, fetchImpl);
     this.fetchImpl = fetchImpl.bind(globalThis);
@@ -122,12 +128,13 @@ export class GcStoreClient {
       }
       const page = parseGcListing(await res.text());
       for (const obj of page.objects) {
-        const key = folder && obj.key.startsWith(folder) ? obj.key.slice(folder.length) : obj.key;
+        if (!obj.key.startsWith(folder + prefix)) throw new HostPlatformUnavailableError('GC refused a listing outside the requested prefix');
+        const key = obj.key.slice(folder.length);
         out.push({ ...obj, key });
       }
       token = page.nextToken;
     } while (token !== null);
-    return out;
+    return prefix ? out : this.inventory?.merge(this.connector, out) ?? out;
   }
 
   async readJson<T>(key: string): Promise<{ readonly value: T; readonly etag: string | null } | null> {
@@ -172,6 +179,7 @@ export class GcStoreClient {
   }
 
   async delete(key: string): Promise<boolean> {
+    if (this.inventory?.deferDelete(this.connector, key)) return true;
     const res = await this.handle.delete(key);
     await res.text().catch(() => '');
     if (!res.ok && res.status !== 404) throw new HostPlatformUnavailableError(`GC delete failed for ${key} (${res.status})`);

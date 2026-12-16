@@ -6,7 +6,7 @@ import { SqlResourceReconciler } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { reconcileCatalogue } from '../authorities/catalogueRecovery';
 import { systemPageCommand } from '../authorities/content/systemPageBundle';
-import { parseOperatorGcPayload } from '../gc/gcRunner';
+import { operatorGcApi } from '../gc/gcApi';
 import type { IRootCodeIoConfig } from '../authorities/codeIoRuntime';
 import { closedTo } from '../host/addressGate';
 import { ProjectConfigError } from '../host/hostConfigTypes';
@@ -212,7 +212,8 @@ export async function handleApiOperatorRoute(request: Request, options: IApiOper
   const authorize = () => authorizeOperator(request, identity, target);
   await authorize();
   if (url.pathname === '/v1/operator/system-pages') return forwardPlatformOperator('/internal/platform/operator/system-pages', systemPageCommand(await request.json().catch(() => null)), options);
-  if (url.pathname === '/v1/operator/gc') return forwardPlatformOperator('/internal/platform/operator/gc', parseOperatorGcPayload(await request.json().catch(() => ({})) as Record<string, unknown> | null), options);
+  if (url.pathname === '/v1/operator/gc') return operatorGcApi(request, options.codeIo,
+    (body) => forwardPlatformOperator('/internal/platform/operator/gc', body, options));
   const stub = target.open();
   const rawDb = databaseOf(stub);
   if (url.pathname === '/v1/operator/reconcile') return operatorReconcile(request, rawDb, { codeIo: options.codeIo, authorize });

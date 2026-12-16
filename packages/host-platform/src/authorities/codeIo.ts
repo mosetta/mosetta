@@ -11,7 +11,6 @@ import { DEPS_INDEX_KEY, isPaletteAllowedKey, STORE_INDEX_KEY } from '@mosetta/c
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { StoreCapabilityCore, safeStoreKey, type IListedObject, type IPutMeta, type IStoreCapability, type IStoreConnector } from '@mosetta/stores';
 import type { IProjectIoOperation, SqlProjectCataloguePublish, SqlProjectIo } from '@mosetta/tenancy';
-import { physicalDigest, recordReservation } from './releaseInventory';
 import { persistReceipt } from './catalogueReceipt';
 import { allowedDraftKey } from './codeIoDrafts';
 import { allowedReleaseKey, validateContractWrite } from './codeIoReleaseKeys';
@@ -72,6 +71,15 @@ export function codeProviderGeneration(providers: readonly IStoreConnector[]): P
     if (connector.transport !== 's3') throw new IdentityError('INVALID_CONFIG');
     return [provider.name, provider.store, connector.transport, connector.endpoint, connector.bucket, connector.prefix ?? ''];
   }).sort((left, right) => String(left[0]).localeCompare(String(right[0])))));
+}
+
+/** The interceptor runs after ConnectorHandle's body hash/SigV4 signing, before actual fetch. */
+async function physicalDigest(input: RequestInfo | URL, init?: RequestInit): Promise<string> {
+  const request = new Request(input, init);
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  const body = await crypto.subtle.digest('SHA-256', bytes);
+  const headers = [...request.headers].sort(([left], [right]) => left.localeCompare(right));
+  return ProjectCataloguePolicy.hash(JSON.stringify([request.method, request.url, headers, [...new Uint8Array(body)]]));
 }
 
 export interface ICodePhysicalContext {
@@ -279,15 +287,6 @@ export class RootCodeStore implements IStoreCapability {
         return new Response(null, { status: 412 });
       }
       await current.body?.cancel();
-    }
-    if (repeatable && isReleaseArtifactBindingKey(key)) {
-      const inventory = new StoreCapabilityCore({ provider: this.provider, mode: 'read-write' },
-        (req, opts) => this.sendRepeatable(async (checkpoint) => {
-          checkpoint();
-          const value = await this.send(req, { ...opts, redirect: 'manual' });
-          return { confirmed: true, status: value.status, value };
-        }));
-      await recordReservation(inventory, key, typeof body === 'string' ? new TextEncoder().encode(body).length : body.byteLength);
     }
     const response = await this.store('PUT', key, { meta, repeatable }).put(key, body, meta);
     if (readyBinding && response.ok) this.context.verifiedBindings?.set(key, readyBinding);

@@ -4,7 +4,6 @@ import {
   releaseManifestOfBinding,
   RELEASE_BINDINGS_PREFIX,
 } from '@mosetta/build/release-artifacts';
-import { reservationOf } from '../authorities/releaseInventory';
 import type { GcStoreClient } from './gcStoreClient';
 import { DEFAULT_GC_GRACE_WINDOW_MS } from './gcTypes';
 import type { IGcObjectInfo, IGcPlannedObjectDelete, IGcProjectSnapshot } from './gcTypes';
@@ -40,52 +39,24 @@ interface IBindingPlan {
   readonly protectedByGraceWindow: number;
 }
 
-function collectInventory(objects: readonly IGcObjectInfo[], side: 'public' | 'private', cutoff: number) {
-  const receipts: IGcPlannedObjectDelete[] = [];
-  const observed = new Map<string, IGcObjectInfo>();
-  for (const obj of objects) {
-    const entry = reservationOf(obj.key);
-    if (!entry) continue;
-    const at = Math.max(entry.at, obj.lastModifiedMs ?? 0);
-    if (at > (observed.get(entry.key)?.lastModifiedMs ?? 0)) {
-      observed.set(entry.key, { key: entry.key, size: entry.size, lastModifiedMs: at });
-    }
-    if (at < cutoff) receipts.push({
-      key: obj.key, size: obj.size, store: side === 'public' ? 'public-code' : 'private-code', category: 'reservationReceipt',
-    });
-  }
-  return { observed, receipts };
-}
-
 /** Group by canonical reservation, not by arbitrary paths from the marker body. */
 export function planIncompleteBindings(snapshot: IGcProjectSnapshot, reachableDeps: ReadonlySet<string>): IBindingPlan {
   const indexed = indexedReleases(snapshot);
   const groups = new Map<string, IBindingGroup>();
   const cutoff = snapshot.nowMs - Math.max(DEFAULT_GC_GRACE_WINDOW_MS, snapshot.graceWindowMs);
-  const pub = collectInventory(snapshot.publicCodeObjects, 'public', cutoff);
-  const priv = collectInventory(snapshot.privateCodeObjects, 'private', cutoff);
   const collect = (side: 'public' | 'private', obj: IGcObjectInfo): void => {
     const marker = isReleaseArtifactBindingKey(obj.key);
     const key = marker ? obj.key : releaseArtifactBindingKey(side, obj.key);
     if (!key) return;
     const group: IBindingGroup = groups.get(key) ?? { markers: [], files: [], protected: false };
     groups.set(key, group);
-    const at = Math.max(pub.observed.get(key)?.lastModifiedMs ?? 0, priv.observed.get(key)?.lastModifiedMs ?? 0);
-    if ((!Number.isFinite(obj.lastModifiedMs) && !at) || Math.max(obj.lastModifiedMs ?? 0, at) >= cutoff) group.protected = true;
+    if (!Number.isFinite(obj.lastModifiedMs) || obj.lastModifiedMs! >= cutoff) group.protected = true;
     const item = { key: obj.key, size: obj.size, store: side === 'public' ? 'public-code' : 'private-code' } as const;
     if (marker) group.markers.push({ ...item, category: 'incompleteBinding' });
     else group.files.push({ ...item, category: obj.key.startsWith('deps/') ? 'orphanDep' : 'paletteRelease' });
   };
-  const collectSide = (side: 'public' | 'private', objects: readonly IGcObjectInfo[], inventory: ReadonlyMap<string, IGcObjectInfo>): void => {
-    const listed = new Set(objects.map((obj) => obj.key));
-    for (const obj of objects) collect(side, obj);
-    for (const obj of inventory.values()) {
-      if (!listed.has(obj.key)) collect(side, obj);
-    }
-  };
-  collectSide('public', snapshot.publicCodeObjects, pub.observed);
-  collectSide('private', snapshot.privateCodeObjects, priv.observed);
-
+  for (const obj of snapshot.publicCodeObjects) collect('public', obj);
+  for (const obj of snapshot.privateCodeObjects) collect('private', obj);
   const reserved = new Set<string>();
   const files: IGcPlannedObjectDelete[] = [];
   const markers: IGcPlannedObjectDelete[] = [];
@@ -113,15 +84,6 @@ export function planIncompleteBindings(snapshot: IGcProjectSnapshot, reachableDe
     files.push(...group.files);
     markers.push(...group.markers);
   }
-  // Forget discovery records only after deleting the private claim, or when
-  // both a durable catalogue and a completed upload already protect the release.
-  if (snapshot.canSweepBindings !== false) {
-    const swept = new Set(markers.map((item) => item.key));
-    for (const receipt of [...pub.receipts, ...priv.receipts]) {
-      const key = reservationOf(receipt.key)!.key;
-      if (!reserved.has(key) || swept.has(key)) markers.push(receipt);
-    }
-  }
   return { reserved, files, markers, incompleteBindings, protectedByGraceWindow };
 }
 
@@ -130,7 +92,7 @@ export async function rememberPrunedBindings(snapshot: IGcProjectSnapshot, relea
   if (!store || !releases.length) return;
   const pruned = new Set(releases);
   for (const obj of snapshot.privateCodeObjects) {
-    const release = releaseManifestOfBinding(reservationOf(obj.key)?.key ?? obj.key)?.slice(0, -'/manifest.json'.length);
+    const release = releaseManifestOfBinding(obj.key)?.slice(0, -'/manifest.json'.length);
     if (release && pruned.has(release)) await store.rememberPublication(release);
   }
 }

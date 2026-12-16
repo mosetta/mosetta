@@ -58,6 +58,7 @@ export {
   DEFAULT_GC_KEEP_REVISIONS,
 } from './gc/gcTypes';
 export type {
+  IGcBindingInventory,
   IGcCategoryCounts,
   IGcCodeDraftRecord,
   IGcDraftPoolLike,

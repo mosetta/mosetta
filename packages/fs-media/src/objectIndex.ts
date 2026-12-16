@@ -120,6 +120,11 @@ export class ObjectIndex {
     this.bytes -= row.size;
   }
 
+  // The LRU sequence is unrelated to object age. Use the persisted file time even after restart.
+  lastModified(row: IMetadata): Date {
+    return lstatSync(objectPath(this.root, row)).mtime;
+  }
+
   *list(bucket: string, prefix: string, after: string): Generator<IMetadata> {
     const rows = this.db.prepare('SELECT * FROM objects WHERE bucket=? AND key>=? AND key>? ORDER BY key')
       .iterate(bucket, prefix, after);
