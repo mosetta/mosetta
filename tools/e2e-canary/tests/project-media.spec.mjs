@@ -34,7 +34,7 @@ async function seed(page, call) {
     await call('create_page', {
       name, scopeId: 'common', pattern: '/' + name, meta: { title: name },
       children: (name === 'gallery' ? [hero, lake, lake] : [lake]).map(({ reference }, i) => ({
-        id: 'photo' + i, reference: image.reference, settings: { src: reference, alt: 'Photo ' + i }, children: [],
+        id: 'photo' + i, reference: image.reference, settings: { src: reference, alt: 'Photo ' + i, rounded: false }, children: [],
       })),
     });
   }
