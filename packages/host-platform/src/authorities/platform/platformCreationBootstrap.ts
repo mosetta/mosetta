@@ -16,7 +16,7 @@ import { MANIFEST_PATH } from '@mosetta/content/manifest';
 import { rootsEntryOf } from '@mosetta/content/roots';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { IStoreCapability, IStoreConnector } from '@mosetta/stores';
-import { SqlContentManifest } from '@mosetta/tenancy';
+import { SqlContentManifest, SqlMediaLibrary } from '@mosetta/tenancy';
 import type { IContentSeedEntity, IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
 import { enrichDescriptorsWithSettings, loadMergedPublicDescriptors } from '../../palettes/storeCatalogReader';
 import { remapTemplateDocument } from './platformTemplate';
@@ -207,6 +207,8 @@ export async function buildTemplateSeedBundle(options: {
     blobs.set(built.blob.key, built.blob.bytes);
     seedEntities.push(built.seed);
   }
+  // readProjectTemplate rejects any project-local media in a shared template.
+  await new SqlMediaLibrary(options.database).index(options.project.id, [...blobs.keys()].map((blobKey) => ({ blobKey, refs: [] })));
   return { seedEntities, blobs };
 }
 

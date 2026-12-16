@@ -1,5 +1,5 @@
 import type { IStoreConnector } from '@mosetta/stores';
-import type { IGcContentDraftRow, IGcExpiredMediaLeaseRow, IGcExpiredMediaTicketRow } from '@mosetta/tenancy';
+import type { IGcContentDraftRow, IGcDeletedMediaRow, IGcExpiredMediaLeaseRow, IGcExpiredMediaTicketRow } from '@mosetta/tenancy';
 
 export const DEFAULT_GC_KEEP_REVISIONS = 10;
 export const DEFAULT_GC_GRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -81,6 +81,7 @@ export interface IGcProjectSnapshot {
   readonly draftPool: IGcDraftPoolLike | null;
   readonly activeMediaStagingKeys: ReadonlySet<string>;
   readonly savedMediaKeys: ReadonlySet<string>;
+  readonly deletedMedia?: readonly IGcDeletedMediaRow[];
   readonly expiredContentDrafts: readonly IGcContentDraftRow[];
   readonly expiredMediaTickets: readonly IGcExpiredMediaTicketRow[];
   readonly expiredMediaLeases: readonly IGcExpiredMediaLeaseRow[];
@@ -106,6 +107,7 @@ export interface IGcProjectPlan {
   readonly keptPaletteReleases: readonly string[];
   readonly prunedPaletteReleases: readonly string[];
   readonly objectDeletes: readonly IGcPlannedObjectDelete[];
+  readonly deletedMedia?: readonly IGcDeletedMediaRow[];
   readonly expiredContentDrafts: readonly Pick<IGcContentDraftRow, 'projectId' | 'resourceId' | 'draftId'>[];
   readonly expiredMediaTickets: readonly Pick<IGcExpiredMediaTicketRow, 'projectId' | 'ticketDigest'>[];
   readonly expiredMediaLeases: readonly Pick<IGcExpiredMediaLeaseRow, 'projectId' | 'id'>[];

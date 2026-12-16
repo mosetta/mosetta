@@ -115,6 +115,55 @@ describe('PM-0035 idempotent mark-and-sweep GC', () => {
   const OLD = NOW - 48 * 60 * 60 * 1000;
   const FRESH = NOW - 2 * 60 * 60 * 1000;
 
+  it('sweeps only media deleted strictly over 24 hours ago and retries a partial storage failure', async () => {
+    const database = openMemorySqlDb();
+    const prefix = 'projects/p1/';
+    const endpoint = 'https://storage.invalid/';
+    const privateBytes = new MemoryObjectStore();
+    const publicBytes = new MemoryObjectStore();
+    const contentFetch = objectStoreFetch(privateBytes, { endpoint, bucket: 'content' },
+      objectStoreFetch(publicBytes, { endpoint, bucket: 'media' }));
+    const providers = (): IStoreConnector[] => (['content', 'media'] as const).map((store) => ({
+      name: store, store, intent: 'read-write', connector: { transport: 's3', endpoint, bucket: store, prefix },
+    }));
+    const options = { database, providers, contentFetch, nowMs: NOW, graceWindowMs: 0 };
+    await database.prepare(`INSERT INTO projects(id,subdomain,status,mode,storage_prefix,created_at,namespace,ready)
+      VALUES ('p1','demo','active','shared',?,'2026-01-01','demo',1)`).bind(prefix).run();
+    const cutoff = NOW - 24 * 3600_000;
+    for (const [id, deletedAt] of [['old', cutoff - 1], ['fresh', cutoff]] as const) {
+      const key = `media/${id}/photo.jpg`;
+      const saved = `saved/p1/${id}/v1/hash`;
+      privateBytes.seed(prefix + '__mosetta_media__/' + saved, 'file', new Date(OLD));
+      publicBytes.seed(prefix + key, 'file', new Date(OLD));
+      await database.prepare('INSERT INTO resource_ownership VALUES (\'p1\',?,\'media\',?,?,NULL,2,\'tombstone\')')
+        .bind(id, key, id).run();
+      await database.prepare('INSERT INTO media_saved_resources VALUES (\'p1\',?,?,?,\'s\',1,?,\'v\',\'hash\',4,\'image/jpeg\',NULL,?)')
+        .bind(id, id, id, saved, key).run();
+      await database.prepare('INSERT INTO media_resource_publications VALUES (\'p1\',?,?,?,\'\',\'url\',\'v\',\'d\',\'published\')')
+        .bind(id, id, id).run();
+      await database.prepare('INSERT INTO media_library(project_id,resource_id,deleted_at) VALUES (\'p1\',?,?)')
+        .bind(id, deletedAt).run();
+    }
+    const dry = await runOperatorGc(options);
+    expect(dry.summary.totalDeleteObjects).toBe(2);
+    expect(privateBytes.files.size).toBe(2);
+    const broken: typeof fetch = (input, init) => {
+      const req = new Request(input, init);
+      return req.method === 'DELETE' && req.url.includes('/media/projects/')
+        ? Promise.resolve(new Response(null, { status: 503 })) : contentFetch(input, init);
+    };
+    await expect(runOperatorGc({ ...options, apply: true, contentFetch: broken })).rejects.toThrow();
+    expect(privateBytes.files.size).toBe(1);
+    expect(publicBytes.files.size).toBe(2);
+    const retry = await runOperatorGc({ ...options, apply: true });
+    expect(retry.summary.deletedSqlRows).toBe(2);
+    expect([...publicBytes.files.keys()]).toEqual([prefix + 'media/fresh/photo.jpg']);
+    expect([...privateBytes.files.keys()]).toEqual([prefix + '__mosetta_media__/saved/p1/fresh/v1/hash']);
+    const again = await runOperatorGc({ ...options, apply: true });
+    expect(again.summary.totalDeleteObjects).toBe(0);
+    expect(again.summary.deletedSqlRows).toBe(0);
+  });
+
   it('pure planner protects live refs, system palettes, grace window, and active I/O while sweeping orphans', () => {
     const baseSnapshot: IGcProjectSnapshot = {
       projectId: 'proj-1',

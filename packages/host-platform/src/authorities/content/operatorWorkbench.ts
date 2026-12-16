@@ -30,6 +30,12 @@ function eligible(entry: ISystemPageEntry, entities: readonly IContentEntityReco
   const origin = workbenchOrigin(entry, entry.document);
   if (!origin || origin.version !== version) throw new SystemPageError('INVALID_BUNDLE', 'Expected the released Workbench pages');
   const held = entities.find((entity) => entity.kind === 'pages' && entity.name === entry.name);
+  if (!held && entry.name === 'workbenchMedia') {
+    // Add the new slot only to a managed shell and never displace a local route.
+    return entities.some((entity) => entity.name === 'workbench' && entity.locked
+      && entity.paletteOrigin?.palette === origin.palette && !entity.paletteOrigin.routeOverride)
+      && !entities.some((entity) => entity.versions.some((v) => v.rev === entity.liveRev && v.pattern === '/workbench/media'));
+  }
   if (!held?.locked || held.paletteOrigin?.palette !== origin.palette || held.paletteOrigin.entry !== entry.name
     || held.paletteOrigin.routeOverride) return false;
   const live = held.versions.find((release) => release.rev === held.liveRev);
@@ -66,7 +72,7 @@ async function publishNextWorkbench(input: {
     .filter((entry) => eligible(entry, entities, command.version));
   const changes = calculateChanges(incoming, entities);
   if (changes.length) await commitPageBundleChanges({ database, manifests, store, project, revision: head.revision, changes });
-  return { next: candidate.id, updated: changes.filter((change) => change.operation === 'publish').length };
+  return { next: candidate.id, updated: changes.filter((change) => change.operation !== 'unchanged').length };
 }
 
 const PRIVATE_HEADERS = { 'cache-control': 'private, no-store' } as const;

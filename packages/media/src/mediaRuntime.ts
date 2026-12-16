@@ -20,7 +20,6 @@ import {
 import type {
   IProjectMediaStorageBinding,
   IProjectRecord,
-  IResourceAuthorityCheck,
   IResourceCatalogueSource,
   IResourceOwnership,
   ISqlDatabase,
@@ -140,6 +139,7 @@ export class PortableMediaRuntime {
       reads: originalPass
         ? () => FixedCredentialStoreReadAuthority.bind(projectId, originalPass, verify(), current, readPrimary, currentIdentity)
         : undefined,
+      readBlob: (blobKey) => previewReader.readBlobDocument(blobKey, true),
       preview: {
         grants: new MediaPreviewGrants({
           database: this.#config.database,
@@ -168,17 +168,12 @@ export class PortableMediaRuntime {
   #createReadGuard(
     sourcePolicy: (() => Promise<{ readonly slot: 'content' } & IRootSourceAdmission['seal']>) | undefined,
   ): Pick<SqlResourceReadGuard, 'lookup' | 'list' | 'confirm' | 'confirmBatch'> {
-    const primary = new SqlResourceReadGuard(this.#config.database);
-    if (!sourcePolicy) return primary;
+    const primary = new SqlResourceReadGuard(this.#config.database, sourcePolicy);
     return {
       lookup: primary.lookup.bind(primary),
       list: primary.list.bind(primary),
-      confirm: async (ownership: IResourceOwnership, check: IResourceAuthorityCheck) => (
-        primary.confirm(ownership, { ...check, sourcePolicy: await sourcePolicy() })
-      ),
-      confirmBatch: async (ownerships: readonly IResourceOwnership[], check: IResourceAuthorityCheck) => (
-        primary.confirmBatch(ownerships, { ...check, sourcePolicy: await sourcePolicy() })
-      ),
+      confirm: primary.confirm.bind(primary),
+      confirmBatch: primary.confirmMediaBatch.bind(primary),
     };
   }
 

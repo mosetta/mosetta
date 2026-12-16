@@ -1,6 +1,7 @@
 import { releaseArtifactBindingKey } from '@mosetta/build/release-artifacts';
 import { planIncompleteBindings } from './gcBindings';
 import { isDepId, parseBlueprintRef } from '@mosetta/core/internal';
+import { planDeletedMedia } from './gcMedia';
 import type {
   IGcCategoryCounts,
   IGcObjectInfo,
@@ -244,18 +245,16 @@ export function planProjectGc(snapshot: IGcProjectSnapshot): IGcProjectPlan {
   if (bindings) ctx.deletes.push(...bindings.markers);
   sweepContentAndMedia(ctx);
 
-  const expiredContentDrafts = snapshot.expiredContentDrafts.map((d) => ({
-    projectId: d.projectId, resourceId: d.resourceId, draftId: d.draftId,
-  }));
+  const deletedMedia = planDeletedMedia(snapshot, ctx.deletes);
+  const expiredContentDrafts = snapshot.expiredContentDrafts.map(({ projectId, resourceId, draftId }) => ({ projectId, resourceId, draftId }));
   const expiredMediaTickets = snapshot.expiredMediaTickets.map((t) => ({
     projectId: t.projectId, ticketDigest: t.ticketDigest,
   }));
-  const expiredMediaLeases = snapshot.expiredMediaLeases.map((l) => ({
-    projectId: l.projectId, id: l.id,
-  }));
+  const expiredMediaLeases = snapshot.expiredMediaLeases.map(({ projectId, id }) => ({ projectId, id }));
 
   const totalDeleteBytes = ctx.deletes.reduce((sum, d) => sum + d.size, 0);
-  const totalDeleteSqlRows = expiredContentDrafts.length + expiredMediaTickets.length + expiredMediaLeases.length;
+  const totalDeleteSqlRows = expiredContentDrafts.length + expiredMediaTickets.length + expiredMediaLeases.length
+    + deletedMedia.reduce((sum, item) => sum + (item.publicKey ? 2 : 1), 0);
 
   return {
     projectId: snapshot.projectId,
@@ -266,6 +265,7 @@ export function planProjectGc(snapshot: IGcProjectSnapshot): IGcProjectPlan {
     keptPaletteReleases: [...keptReleases].sort(),
     prunedPaletteReleases: [...ctx.prunedReleases].sort(),
     objectDeletes: ctx.deletes,
+    deletedMedia,
     expiredContentDrafts,
     expiredMediaTickets,
     expiredMediaLeases,

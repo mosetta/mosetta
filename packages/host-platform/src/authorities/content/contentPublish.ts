@@ -16,6 +16,8 @@ import {
   startedPage,
 } from '@mosetta/content';
 import type { TContentKind, IContentMutationTarget, IPageDoc, IPrefabDoc, TContentMutationResult } from '@mosetta/content';
+import { mediaReferences } from '@mosetta/content/media';
+import { SqlMediaLibrary } from '@mosetta/tenancy';
 import { PageEditEngine } from '@mosetta/content/pageEdits';
 import { rootsEntryOf } from '@mosetta/content/roots';
 import { AccessPassPolicy, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
@@ -26,6 +28,14 @@ import type { IContentEntityRecord, IResourceAuthorityCheck, IResourceMutationIn
 import { mapManifestFailure } from './contentExecutorHelpers';
 import type { IContentActionHost, IParsedTargetAction } from './contentExecutorHelpers';
 import { putImmutableBlob, syncSiteManifest } from './manifestSync';
+
+// Index the exact immutable bytes before the manifest can expose the new draft or version.
+async function putIndexedBlob(host: IContentActionHost, store: IStoreCapability, document: unknown) {
+  const refs = mediaReferences(document);
+  const blob = await putImmutableBlob(store, document);
+  await new SqlMediaLibrary(host.state.database).index(host.state.binding.projectId, [{ blobKey: blob.key, refs }]);
+  return blob;
+}
 
 export interface ICreateActionCallbacks {
   readonly onTrace: (info: { readonly kind: TContentKind; readonly name: string; readonly ownership?: IResourceOwnership; readonly check?: IResourceAuthorityCheck }) => void;
@@ -114,7 +124,7 @@ export async function executeCreateAction(
   const draftTitle = draftTitleOf(draftId);
   const stamped = { ...(document as object), seq: 1, createdAt, title: draftTitle };
   const patternValue = (stamped as { pattern?: unknown }).pattern;
-  const blob = await putImmutableBlob(store, stamped);
+  const blob = await putIndexedBlob(host, store, stamped);
   const committed = await host.manifests.create(check, {
     projectId, resourceId: ownership.resourceId, incarnation: ownership.incarnation, scopeId, kind, name,
     type: prefabType, endpoint: kind === 'pages' ? endpointSpecOf(stamped)?.kind ?? null : null,
@@ -158,7 +168,7 @@ export async function executeForkAction(ctx: ITargetActionContext, store: IStore
   const draftTitle = draftTitleOf(nextDraftId);
   const stamped = { ...baseDoc, seq: 1, createdAt, title: draftTitle };
   const patternValue = (stamped as { pattern?: unknown }).pattern;
-  const blob = await putImmutableBlob(store, stamped);
+  const blob = await putIndexedBlob(host, store, stamped);
   const committed = await host.manifests.forkDraft(check, {
     projectId, ...target, draftId: nextDraftId, baseRev, blobKey: blob.key, blobSha256: blob.sha256, createdAt, title: draftTitle,
     pattern: entity.kind === 'pages' && typeof patternValue === 'string' ? patternValue : null,
@@ -191,7 +201,7 @@ export async function executeSaveAction(ctx: ITargetActionContext, store: IStore
     : parsed.saveDoc;
   const title = typeof (finalDoc as { title?: unknown }).title === 'string' ? (finalDoc as { title: string }).title : undefined;
   const pattern = entity.kind === 'pages' && typeof (finalDoc as { pattern?: unknown }).pattern === 'string' ? (finalDoc as { pattern: string }).pattern : undefined;
-  const blob = await putImmutableBlob(store, finalDoc);
+  const blob = await putIndexedBlob(host, store, finalDoc);
   const committed = await host.manifests.saveDraft(check, {
     projectId, ...target, draftId: parsed.draftId!, expectedSeq: nextSeq - 1, blobKey: blob.key, blobSha256: blob.sha256,
     ...(title !== undefined ? { title } : {}),
@@ -246,6 +256,10 @@ export async function executePublishAction(ctx: ITargetActionContext, store: ISt
   const { host, projectId, entity, target, check, parsed } = ctx;
   const draft = entity.drafts.find((d) => d.draftId === parsed.draftId);
   if (!draft) throw new ContentError('NO_DRAFT', `${entity.kind}/${entity.name} has no draft ${parsed.draftId}`);
+  // The dialog approved this saved draft. The manifest checks its sequence again at commit.
+  if (parsed.expectedDraftSeq !== undefined && parsed.expectedDraftSeq !== draft.seq) {
+    throw new ContentError('CONFLICT', 'The draft changed after media approval');
+  }
   const stored = await host.readBlob(store, draft.blobKey);
   if (!stored || typeof stored !== 'object') throw new ContentError('NO_DRAFT', `${entity.kind}/${entity.name} draft ${parsed.draftId} blob is missing`);
   if ((endpointSpecOf(stored)?.kind ?? null) !== entity.endpoint) throw new ContentError('CONFLICT', 'Endpoint kind is immutable');
@@ -256,7 +270,7 @@ export async function executePublishAction(ctx: ITargetActionContext, store: ISt
   if (contentBlobOf(published).bytes.byteLength > MAX_PUBLISHED_BYTES) {
     throw new ContentError('TOO_LARGE', `${entity.kind}/${entity.name}: published document exceeds ${MAX_PUBLISHED_BYTES / 1024} KiB`);
   }
-  const blob = await putImmutableBlob(store, published);
+  const blob = await putIndexedBlob(host, store, published);
   const committed = await host.manifests.publish(check, {
     projectId, ...target, blobKey: blob.key, blobSha256: blob.sha256, pattern: livePattern,
     rootsEntry: rootsEntryOf(entity.kind, published), generation: crypto.randomUUID(), draftId: draft.draftId, expectedDraftSeq: draft.seq,

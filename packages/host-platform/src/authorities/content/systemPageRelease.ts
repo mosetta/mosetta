@@ -1,12 +1,13 @@
 import { platformRendererChanges } from './platformRendererMigration';
 import { contentBlobOf } from '@mosetta/content/manifest';
 import type { IPageDoc } from '@mosetta/content';
+import { mediaReferences } from '@mosetta/content/media';
 import { rootsEntryOf } from '@mosetta/content/roots';
 import { workbenchOrigin } from '../platform/platformWorkbenchSeed';
 import { IdentityError } from '@mosetta/identity';
 import { StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreCapability, IStoreConnector } from '@mosetta/stores';
-import { SqlContentManifest, SqlRegistry } from '@mosetta/tenancy';
+import { SqlContentManifest, SqlMediaLibrary, SqlRegistry } from '@mosetta/tenancy';
 import type { IContentEntityRecord, IContentPaletteOrigin, IProjectRecord, ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 import { putImmutableBlob, syncSiteManifest } from './manifestSync';
 import { SystemPageError } from './systemPageArtifacts';
@@ -164,6 +165,9 @@ export async function commitPageBundleChanges(input: {
   const { database, manifests, store, project, revision } = input;
   const writes = input.changes.filter((change) => change.operation !== 'unchanged');
   for (const change of writes) await putImmutableBlob(store, change.incoming.document);
+  await new SqlMediaLibrary(database).index(project.id, writes.map(({ blob, incoming }) => ({
+    blobKey: blob.key, refs: mediaReferences(incoming.document),
+  })));
   const bind = (sql: string, ...args: unknown[]): ISqlStatement => database.prepare(sql).bind(...args);
   const assertChanged = () => database.prepare('INSERT INTO project_io_assert (required) SELECT NULL WHERE changes() <> 1');
   const isReady = 'EXISTS (SELECT 1 FROM projects p WHERE p.id = ? AND p.subdomain = ? AND p.ready = 1 AND p.status = \'active\')';

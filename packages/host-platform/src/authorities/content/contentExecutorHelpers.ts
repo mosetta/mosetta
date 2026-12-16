@@ -64,6 +64,7 @@ export interface IParsedTargetAction {
   readonly forkSource?: { readonly document?: unknown; readonly revision?: number };
   readonly draftId?: string;
   readonly publishTitle?: string;
+  readonly expectedDraftSeq?: number;
   readonly destination?: { readonly scopeId: string; readonly lookupKey: string };
   readonly moveName?: string;
 }
@@ -73,7 +74,7 @@ export const ACTION_KEYS: Readonly<Record<TContentAction, readonly string[]>> = 
   fork: ['target', 'source'],
   save: ['target', 'draftId', 'document', 'replacement'],
   discard: ['target', 'draftId'],
-  publish: ['target', 'draftId', 'title'],
+  publish: ['target', 'draftId', 'title', 'expectedDraftSeq'],
   move: ['target', 'scopeId', 'name'],
   delete: ['target'],
 };
@@ -234,6 +235,14 @@ function parseMoveInput(host: IContentActionHost, entity: IContentEntityRecord, 
   };
 }
 
+function parsePublishInput(host: IContentActionHost, input: Record<string, unknown>): IParsedTargetAction | null {
+  const { draftId, title, expectedDraftSeq } = input;
+  if (!host.state.schemas.draftId.safeParse(draftId).success) return null;
+  if (title !== undefined && (typeof title !== 'string' || title.length > 80)) return null;
+  if (expectedDraftSeq !== undefined && (typeof expectedDraftSeq !== 'number' || !Number.isSafeInteger(expectedDraftSeq) || expectedDraftSeq < 1)) return null;
+  return { draftId: draftId as string, publishTitle: title, expectedDraftSeq };
+}
+
 export function parseTargetActionInput(
   host: IContentActionHost,
   entity: IContentEntityRecord,
@@ -246,9 +255,7 @@ export function parseTargetActionInput(
     case 'discard':
       return host.state.schemas.draftId.safeParse(input.draftId).success ? { draftId: input.draftId as string } : null;
     case 'publish':
-      if (!host.state.schemas.draftId.safeParse(input.draftId).success) return null;
-      if (input.title !== undefined && (typeof input.title !== 'string' || input.title.length > 80)) return null;
-      return { draftId: input.draftId as string, publishTitle: input.title };
+      return parsePublishInput(host, input);
     case 'fork': {
       const forkSource = parseForkSource(host, entity.kind, input.source);
       return forkSource ? { forkSource } : null;

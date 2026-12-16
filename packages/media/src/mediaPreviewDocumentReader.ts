@@ -31,7 +31,7 @@ export class MediaPreviewDocumentReader {
     }
     this.#assertEntityMatches(entity, target, ownership);
     const blobKey = this.#selectBlobKey(entity, target);
-    return this.#readBlobDocument(blobKey);
+    return this.readBlobDocument(blobKey);
   }
 
   #assertEntityMatches(
@@ -63,7 +63,7 @@ export class MediaPreviewDocumentReader {
     return blobKey;
   }
 
-  async #readBlobDocument(blobKey: string): Promise<unknown> {
+  async readBlobDocument(blobKey: string, allowMissing = false): Promise<unknown> {
     const contentProvider = this.#options.providers.find((one) => one.store === 'content');
     if (!contentProvider) {
       throw new MediaUnavailableError('Project content provider is not configured');
@@ -72,6 +72,7 @@ export class MediaPreviewDocumentReader {
     const res = await store.get(blobKey);
     if (!res.ok) {
       await res.body?.cancel();
+      if (res.status === 404 && allowMissing) return null;
       throw MediaAuthError.forbidden('Failed to read preview document blob');
     }
     const document = await res.json() as unknown;

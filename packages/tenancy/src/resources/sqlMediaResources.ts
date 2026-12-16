@@ -59,7 +59,7 @@ const CONTINUATION_LIVE_WHERE = `t.expires_at_ms > t_clock.now_ms
       AND json_extract(f.value, '$.scopeId') = t.scope_id
   )`;
 
-const AUTHORITY_GATE_SQL = `${RESOURCE_AUTHORITY_CTE}INSERT INTO project_io_assert (required)
+export const AUTHORITY_GATE_SQL = `${RESOURCE_AUTHORITY_CTE}INSERT INTO project_io_assert (required)
 SELECT NULL WHERE NOT EXISTS (
   SELECT 1 FROM input i, clock t
   JOIN projects p ON p.id = ?
@@ -103,7 +103,7 @@ function isGuardError(error: unknown): boolean {
   return /project_io_assert|constraint failed/i.test(message);
 }
 
-function assetOf(row: Record<string, unknown>): IMediaSavedRecord {
+export function assetOf(row: Record<string, unknown>): IMediaSavedRecord {
   return Object.fromEntries(assetKeys.map((key, index) => [key, row[assetColumns[index]]])) as unknown as IMediaSavedRecord;
 }
 

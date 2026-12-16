@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { z } from 'zod';
-import { createContentSchemas, MANIFEST_PATH } from '../../content/src/content';
+import { createContentSchemas, HostContentMutations, MANIFEST_PATH } from '../../content/src/content';
 import type { IContentMutationTarget, ISiteManifest, TContentMutationResult } from '../../content/src/content';
-import { RootContentExecutor } from '../../host-platform/src/authorities';
+import { RootContentController, RootContentExecutor } from '../../host-platform/src/authorities';
 import type { TContentPhysicalGate } from '../../host-platform/src/authorities';
 import { contentStoreBinding } from '../../host-platform/src/authorities';
 import { authorityFixture } from './contentExecutorFixture';
@@ -432,6 +432,31 @@ describe('publication validation and final physical deadline boundary', () => {
 });
 
 describe('media publication planning refusals', () => {
+  it('publishes only the draft sequence approved in the dialog and rejects malformed approvals', async () => {
+    const f = await fixture();
+    const { target, draftId } = await f.create();
+    const approval = { target, draftId, expectedDraftSeq: 1 };
+    okay(await f.executor.save({ target, draftId, document: page('/changed', 2) }));
+    f.store.calls.length = 0;
+    for (const expectedDraftSeq of [0, -1, 1.5, '2', null]) {
+      const malformed = { ...approval, expectedDraftSeq };
+      expect(await f.executor.publish(malformed)).toEqual({ ok: false, code: 'INVALID_INPUT' });
+    }
+    const controller = new RootContentController(f.projectId, () => Promise.resolve(f.executor));
+    const client = new HostContentMutations({
+      origin: 'https://site.test', code: null,
+      fetch(path, init) {
+        const request = new Request(new URL(path, this.origin), init);
+        request.headers.set('authorization', 'Bearer test.content.pass');
+        return controller.handle(request);
+      },
+    });
+    await expect(client.publish(approval)).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(f.store.calls).toEqual([]);
+    const refreshed = { ...approval, expectedDraftSeq: 2 };
+    expect(await client.publish(refreshed)).toEqual({ ok: true, live: 1 });
+  });
+
   it.each(['FORBIDDEN', 'INVALID_REQUEST'] as const)('refuses a definite %s media validation before writes and permits a later valid publish', async (code) => {
     const f = await fixture();
     const made = await f.create();

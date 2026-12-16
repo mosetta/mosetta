@@ -47,6 +47,7 @@ export function combineGcPlans(code: IGcProjectPlan, content: IGcProjectPlan): I
   return {
     ...code,
     protectedByGraceWindow: totals.protectedByGraceWindow,
+    deletedMedia: content.deletedMedia,
     expiredContentDrafts: content.expiredContentDrafts,
     expiredMediaTickets: content.expiredMediaTickets,
     expiredMediaLeases: content.expiredMediaLeases,

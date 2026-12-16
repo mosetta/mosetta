@@ -299,6 +299,7 @@ describe('POST /v1/operator/system-pages', () => {
     const version = '0.0.97';
     const entries = [
       ['workbench', '/workbench/{...rest}'], ['workbenchEditor', '/workbench/{kind}/{name}'], ['workbenchList', '/workbench/{kind}'],
+      ['workbenchMedia', '/workbench/media'],
     ].map(([name, pattern]) => ({ name, kind: 'pages', document: { id: name, pattern, reference: palette + '@' + version + '/page',
       children: [{ id: 'shell', reference: '@mosetta/editor@live/workbench/prefab', children: [] }] } }));
     const bytes = JSON.stringify({ format: 1, palette, version, entries });
@@ -313,7 +314,7 @@ describe('POST /v1/operator/system-pages', () => {
     }));
     const id = f.templateId;
     f.raw.prepare('INSERT INTO project_content_heads(project_id,revision,generation,config_json,synced_revision,updated_at_ms) VALUES (?,1,\'g\',\'{}\',1,1)').run(id);
-    for (const { name, document } of entries) {
+    for (const { name, document } of entries.slice(0, 3)) {
       f.raw.prepare('INSERT INTO resource_ownership VALUES(?,?,\'pages\',?,?,\'common\',1,\'live\')').run(id, name, 'pages/' + name, name);
       f.raw.prepare(`INSERT INTO project_content_entities(project_id,resource_id,kind,name,live_rev,next_rev,locked,palette_origin_json)
         VALUES(?,?,'pages',?,1,2,?,?)`).run(id, name, name, Number(name !== 'workbenchList'),
@@ -324,10 +325,11 @@ describe('POST /v1/operator/system-pages', () => {
     const apply = (cursor: string, hash = digest) => f.callOperator('system-pages', undefined,
       { action: 'apply', site: 'editor', version, cursor, digest: hash });
     expect((await apply('', '0'.repeat(64)))?.status).toBe(409);
-    expect(await (await apply(''))?.json()).toEqual({ ok: true, updated: 1, next: id });
+    expect(await (await apply(''))?.json()).toEqual({ ok: true, updated: 2, next: id });
     expect(await (await apply(id))?.json()).toEqual({ ok: true, updated: 0, next: null });
     expect(f.raw.prepare('SELECT name,live_rev FROM project_content_entities ORDER BY name').all()).toEqual([
       { name: 'workbench', live_rev: 2 }, { name: 'workbenchEditor', live_rev: 1 }, { name: 'workbenchList', live_rev: 1 },
+      { name: 'workbenchMedia', live_rev: 1 },
     ]);
   });
 

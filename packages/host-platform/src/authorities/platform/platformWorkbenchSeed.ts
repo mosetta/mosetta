@@ -19,6 +19,7 @@ export function workbenchTemplateEntries(template: IWorkbenchTemplate): readonly
 }
 
 const slots = new Map([
+  ['workbenchMedia', '/workbench/media'],
   ['workbench', '/workbench/{...rest}'], ['workbenchList', '/workbench/{kind}'], ['workbenchEditor', '/workbench/{kind}/{name}'],
 ]);
 

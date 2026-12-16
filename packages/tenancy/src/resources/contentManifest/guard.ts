@@ -62,7 +62,7 @@ export class ContentManifestGuard {
 
   static isBatchGuardError(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error);
-    return /project_io_assert|constraint failed|invalid resource ownership transition/i.test(message);
+    return /project_io_assert|constraint failed|invalid resource ownership transition|media reference deleted/i.test(message);
   }
 
   authorityGate(authorityJson: string, projectId: string): ISqlStatement {

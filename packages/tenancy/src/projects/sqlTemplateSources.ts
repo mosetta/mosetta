@@ -63,7 +63,7 @@ export class SqlProjectTemplateSources {
     });
   }
 
-  async select(subdomain: string, manifest?: readonly IProjectTemplateEntry[]): Promise<IProjectTemplateSource> {
+  async select(subdomain: string, manifest?: readonly IProjectTemplateEntry[], optional?: IProjectTemplateEntry): Promise<IProjectTemplateSource> {
     const row = await this.io(() => this.db.prepare(
       'SELECT p.*, c.source_key, c.source_generation, c.revision, '
       + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by, \'owner\', owner_subdomain)) FROM '
@@ -80,6 +80,11 @@ export class SqlProjectTemplateSources {
     ).bind(subdomain).first<ITemplateSourceRow>());
     if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
     const built = SqlProjectTemplateSources.buildSource(row);
+    // New managed slots may be absent until the template itself has been upgraded.
+    if (manifest && optional && !manifest.some((one) => one.kind === optional.kind && one.name === optional.name)
+      && built.ownership.some((one) => one.lookupKey === optional.kind + '/' + optional.name)) {
+      manifest = [...manifest, optional];
+    }
     const ownership = manifest ? SqlProjectTemplateSources.selectManifestOwnership(built.ownership, manifest) : built.ownership;
     return { source: built.source, ownership, ...(manifest ? { manifest: structuredClone(manifest) } : {}) };
   }

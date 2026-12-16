@@ -136,6 +136,7 @@ async function buildProjectSnapshot(
     draftPool: draftPoolRes?.value ?? null,
     activeMediaStagingKeys: new Set(sqlState.activeMediaStagingKeys),
     savedMediaKeys: new Set(sqlState.savedMediaKeys),
+    deletedMedia: split.content ? [] : sqlState.deletedMedia,
     expiredContentDrafts: split.content ? [] : sqlState.expiredContentDrafts,
     expiredMediaTickets: split.content ? [] : sqlState.expiredMediaTickets,
     expiredMediaLeases: split.content ? [] : sqlState.expiredMediaLeases,
@@ -162,6 +163,7 @@ async function applyProjectSweeps(plan: IGcProjectPlan, stores: IGcStores, db: I
   const storeMap: Record<TGcStorePlane, GcStoreClient | null> = { 'public-code': stores.publicCode, 'private-code': stores.privateCode, content: stores.content, media: stores.media };
   for (const item of plan.objectDeletes) {
     const client = storeMap[item.store];
+    if (!client && item.category === 'orphanMedia') throw new HostPlatformUnavailableError('Missing media GC store');
     if (client && await client.delete(item.key)) {
       deletedObjects++;
       deletedBytes += item.size;
@@ -172,6 +174,7 @@ async function applyProjectSweeps(plan: IGcProjectPlan, stores: IGcStores, db: I
     await Promise.all([pruneIndexVersions(stores.publicCode, prunedSet), pruneIndexVersions(stores.privateCode, prunedSet)]);
   }
   const deletedSqlRows = await GcMetadataSweeper.applySqlDeletes(db, {
+    deletedMedia: plan.deletedMedia,
     expiredContentDrafts: plan.expiredContentDrafts,
     expiredMediaTickets: plan.expiredMediaTickets,
     expiredMediaLeases: plan.expiredMediaLeases,

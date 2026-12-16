@@ -13,6 +13,8 @@ import type { IdentityContinuations } from '@mosetta/identity';
 import type { ISqlDatabase, ResourceReservationAuthority } from '@mosetta/tenancy';
 import { MediaAccessWorkflow } from './mediaAccessWorkflow';
 import type { IMediaPreviewAccess, IMediaReadInput } from './mediaAccessWorkflow';
+import { MediaApproval } from './mediaApproval';
+import { MediaLibrary } from './mediaLibrary';
 import { MediaListWorkflow } from './mediaListWorkflow';
 import { MediaResourceGate } from './mediaResourceGate';
 import { MediaUploadWorkflow } from './mediaUploadWorkflow';
@@ -27,6 +29,7 @@ export interface IRootMediaInput {
   readonly storage: IMediaStorageBinding;
   readonly reads?: () => Promise<FixedCredentialStoreReadAuthority>;
   readonly preview?: IMediaPreviewAccess;
+  readonly readBlob?: (blobKey: string) => Promise<unknown>;
   readonly now?: () => number;
 }
 
@@ -38,6 +41,10 @@ export class RootMediaResources implements IMediaResourcePort {
 
   readonly #listing: MediaListWorkflow;
 
+  readonly #approval: MediaApproval;
+
+  readonly #library: MediaLibrary;
+
   constructor(input: IRootMediaInput) {
     const gate = new MediaResourceGate({
       database: input.database,
@@ -47,6 +54,8 @@ export class RootMediaResources implements IMediaResourcePort {
       storage: input.storage,
       now: input.now,
     });
+    this.#approval = new MediaApproval(gate, input.reads, input.readBlob);
+    this.#library = new MediaLibrary(gate, input.reads, input.readBlob);
     this.#uploads = new MediaUploadWorkflow(gate);
     this.#access = new MediaAccessWorkflow({
       gate,
@@ -77,6 +86,14 @@ export class RootMediaResources implements IMediaResourcePort {
 
   share(input: IMediaShareInput): Promise<{ readonly grant: string | null }> {
     return this.#access.share(input);
+  }
+
+  approval(input: Record<string, unknown>): ReturnType<MediaApproval['run']> {
+    return this.#approval.run(input);
+  }
+
+  library(input: Record<string, unknown>): ReturnType<MediaLibrary['run']> {
+    return this.#library.run(input);
   }
 
   list(input: IMediaListInput): Promise<IMediaListResult> {

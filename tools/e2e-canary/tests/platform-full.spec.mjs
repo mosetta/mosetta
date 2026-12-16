@@ -156,9 +156,12 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         await expect(publishPictureBtn).toBeVisible({ timeout: 45_000 });
         await waitForDraftSaved(ownerPage);
 
-        // Negative check: publishing the page while image is still private must be cleanly refused (no stuck lock).
-        const refused = await publishCurrentDraft(ownerPage, { title: 'Should fail before media publish', expectError: true });
-        expect(refused.ok).toBe(false);
+        // Cancelling the review leaves both the picture and draft private.
+        await ownerPage.getByTestId('canvas-publish-button').filter({ visible: true }).click();
+        const review = ownerPage.getByTestId('publish-modal');
+        await expect(review.getByTestId('publish-modal-file')).toHaveCount(1);
+        await review.getByTestId('publish-modal-cancel').click();
+        await expect(review).toBeHidden();
 
         // Regression check for `media.share`: previewing a draft with unpublished media must succeed with 200.
         const [previewTab] = await Promise.all([

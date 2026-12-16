@@ -90,14 +90,16 @@ export type {
   IUpgradeBatchSummary,
   TUpgradeBatchMode,
 } from './resources/sqlUpgradeBatches';
-export { GcMetadataReader, GcMetadataSweeper } from './gc/gcMetadataReader';
+export type { IGcSqlDeletePlan } from './gc/gcMetadataSweeper';
+export { GcMetadataSweeper } from './gc/gcMetadataSweeper';
+export { GcMetadataReader } from './gc/gcMetadataReader';
 export type {
   IGcContentDraftRow,
+  IGcDeletedMediaRow,
   IGcExpiredMediaLeaseRow,
   IGcExpiredMediaTicketRow,
   IGcProjectSqlState,
   IGcReadMetadataOptions,
-  IGcSqlDeletePlan,
   IGcSqlSnapshot,
 } from './gc/gcMetadataReader';
 
@@ -164,6 +166,8 @@ export { ACCOUNT_PROJECT_ID, ACCOUNT_SITE_CREATE_PERMISSION } from './identity/s
 export { SqlMediaUploads } from './resources/sqlMediaUploads';
 export type { IMediaTicketRecord, TMediaIssueDirectResult } from './resources/sqlMediaUploads';
 export { SqlMediaResources } from './resources/sqlMediaResources';
+export { SqlMediaLibrary } from './resources/sqlMediaLibrary';
+export type { IMediaDocument, IMediaBlobIndex } from './resources/sqlMediaLibrary';
 export { SqlMediaListing } from './resources/sqlMediaListing';
 export type {
   IMediaListedAsset,
@@ -250,3 +254,5 @@ export type {
   TContentSaveDraftResult,
   TCreatePreviewLeaseDirectResult,
 } from './resources/sqlContentManifest';
+
+export { SqlMediaApproval } from './resources/sqlMediaApproval';

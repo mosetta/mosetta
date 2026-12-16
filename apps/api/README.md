@@ -131,6 +131,10 @@ without signing in; `share_preview` makes one for somebody who does not edit the
 | `share_preview` | a link that shows a draft to anybody who opens it, without signing in, for up to a week |
 | `publish_page` | makes a draft the live page |
 | `discard_draft` | throws a draft away |
+| `list_media` | readable saved files in a project, optionally filtered by SHA-256 |
+| `read_media` | reads a saved file by its resource ID and incarnation |
+| `complete_media` | verifies an upload and returns a private project reference for block settings |
+| `publish_media` | releases a saved file to the public CDN with the caller's publication permission |
 | `media_upload_url` | a signed address to PUT an image or a video to |
 | `upload_media_from_url` | copies an image from a public address into the site's media |
 | `read_code` | the site's own tile palette: its files, or their lines by ranges, numbered |

@@ -11,9 +11,12 @@ import { Errors } from '@mosetta/core';
 import { logTelemetry, safeErrorOf } from '@mosetta/host-platform/platform';
 import { MediaAuthError, MediaConfigError, MediaErrorMapper, MediaRequestError } from './errors';
 import { MEDIA_JSON_MAX_BYTES, MEDIA_NO_STORE_HEADERS } from './mediaPaths';
+import type { RootMediaResources } from './mediaResources';
 import type { IMediaCompleteInput, IMediaShareInput } from './mediaValidation';
 
-type TMediaMutationAction = 'upload' | 'complete' | 'publish' | 'share' | 'list';
+type TRootMediaPort = IMediaResourcePort & Partial<Pick<RootMediaResources, 'library' | 'approval'>>;
+
+type TMediaMutationAction = 'approval' | 'library' | 'upload' | 'complete' | 'publish' | 'share' | 'list';
 
 const BEARER_HEADER_RE = /^Bearer ([^\s,]+)$/;
 
@@ -23,6 +26,8 @@ const MUTATION_ACTIONS: ReadonlyMap<string, TMediaMutationAction> = new Map([
   [MEDIA_PUBLISH_PATH, 'publish'],
   [MEDIA_SHARE_PATH, 'share'],
   [MEDIA_LIST_PATH, 'list'],
+  ['/__mosetta__/media/approval', 'approval'],
+  ['/__mosetta__/media/library', 'library'],
 ]);
 
 function safePathnameOf(urlString: string): string {
@@ -36,7 +41,7 @@ function safePathnameOf(urlString: string): string {
 
 /** Bounded JSON decoding, bearer extraction, and safe HTTP error responses for media routes. */
 export class MediaHttpCodec {
-  static async readJson(request: Request): Promise<Record<string, unknown>> {
+  static async readJson(request: Request, maxBytes = MEDIA_JSON_MAX_BYTES): Promise<Record<string, unknown>> {
     const reader = request.body?.getReader();
     if (!reader) {
       throw new MediaRequestError('Media request body is required');
@@ -48,7 +53,7 @@ export class MediaHttpCodec {
         const next = await reader.read();
         if (next.done) break;
         size += next.value.byteLength;
-        if (size > MEDIA_JSON_MAX_BYTES) {
+        if (size > maxBytes) {
           throw new MediaRequestError('Media request JSON body exceeds maximum allowed size');
         }
         chunks.push(next.value);
@@ -99,11 +104,11 @@ export class MediaHttpCodec {
 export class RootMediaController {
   readonly projectId: string;
 
-  readonly #resources: (originalPass: string | null) => Promise<IMediaResourcePort>;
+  readonly #resources: (originalPass: string | null) => Promise<TRootMediaPort>;
 
   constructor(
     projectId: string,
-    resources: (originalPass: string | null) => Promise<IMediaResourcePort>,
+    resources: (originalPass: string | null) => Promise<TRootMediaPort>,
   ) {
     if (!projectId) {
       throw new MediaConfigError('RootMediaController requires a non-empty projectId');
@@ -151,9 +156,10 @@ export class RootMediaController {
         grant: url.searchParams.get('mediaGrant') ?? undefined,
       });
     }
-    const input = await MediaHttpCodec.readJson(request);
+    const input = await MediaHttpCodec.readJson(request, ['approval', 'library'].includes(action!) ? 64 * 1024 : MEDIA_JSON_MAX_BYTES);
     const value = await this.#dispatchMutation(port, action!, input);
-    return Response.json(value, { headers: MEDIA_NO_STORE_HEADERS });
+    const conflict = action === 'library' && value && typeof value === 'object' && 'error' in value;
+    return Response.json(value, { headers: MEDIA_NO_STORE_HEADERS, status: conflict ? 409 : 200 });
   }
 
   #isAllowedMethod(method: string, isRead: boolean): boolean {
@@ -161,7 +167,7 @@ export class RootMediaController {
   }
 
   #dispatchMutation(
-    port: IMediaResourcePort,
+    port: TRootMediaPort,
     action: TMediaMutationAction,
     input: Record<string, unknown>,
   ): Promise<unknown> {
@@ -174,6 +180,12 @@ export class RootMediaController {
         return port.publish(input as unknown as IMediaResourceTarget);
       case 'share':
         return port.share(input as unknown as IMediaShareInput);
+      case 'approval':
+        if (!port.approval) throw new MediaConfigError('Media approval is unavailable');
+        return port.approval(input);
+      case 'library':
+        if (!port.library) throw new MediaConfigError('Media library is unavailable');
+        return port.library(input);
       case 'list':
         if (!port.list) {
           throw new MediaConfigError('Media listing is not configured on this port');

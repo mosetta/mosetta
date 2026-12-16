@@ -89,7 +89,7 @@ export class MediaUploadWorkflow {
       });
       this.#gate.assertTicketUnexpired(record);
       this.#gate.assertBinding(check);
-      const issued = await this.#gate.tickets.issueDirect(check, record);
+      const issued = await this.#gate.tickets.issueDirect(check, record, { originalName: input.name, createdAt: at });
       if (!issued.ok) {
         if (issued.code === 'QUOTA') throw new MediaRequestError('Project media quota exceeded', { status: 429, publicMessage: 'Project media quota exceeded' });
         throw MediaAuthError.forbidden('Media upload ticket issuance was rejected');

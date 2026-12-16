@@ -96,7 +96,7 @@ export class SqlMediaUploads {
   }
 
   /** Lock-free single-batch CAS: verify live authority + scope + storage binding, create media ownership, and record upload ticket. */
-  async issueDirect(authority: IResourceAuthorityCheck, ticket: IMediaTicketRecord): Promise<TMediaIssueDirectResult> {
+  async issueDirect(authority: IResourceAuthorityCheck, ticket: IMediaTicketRecord, metadata?: { originalName: string; createdAt: number }): Promise<TMediaIssueDirectResult> {
     await SqlMediaUploads.assertTicketValid(authority, ticket);
 
     const authorityJson = JSON.stringify(authority);
@@ -113,6 +113,8 @@ export class SqlMediaUploads {
         this.db.prepare(`INSERT INTO media_upload_tickets (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`)
           .bind(...keys.map((key) => key === 'continuation' ? JSON.stringify(ticket[key]) : ticket[key])),
         this.db.prepare(ASSERT_CHANGED_SQL),
+        this.db.prepare('INSERT INTO media_library (project_id, resource_id, original_name, created_at) VALUES (?, ?, ?, ?)')
+          .bind(ticket.projectId, ticket.resourceId, metadata?.originalName ?? null, metadata?.createdAt ?? null),
       ]);
       return {
         ok: true,

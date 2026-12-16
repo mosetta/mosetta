@@ -40,6 +40,27 @@ ${RESOURCE_CURRENT_GUARD}${RESOURCE_FAMILY_GUARD}`).bind(JSON.stringify(authorit
     return result?.allowed === 1;
   }
 
+  /** For large media libraries, re-read one project snapshot and intersect the exact
+   * ownership tuples in Root. The SQL parameter size stays independent of asset count. */
+  async confirmMediaBatch(ownerships: readonly IResourceOwnership[], check: IResourceAuthorityCheck): Promise<ReadonlySet<string>> {
+    if (ownerships.length <= CONFIRM_BATCH_CHUNK_SIZE) return this.confirmBatch(ownerships, check);
+    const authority = this.sourcePolicy ? { ...check, sourcePolicy: await this.sourcePolicy() } : check;
+    const projectId = ownerships[0].projectId;
+    const { results } = await this.db.prepare(`${RESOURCE_AUTHORITY_CTE}SELECT r.* ${RESOURCE_AUTHORITY_FROM}
+      WHERE r.project_id=? AND r.kind IN ('media','pages','prefabs') AND r.state='live'
+        AND (1 = 1 ${RESOURCE_CURRENT_GUARD}) AND (1 = 1 ${RESOURCE_FAMILY_GUARD})`)
+      .bind(JSON.stringify(authority), '{}', '', JSON.stringify(check.proof), projectId).all<IResourceOwnershipRow>();
+    const current = new Map(results.map((row) => [row.resource_id, row]));
+    const allowed = new Set<string>();
+    for (const held of ownerships) {
+      const row = current.get(held.resourceId);
+      if (row && held.state === 'live' && held.projectId === projectId && row.kind === held.kind
+        && row.lookup_key === held.lookupKey && row.incarnation === held.incarnation
+        && row.access_version === held.accessVersion && row.scope_id === held.scopeId) allowed.add(held.resourceId);
+    }
+    return allowed;
+  }
+
   /** O(1)-SQL batch confirmation under the exact same live clock/family/source fence as single confirm(). */
   async confirmBatch(ownerships: readonly IResourceOwnership[], check: IResourceAuthorityCheck): Promise<ReadonlySet<string>> {
     const liveCandidates = ownerships.filter((item) => item.state === 'live');

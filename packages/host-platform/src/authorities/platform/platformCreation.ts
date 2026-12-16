@@ -132,7 +132,8 @@ export class PortableRootProjectCreation {
     const previous = await this.#ledger.inspect(wanted.requestId);
     if (previous) return this.revisit(previous, digest);
     const template = await new SqlProjectTemplateSources(this.runtime.database, (operation) => this.#actor.io(operation, interactive))
-      .select(this.runtime.templateSubdomain, workbenchTemplateEntries(this.runtime));
+      .select(this.runtime.templateSubdomain, workbenchTemplateEntries(this.runtime),
+        this.runtime.configurationId === 'mosetta-template-v1' ? { kind: 'pages', name: 'workbenchMedia', locked: true } : undefined);
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const project: IProjectRecord = {

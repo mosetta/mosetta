@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  mediaReferences,
   MEDIA_COMPLETE_PATH,
   MEDIA_PUBLISH_PATH,
   MEDIA_SHARE_PATH,
@@ -17,6 +18,7 @@ import {
 import {
   MEDIA_BINDING_COLUMNS,
   SqlIdentitySessions,
+  SqlMediaLibrary,
   SqlProjectResourceCatalogues,
   SqlRegistry,
   SqlResourceOwnership,
@@ -196,6 +198,82 @@ async function setupPortableFixture() {
 }
 
 describe('@mosetta/media portable package (zero Cloudflare / zero R2)', () => {
+  it('pins approval to the saved revision, releases only private files and retries partial copies', async () => {
+    const f = await setupPortableFixture();
+    let fail = true;
+    const controller = new PortableMediaRuntime({
+      database: f.db, permissions: f.permissions, providers: f.providers, previewKey: 'key',
+      verifier: () => ({ ttlMs: 0, verifier: f.verifier }),
+      backend: {
+        open: async (...args) => {
+          const opened = await f.memory.backend.open(...args);
+          const publish = opened.storage.publish.bind(opened.storage);
+          return { ...opened, storage: { ...opened.storage, publish: async (plan, checkpoint) => {
+            if (fail && plan.asset.finalKey.includes('snow')) throw new MediaIntegrityError('Copy interrupted');
+            return publish(plan, checkpoint);
+          } } };
+        },
+      },
+    }).createController(f.projectId);
+    const post = async (path: string, input: unknown, status = 200) => {
+      const response = await controller.fetch(new Request('https://site.invalid/__mosetta__/media/' + path, {
+        method: 'POST', headers: { authorization: 'Bearer ' + f.tokens.accessToken }, body: JSON.stringify(input),
+      }));
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(status);
+      return body;
+    };
+    const upload = async (name: string) => {
+      const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, name.length]);
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      const issued = await post('upload', { scopeId: 'common', name, type: 'image/png', size: bytes.length, sha256 }) as IMediaUploadTicket;
+      const key = issued.upload.url.slice('https://memory.invalid/upload/'.length);
+      f.memory.staged.set(key, { bytes, type: 'image/png', version: 'v1' });
+      return await post('complete', { ticket: issued.ticket }) as IMediaSaved;
+    };
+    const hero = await upload('hero.png');
+    const lake = await upload('Lake-View.png');
+    await post('publish', { resourceId: hero.resourceId, incarnation: hero.incarnation });
+    const target = { resourceId: crypto.randomUUID(), incarnation: crypto.randomUUID(), accessVersion: 1 };
+    const input = { target, kind: 'pages', name: 'home', draftId: 'first' };
+    const page = async (name: string, ref: typeof target) => {
+      await new SqlResourceOwnership(f.db).seed([{
+        ...ref, kind: 'pages', scopeId: 'common', projectId: f.projectId, lookupKey: 'pages/' + name,
+      }]);
+      f.raw.prepare('INSERT INTO project_content_entities(project_id,resource_id,kind,name) VALUES (?,?,\'pages\',?)')
+        .run(f.projectId, ref.resourceId, name);
+      f.raw.prepare('INSERT INTO project_content_drafts(project_id,resource_id,draft_id,seq,blob_key,blob_sha256,updated_at_ms) VALUES (?,?,\'first\',1,\'blob\',\'hash\',0)')
+        .run(f.projectId, ref.resourceId);
+    };
+    await page('home', target);
+    await page('travel', { ...target, incarnation: crypto.randomUUID(), resourceId: crypto.randomUUID() });
+    const index = new SqlMediaLibrary(f.db);
+    await index.index(f.projectId, [{ blobKey: 'blob', refs: mediaReferences([hero.reference, lake.reference, lake.reference]) }]);
+    expect(await post('approval', input)).toMatchObject({ revision: '1', files: [{ reference: lake.reference, title: 'Lake View' }] });
+    const remove = { action: 'delete', resourceId: lake.resourceId, incarnation: lake.incarnation };
+    expect(await post('library', remove, 409)).toMatchObject({ error: { code: 'MEDIA_IN_USE' }, usages: expect.arrayContaining([
+      expect.objectContaining({ key: 'home', draft: true }), expect.objectContaining({ key: 'travel', draft: true }),
+    ]) });
+    const snow = await upload('snow.png');
+    await index.index(f.projectId, [{ blobKey: 'next', refs: mediaReferences([hero.reference, lake.reference, snow.reference]) }]);
+    f.raw.prepare('UPDATE project_content_drafts SET seq=2,blob_key=\'next\' WHERE resource_id=?').run(target.resourceId);
+    const approve = (revision: string, ...references: string[]) => post('approval', { ...input, approval: { revision, references } });
+    expect(await approve('1', lake.reference)).toMatchObject({ error: 'changed', revision: '2' });
+    expect(await approve('2', lake.reference)).toMatchObject({ error: 'changed' });
+    expect(f.memory.published.size).toBe(1);
+    expect(await approve('2', lake.reference, snow.reference)).toMatchObject({
+      error: 'failed', files: [{ reference: snow.reference }], statuses: expect.arrayContaining([
+        expect.objectContaining({ reference: lake.reference, published: true }),
+        expect.objectContaining({ reference: snow.reference, published: false }),
+      ]),
+    });
+    fail = false;
+    expect(await approve('2', snow.reference)).toMatchObject({ files: [], statuses: [{ reference: snow.reference, published: true }] });
+    expect(await post('approval', input)).toEqual({ revision: '2', files: [] });
+    expect(f.memory.published.size).toBe(3);
+    await new MediaPublicationGuard(f.db).assertPublished(f.projectId, [hero.reference, lake.reference, snow.reference]);
+  });
+
   it('runs the full issue -> complete -> private read -> preview share -> publish -> guard lifecycle over plain in-memory storage', async () => {
     const f = await setupPortableFixture();
 

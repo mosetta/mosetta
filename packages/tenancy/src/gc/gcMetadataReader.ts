@@ -1,5 +1,5 @@
 import type { IProjectRecord } from '../model';
-import type { ISqlDatabase, ISqlStatement } from '../sql';
+import type { ISqlDatabase } from '../sql';
 
 export interface IGcReadMetadataOptions {
   readonly nowMs: number;
@@ -32,7 +32,17 @@ export interface IGcExpiredMediaLeaseRow {
   readonly expiresAtMs: number;
 }
 
+export interface IGcDeletedMediaRow {
+  readonly projectId: string;
+  readonly resourceId: string;
+  readonly deletedAt: number;
+  readonly size: number;
+  readonly savedKey: string;
+  readonly publicKey: string | null;
+}
+
 export interface IGcProjectSqlState {
+  readonly deletedMedia: readonly IGcDeletedMediaRow[];
   readonly project: IProjectRecord;
   readonly hasActiveIoOperation: boolean;
   readonly reachableContentBlobKeys: readonly string[];
@@ -47,12 +57,6 @@ export interface IGcProjectSqlState {
 
 export interface IGcSqlSnapshot {
   readonly projects: readonly IGcProjectSqlState[];
-}
-
-export interface IGcSqlDeletePlan {
-  readonly expiredContentDrafts: readonly Pick<IGcContentDraftRow, 'projectId' | 'resourceId' | 'draftId'>[];
-  readonly expiredMediaTickets: readonly Pick<IGcExpiredMediaTicketRow, 'projectId' | 'ticketDigest'>[];
-  readonly expiredMediaLeases: readonly Pick<IGcExpiredMediaLeaseRow, 'projectId' | 'id'>[];
 }
 
 interface IProjectSqlRow {
@@ -73,10 +77,19 @@ interface IVersionBlobRow { readonly project_id: string; readonly blob_key: stri
 interface IDraftSqlRow { readonly project_id: string; readonly resource_id: string; readonly draft_id: string; readonly blob_key: string; readonly updated_at_ms: number; }
 interface IActiveIoRow { readonly project_id: string; }
 interface IMediaTicketSqlRow { readonly project_id: string; readonly ticket_digest: string; readonly resource_id: string; readonly incarnation: string; readonly staging_key: string; readonly expires_at_ms: number; }
-interface IMediaSavedSqlRow { readonly project_id: string; readonly saved_key: string; readonly final_key: string | null; }
+interface IMediaSavedSqlRow {
+  readonly project_id: string;
+  readonly resource_id: string;
+  readonly saved_key: string;
+  readonly final_key: string;
+  readonly public_url: string | null;
+  readonly size: number;
+  readonly deleted_at: number | null;
+}
 interface IMediaLeaseSqlRow { readonly project_id: string; readonly id: string; readonly expires_at_ms: number; }
 
 interface IMutableProjectAcc {
+  readonly deletedMedia: IGcDeletedMediaRow[];
   readonly project: IProjectRecord;
   hasActiveIoOperation: boolean;
   readonly reachableContentBlobKeys: Set<string>;
@@ -116,6 +129,7 @@ function createAcc(project: IProjectRecord): IMutableProjectAcc {
     expiredContentDrafts: [],
     activeMediaStagingKeys: new Set<string>(),
     savedMediaKeys: new Set<string>(),
+    deletedMedia: [],
     publishedMediaKeys: new Set<string>(),
     expiredMediaTickets: [],
     expiredMediaLeases: [],
@@ -178,7 +192,17 @@ function populateMedia(
     const acc = byProject.get(row.project_id);
     if (!acc) continue;
     acc.savedMediaKeys.add(row.saved_key);
-    if (row.final_key) acc.publishedMediaKeys.add(row.final_key);
+    if (row.public_url) acc.publishedMediaKeys.add(row.public_url);
+    if (row.deleted_at !== null) {
+      acc.deletedMedia.push({
+        projectId: row.project_id,
+        resourceId: row.resource_id,
+        deletedAt: row.deleted_at,
+        size: row.size,
+        savedKey: row.saved_key,
+        publicKey: row.public_url ? row.final_key : null,
+      });
+    }
   }
   for (const row of rows.leases) {
     const acc = byProject.get(row.project_id);
@@ -196,6 +220,7 @@ function finalizeAcc(acc: IMutableProjectAcc): IGcProjectSqlState {
     expiredContentDrafts: acc.expiredContentDrafts,
     activeMediaStagingKeys: [...acc.activeMediaStagingKeys].sort(),
     savedMediaKeys: [...acc.savedMediaKeys].sort(),
+    deletedMedia: acc.deletedMedia,
     publishedMediaKeys: [...acc.publishedMediaKeys].sort(),
     expiredMediaTickets: acc.expiredMediaTickets,
     expiredMediaLeases: acc.expiredMediaLeases,
@@ -255,7 +280,8 @@ export class GcMetadataReader {
         + `FROM media_upload_tickets t JOIN projects p ON p.id = t.project_id WHERE p.status != 'deleted'${filterSql}`,
       ).bind(...withFilter([])).all<IMediaTicketSqlRow>(),
       db.prepare(
-        'SELECT s.project_id, s.saved_key, pub.public_url AS final_key FROM media_saved_resources s '
+        'SELECT s.project_id, s.resource_id, s.saved_key, s.final_key, s.size, pub.public_url, m.deleted_at FROM media_saved_resources s '
+        + 'LEFT JOIN media_library m ON m.project_id=s.project_id AND m.resource_id=s.resource_id '
         + 'JOIN projects p ON p.id = s.project_id '
         + `LEFT JOIN media_resource_publications pub ON pub.project_id = s.project_id AND pub.resource_id = s.resource_id WHERE p.status != 'deleted'${filterSql}`,
       ).bind(...withFilter([])).all<IMediaSavedSqlRow>(),
@@ -268,24 +294,5 @@ export class GcMetadataReader {
     populateContentAndIo(byProject, { versions: versionsRes.results, drafts: draftsRes.results, activeIo: activeIoRes.results }, draftCutoffMs);
     populateMedia(byProject, { tickets: ticketsRes.results, saved: savedRes.results, leases: leasesRes.results }, graceCutoffMs);
     return { projects: [...byProject.values()].map(finalizeAcc) };
-  }
-}
-
-/** Applies planned SQL row sweeps in idempotent batches. */
-export class GcMetadataSweeper {
-  static async applySqlDeletes(db: ISqlDatabase, plan: IGcSqlDeletePlan): Promise<number> {
-    const statements: ISqlStatement[] = [
-      ...plan.expiredContentDrafts.map((d) => db.prepare('DELETE FROM project_content_drafts WHERE project_id = ? AND resource_id = ? AND draft_id = ?').bind(d.projectId, d.resourceId, d.draftId)),
-      ...plan.expiredMediaTickets.map((t) => db.prepare('DELETE FROM media_upload_tickets WHERE project_id = ? AND ticket_digest = ?').bind(t.projectId, t.ticketDigest)),
-      ...plan.expiredMediaLeases.map((l) => db.prepare('DELETE FROM media_preview_leases WHERE project_id = ? AND id = ?').bind(l.projectId, l.id)),
-    ];
-    if (statements.length === 0) return 0;
-
-    let deleted = 0;
-    for (let i = 0; i < statements.length; i += 50) {
-      const results = await db.batch(statements.slice(i, i + 50));
-      for (const r of results) deleted += r.meta?.changes ?? 0;
-    }
-    return deleted;
   }
 }

@@ -2,11 +2,13 @@ import { mediaReferences } from '@mosetta/content/media';
 import { IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 
-const PUBLISHED_MEDIA_SQL = `SELECT 1 AS allowed FROM media_saved_resources s
+const PUBLISHED_MEDIA_SQL = `SELECT count(*) AS allowed FROM json_each(?) j
+JOIN media_saved_resources s ON s.resource_id=json_extract(j.value,'$.resourceId')
+AND s.incarnation=json_extract(j.value,'$.incarnation')
 JOIN media_resource_publications p ON p.project_id=s.project_id AND p.resource_id=s.resource_id
 JOIN resource_ownership r ON r.project_id=s.project_id AND r.resource_id=s.resource_id
 JOIN projects project ON project.id=s.project_id
-WHERE s.project_id=? AND s.resource_id=? AND s.incarnation=?
+WHERE s.project_id=?
 AND p.incarnation=s.incarnation AND p.state='published'
 AND r.incarnation=s.incarnation AND r.kind='media' AND r.state='live'
 AND r.scope_id IS NOT NULL AND project.status='active'`;
@@ -26,14 +28,9 @@ export class MediaPublicationGuard {
     } catch {
       throw new IdentityError('INVALID_REQUEST');
     }
-    for (const asset of references) {
-      const row = await this.#database
-        .prepare(PUBLISHED_MEDIA_SQL)
-        .bind(projectId, asset.resourceId, asset.incarnation)
-        .first<{ readonly allowed: number }>();
-      if (row?.allowed !== 1) {
-        throw new IdentityError('FORBIDDEN');
-      }
-    }
+    if (!references.length) return;
+    const row = await this.#database.prepare(PUBLISHED_MEDIA_SQL)
+      .bind(JSON.stringify(references), projectId).first<{ readonly allowed: number }>();
+    if (row?.allowed !== references.length) throw new IdentityError('FORBIDDEN');
   }
 }
