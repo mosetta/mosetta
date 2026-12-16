@@ -275,6 +275,10 @@ test.describe('Mosetta Public Front Canary', () => {
       const treeRows = tree.getByTestId('tree-node-row');
       await expect(treeRows.first()).toBeVisible({ timeout: 30_000 });
 
+      // The workshop can start with the opening section folded.
+      const opening = tree.locator('[data-reference$="/opening"]').getByTestId('tree-fold-button');
+      if (await opening.getAttribute('data-folded') === 'true') await opening.click();
+
       // Select the opening editorialHeading tile in the tree so we edit the live H1 directly.
       const editableRow = treeRows.filter({ hasText: /editorialHeading/i }).first();
       await expect(editableRow).toBeVisible({ timeout: 20_000 });
