@@ -12,7 +12,6 @@ import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
 import { STORE_INDEX_KEY, serveThreeTierCatalog } from './helpers/threeTierFixture.mjs';
-import { writeTar } from '@mosetta/tar';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const importCode = (code) =>
@@ -22,7 +21,6 @@ const sri = (s) => `sha256-${crypto.createHash('sha256').update(s).digest('base6
 
 const ID = 'x@1.0.0/ok/server';
 const BAD = 'x@1.0.0/bad/server';
-const GREEDY = 'x@1.0.0/greedy/server';
 const monolith = 'export default { async fetch() { return new Response("ok-with-assets"); } };\n';
 const wasmBytes = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]); // magic + version
 
@@ -32,20 +30,7 @@ const state = { aggregate: null };
 const descriptors = () => ({
   [ID]: { id: ID, reference: {}, assets: ['add.wasm', 'ok.server.mjs.map'], dependencies: [], integrity: sri(monolith) },
   [BAD]: { id: BAD, reference: {}, assets: [], dependencies: [], integrity: 'sha256-DEADBEEF' },
-  [GREEDY]: { id: GREEDY, reference: {}, assets: [], dependencies: [] },
 });
-
-// a monolith GREEDY for recompositions: it answers with the recompose header every time — the
-// runner must cut it off at hop = 1 instead of composing a third isolate
-const rcPayload = writeTar([
-  { name: 'recompose.json', data: new TextEncoder().encode(JSON.stringify({ modules: [] })) },
-]);
-const greedy = `const PAYLOAD = new Uint8Array(${JSON.stringify([...rcPayload])});
-export default {
-  async fetch() {
-    return new Response(PAYLOAD, { status: 200, headers: { 'x-mosetta-recompose': '1' } });
-  },
-};`;
 
 describe('the factory gate lays lines from the private tile host descriptor', () => {
   let server = null;
@@ -85,7 +70,6 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
       if (p === '/private/x@1.0.0/ok/ok.server.mjs.map') return res.writeHead(200).end('{}');
       if (p === '/private/x@1.0.0/bad/bad.server.mjs') return res.writeHead(200).end(monolith);
       if (p === '/private/x@1.0.0/bad/bad.server.json') return res.writeHead(200).end(JSON.stringify(descriptors()[BAD]));
-      if (p === '/private/x@1.0.0/greedy/greedy.server.mjs') return res.writeHead(200).end(greedy);
       res.writeHead(404).end('nope');
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -142,11 +126,5 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
     expect(fresh.status).toBe(503);
     expect(fresh.headers.get('retry-after')).toBe('5');
     expect((await fresh.json()).error.code).toBe('CATALOG_UNREADABLE');
-  });
-
-  it('cuts greedy recomposition at hop = 1 (502, no third composition)', async () => {
-    const res = await call(`/api/server-action/${GREEDY}/run`);
-    expect(res.status).toBe(502);
-    expect((await res.text()).includes('hop limit'), 'the reason is named: hop limit').toBe(true);
   });
 });

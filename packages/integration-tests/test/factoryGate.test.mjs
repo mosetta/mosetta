@@ -68,6 +68,7 @@ const state = {
       if (url.pathname === '/short') return new Response('fresh', { headers: { 'cache-control': 'max-age=90, s-maxage=4' } });
       if (url.pathname === '/personal') return new Response('for one ' + Math.random(), { headers: { 'cache-control': 'private, no-store' } });
       if (url.pathname === '/bigrefs') return new Response('x'.repeat(200 * 1024), { status: 409, headers: { 'x-mosetta-recompose-refs': '1' } });
+      if (url.pathname === '/greedy-refs') return new Response(JSON.stringify({ ids: ['${EXTRA}'] }), { status: 409, headers: { 'x-mosetta-recompose-refs': '1' } });
       if (url.pathname === '/query') return new Response('search=' + url.search + '|n=' + (++queryHits));
       if (url.pathname === '/forever') return new Response('kept', { headers: { 'cache-control': 'public, max-age=31536000, immutable' } });
       if (url.pathname === '/headers') {
@@ -525,6 +526,12 @@ describe('the factory gate', () => {
     expect(await first.json()).toEqual({ composed: true, extra: 'extra-code', replayed: true });
     expect(sites(loader.log).some((n) => n.includes('+rl:')), 'the grown set is named by the learned ids').toBe(true);
     expect(await (await call('/learn')).json(), 'the next request finds it from the start').toEqual({ composed: true, extra: 'extra-code', replayed: false });
+  });
+
+  it('cuts greedy recompose-refs at hop = 1 (502, no third composition)', async () => {
+    const res = await call('/greedy-refs');
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain('recompose hop limit (1) exceeded');
   });
 
   it('missing or empty manifest means nothing published (404), while a preview takes its draft\'s engine', async () => {

@@ -1,5 +1,5 @@
 import { isDepId, parseTileArtifactPath, parseTileId, tileArtifactPath } from '@mosetta/runtime/naming';
-import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
+import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, IDENTITY_COOKIE_PREFIX, DEV_SESSION_COOKIE, SERVICE_CALL_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
 import type { TStoreIntent } from '@mosetta/stores';
@@ -13,14 +13,12 @@ export const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module', 'enable
 
 export const PROVIDER_HEADER = 'x-mosetta-provider';
 export const ARTIFACT_LRU = 256;
-export const RECOMPOSE_MAX_BYTES = 32 * 1024 * 1024;
 export const RECOMPOSE_REFS_MAX_BYTES = 64 * 1024;
 export const RECOMPOSE_REFS_MAX = 256;
 export const COMPOSE_WAIT_MS = 15_000;
 export const BLOCK_WORD_MAX = 48 * 1024;
 
 export const CACHEABLE_ID_RE = /^(?!.*\.\.)(shell:[A-Za-z0-9_.-]+:\d+(\+(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_.-]+@\d+)*(~l[a-z0-9]+)?|site:[A-Za-z0-9._@/-]+:[a-z0-9]+)$/;
-export const SAFE_NAME_RE = /^[A-Za-z0-9_.-]+$/;
 const SAFE_ASSET_PATH_RE = /^(?!.*\.\.)(?!\/)(?!.*\/\/)[A-Za-z0-9._@/-]+(?<!\/)$/;
 
 function isSafeAssetPath(asset: unknown): asset is string {
@@ -152,7 +150,6 @@ const INTERNAL_INWARD_HEADERS = [
   RECOMPOSED_HEADER,
   SITE_ENGINE_HEADER,
   RECOMPOSE_REFS_HEADER,
-  RECOMPOSE_HEADER,
   CONTENT_GENERATION_HEADER,
   BLOCK_HEADER,
   BLOCK_GIVEN_HEADER,

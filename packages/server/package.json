@@ -39,7 +39,6 @@
     "@mosetta/router": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server-action": "workspace:*",
-    "@mosetta/tar": "workspace:*",
     "@mosetta/telemetry-core": "workspace:*",
     "@mosetta/settings": "workspace:*"
   },

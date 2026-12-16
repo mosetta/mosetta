@@ -1,7 +1,7 @@
 // RUNNING A LINE: an isolate composed for its instruction (its modules fetched at once, checked
 // against their integrities, with the glue), loaded through the Worker Loader under a name of its
 // code, its grants in its env — and run, learning on the way, replaying once in the grown composition.
-import { RECOMPOSE_HEADER, RECOMPOSE_REFS_HEADER } from '@mosetta/router/core';
+import { RECOMPOSE_REFS_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import type { IStoreConnector } from '@mosetta/stores';
 import { LruCache } from '../internal/lruCache';
@@ -11,10 +11,9 @@ import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
 import { ArtifactStore } from './artifactStore';
 import type { IComposeAssetsOptions } from './artifactStore';
 import { LineCompositionCache } from './lineComposer';
-import { buildInvocationBindings, buildIsolateName, computeRuntimeIdentity, parseRecomposeRefs, parseRecomposeTar } from './recomposeCodec';
+import { buildInvocationBindings, buildIsolateName, computeRuntimeIdentity, parseRecomposeRefs } from './recomposeCodec';
 import {
   ARTIFACT_LRU,
-  RECOMPOSE_MAX_BYTES,
   RECOMPOSE_REFS_MAX_BYTES,
   engineOf,
   isLiveSite,
@@ -33,7 +32,7 @@ export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 // These immutable Cabinet renderers retain the first request's store capability in module state.
 const REQUEST_LOCAL_CABINET_RENDERERS = new Set(['@mosetta/cabinet@0.0.34/main/ssr', '@mosetta/cabinet@0.0.41/main/ssr']);
 
-/** Options for running a line with recomposition-by-reference / tar learning support. */
+/** Options for running a line with recomposition-by-reference learning support. */
 export interface IRunLearningOptions {
   readonly iso: ILineInstruction;
   readonly replay: (flags: { recomposed?: boolean; engine?: string | null }) => Request;
@@ -91,7 +90,7 @@ export class LineRunner {
     return this.runtimeKey;
   }
 
-  /** Runs a line and handles at most one recomposition hop (by reference for sites, by tar for actions). */
+  /** Runs a line and handles at most one recomposition-by-reference hop for site isolates. */
   async runLearning(options: IRunLearningOptions): Promise<Response> {
     const { iso, replay, flags, resolver, selector, epoch, registry, grants, timing, look = null } = options;
     const catalogAt = look ? `${selector}|${look}` : selector;
@@ -104,8 +103,7 @@ export class LineRunner {
     if (learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)) {
       return this.replayLearnedRefs(first, options, { learnedKey, catalogAt });
     }
-    if (!first.headers.has(RECOMPOSE_HEADER)) return first;
-    return this.replayTarRecompose(first, options);
+    return first;
   }
 
   private async replayLearnedRefs(
@@ -130,30 +128,7 @@ export class LineRunner {
       selector: options.selector, epoch: options.epoch, registry: options.registry, grants: options.grants,
       extraModules: grown?.modules ?? null, timing: options.timing, extraKey: grown?.key ?? null,
     });
-    if (second.headers.has(RECOMPOSE_REFS_HEADER) || second.headers.has(RECOMPOSE_HEADER)) {
-      return text(502, 'mosetta factory gate: recompose hop limit (1) exceeded');
-    }
-    return second;
-  }
-
-  private async replayTarRecompose(first: Response, options: IRunLearningOptions): Promise<Response> {
-    if (!options.iso.cacheId.startsWith('sa:')) {
-      await first.body?.cancel();
-      return text(502, 'mosetta factory gate: a recomposition with code comes from a server action only');
-    }
-    let extra: Record<string, TWorkerModule>;
-    try {
-      extra = this.parseRecompose(await readCapped(first, RECOMPOSE_MAX_BYTES));
-    } catch (caught) {
-      // fallback: malformed tar recomposition payload from isolate returns 502
-      return text(502, `mosetta factory gate: bad recompose payload (${msg(caught)})`);
-    }
-    const second = await this.executeLine({
-      iso: options.iso, request: options.replay({ ...options.flags, recomposed: true }), resolver: options.resolver,
-      selector: options.selector, epoch: options.epoch, registry: options.registry, grants: options.grants,
-      extraModules: extra, timing: options.timing, extraKey: null,
-    });
-    if (second.headers.has(RECOMPOSE_HEADER)) {
+    if (second.headers.has(RECOMPOSE_REFS_HEADER)) {
       return text(502, 'mosetta factory gate: recompose hop limit (1) exceeded');
     }
     return second;
@@ -161,10 +136,6 @@ export class LineRunner {
 
   parseRecomposeRefs(body: string): string[] {
     return parseRecomposeRefs(body);
-  }
-
-  parseRecompose(bytes: Uint8Array): Record<string, TWorkerModule> {
-    return parseRecomposeTar(bytes);
   }
 
   async learnedModules(options: {

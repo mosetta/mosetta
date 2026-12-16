@@ -12,7 +12,7 @@ import {
   ServerProtocolError,
   SsrTimeoutError,
 } from '../src/errors';
-import { parseRecomposeRefs, parseRecomposeTar } from '../src/factory/recomposeCodec';
+import { parseRecomposeRefs } from '../src/factory/recomposeCodec';
 import { readCapped } from '../src/internal/httpHelpers';
 import { ByteBudgetCache, LruCache } from '../src/internal/lruCache';
 import { aesGcmSealer, MemorySecrets, ProjectSecrets, StoreSecrets } from '../src/secrets';
@@ -57,7 +57,6 @@ describe('ServerError domain hierarchy', () => {
 
     expect(() => sqliteParameterOf({ unsupported: true })).toThrow(DatabaseParameterError);
     expect(() => parseRecomposeRefs('{"ids":[]}')).toThrow(ServerProtocolError);
-    expect(() => parseRecomposeTar(new Uint8Array(0))).toThrow(ServerProtocolError);
     await expect(readCapped(new Response('12345'), 3)).rejects.toBeInstanceOf(ServerProtocolError);
     await expect(blueprintManifestOf({ get: () => Promise.resolve(new Response('down', { status: 502 })) }))
       .rejects.toBeInstanceOf(BlueprintManifestUnreadable);

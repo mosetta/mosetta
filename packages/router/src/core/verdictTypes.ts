@@ -62,16 +62,8 @@ export const CATALOG_MODULE = 'catalog.js';
 /** the env field naming that module */
 export const CATALOG_MODULE_ENV = 'CATALOG_MODULE';
 
-// Recomposition: the target isolate may answer NOT the client but the runner —
-// "recompose me with these extra modules". The response is marked by a header, the body is a
-// tar container: RECOMPOSE_MANIFEST_ENTRY ({ modules: [{entry, name, type}] }) + module
-// entries. The runner validates names/size, composes a NEW isolate (the static set + the
-// reported modules) and REPLAYS the original request. hop = 1: phase 2 cannot request a third
-// composition.
-export const RECOMPOSE_HEADER = 'x-mosetta-recompose';
-export const RECOMPOSE_MANIFEST_ENTRY = 'recompose.json';
-// marker of a REPLAYED request: the phase-2 isolate must use the reported modules and fail
-// clearly if they are missing — a second recompose request is forbidden (hop = 1)
+// Marker of a REPLAYED request after recomposition-by-reference: the phase-2 site isolate must
+// render with the composed modules and must not ask for a second recomposition (hop = 1).
 export const RECOMPOSED_HEADER = 'x-mosetta-recomposed';
 // Recomposition BY REFERENCE: the site isolate answers the runner with the ids of the
 // catalog's modules it lacks for a page (JSON `{ ids }`), not with code — the runner takes them

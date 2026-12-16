@@ -1,17 +1,14 @@
-import { COMPOSED_ENV, ISOLATE_ENTRY_MODULE, RECOMPOSE_MANIFEST_ENTRY, SITE_ENGINE_ENV, UNIVERSAL_GLUE_SOURCE } from '@mosetta/router/core';
+import { COMPOSED_ENV, ISOLATE_ENTRY_MODULE, SITE_ENGINE_ENV, UNIVERSAL_GLUE_SOURCE } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { CALLER_OUTBOUND_BINDING, CODE_IO_BINDING, IDENTITY_HEADER, PERSONAL_MEMORY_BINDING, PLATFORM_BINDING } from '@mosetta/server-action/core';
 import type { IStoreConnector } from '@mosetta/stores';
-import { parseTar } from '@mosetta/tar';
 import { ServerProtocolError } from '../errors';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
 import type { IWorkerCode, TWorkerModule } from '../types';
 import {
   COMPAT_DATE,
   COMPAT_FLAGS,
-  RECOMPOSE_MAX_BYTES,
   RECOMPOSE_REFS_MAX,
-  SAFE_NAME_RE,
   databaseEnv,
   engineOf,
   grantedEnv,
@@ -39,29 +36,6 @@ export function parseRecomposeRefs(body: string): string[] {
     if (typeof id !== 'string' || !isEntityId(id)) throw protocolError(`bad id ${String(id)}`);
   }
   return parsed.ids as string[];
-}
-
-/** Parses and validates an untrusted tar recomposition payload (`manifest.json` + modules). */
-export function parseRecomposeTar(bytes: Uint8Array): Record<string, TWorkerModule> {
-  if (bytes.length > RECOMPOSE_MAX_BYTES) throw protocolError(`payload ${bytes.length} bytes > ${RECOMPOSE_MAX_BYTES}`);
-  const entries = new Map(parseTar(bytes).map((e: { name: string; data: Uint8Array }) => [e.name, e.data]));
-  const rawManifest = entries.get(RECOMPOSE_MANIFEST_ENTRY);
-  if (!rawManifest) throw protocolError(`no ${RECOMPOSE_MANIFEST_ENTRY}`);
-  const manifest = JSON.parse(new TextDecoder().decode(rawManifest)) as {
-    modules?: { entry?: unknown; name?: unknown; type?: unknown }[];
-  };
-  const extra: Record<string, TWorkerModule> = {};
-  for (const m of manifest.modules ?? []) {
-    if (typeof m.name !== 'string' || !SAFE_NAME_RE.test(m.name)) throw protocolError(`bad module name ${String(m.name)}`);
-    if (m.name === 'index.js' || m.name === ISOLATE_ENTRY_MODULE) throw protocolError(`reserved name ${m.name}`);
-    if (typeof m.entry !== 'string') throw protocolError(`bad entry for ${m.name}`);
-    const data = entries.get(m.entry);
-    if (!data) throw protocolError(`entry ${m.entry} not in payload`);
-    if (m.type === 'wasm') extra[m.name] = { wasm: data.slice().buffer };
-    else if (m.type === 'esModule') extra[m.name] = new TextDecoder().decode(data);
-    else throw protocolError(`bad module type ${String(m.type)} for ${m.name}`);
-  }
-  return extra;
 }
 
 /** Computes a deterministic suffix for extra recomposed modules (known key or SHA-256 hash). */

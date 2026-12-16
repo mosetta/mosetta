@@ -1,4 +1,4 @@
-import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
+import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
 import { BLOCK_HEADER, ENDPOINT_HEADER, HostContextCodec, IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
@@ -93,7 +93,7 @@ function freshnessSeconds(headers: Headers): number {
 /** The shared cache has URL-only keys and no revalidation operation. */
 function sharedFreshness(answer: Response): number {
   const headers = answer.headers;
-  if (answer.status !== 200 || headers.has(RECOMPOSE_HEADER) || headers.has(RECOMPOSE_REFS_HEADER)
+  if (answer.status !== 200 || headers.has(RECOMPOSE_REFS_HEADER)
     || headers.has(SITE_ENGINE_HEADER) || headers.has(DEGRADED_HEADER) || headers.has('set-cookie')
     || headers.get('vary')?.trim()) return 0;
   return freshnessSeconds(headers);

@@ -710,9 +710,6 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
-      '@mosetta/tar':
-        specifier: workspace:*
-        version: link:../tar
       '@mosetta/telemetry-core':
         specifier: workspace:*
         version: link:../telemetry-core

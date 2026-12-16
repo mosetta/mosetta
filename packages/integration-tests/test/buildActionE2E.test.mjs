@@ -15,7 +15,6 @@ import { createNodeRunner } from './harness/nodeRunner.mjs';
 import { DEFAULT_INTERSECTION_LIMITS } from '../../dev-runtime/src/dev-runtime.ts';
 import { packBuildArchive } from '../../cli/src/buildArchivePacker.mjs';
 import { build } from '../../build/src/build.mjs';
-import { loadBuildConfig } from '../../cli/src/buildConfigLoader.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -103,37 +102,6 @@ describe('build action e2e', () => {
     }
     expect(diffs, `sha256 diverged in ${diffs} files`).toBe(0);
   });
-
-  it('executes tenant hooks via recomposition', async () => {
-    // hookedapp has a portable mosetta.build.mjs; locally node runs it (loadBuildConfig), in the
-    // isolate it's phase 2 after recompose. sha256 must converge: same hook code, two runtimes.
-    const hookedRoot = path.join(here, 'fixtures', 'hookedapp');
-    const hookedArchive = await packBuildArchive({ root: hookedRoot, frameworkDir: nodeBinding.frameworkDir, mode: 'development' });
-    const hookedLocal = await build(hookedRoot, {
-      ...nodeBinding,
-      buildConfig: await loadBuildConfig(hookedRoot),
-      log: () => {},
-    });
-    const res2 = await postBuild(hookedArchive);
-    const raw2 = await res2.text();
-    expect(res2.status, `hooked tenant: ${res2.status}: ${raw2.slice(0, 300)}`).toBe(200);
-    const out2 = JSON.parse(raw2);
-    expect(out2.ok, `build with hooks succeeded: ${out2.error ?? ''}`).toBe(true);
-    expect(out2.hooked, 'phase 2 really executed the config from the archive').toBe(true);
-    expect(out2.count, 'artifact set matches').toBe(hookedLocal.fs.files.size);
-    const hookedDiverged = [];
-    for (const [rel, c] of hookedLocal.fs.files) {
-      const h = crypto.createHash('sha256').update(c).digest('hex');
-      if (out2.files[rel] !== h) hookedDiverged.push(rel);
-    }
-    expect(hookedDiverged, `hooked tenant sha256 diverged in ${hookedDiverged.length} files`).toEqual([]);
-    const stamped = [...hookedLocal.fs.files].find(([rel, c]) => rel.endsWith('.js') && String(c).includes('hooked:'));
-    expect(stamped, 'the hook observably fired (marker in an artifact) — the comparison is not degenerate').toBeTruthy();
-    expect(
-      String(stamped[1]).includes('.a{color:red;margin:0}'),
-      'the marker carries the RESULT of the wasm css compiler (Lightning CSS minified the inline)',
-    ).toBe(true);
-  }, 2 * COLD_BUILD_TIMEOUT);
 
   it('SELF-BUILD: the builder builds its own distribution', async () => {
     // The action builds the very distribution whose monolith is currently executing. The most

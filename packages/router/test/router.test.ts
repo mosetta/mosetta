@@ -9,8 +9,6 @@ import {
   DEGRADED_HEADER,
   ISOLATE_ENTRY_MODULE,
   RECOMPOSED_HEADER,
-  RECOMPOSE_HEADER,
-  RECOMPOSE_MANIFEST_ENTRY,
   RECOMPOSE_REFS_HEADER,
   RouterError,
   SITE_ENGINE_ENV,
@@ -101,8 +99,6 @@ describe('RouterError and protocol constants', () => {
     expect(COMPOSED_ENV).toBe('COMPOSED');
     expect(SITE_ENGINE_ENV).toBe('SITE_ENGINE');
     expect(DEGRADED_HEADER).toBe('x-mosetta-degraded');
-    expect(RECOMPOSE_HEADER).toBe('x-mosetta-recompose');
-    expect(RECOMPOSE_MANIFEST_ENTRY).toBe('recompose.json');
     expect(RECOMPOSED_HEADER).toBe('x-mosetta-recomposed');
     expect(RECOMPOSE_REFS_HEADER).toBe('x-mosetta-recompose-refs');
     expect(SITE_ENGINE_HEADER).toBe('x-mosetta-site-engine');

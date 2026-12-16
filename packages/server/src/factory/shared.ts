@@ -37,11 +37,9 @@ export {
   outward,
   privateDescriptorPathOf,
   PROVIDER_HEADER,
-  RECOMPOSE_MAX_BYTES,
   RECOMPOSE_REFS_MAX,
   RECOMPOSE_REFS_MAX_BYTES,
   RENDER_CONTROL_HEADER,
-  SAFE_NAME_RE,
   shortTag,
   siteOf,
 } from './boundaryHeaders';
