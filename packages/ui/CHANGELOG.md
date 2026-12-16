@@ -1,5 +1,15 @@
 # @mosetta/ui
 
+## 0.0.61
+
+### Patch Changes
+
+- 3ea5b3c: Add `HelpPopover`: a `?` help point to set beside the heading of a concept. A click, a tap, Enter or Space open a short explanation with a `Read guide →` link in a new tab; Escape or Tab closes it and returns focus to the button. The panel follows the theme around its button and stays inside the viewport.
+  - @mosetta/core@0.0.61
+  - @mosetta/di@0.0.61
+  - @mosetta/react@0.0.61
+  - @mosetta/runtime@0.0.61
+
 ## 0.0.59
 
 - Share platform theme preferences with server-rendered account pages and support inline Select menus.

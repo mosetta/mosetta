@@ -1,5 +1,27 @@
 # @mosetta/host-platform
 
+## 0.0.22
+
+### Patch Changes
+
+- Updated dependencies [b18fd0f]
+  - @mosetta/scaffold@0.0.14
+  - @mosetta/build@0.0.61
+  - @mosetta/content@0.0.61
+  - @mosetta/core@0.0.61
+  - @mosetta/identity@0.0.61
+  - @mosetta/stores@0.0.61
+  - @mosetta/server@0.0.61
+  - @mosetta/server-action@0.0.61
+  - @mosetta/settings@0.0.61
+  - @mosetta/tar@0.0.61
+  - @mosetta/tenancy@0.0.61
+  - @mosetta/browser-forge@0.0.21
+  - @mosetta/github@0.0.10
+  - @mosetta/models@0.0.11
+  - @mosetta/telemetry-core@0.0.2
+  - @mosetta/web-scout@0.0.10
+
 ## 0.0.20
 
 - Return actionable feedback when a GitHub connection did not start in Mosetta.

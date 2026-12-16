@@ -1,5 +1,18 @@
 # @mosetta/server
 
+## 0.0.61
+
+### Patch Changes
+
+- @mosetta/content@0.0.61
+- @mosetta/core@0.0.61
+- @mosetta/stores@0.0.61
+- @mosetta/router@0.0.61
+- @mosetta/runtime@0.0.61
+- @mosetta/server-action@0.0.61
+- @mosetta/settings@0.0.61
+- @mosetta/telemetry-core@0.0.2
+
 ## 0.0.58
 
 ### Patch Changes

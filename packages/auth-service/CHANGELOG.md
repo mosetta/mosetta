@@ -1,5 +1,18 @@
 # @mosetta/auth-service
 
+## 0.0.22
+
+### Patch Changes
+
+- Updated dependencies [3ea5b3c]
+  - @mosetta/ui@0.0.61
+  - @mosetta/host-platform@0.0.22
+  - @mosetta/core@0.0.61
+  - @mosetta/identity@0.0.61
+  - @mosetta/server@0.0.61
+  - @mosetta/server-action@0.0.61
+  - @mosetta/tenancy@0.0.61
+
 ## 0.0.20
 
 - Render account and consent in the shared NovaContour theme. Put program keys and browser sessions on separate pages.

@@ -1,5 +1,14 @@
 # @mosetta/tenancy
 
+## 0.0.61
+
+### Patch Changes
+
+- @mosetta/content@0.0.61
+- @mosetta/core@0.0.61
+- @mosetta/identity@0.0.61
+- @mosetta/server-action@0.0.61
+
 ## 0.0.59
 
 - Paginate account sessions and program keys independently.

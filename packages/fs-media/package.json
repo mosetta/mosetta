@@ -1,11 +1,13 @@
 {
   "name": "@mosetta/fs-media",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "license": "MIT",
   "description": "Filesystem object storage with SigV4 uploads, conditional reads and writes, and bounded write-through S3 caching for Node.js.",
   "type": "module",
-  "files": ["src"],
+  "files": [
+    "src"
+  ],
   "exports": {
     ".": "./src/fsMedia.ts"
   },

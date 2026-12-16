@@ -1,5 +1,21 @@
 # @mosetta/mcp
 
+## 0.0.20
+
+### Patch Changes
+
+- @mosetta/host-platform@0.0.22
+- @mosetta/auth-service@0.0.22
+- @mosetta/content@0.0.61
+- @mosetta/core@0.0.61
+- @mosetta/identity@0.0.61
+- @mosetta/server@0.0.61
+- @mosetta/server-action@0.0.61
+- @mosetta/settings@0.0.61
+- @mosetta/tar@0.0.61
+- @mosetta/tenancy@0.0.61
+- @mosetta/web-scout@0.0.10
+
 ## 0.0.18
 
 ### Patch Changes
