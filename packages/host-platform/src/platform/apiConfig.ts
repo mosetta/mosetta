@@ -63,6 +63,7 @@ export interface IApiHost {
   readonly operatorPermission?: string | null;
   readonly targets: ReadonlyMap<string, IPublishTarget>;
   fullIdOf(module: string): Promise<string | null>;
+  retryPalette?(input: { target: IPublishTarget; request: Request; action: 'plan' | 'push'; projectId: string }): Promise<Response | null>;
   captureTarget(target: IPublishTarget, permission: 'code.edit' | 'code.release'): Promise<void>;
   /** Grants the stores this request's action alone needs (a palette's); absent — the host's own. */
   run(request: Request, code?: { readonly target: IPublishTarget; readonly action: 'plan' | 'push' | 'draft' | 'drafts' }): Promise<Response>;

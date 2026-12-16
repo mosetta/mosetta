@@ -241,8 +241,15 @@ export class GcMetadataReader {
       ).bind(...withFilter([])).all<IDraftSqlRow>(),
       db.prepare(
         'SELECT DISTINCT o.project_id FROM project_io_operations o '
-        + `JOIN projects p ON p.id = o.project_id WHERE p.status != 'deleted' AND (o.state IN ('active', 'uncertain') OR o.created_at_ms >= ?)${filterSql}`,
-      ).bind(...withFilter([graceCutoffMs])).all<IActiveIoRow>(),
+        // A killed uploader cannot send abandon. After its credential expires, an unclaimed
+        // pre-index upload has no remaining writer. Never bypass a pending catalogue or step.
+        + `JOIN projects p ON p.id = o.project_id WHERE p.status != 'deleted' AND (
+          o.created_at_ms >= ? OR o.state = 'uncertain' OR (o.state = 'active' AND (
+            o.permission <> 'code.release' OR o.credential_end_ms > ?
+            OR EXISTS (SELECT 1 FROM project_io_catalogues c WHERE c.operation_id = o.operation_id)
+            OR EXISTS (SELECT 1 FROM project_io_steps s WHERE s.operation_id = o.operation_id AND s.state <> 'confirmed')
+          )))${filterSql}`,
+      ).bind(...withFilter([graceCutoffMs, nowMs])).all<IActiveIoRow>(),
       db.prepare(
         'SELECT t.project_id, t.ticket_digest, t.resource_id, t.incarnation, t.staging_key, t.expires_at_ms '
         + `FROM media_upload_tickets t JOIN projects p ON p.id = t.project_id WHERE p.status != 'deleted'${filterSql}`,

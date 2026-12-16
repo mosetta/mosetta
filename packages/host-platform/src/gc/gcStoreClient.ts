@@ -1,3 +1,4 @@
+import { HostPlatformUnavailableError } from '../errors';
 import { ConnectorHandle, signRequest } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { IGcObjectInfo } from './gcTypes';
@@ -117,7 +118,7 @@ export class GcStoreClient {
       const res = await this.fetchImpl(url, { method: 'GET', headers });
       if (!res.ok) {
         await res.text().catch(() => '');
-        break;
+        throw new HostPlatformUnavailableError(`GC listing failed for ${this.connector.store} (${res.status})`);
       }
       const page = parseGcListing(await res.text());
       for (const obj of page.objects) {
@@ -133,11 +134,31 @@ export class GcStoreClient {
     const res = await this.handle.get(key);
     if (!res.ok) {
       await res.text().catch(() => '');
-      return null;
+      if (res.status === 404) return null;
+      throw new HostPlatformUnavailableError(`GC read failed for ${key} (${res.status})`);
     }
     const etag = res.headers.get('etag');
     const value = await res.json().catch(() => null) as T | null;
     return value === null ? null : { value, etag };
+  }
+
+  async rememberPublication(release: string): Promise<void> {
+    const key = `releases/retired/${release}/manifest.json`;
+    const res = await this.handle.put(key, '{}', { contentType: 'application/json', ifNoneMatch: '*' });
+    await res.body?.cancel();
+    if (!res.ok && res.status !== 412) throw new HostPlatformUnavailableError(`GC failed to preserve ${release}`);
+  }
+
+  async readIndex<T>(key: string, parse: (raw: unknown) => T | null): Promise<T | null> {
+    const res = await this.handle.get(key);
+    if (!res.ok) {
+      await res.body?.cancel();
+      if (res.status === 404) return null;
+      throw new HostPlatformUnavailableError(`GC cannot read ${key} (${res.status})`);
+    }
+    const value = parse(await res.json());
+    if (!value) throw new HostPlatformUnavailableError(`GC refused an invalid ${key}`);
+    return value;
   }
 
   async putJsonIfMatch(key: string, value: unknown, etag: string): Promise<boolean> {
@@ -153,6 +174,7 @@ export class GcStoreClient {
   async delete(key: string): Promise<boolean> {
     const res = await this.handle.delete(key);
     await res.text().catch(() => '');
-    return res.ok || res.status === 404;
+    if (!res.ok && res.status !== 404) throw new HostPlatformUnavailableError(`GC delete failed for ${key} (${res.status})`);
+    return true;
   }
 }

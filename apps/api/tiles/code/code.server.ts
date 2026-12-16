@@ -20,6 +20,7 @@ import {
   ReleaseRefused,
 } from '@mosetta/build/release';
 import { parseTar } from '@mosetta/tar';
+import { paletteReleaseStores } from './retry';
 import { DraftPoolManager, DraftRefused } from './drafts';
 import type { IDraftBuild } from './drafts';
 
@@ -184,7 +185,8 @@ export class CodePublishController {
     const concurrency = this.target.name === 'platform' || SYSTEM_PAGE_PALETTES.has(this.target.palette ?? '')
       ? SYSTEM_PAGE_RELEASE_CONCURRENCY
       : undefined;
-    const result = await release(this.stores, build, { label: `the "${this.target.name}" target`, concurrency });
+    const stores = this.target.palette ? await paletteReleaseStores(this.stores, manifest) : this.stores;
+    const result = await release(stores, build, { label: `the "${this.target.name}" target`, concurrency });
     const at = new Date().toISOString();
     const record = {
       id: `${at.replace(/[:.]/g, '-')}-${randomId()}`,

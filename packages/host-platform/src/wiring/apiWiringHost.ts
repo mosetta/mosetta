@@ -7,6 +7,7 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import { ConnectorHandle } from '@mosetta/stores';
 import { isPlatformReservedPaletteBrand } from '@mosetta/tenancy';
 import { apiCodeIoPort, apiEnsurePalette } from '../authorities/apiCodeIo';
+import { retryPaletteCatalogue } from '../authorities/paletteRetry';
 import { PREVIEW_SHARE_PATH } from '../host/gateKeeper';
 import { createStoreForgeCache } from '../palettes/forgeProxy';
 import type { IForgeArtifactCache } from '../palettes/forgeProxy';
@@ -160,6 +161,13 @@ export function createApiHost(
   return {
     identity,
     registry: ready.projectRegistry,
+    retryPalette: (input) => retryPaletteCatalogue(ready.codeIo(), {
+      ...input,
+      authorize: async () => {
+        const { current } = await identity.caller(input.projectId, { fresh: true });
+        if (!new AccessPolicy(input.projectId, current.scopeIds).can(current, 'code.release', '*')) throw new IdentityError('FORBIDDEN');
+      },
+    }),
     captureTarget: async (target, permission) => {
       await apiCodeIoPort(ready.codeIo(), identity, target, permission === 'code.release' ? 'release.plan' : 'sources.read', '0'.repeat(64));
     },

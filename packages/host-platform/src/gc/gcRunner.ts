@@ -1,4 +1,7 @@
-import { STORE_INDEX_KEY } from '@mosetta/core/internal';
+import { putAll } from '@mosetta/build/release-artifacts';
+import { readGcCatalog } from './gcCatalog';
+import { rememberPrunedBindings } from './gcBindings';
+import { STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import type { IStoreConnector } from '@mosetta/stores';
 import { GcMetadataReader, GcMetadataSweeper } from '@mosetta/tenancy';
 import type { IGcProjectSqlState, IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
@@ -10,6 +13,7 @@ import {
 } from './gcPlanner';
 import { GcStoreClient } from './gcStoreClient';
 import {
+  clampOptionalInt,
   DEFAULT_GC_DRAFT_TTL_MS,
   DEFAULT_GC_GRACE_WINDOW_MS,
   DEFAULT_GC_KEEP_REVISIONS,
@@ -17,10 +21,8 @@ import {
 import type {
   IGcDraftPoolLike,
   IGcObjectInfo,
-  IGcPaletteIndexEntry,
   IGcProjectPlan,
   IGcProjectSnapshot,
-  IGcReleaseManifestLike,
   IGcRunResult,
   TGcStorePlane,
 } from './gcTypes';
@@ -86,12 +88,12 @@ async function readSourceBlobShas(
     entry.snaps.sort((a, b) => b.n - a.n);
     for (const s of entry.snaps.slice(0, keepSnapshots)) keysToRead.push(s.key);
   }
-  for (const key of keysToRead) {
+  await putAll(keysToRead, async (key) => {
     const snap = await privateCode.readJson<{ files?: Record<string, string> }>(key);
     for (const sha of Object.values(snap?.value?.files ?? {})) {
       if (typeof sha === 'string') shas.add(sha.toLowerCase());
     }
-  }
+  }, 2);
   return shas;
 }
 
@@ -101,26 +103,11 @@ async function readReferencedPaletteVersions(
 ): Promise<Set<string>> {
   const referenced = new Set<string>();
   if (!content) return referenced;
-  for (const blobKey of blobKeys) {
+  await putAll([...blobKeys], async (blobKey) => {
     const doc = await content.readJson<unknown>(blobKey);
     if (doc) collectPaletteVersionsFromDoc(doc.value, referenced);
-  }
+  }, 3);
   return referenced;
-}
-
-async function readReleaseManifests(
-  publicCode: GcStoreClient | null,
-  publicCodeObjects: readonly IGcObjectInfo[],
-): Promise<Map<string, IGcReleaseManifestLike>> {
-  const manifests = new Map<string, IGcReleaseManifestLike>();
-  if (!publicCode) return manifests;
-  for (const obj of publicCodeObjects) {
-    if (!obj.key.endsWith('/manifest.json') || obj.key.startsWith('drafts/')) continue;
-    const relKey = obj.key.slice(0, -'/manifest.json'.length);
-    const loaded = await publicCode.readJson<IGcReleaseManifestLike>(obj.key);
-    if (loaded) manifests.set(relKey, loaded.value);
-  }
-  return manifests;
 }
 
 async function buildProjectSnapshot(
@@ -128,21 +115,22 @@ async function buildProjectSnapshot(
   stores: IProjectStores,
   policy: { readonly nowMs: number; readonly keepRevisions: number; readonly graceWindowMs: number; readonly draftTtlMs: number },
 ): Promise<IGcProjectSnapshot> {
+  // Active uploads exclude the entire code plane. Avoid scanning its history
+  // or reading every content revision for a plan that cannot sweep code.
+  const code = sqlState.hasActiveIoOperation ? { publicCode: null, privateCode: null } : stores;
   const [publicCodeObjects, privateCodeObjects, contentObjects, mediaPrivateObjects] = await Promise.all([
-    stores.publicCode ? stores.publicCode.list('') : Promise.resolve<readonly IGcObjectInfo[]>([]),
-    stores.privateCode ? stores.privateCode.list('') : Promise.resolve<readonly IGcObjectInfo[]>([]),
+    code.publicCode ? code.publicCode.list('') : Promise.resolve<readonly IGcObjectInfo[]>([]),
+    code.privateCode ? code.privateCode.list('') : Promise.resolve<readonly IGcObjectInfo[]>([]),
     stores.content ? stores.content.list('blobs/') : Promise.resolve<readonly IGcObjectInfo[]>([]),
     stores.media ? stores.media.list('__mosetta_media__/') : Promise.resolve<readonly IGcObjectInfo[]>([]),
   ]);
 
-  const [indexRes, draftPoolRes, reachableSourceBlobShas, referencedPaletteVersions, releaseManifests] = await Promise.all([
-    stores.publicCode?.readJson<{ palettes?: Record<string, IGcPaletteIndexEntry> }>(STORE_INDEX_KEY) ?? Promise.resolve(null),
-    stores.publicCode?.readJson<IGcDraftPoolLike>('drafts/pool.json') ?? Promise.resolve(null),
-    readSourceBlobShas(stores.privateCode, privateCodeObjects, policy.keepRevisions),
-    readReferencedPaletteVersions(stores.content, sqlState.reachableContentBlobKeys),
-    readReleaseManifests(stores.publicCode, publicCodeObjects),
+  const [catalog, draftPoolRes, reachableSourceBlobShas, referencedPaletteVersions] = await Promise.all([
+    readGcCatalog(code, publicCodeObjects, privateCodeObjects),
+    code.publicCode?.readJson<IGcDraftPoolLike>('drafts/pool.json') ?? Promise.resolve(null),
+    readSourceBlobShas(code.privateCode, privateCodeObjects, policy.keepRevisions),
+    readReferencedPaletteVersions(sqlState.hasActiveIoOperation ? null : stores.content, sqlState.reachableContentBlobKeys),
   ]);
-
   return {
     projectId: sqlState.project.id,
     subdomain: sqlState.project.subdomain,
@@ -153,8 +141,7 @@ async function buildProjectSnapshot(
     privateCodeObjects,
     contentObjects,
     mediaPrivateObjects,
-    publicIndexPalettes: indexRes?.value?.palettes ?? {},
-    releaseManifests,
+    ...catalog,
     referencedPaletteVersions,
     referencedContentBlobKeys: new Set(sqlState.reachableContentBlobKeys),
     reachableSourceBlobShas,
@@ -231,6 +218,7 @@ export async function runOperatorGc(options: IRunOperatorGcOptions): Promise<IGc
     const plan = planProjectGc(snapshot);
     plans.push(plan);
     if (apply) {
+      await rememberPrunedBindings(snapshot, plan.prunedPaletteReleases, stores.privateCode);
       const applied = await applyProjectSweeps(plan, stores, options.database);
       deletedObjects += applied.deletedObjects;
       deletedBytes += applied.deletedBytes;
@@ -247,11 +235,6 @@ export async function runOperatorGc(options: IRunOperatorGcOptions): Promise<IGc
     summary: summarizeGcPlans(plans, { deletedObjects, deletedBytes, deletedSqlRows }),
     projects: plans,
   };
-}
-
-function clampOptionalInt(value: unknown, min: number, max: number): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  return Math.max(min, Math.min(max, Math.floor(value)));
 }
 
 /** Parses `/v1/operator/gc` JSON payload, keeping `dryRun: true` by default unless `apply: true` is explicit. */

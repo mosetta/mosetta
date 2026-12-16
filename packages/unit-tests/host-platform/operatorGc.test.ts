@@ -1,6 +1,14 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
+import { recordReservation } from '../../host-platform/src/authorities/releaseInventory';
+import { bindArtifacts } from '../../build/src/releaseArtifacts.mjs';
+import { FsMediaStore } from '../../fs-media/src/fsMedia';
+import { ConnectorHandle } from '../../stores/src/stores';
 import { GcMetadataReader, REGISTRY_MIGRATIONS } from '../../tenancy/src/tenancy';
 import type { IProjectRecord, ISqlDatabase, ISqlStatement } from '../../tenancy/src/tenancy';
 import {
@@ -422,5 +430,265 @@ describe('PM-0035 idempotent mark-and-sweep GC', () => {
     expect(res.ok).toBe(true);
     expect(res.summary.projectsScanned).toBe(1);
     expect(res.summary.deletedObjects).toBe(0);
+  });
+});
+
+describe('operator gc for interrupted palette releases', () => {
+  const endpoint = 'https://storage.example/';
+  const credentials = { accessKeyId: 'internal', secretAccessKey: randomUUID() };
+  const prefix = 'projects/demo/';
+  const day = 24 * 3600_000;
+  const marker = (release: string): string => `releases/bindings/${release}/manifest.json`;
+
+  async function setup(transport?: typeof fetch) {
+    let queries = 0;
+    const database = openMemorySqlDb(() => {
+      queries++;
+    });
+    await database.prepare(
+      'INSERT INTO projects (id, subdomain, status, mode, storage_prefix, created_at, namespace, ready) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).bind('p1', 'demo', 'active', 'shared', prefix, new Date().toISOString(), 'demo', 1).run();
+    const provider = (side: 'public' | 'private'): IStoreConnector => ({
+      name: side, store: `${side}-code`, intent: 'read-write',
+      connector: { transport: 's3', bucket: side, prefix, endpoint, credentials },
+    });
+    const native = objectStoreFetch(new MemoryObjectStore(), { endpoint, bucket: 'public' });
+    const contentFetch = transport ?? objectStoreFetch(new MemoryObjectStore(), { endpoint, bucket: 'private' }, native);
+    const stores = {
+      public: new ConnectorHandle(provider('public'), contentFetch),
+      private: new ConnectorHandle(provider('private'), contentFetch),
+    };
+    const options = { database, providers: () => [provider('public'), provider('private')], contentFetch };
+    return { stores, options, queries: () => queries };
+  }
+
+  it('protects the entire reservation until all ages are known and strictly over 24h, even with zero grace', () => {
+    const nowMs = Date.UTC(2026, 11, 16);
+    const old = nowMs - day - 1;
+    const claim = { key: marker('kit@1.2.3'), size: 64 };
+    const file = { key: 'kit@1.2.3/title.js', size: 12, lastModifiedMs: old };
+    const snapshot: IGcProjectSnapshot = {
+      projectId: 'p1', subdomain: 'demo', isSystemProject: false, hasActiveIoOperation: false,
+      nowMs, keepRevisions: 10, graceWindowMs: 0, draftTtlMs: 30 * day,
+      publicCodeObjects: [file, { ...claim, lastModifiedMs: old }],
+      privateCodeObjects: [{ ...claim, lastModifiedMs: old }],
+      contentObjects: [], mediaPrivateObjects: [], publicIndexPalettes: {}, releaseManifests: new Map(),
+      referencedPaletteVersions: new Set(), referencedContentBlobKeys: new Set(), reachableSourceBlobShas: new Set(),
+      draftPool: null, activeMediaStagingKeys: new Set(), savedMediaKeys: new Set(),
+      expiredContentDrafts: [], expiredMediaTickets: [], expiredMediaLeases: [],
+    };
+    for (const change of [
+      { privateCodeObjects: [claim] },
+      { privateCodeObjects: [{ ...claim, lastModifiedMs: nowMs - day }] },
+      { privateCodeObjects: [{ ...claim, lastModifiedMs: nowMs - day / 2 }] },
+      { publicCodeObjects: [{ ...file, lastModifiedMs: nowMs }, { ...claim, lastModifiedMs: old }] },
+      { graceWindowMs: 2 * day },
+      { hasActiveIoOperation: true },
+      { canSweepBindings: false },
+      { referencedPaletteVersions: new Set(['kit@1.2.3']) },
+    ]) {
+      const plan = planProjectGc({ ...snapshot, ...change });
+      expect(plan.incompleteBindings).toBe(0);
+      expect(plan.objectDeletes).toEqual([]);
+    }
+    const expired = planProjectGc(snapshot);
+    expect(expired.incompleteBindings).toBe(1);
+    expect(expired.objectDeletes.map(({ store, key }) => [store, key])).toEqual([
+      ['public-code', file.key], ['public-code', claim.key], ['private-code', claim.key],
+    ]);
+  });
+
+  it.each(['R2', 'FS', 'SQL-backed markers'])('sweeps only abandoned file sets through %s, in dry-run and repeatable apply', async (backend) => {
+    const root = mkdtempSync(join(tmpdir(), 'binding-gc-'));
+    const fs = backend === 'FS' ? new FsMediaStore({ root, credentials }) : null;
+    try {
+      const { stores, options, queries } = await setup(fs ? (input, init) => fs.handle(new Request(input, init)) : undefined);
+      const lost = '@site/home@1.2.3';
+      const detached = 'deps/lost@1.0.0/lost@1.0.0.js';
+      const shared = 'deps/shared@1.0.0/shared@1.0.0.js';
+      const registered = 'deps/saved@1.0.0/saved@1.0.0.js';
+      const manifest = JSON.stringify({
+        version: 1, pkg: '@mosetta/kit', release: '1.0.0',
+        entities: [{ id: '@mosetta/kit@1.0.0/title/component', dependencies: ['deps/shared@1.0.0'] }],
+      });
+      const pub = new Map([
+        [`${lost}/title/title.component.js`, 'body'], [`${lost}/missing.js`, 'not uploaded'],
+        ['@mosetta/kit@1.0.0/manifest.json', manifest], [shared, 'live'], [registered, 'saved'], [detached, 'orphan'],
+      ]);
+      const priv = new Map([[`${lost}/title/title.server.js`, 'server'], ['backend@1.0.0/a.js', 'private']]);
+      // The hosted path writes the discovery record before each CAS, even when LIST
+      // does not expose the modification time or the reservation itself.
+      let receipts = 0;
+      const tracked = (store: ConnectorHandle) => ({
+        get: (key: string) => store.get(key),
+        async put(key: string, body: string, meta: { ifNoneMatch: '*'; contentType: string }) {
+          await recordReservation(store, key, new TextEncoder().encode(body).length);
+          receipts++;
+          return store.put(key, body, meta);
+        },
+      });
+      const pair = backend === 'R2' ? stores : { public: tracked(stores.public), private: tracked(stores.private) };
+      await bindArtifacts(pair, { public: pub, private: priv }, 2);
+      pub.delete(`${lost}/missing.js`);
+      for (const [k, v] of pub) expect((await stores.public.put(k, v)).ok).toBe(true);
+      for (const [k, v] of priv) expect((await stores.private.put(k, v)).ok).toBe(true);
+      const entry = { latest: '1.0.0', versions: ['1.0.0'] };
+      await stores.public.put('index.json', JSON.stringify({ version: 1, palettes: { '@mosetta/kit': entry } }));
+      await stores.private.put('index.json', JSON.stringify({ version: 1, palettes: { backend: entry } }));
+      await stores.public.put('deps/index.json', JSON.stringify({ version: 1, entries: { 'deps/saved@1.0.0': { id: 'deps/saved@1.0.0' } } }));
+      await stores.private.put('releases/bindings/contract/v1.json', '{}');
+
+      const transport = options.contentFetch;
+      if (backend === 'SQL-backed markers') {
+        options.contentFetch = async (input, init) => {
+          const res = await transport(input, init);
+          if (!new Request(input, init).url.includes('list-type=2')) return res;
+          const xml = (await res.text()).replace(/<Contents><Key>projects\/demo\/releases\/bindings\/.*?<\/Contents>/g, '');
+          return new Response(xml, res);
+        };
+      }
+      const before = await Promise.all([stores.public.list(''), stores.private.list('')]);
+      const nowMs = Date.now() + 2 * day;
+      const start = queries();
+      const dry = await runOperatorGc({ ...options, nowMs });
+      expect(queries() - start).toBe(7);
+      expect(dry.summary.incompleteBindings).toBe(2);
+      expect(formatOperatorGcLines(dry)).toContain('  Incomplete bindings: 2');
+      expect(dry.summary.byCategory.incompleteBinding.objects).toBe(4);
+      expect(dry.summary.byCategory.paletteRelease.objects).toBe(2);
+      expect(dry.summary.byCategory.orphanDep.objects).toBe(1);
+      expect(dry.summary.byCategory.reservationReceipt.objects).toBe(receipts);
+      expect(dry.summary.totalDeleteObjects).toBe(7 + receipts);
+      expect(dry.summary.deletedObjects).toBe(0);
+      expect(await Promise.all([stores.public.list(''), stores.private.list('')])).toEqual(before);
+
+      const applied = await runOperatorGc({ ...options, nowMs, apply: true });
+      expect(applied.summary.deletedObjects).toBe(7 + receipts);
+      for (const store of [stores.public, stores.private]) {
+        const keys = (await store.list('')).map((item) => item.key);
+        expect(keys).not.toContain(marker(lost));
+        expect(keys.some((key) => key.startsWith(`${lost}/`) || key.includes('lost@1.0.0'))).toBe(false);
+        expect(keys).toContain(marker('@mosetta/kit@1.0.0'));
+      }
+      expect(await (await stores.public.get(shared)).text()).toBe('live');
+      expect(await (await stores.public.get(registered)).text()).toBe('saved');
+      expect(await (await stores.private.get('backend@1.0.0/a.js')).text()).toBe('private');
+      expect(await (await stores.private.get(marker('backend@1.0.0'))).text()).toContain('backend@1.0.0/a.js');
+      expect(await (await stores.private.get('releases/bindings/contract/v1.json')).text()).toBe('{}');
+      const again = await runOperatorGc({ ...options, nowMs, apply: true });
+      expect(again.summary.incompleteBindings).toBe(0);
+      expect(formatOperatorGcLines(again)).toContain('  Incomplete bindings: 0');
+      expect(again.summary.deletedObjects).toBe(0);
+    } finally {
+      fs?.close();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it('keeps a pruned release immutable when the next sweep finds it missing from both indexes', async () => {
+    const { stores, options } = await setup();
+    const key = 'kit@1.0.0/title.component.js';
+    await bindArtifacts(stores, { public: new Map([[key, 'v1']]), private: new Map() }, 1);
+    await stores.public.put(key, 'v1');
+    const palettes = { kit: { latest: '2.0.0', versions: ['1.0.0', '2.0.0'] } };
+    for (const store of [stores.public, stores.private]) {
+      await store.put('index.json', JSON.stringify({ version: 1, palettes }));
+    }
+    const nowMs = Date.now() + 2 * day;
+    const retired = 'releases/retired/kit@1.0.0/manifest.json';
+    const dry = await runOperatorGc({ ...options, nowMs });
+    expect(dry.summary.incompleteBindings).toBe(0);
+    expect((await stores.private.get(retired)).status).toBe(404);
+
+    const first = await runOperatorGc({ ...options, nowMs, apply: true });
+    expect(first.projects[0]?.prunedPaletteReleases).toEqual(['kit@1.0.0']);
+    expect((await stores.public.get(key)).status).toBe(404);
+    expect((await stores.private.get(retired)).status).toBe(200);
+    for (const store of [stores.public, stores.private]) {
+      expect(await (await store.get('index.json')).json()).toMatchObject({ palettes: { kit: { versions: ['2.0.0'] } } });
+    }
+    const second = await runOperatorGc({ ...options, nowMs: nowMs + 2 * day, apply: true });
+    expect(second.summary.incompleteBindings).toBe(0);
+    expect(second.summary.deletedObjects).toBe(0);
+    await expect(bindArtifacts(stores, { public: new Map([[key, 'v2']]), private: new Map() }, 1))
+      .rejects.toThrow(/other bytes/);
+  });
+
+  it('discards only expired pre-index upload leases after a worker crash', async () => {
+    const { stores, options } = await setup();
+    await bindArtifacts(stores, { public: new Map(), private: new Map([['kit@1.2.3/private.js', 'test']]) }, 1);
+    const now = Date.now();
+    const db = options.database;
+    await db.prepare(`INSERT INTO project_io_operations
+      (operation_id, nonce, capability_hash, project_id, target_name, permission, source_key, source_generation,
+       provider_generation, payload_digest, credential_key, original_proof, credential_end_ms, state, created_at_ms)
+      VALUES ('upload', 'nonce', 'hash', 'p1', 'palettes/kit', 'code.release', 'src', 1, 'g', 'd', 'c', '{}', ?, 'active', ?)`)
+      .bind(now + 3 * day, now).run();
+    const dry = (days = 4) => runOperatorGc({ ...options, nowMs: now + days * day });
+    expect((await dry(2)).summary.protectedByActiveIo).toBe(1);
+    expect((await dry()).summary.incompleteBindings).toBe(1);
+    await db.prepare('UPDATE project_io_operations SET state = \'uncertain\'').run();
+    expect((await dry()).summary.protectedByActiveIo).toBe(1);
+  });
+
+  it('handles private reservations before the first upload with constant SQL cost', async () => {
+    const { stores, options, queries } = await setup();
+    const nowMs = Date.now() + 2 * day;
+    for (const count of [1, 35]) {
+      const files = Array.from({ length: count }, (_, i) => [`kit@1.0.${i}/private.js`, 'private'] as const);
+      await bindArtifacts(stores, { public: new Map(), private: new Map(files) }, 2);
+      const start = queries();
+      const dry = await runOperatorGc({ ...options, nowMs });
+      expect(queries() - start).toBe(7);
+      expect(dry.summary.incompleteBindings).toBe(count);
+      expect(dry.summary.totalDeleteObjects).toBe(count);
+    }
+    const applied = await runOperatorGc({ ...options, nowMs, apply: true });
+    expect(applied.summary.deletedObjects).toBe(35);
+    expect(await stores.private.list('')).toEqual([]);
+  });
+
+  it('can clean up a system release interrupted between private and public claims', async () => {
+    const { stores, options } = await setup();
+    const partial = new ConnectorHandle(stores.public.provider, (input, init) => init?.method === 'PUT'
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : options.contentFetch(input, init));
+    const key = '@mosetta/landing@1.0.0/home.component.js';
+    await expect(bindArtifacts({ ...stores, public: partial }, {
+      public: new Map([[key, 'bound']]), private: new Map(),
+    }, 1)).rejects.toThrow(/503/);
+    const nowMs = Date.now() + 2 * day;
+    const applied = await runOperatorGc({ ...options, nowMs, apply: true });
+    expect(applied.summary.incompleteBindings).toBe(1);
+    expect(applied.summary.deletedObjects).toBe(1);
+    expect(await stores.private.list('')).toEqual([]);
+  });
+
+  it.each([
+    ['GET', 'public', 'index.json', 503],
+    ['GET', 'private', 'index.json', 503],
+    ['GET', 'public', 'deps/index.json', 503],
+    ['GET', 'public', 'index.json', 200],
+    ['DELETE', 'public', 'kit@1.0.0/a.js', 503],
+  ] as const)('keeps reservations if %s %s/%s returns an invalid response (%d)', async (method, bucket, path, status) => {
+    const { stores, options } = await setup();
+    const key = 'kit@1.0.0/a.js';
+    await bindArtifacts(stores, { public: new Map([[key, 'bound']]), private: new Map() }, 1);
+    await stores.public.put(key, 'bound');
+    const contentFetch: typeof fetch = (input, init) => {
+      const req = new Request(input, init);
+      if (req.method === method && decodeURIComponent(req.url) === endpoint + bucket + '/' + prefix + path) {
+        return Promise.resolve(new Response('{}', { status }));
+      }
+      return options.contentFetch(input, init);
+    };
+    const nowMs = Date.now() + 2 * day;
+    await expect(runOperatorGc({ ...options, contentFetch, nowMs, apply: true })).rejects.toThrow();
+    for (const store of [stores.public, stores.private]) {
+      expect((await store.get(marker('kit@1.0.0'))).status).toBe(200);
+    }
+    expect(await (await stores.public.get(key)).text()).toBe('bound');
+    const retried = await runOperatorGc({ ...options, nowMs, apply: true });
+    expect(retried.summary.deletedObjects).toBe(3);
   });
 });

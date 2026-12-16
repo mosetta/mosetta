@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import code from '../../../apps/api/tiles/code/code.server';
 import { sriOf } from '../../build/src/release.mjs';
-import { writeTar } from '../../tar/src/tar.mjs';
+import { parseTar, writeTar } from '../../tar/src/tar.mjs';
 import { PUBLISH_TARGET_HEADER } from '../../server-action/src/core/core';
 import { CodeIoSession } from '../../server-action/src/server/codeIo';
 import { codeIoFetch, codeProviderGeneration, FixedCredentialStoreReadAuthority, MaterializedProjectAuthorization } from '../../host-platform/src/authorities';
 import { catalogueReceiptKey } from '../../host-platform/src/authorities/catalogueReceipt';
+import { paletteRetryStore } from './paletteRetryFixture';
+import { retryPaletteCatalogue } from '../../host-platform/src/authorities/paletteRetry';
 import { reconcileCatalogue } from '../../host-platform/src/authorities/catalogueRecovery';
 import { RegistryProjectAuthorization } from '../../host-platform/src/authorization/projectAuthorization';
 import { readStoreCatalog } from '../../host-platform/src/palettes/storeCatalogReader';
@@ -22,7 +24,7 @@ import type { IStoreConnector } from '../../stores/src/stores';
 
 afterEach(cleanupProjectIo);
 
-async function setup(target = 'palettes/project', withSourcePin = false) {
+async function setup(target = 'palettes/project', withSourcePin = false, retry?: { send(request: Request): Promise<Response>; payloadDigest: string }) {
   const f = await projectIoFixture();
   let sourcePolicy: typeof f.operation.sourcePolicy;
   if (withSourcePin) {
@@ -36,7 +38,7 @@ async function setup(target = 'palettes/project', withSourcePin = false) {
   }
   const pair = ['public', 'private'].map((side) => ({ name: target + ':' + side + '-code', store: side + '-code', intent: 'read-write',
     connector: { transport: 's3', endpoint: 'https://s3.test/', bucket: 'code', prefix: side + '/', credentials: { accessKeyId: 'fixture', secretAccessKey: 'synthetic' } } } as IStoreConnector));
-  const operation = { ...f.operation, sourcePolicy, target: { ...f.operation.target, name: target, providerGeneration: await codeProviderGeneration(pair) } };
+  const operation = { ...f.operation, payloadDigest: retry?.payloadDigest ?? f.operation.payloadDigest, sourcePolicy, target: { ...f.operation.target, name: target, providerGeneration: await codeProviderGeneration(pair) } };
   const handle = await f.engine.open(operation), catalogue = new SqlProjectCataloguePublish(f.sql, operation, f.read, f.now);
   const objects = new Map<string, string>(); const physical: { method: string; path: string; authorization: string | null }[] = [];
   const control = {
@@ -48,6 +50,7 @@ async function setup(target = 'palettes/project', withSourcePin = false) {
   const send: typeof fetch = async (input, init) => {
     const request = new Request(input, init), path = new URL(request.url).pathname;
     physical.push({ method: request.method, path, authorization: request.headers.get('authorization') });
+    if (retry) return retry.send(request);
     if (request.method === 'GET') {
       const headers = new Headers();
       if (path.endsWith('/releases/bindings/contract/v1.json')) headers.set('x-mosetta-release-contract', 'atomic-v1');
@@ -58,7 +61,7 @@ async function setup(target = 'palettes/project', withSourcePin = false) {
     if (request.method !== 'PUT') throw new Error('Unexpected physical method');
     if (path === '/code/private/index.json' && control.interruptPrivate) return new Response(null, { status: 503 });
     if (/^\/code\/private\/releases\/[^/]+\.json$/.test(path) && control.interruptTrace) return new Response(null, { status: 503 });
-    const artifact = decodeURIComponent(path).includes('project@');
+    const artifact = !path.includes('/releases/reservations/') && decodeURIComponent(path).includes('project@');
     if (!(control.weakArtifacts && artifact && !path.includes('/releases/bindings/'))) {
       if (request.headers.get('if-none-match') === '*' && objects.has(path)) return new Response(null, { status: 412 });
       if (request.headers.has('if-match') && (!objects.has(path) || request.headers.get('if-match') !== '"fixture"')) return new Response(null, { status: 412 });
@@ -195,6 +198,60 @@ async function pushPalette(server: string, options: { omitServer?: boolean; anci
   });
 }
 
+
+describe.each(['fs', 's3'] as const)('palette publication retry via %s', (adapter) => {
+  it.each([
+    'private/releases/bindings/project@1.0.0/manifest.json',
+    'public/' + releaseFiles.component,
+    'public/deps/index.json',
+    'public/index.json',
+    'private/index.json',
+  ])('resumes after interruption at %s without replacing bound bytes', async (stop) => {
+    const storage = paletteRetryStore(adapter);
+    try {
+      const first = await pushPalette('original');
+      const bytes = new Uint8Array(await first.clone().arrayBuffer());
+      const f = await setup('palettes/project', true, { send: storage.send, payloadDigest: await hashOf(new TextDecoder().decode(bytes)) });
+      storage.interrupt(stop);
+      expect((await code.fetch(first, { CODE_IO: f.port })).status).toBe(503);
+      storage.interrupt('');
+      const retry = (request: Request, action: 'plan' | 'push' = 'push') => retryPaletteCatalogue(f.config, {
+        request, action, projectId: f.projectId, authorize: vi.fn(async () => {}),
+        target: { name: 'palettes/project', palette: 'project', providers: [], requireClean: false },
+      });
+      const originalWrites = [...storage.writes];
+      expect(originalWrites.some((key) => key.startsWith('private/releases/reservations/'))).toBe(true);
+      const changed = await pushPalette('modified');
+      if (stop === 'public/index.json' || stop === 'private/index.json') {
+        expect(await (await retry(await pushPalette('original')))?.json()).toMatchObject({ error: { code: 'RELEASE_IN_PROGRESS' } });
+        expireLegacyLease(f);
+        const plan = await retry(new Request('https://api.test/plan', { method: 'POST', body: new Uint8Array(parseTar(bytes)[0].data) }), 'plan');
+        expect(await plan?.json()).toMatchObject({ need: { private: [releaseFiles.server] } });
+        expect((await retry(changed))?.status).toBe(409);
+        const server = 'private/' + releaseFiles.server;
+        await storage.origin.put('code', server, 'tampered');
+        expect((await retry(await pushPalette('original')))?.status).toBe(409);
+        await storage.origin.put('code', server, 'original');
+      } else {
+        expect((await code.fetch(changed, { CODE_IO: await f.anotherPort() })).status).toBe(409);
+      }
+      expect(storage.writes).toEqual(originalWrites);
+      expect(await retry(await pushPalette('original'))).toBeNull();
+      const completed = await code.fetch(await pushPalette('original'), { CODE_IO: await f.anotherPort() });
+      expect(completed.status).toBe(200);
+      for (const side of ['public', 'private']) {
+        const index = await (await storage.origin.get('code', side + '/index.json')).json();
+        expect(index.palettes.project.versions).toEqual(['1.0.0']);
+      }
+      expect(await (await storage.origin.get('code', 'private/' + releaseFiles.server)).text()).toBe('original');
+      expect(storage.writes.filter((key) => key === 'public/' + releaseFiles.component)).toHaveLength(1);
+      expect(f.db.prepare('SELECT operation_id FROM project_io_operations WHERE state=\'uncertain\'').all()).toEqual([]);
+    } finally {
+      storage.close();
+    }
+  });
+});
+
 describe('immutable package release on weak artifact storage', () => {
   it.each([false, true])('binds both sides before exposure and resumes identical bytes (alternate private store: %s)', async (alternate) => {
     const f = await setup();
@@ -259,15 +316,15 @@ describe('immutable package release on weak artifact storage', () => {
     expect([...f.objects.keys()].some((key) => key.includes('/releases/bindings/project%40'))).toBe(false);
   });
 
-  it('keeps the original auxiliary files when a published descriptor is planned as already released', async () => {
+  it('refuses changed auxiliary files even when a published descriptor is planned as already released', async () => {
     const f = await setup();
     f.control.weakArtifacts = true;
     const accepted = await code.fetch(await pushPalette('server', { ancillary: 'original' }), { CODE_IO: f.port });
     expect(accepted.status).toBe(200);
     const before = f.physical.length;
     const repeated = await code.fetch(await pushPalette('server', { ancillary: 'changed' }), { CODE_IO: await f.anotherPort() });
-    expect(repeated.status).toBe(200);
-    expect(await repeated.json()).toMatchObject({ release: { fresh: [], same: 2 } });
+    expect(repeated.status).toBe(409);
+    expect(await repeated.json()).toMatchObject({ refused: expect.stringContaining('bound to other bytes') });
     expect(f.physical.slice(before).some((item) => item.method === 'PUT' && decodeURIComponent(item.path).includes('project@'))).toBe(false);
     for (const [side, key] of [['public', releaseFiles.asset], ['public', releaseFiles.styles], ['private', releaseFiles.sourceMap]]) {
       expect(f.objects.get(`/code/${side}/${key.replace('@', '%40')}`)).toBe('original');

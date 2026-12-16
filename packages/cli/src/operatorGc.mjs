@@ -135,6 +135,7 @@ export function formatOperatorGcLines(result) {
   const lines = [
     `GC ${mode} — ${s.projectsScanned} project(s) scanned (keepRevisions=${result.policy.keepRevisions}, grace=${Math.round(result.policy.graceWindowMs / 3_600_000)}h)`,
     `  Planned sweep: ${s.totalDeleteObjects} object(s) (${formatBytes(s.totalDeleteBytes)}), ${s.totalDeleteSqlRows} SQL row(s)`,
+    ...(Number.isInteger(s.incompleteBindings) ? [`  Incomplete bindings: ${s.incompleteBindings}`] : []),
     `  Protected: ${s.protectedByActiveIo} project(s) with active I/O, ${s.protectedByGraceWindow} object(s) within grace window`,
   ];
   if (result.applied) {

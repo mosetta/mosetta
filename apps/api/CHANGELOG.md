@@ -1,5 +1,9 @@
 # @mosetta/api
 
+## 0.0.48
+
+- Verify bound palette files on retry and record the accepted build for catalogue recovery.
+
 ## 0.0.46
 
 - Publish the platform application under the primary system project.

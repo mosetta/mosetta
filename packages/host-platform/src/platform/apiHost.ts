@@ -71,7 +71,6 @@ function decodePaletteBrand(raw: string): string | null {
     return null;
   }
 }
-
 interface ICodeRouteOptions {
   readonly request: Request;
   readonly host: IApiHost;
@@ -80,18 +79,15 @@ interface ICodeRouteOptions {
   readonly requestedProject?: string;
   readonly requestedPaletteId?: string;
 }
-
 interface IEnsuredPaletteMeta {
   readonly paletteId?: string;
   readonly synced?: boolean;
 }
-
 type TMatchedApiRoute
   = | { readonly kind: 'sources'; readonly brand: string; readonly what: string }
   | { readonly kind: 'code'; readonly targetName: string; readonly action: string }
   | { readonly kind: 'builds'; readonly targetName: string }
   | { readonly kind: 'module'; readonly module: string; readonly action: string };
-
 async function checkPaletteIdConflict(host: IApiHost, target: IPublishTarget, requestedPaletteId?: string): Promise<Response | null> {
   if (!target.palette || !requestedPaletteId || !host.registry) return null;
   const byId = await host.registry.paletteById(requestedPaletteId);
@@ -162,6 +158,10 @@ async function handleCodeRoute(options: ICodeRouteOptions): Promise<Response> {
   const caller = await codePublishPhase('AUTHORIZE_TARGET', () => intoTarget(host, target, permission));
   const conflict = await checkPaletteIdConflict(host, target, requestedPaletteId);
   if (conflict) return conflict;
+  if (target.palette && host.retryPalette && (action === 'plan' || action === 'push')) {
+    const retried = await host.retryPalette({ target, request, action, projectId: caller.resolved.current.projectId });
+    if (retried) return retried;
+  }
   await codePublishPhase('CAPTURE_TARGET', () => host.captureTarget(target, permission));
   const fullId = await host.fullIdOf('code');
   if (!fullId) return failResponse(503, 'API_NOT_DEPLOYED', 'the API\'s code is not deployed here yet');

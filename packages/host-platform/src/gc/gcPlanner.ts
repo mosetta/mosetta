@@ -1,3 +1,5 @@
+import { releaseArtifactBindingKey } from '@mosetta/build/release-artifacts';
+import { planIncompleteBindings } from './gcBindings';
 import { isDepId, parseBlueprintRef } from '@mosetta/core/internal';
 import type {
   IGcCategoryCounts,
@@ -56,37 +58,38 @@ function extractDepPrefixFromId(id: string): string | null {
   return slashAfterVer < 0 ? body : body.slice(0, slashAfterVer);
 }
 
-function collectReachableReleases(snapshot: IGcProjectSnapshot): {
-  readonly kept: Set<string>;
-  readonly allKnown: Set<string>;
-} {
-  const kept = new Set<string>(snapshot.referencedPaletteVersions);
-  const allKnown = new Set<string>();
-
-  for (const [pkg, meta] of Object.entries(snapshot.publicIndexPalettes)) {
-    const versions = meta.versions ?? [];
-    for (const ver of versions) allKnown.add(`${pkg}@${ver}`);
-    if (meta.latest) {
-      kept.add(`${pkg}@${meta.latest}`);
-      allKnown.add(`${pkg}@${meta.latest}`);
-    }
-    if (snapshot.isSystemProject || isSystemPaletteName(pkg)) {
-      for (const ver of versions) kept.add(`${pkg}@${ver}`);
+function privateRoots(snapshot: IGcProjectSnapshot): Set<string> {
+  const kept = new Set(snapshot.referencedPaletteVersions);
+  for (const [pkg, meta] of Object.entries(snapshot.privateIndexPalettes ?? {})) {
+    if (meta.latest) kept.add(`${pkg}@${meta.latest}`);
+    for (const ver of meta.versions ?? []) {
+      if (!snapshot.publicIndexPalettes[pkg]?.versions?.includes(ver)) kept.add(`${pkg}@${ver}`);
     }
   }
+  return kept;
+}
 
+function collectReachableReleases(snapshot: IGcProjectSnapshot): Set<string> {
+  const kept = privateRoots(snapshot);
+  for (const [pkg, meta] of Object.entries(snapshot.publicIndexPalettes)) {
+    if (meta.latest) kept.add(`${pkg}@${meta.latest}`);
+    if (snapshot.isSystemProject || isSystemPaletteName(pkg)) {
+      for (const ver of meta.versions ?? []) kept.add(`${pkg}@${ver}`);
+    }
+  }
   for (const obj of [...snapshot.publicCodeObjects, ...snapshot.privateCodeObjects]) {
     const m = RELEASE_KEY_RE.exec(obj.key);
-    if (!m) continue;
-    const relKey = `${m[1]}@${m[2]}`;
-    allKnown.add(relKey);
-    if (snapshot.isSystemProject || isSystemPaletteName(m[1])) kept.add(relKey);
+    if (m && (snapshot.isSystemProject || isSystemPaletteName(m[1]))) kept.add(`${m[1]}@${m[2]}`);
   }
-  return { kept, allKnown };
+  return kept;
 }
 
 function collectReachableDeps(snapshot: IGcProjectSnapshot, keptReleases: ReadonlySet<string>): Set<string> {
   const deps = new Set<string>();
+  for (const id of snapshot.indexedDependencies ?? []) {
+    const dep = extractDepPrefixFromId(id);
+    if (dep) deps.add(dep);
+  }
   for (const relKey of keptReleases) {
     const manifest = snapshot.releaseManifests.get(relKey);
     for (const entity of manifest?.entities ?? []) {
@@ -119,6 +122,7 @@ function classifyActiveDraftIds(snapshot: IGcProjectSnapshot): {
 interface ISweepCtx {
   readonly snapshot: IGcProjectSnapshot;
   readonly keptReleases: ReadonlySet<string>;
+  readonly reserved: ReadonlySet<string | null>;
   readonly reachableDeps: ReadonlySet<string>;
   readonly activeDraftIds: ReadonlySet<string>;
   readonly activePoolGens: Readonly<Record<string, string>>;
@@ -140,6 +144,8 @@ function considerObject(
 
 function sweepCodeObjects(ctx: ISweepCtx, store: 'public-code' | 'private-code', objects: readonly IGcObjectInfo[]): void {
   for (const obj of objects) {
+    const claim = releaseArtifactBindingKey(store === 'public-code' ? 'public' : 'private', obj.key);
+    if (ctx.reserved.has(claim)) continue;
     const relMatch = RELEASE_KEY_RE.exec(obj.key);
     if (relMatch) {
       const relKey = `${relMatch[1]}@${relMatch[2]}`;
@@ -192,6 +198,8 @@ function sweepContentAndMedia(ctx: ISweepCtx): void {
 
 export function emptyCategoryCounts(): IGcCategoryCounts {
   return {
+    reservationReceipt: { objects: 0, bytes: 0 },
+    incompleteBinding: { objects: 0, bytes: 0 },
     paletteRelease: { objects: 0, bytes: 0 },
     orphanDep: { objects: 0, bytes: 0 },
     orphanSourceBlob: { objects: 0, bytes: 0 },
@@ -203,15 +211,7 @@ export function emptyCategoryCounts(): IGcCategoryCounts {
 }
 
 function accumulateCategories(deletes: readonly IGcPlannedObjectDelete[]): IGcCategoryCounts {
-  const counts: Record<TGcSweepCategory, { objects: number; bytes: number }> = {
-    paletteRelease: { objects: 0, bytes: 0 },
-    orphanDep: { objects: 0, bytes: 0 },
-    orphanSourceBlob: { objects: 0, bytes: 0 },
-    orphanContentBlob: { objects: 0, bytes: 0 },
-    expiredCodeDraft: { objects: 0, bytes: 0 },
-    tempMedia: { objects: 0, bytes: 0 },
-    orphanMedia: { objects: 0, bytes: 0 },
-  };
+  const counts = emptyCategoryCounts() as Record<TGcSweepCategory, { objects: number; bytes: number }>;
   for (const item of deletes) {
     counts[item.category].objects++;
     counts[item.category].bytes += item.size;
@@ -221,25 +221,28 @@ function accumulateCategories(deletes: readonly IGcPlannedObjectDelete[]): IGcCa
 
 /** Pure, deterministic mark-and-sweep planner for a single project snapshot (zero I/O). */
 export function planProjectGc(snapshot: IGcProjectSnapshot): IGcProjectPlan {
-  const { kept: keptReleases } = collectReachableReleases(snapshot);
+  const keptReleases = collectReachableReleases(snapshot);
   const reachableDeps = collectReachableDeps(snapshot, keptReleases);
   const { activeIds, activePoolGens } = classifyActiveDraftIds(snapshot);
 
+  const bindings = snapshot.hasActiveIoOperation ? null : planIncompleteBindings(snapshot, reachableDeps);
   const ctx: ISweepCtx = {
+    reserved: bindings?.reserved ?? new Set<string>(),
     snapshot,
     keptReleases,
     reachableDeps,
     activeDraftIds: activeIds,
     activePoolGens,
-    deletes: [],
+    deletes: bindings?.files ?? [],
     prunedReleases: new Set<string>(),
-    protectedByGraceWindow: 0,
+    protectedByGraceWindow: bindings?.protectedByGraceWindow ?? 0,
   };
 
   if (!snapshot.hasActiveIoOperation) {
     sweepCodeObjects(ctx, 'public-code', snapshot.publicCodeObjects);
     sweepCodeObjects(ctx, 'private-code', snapshot.privateCodeObjects);
   }
+  if (bindings) ctx.deletes.push(...bindings.markers);
   sweepContentAndMedia(ctx);
 
   const expiredContentDrafts = snapshot.expiredContentDrafts.map((d) => ({
@@ -259,6 +262,7 @@ export function planProjectGc(snapshot: IGcProjectSnapshot): IGcProjectPlan {
     projectId: snapshot.projectId,
     subdomain: snapshot.subdomain,
     protectedByActiveIo: snapshot.hasActiveIoOperation,
+    incompleteBindings: bindings?.incompleteBindings ?? 0,
     protectedByGraceWindow: ctx.protectedByGraceWindow,
     keptPaletteReleases: [...keptReleases].sort(),
     prunedPaletteReleases: [...ctx.prunedReleases].sort(),
@@ -282,6 +286,7 @@ export function summarizeGcPlans(
   return {
     projectsScanned: plans.length,
     protectedByActiveIo: plans.filter((p) => p.protectedByActiveIo).length,
+    incompleteBindings: plans.reduce((sum, p) => sum + p.incompleteBindings, 0),
     protectedByGraceWindow: plans.reduce((sum, p) => sum + p.protectedByGraceWindow, 0),
     totalDeleteObjects: plans.reduce((sum, p) => sum + p.totalDeleteObjects, 0),
     totalDeleteBytes: plans.reduce((sum, p) => sum + p.totalDeleteBytes, 0),

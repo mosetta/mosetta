@@ -9,7 +9,7 @@ import type { ICodeIoRuntime } from './codeIoProtocol';
 import type { IRootCodeIoConfig } from './codeIoRuntime';
 
 type TSide = 'public' | 'private';
-type TPlan = Readonly<Record<TSide, { readonly before: string | null; readonly body: string }>>;
+type TPlan = Readonly<Record<TSide, { readonly before: string | null; readonly body: string }>> & { readonly buildHash?: string };
 const SIDES = ['public', 'private'] as const;
 const hash = (value: string): Promise<string> => ProjectCataloguePolicy.hash(value);
 
@@ -82,6 +82,19 @@ async function recoveryStores(config: TConfig, row: TJournalRow, send: typeof fe
   return { public: store(target.public, send), private: store(target.private, send) };
 }
 
+export async function pendingBuildHash(config: TConfig, id: string, send: typeof fetch = fetch): Promise<string | null> {
+  const journal = new SqlCatalogueRecovery(config.database);
+  const row = await journal.read(id);
+  if (!row?.digest) return null;
+  await journal.check(id, row.digest);
+  const stores = await recoveryStores(config, row, send);
+  if (!stores) return null;
+  const saved = await stores.private.get(catalogueReceiptKey(id, row.digest));
+  if (!saved.ok) return null;
+  const text = await saved.text();
+  return await hash(text) === row.digest ? decode(text).buildHash ?? null : null;
+}
+
 /** Old publishers may confirm both index writes before sending their final acknowledgement. */
 async function closeConfirmedIndexPair(config: TConfig, row: TJournalRow, context: {
   id: string; journal: SqlCatalogueRecovery; authorize: () => Promise<void>; send: typeof fetch;
@@ -99,7 +112,10 @@ async function closeConfirmedIndexPair(config: TConfig, row: TJournalRow, contex
   return latest && complete(latest) ? catalogueResponse(id, 'completed', 200) : catalogueResponse(id, 'journal_changed', 409);
 }
 
-async function repairIndexPair(stores: TStores, plan: TPlan, options: { hashes: Record<TSide, string>; check: () => Promise<void> }): Promise<boolean> {
+async function repairIndexPair(stores: TStores, plan: TPlan, options: {
+  hashes: Record<TSide, string>; check: () => Promise<void>; verify?: (stores: TStores, buildHash?: string) => Promise<boolean>;
+}): Promise<boolean> {
+  if (await options.verify?.(stores, plan.buildHash) === false) return false;
   const observed = await Promise.all(SIDES.map((side) => observe(stores[side], options.hashes[side], plan[side].before)));
   if (observed.includes('conflict')) return false;
   for (const [index, side] of SIDES.entries()) {
@@ -134,7 +150,7 @@ async function repairTraces(stores: TStores, outstanding: { trace_key: string; b
 
 /** Repeatable forward recovery: only a missing planned CAS is sent, and both store bodies are checked before SQL is unlocked. */
 export async function reconcileCatalogue(config: TConfig, id: string,
-  options: { authorize: () => Promise<void>; send?: typeof fetch }): Promise<Response> {
+  options: { authorize: () => Promise<void>; send?: typeof fetch; verify?: (stores: TStores, buildHash?: string) => Promise<boolean> }): Promise<Response> {
   const { authorize, send = fetch } = options;
   const json = (state: string, status: number) => catalogueResponse(id, state, status);
   if (!/^[\w-]{1,128}$/.test(id)) throw new IdentityError('INVALID_REQUEST');
@@ -160,7 +176,7 @@ export async function reconcileCatalogue(config: TConfig, id: string,
   if (await hash(text) !== digest) return json('plan_changed', 409);
   const plan = decode(text);
   const hashes = { public: row.public_hash, private: row.private_hash };
-  if (!await repairIndexPair(stores, plan, { hashes, check })) return json('store_changed', 409);
+  if (!await repairIndexPair(stores, plan, { hashes, check, verify: options.verify })) return json('store_changed', 409);
   if (!await repairTraces(stores, await journal.traces(id), { id, check })) return json('audit_trace_changed', 409);
   await authorize();
   await journal.settle(id, digest);

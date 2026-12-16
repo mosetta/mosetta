@@ -5,7 +5,9 @@ export const DEFAULT_GC_GRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_GC_DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type TGcSweepCategory
-  = | 'paletteRelease'
+  = | 'reservationReceipt'
+    | 'incompleteBinding'
+    | 'paletteRelease'
     | 'orphanDep'
     | 'orphanSourceBlob'
     | 'orphanContentBlob'
@@ -68,6 +70,9 @@ export interface IGcProjectSnapshot {
   readonly privateCodeObjects: readonly IGcObjectInfo[];
   readonly contentObjects: readonly IGcObjectInfo[];
   readonly mediaPrivateObjects: readonly IGcObjectInfo[];
+  readonly canSweepBindings?: boolean;
+  readonly privateIndexPalettes?: Readonly<Record<string, IGcPaletteIndexEntry>>;
+  readonly indexedDependencies?: readonly string[];
   readonly publicIndexPalettes: Readonly<Record<string, IGcPaletteIndexEntry>>;
   readonly releaseManifests: ReadonlyMap<string, IGcReleaseManifestLike>;
   readonly referencedPaletteVersions: ReadonlySet<string>;
@@ -82,6 +87,8 @@ export interface IGcProjectSnapshot {
 }
 
 export interface IGcCategoryCounts {
+  readonly reservationReceipt: { readonly objects: number; readonly bytes: number };
+  readonly incompleteBinding: { readonly objects: number; readonly bytes: number };
   readonly paletteRelease: { readonly objects: number; readonly bytes: number };
   readonly orphanDep: { readonly objects: number; readonly bytes: number };
   readonly orphanSourceBlob: { readonly objects: number; readonly bytes: number };
@@ -95,6 +102,7 @@ export interface IGcProjectPlan {
   readonly projectId: string;
   readonly subdomain: string;
   readonly protectedByActiveIo: boolean;
+  readonly incompleteBindings: number;
   readonly protectedByGraceWindow: number;
   readonly keptPaletteReleases: readonly string[];
   readonly prunedPaletteReleases: readonly string[];
@@ -111,6 +119,7 @@ export interface IGcProjectPlan {
 export interface IGcRunSummary {
   readonly projectsScanned: number;
   readonly protectedByActiveIo: number;
+  readonly incompleteBindings: number;
   readonly protectedByGraceWindow: number;
   readonly totalDeleteObjects: number;
   readonly totalDeleteBytes: number;
@@ -133,4 +142,9 @@ export interface IGcRunResult {
   };
   readonly summary: IGcRunSummary;
   readonly projects: readonly IGcProjectPlan[];
+}
+
+export function clampOptionalInt(value: unknown, min: number, max: number): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return Math.max(min, Math.min(max, Math.floor(value)));
 }
