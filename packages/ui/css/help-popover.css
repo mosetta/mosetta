@@ -1,0 +1,134 @@
+/* Shared NovaContour help point: the "?" button beside a heading and the small panel it opens
+ * (dark & light token-driven, zero hardcoded colors). */
+
+.nc-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--nc-border, var(--dui-border));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nc-muted, var(--dui-muted-foreground));
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.nc-help:hover {
+  border-color: var(--nc-border-strong, var(--dui-input));
+  background: var(--nc-surface-hover, var(--dui-accent));
+  color: var(--nc-ink, var(--dui-foreground));
+}
+
+.nc-help:active {
+  background: var(--nc-surface-strong, var(--dui-accent));
+}
+
+.nc-help[aria-expanded='true'] {
+  border-color: var(--nc-accent-border, var(--dui-border));
+  background: var(--nc-accent-soft, var(--dui-accent));
+  color: var(--nc-accent, var(--dui-foreground));
+}
+
+.nc-help:focus {
+  outline: none;
+}
+
+.nc-help:focus-visible {
+  border-color: var(--nc-accent, var(--dui-ring));
+  box-shadow: var(--nc-focus-shadow, 0 0 0 3px var(--dui-ring));
+}
+
+.nc-help__mark {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+
+.nc-help-popover {
+  position: fixed;
+  z-index: 10060;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(300px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--nc-border-strong, var(--dui-border));
+  border-radius: 10px;
+  background: var(--nc-surface, var(--dui-card));
+  color: var(--nc-ink, var(--dui-card-foreground));
+  box-shadow: var(--nc-shadow-lg, var(--nc-shadow));
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.nc-help-popover:focus {
+  outline: none;
+}
+
+.nc-help-popover:focus-visible {
+  border-color: var(--nc-accent, var(--dui-ring));
+}
+
+.nc-help-popover__text {
+  margin: 0;
+  color: var(--nc-ink, var(--dui-card-foreground));
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.nc-help-popover__link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  margin-left: -6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: var(--nc-accent, var(--dui-primary));
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.nc-help-popover__link:hover {
+  background: var(--nc-surface-hover, var(--dui-accent));
+  text-decoration: underline;
+}
+
+.nc-help-popover__link:focus {
+  outline: none;
+}
+
+.nc-help-popover__link:focus-visible {
+  box-shadow: var(--nc-focus-shadow, 0 0 0 3px var(--dui-ring));
+}
+
+/* Said by screen readers, not shown: the guide takes the reader to a new tab. */
+.nc-help-popover__new-tab {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border-width: 0;
+}

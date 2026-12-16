@@ -26,6 +26,7 @@
     "./platform-theme.css": "./css/platform-theme.css",
     "./select.css": "./css/select.css",
     "./dialog.css": "./css/dialog.css",
+    "./help-popover.css": "./css/help-popover.css",
     "./error-notice.css": "./css/error-notice.css",
     "./top-progress-bar.css": "./css/top-progress-bar.css",
     "./theme": "./src/themeProvider.tsx",
