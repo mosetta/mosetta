@@ -51,6 +51,8 @@ export interface IRenderEnv {
 export interface IResponseCache {
   match(request: Request): Promise<Response | undefined>;
   put(request: Request, response: Response): Promise<void>;
+  /** Optional conditional lookup that can answer `304 Not Modified` from metadata without reading the body. */
+  matchConditional?(request: Request, ifNoneMatch: string): Promise<Response | undefined>;
 }
 
 export interface IRenderOptions {

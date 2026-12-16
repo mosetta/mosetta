@@ -8,10 +8,11 @@
 //
 // A HINT, not a contract: a module missing from it (a library's prefab, a stale file) is learned
 // by recomposition at the first visit — a render never depends on the file being right.
-import { parseBlueprintRef } from '@mosetta/core/naming';
+import { formatTileId, parseBlueprintRef } from '@mosetta/core/naming';
 import type { TContentKind } from './model';
 import { endpointEntryOf, isEndpointDoc, parseEndpointEntry } from './endpoints';
 import type { IEndpointEntry } from './endpoints';
+import { unitOf } from './units';
 
 export const ROOTS_PATH = 'roots.json';
 
@@ -25,6 +26,15 @@ export interface IRootsEntry {
    * runner matches a request to before the site is asked. No module of it is the site's to compose
    */
   readonly endpoint?: IEndpointEntry;
+  /** True when the page/prefab contains a `private: true` tile or carries a manual `private: true` override. */
+  readonly private?: boolean;
+}
+
+export interface IRootsEntryOptions {
+  /** Canonical tile IDs (with or without `/component` facet) marked `private: true` in the catalog. */
+  readonly privateTiles?: ReadonlySet<string>;
+  /** Published prefab names (or `<namespace>/<name>` keys) known to contain a `private: true` tile. */
+  readonly privatePrefabs?: ReadonlySet<string>;
 }
 
 export interface IBlueprintManifest {
@@ -61,29 +71,92 @@ function serverRefsOf(node: INodeLike, refs: Set<string>): void {
   for (const child of node.children ?? []) serverRefsOf(child, refs);
 }
 
+/** Collect canonical tile IDs for all catalog descriptors marked `private: true`. */
+export function privateTileIdsOf(
+  descriptors: readonly { readonly id: string; readonly private?: boolean }[],
+): Set<string> {
+  const out = new Set<string>();
+  for (const desc of descriptors) {
+    if (desc.private !== true) continue;
+    out.add(desc.id);
+    const parsed = parseBlueprintRef(desc.id);
+    if (parsed) out.add(formatTileId(parsed));
+  }
+  return out;
+}
+
+function isPrivateTileRef(ref: string, privateTiles: ReadonlySet<string>): boolean {
+  if (privateTiles.has(ref)) return true;
+  const parsed = parseBlueprintRef(ref);
+  return parsed !== null && privateTiles.has(formatTileId(parsed));
+}
+
+function collectServerPrefabs(node: INodeLike, prefabs: Set<string>): void {
+  if (node.ssr === false || node.lazy === true) return;
+  if (typeof node.reference === 'string') {
+    const unit = unitOf(node.reference);
+    if (unit) {
+      prefabs.add(unit.name);
+      prefabs.add(`${unit.namespace}/${unit.name}`);
+    }
+  }
+  for (const child of node.children ?? []) collectServerPrefabs(child, prefabs);
+}
+
+function hasPrivateTile(
+  root: string | undefined,
+  refs: readonly string[],
+  privateTiles: ReadonlySet<string> | undefined,
+): boolean {
+  if (!privateTiles || privateTiles.size === 0) return false;
+  return Boolean(root && isPrivateTileRef(root, privateTiles)) || refs.some((ref) => isPrivateTileRef(ref, privateTiles));
+}
+
+function hasPrivatePrefabInPage(doc: unknown, privatePrefabs: ReadonlySet<string> | undefined): boolean {
+  if (!privatePrefabs || privatePrefabs.size === 0) return false;
+  const page = (doc ?? {}) as INodeLike;
+  if (page.ssr !== true) return false;
+  const usedPrefabs = new Set<string>();
+  collectServerPrefabs(page, usedPrefabs);
+  for (const key of usedPrefabs) {
+    if (privatePrefabs.has(key)) return true;
+  }
+  return false;
+}
+
+function prefabRootsEntryOf(doc: unknown, options?: IRootsEntryOptions): IRootsEntry {
+  const refs = new Set<string>();
+  const root = (doc as { root?: INodeLike } | null)?.root;
+  for (const child of root?.children ?? []) serverRefsOf(child, refs);
+  if (root && isLinkable(root.fallback)) refs.add(root.fallback);
+  const sorted = [...refs].sort();
+  return { refs: sorted, ...(hasPrivateTile(undefined, sorted, options?.privateTiles) ? { private: true } : {}) };
+}
+
+function pageRootsEntryOf(doc: unknown, options?: IRootsEntryOptions): IRootsEntry {
+  if (isEndpointDoc(doc)) {
+    const endpoint = endpointEntryOf(doc);
+    return { refs: [], ...(endpoint ? { endpoint } : {}) };
+  }
+  const refs = new Set<string>();
+  const page = (doc ?? {}) as INodeLike;
+  const root = isLinkable(page.reference) ? page.reference : undefined;
+  if (page.ssr === true) serverRefsOf(page, refs);
+  else if (isLinkable(page.fallback)) refs.add(page.fallback);
+  const sorted = [...refs].sort();
+  const isPrivate = (doc as { private?: unknown } | null)?.private === true
+    || hasPrivateTile(root, sorted, options?.privateTiles)
+    || hasPrivatePrefabInPage(doc, options?.privatePrefabs);
+  return { ...(root ? { root } : {}), refs: sorted, ...(isPrivate ? { private: true } : {}) };
+}
+
 /**
  * The entry of one published document: a page's root and, when the page renders on the server
  * (`ssr: true` on its root), the modules of its tree; a prefab's blocks (it renders within a page,
  * so whatever page it lands in decides whether the server renders — its blocks are named either way).
  */
-export function rootsEntryOf(kind: TContentKind, doc: unknown): IRootsEntry {
-  const refs = new Set<string>();
-  if (kind === 'prefabs') {
-    const root = (doc as { root?: INodeLike } | null)?.root;
-    for (const child of root?.children ?? []) serverRefsOf(child, refs);
-    if (root && isLinkable(root.fallback)) refs.add(root.fallback);
-    return { refs: [...refs].sort() };
-  }
-  // an address: the runner serves it, the site composes nothing of it
-  if (isEndpointDoc(doc)) {
-    const endpoint = endpointEntryOf(doc);
-    return { refs: [], ...(endpoint ? { endpoint } : {}) };
-  }
-  const page = (doc ?? {}) as INodeLike;
-  const root = isLinkable(page.reference) ? page.reference : undefined;
-  if (page.ssr === true) serverRefsOf(page, refs);
-  else if (isLinkable(page.fallback)) refs.add(page.fallback);
-  return { ...(root ? { root } : {}), refs: [...refs].sort() };
+export function rootsEntryOf(kind: TContentKind, doc: unknown, options?: IRootsEntryOptions): IRootsEntry {
+  return kind === 'prefabs' ? prefabRootsEntryOf(doc, options) : pageRootsEntryOf(doc, options);
 }
 
 /** the file with one entity's entry set (or removed, `entry` null) */
@@ -104,10 +177,15 @@ export function parseRoots(raw: unknown): IBlueprintManifest {
     const out: Record<string, IRootsEntry> = {};
     if (!value || typeof value !== 'object') return out;
     for (const [name, entry] of Object.entries(value as Record<string, unknown>)) {
-      const e = entry as { root?: unknown; refs?: unknown; endpoint?: unknown } | null;
+      const e = entry as { root?: unknown; refs?: unknown; endpoint?: unknown; private?: unknown } | null;
       if (!e || !Array.isArray(e.refs)) continue;
       const endpoint = e.endpoint === undefined ? null : parseEndpointEntry(e.endpoint);
-      out[name] = { ...(isLinkable(e.root) ? { root: e.root } : {}), refs: e.refs.filter(isLinkable), ...(endpoint ? { endpoint } : {}) };
+      out[name] = {
+        ...(isLinkable(e.root) ? { root: e.root } : {}),
+        refs: e.refs.filter(isLinkable),
+        ...(endpoint ? { endpoint } : {}),
+        ...(e.private === true ? { private: true } : {}),
+      };
     }
     return out;
   };

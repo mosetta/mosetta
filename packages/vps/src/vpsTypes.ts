@@ -1,6 +1,7 @@
 import type { INatsWebSocketLike } from '@mosetta/cluster-nats';
 import type { IRateLimiter } from '@mosetta/host-platform/host';
 import type { IRootProjectTemplateData } from '@mosetta/host-platform/wiring';
+import type { IResponseCache } from '@mosetta/server/types';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { IS3Credentials } from '@mosetta/stores';
 import type { ISqlDatabase } from '@mosetta/tenancy';
@@ -71,6 +72,8 @@ export interface IVpsEnv {
   readonly BUILDER_VERSION?: string;
   readonly EDGE_ISOLATES_DIR?: string;
   readonly EDGE_MAX_WARM_ISOLATES?: string;
+  readonly EDGE_HTML_CACHE_DIR?: string;
+  readonly EDGE_HTML_CACHE_MAX_MB?: string;
   readonly EGRESS_HOST?: string;
   readonly EGRESS_PORT?: string;
   readonly VPS_SUPERVISOR_TOKEN?: string;
@@ -116,6 +119,7 @@ export interface IVpsRuntime {
   readonly appDbPool?: IVpsNamespaceDatabasePool;
   readonly internalDbPool?: IVpsNamespaceDatabasePool;
   readonly rateLimiter?: IRateLimiter;
+  readonly responseCache?: IResponseCache | null;
   readonly natsWebSocketFactory?: (url: string) => INatsWebSocketLike;
   readonly fetchImpl?: typeof fetch;
   readonly waitUntil?: (work: Promise<unknown>) => void;

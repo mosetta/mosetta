@@ -44,6 +44,7 @@ export const ARTIFACT_STORE_CONTROL = 'public, max-age=31536000';
 export const RENDER_CONTROL_HEADER = 'x-mosetta-render-cache-control';
 export const MATCHED_ROUTE_HEADER = 'x-mosetta-matched-route';
 export const MATCHED_PAGE_HEADER = 'x-mosetta-matched-page';
+export const PRIVATE_PAGE_HEADER = 'x-mosetta-private-page';
 
 export const EMPTY_FTD: IFactoryTileDescriptor = { entities: [], catalog: {}, graph: graphOf({}) };
 
@@ -160,6 +161,7 @@ const INTERNAL_INWARD_HEADERS = [
   DESCRIBE_HEADER,
   MATCHED_ROUTE_HEADER,
   MATCHED_PAGE_HEADER,
+  PRIVATE_PAGE_HEADER,
 ] as const;
 
 /** Builds request headers safe to forward into an isolate, removing trust-boundary cookies and internal headers. */

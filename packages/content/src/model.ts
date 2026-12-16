@@ -127,6 +127,8 @@ export interface IPageDoc extends IBlueprintNodeDoc, Partial<IDraftFields> {
   readonly meta?: IPageMeta;
   readonly fallback?: string;
   readonly devOnly?: boolean;
+  /** Manual override marking this page as private (bypasses shared HTML cache and sets `private, no-store`). */
+  readonly private?: boolean;
   readonly history?: readonly IPageHistoryEntry[];
   readonly redo?: readonly IPageRedoEntry[];
 }

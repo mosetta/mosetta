@@ -8,8 +8,8 @@ import type { IPublishedRoute } from '@mosetta/content/paths';
 export { compareSpecificity, matchPattern, parsePattern, splitPath } from '@mosetta/core/internal';
 export type { IParsedPattern } from '@mosetta/core/internal';
 
-export interface IResolvedRoute {
-  readonly route: IPublishedRoute;
+export interface IResolvedRoute<TRoute extends IPublishedRoute = IPublishedRoute> {
+  readonly route: TRoute;
   readonly match: IRouteMatch;
 }
 
@@ -17,9 +17,9 @@ export class PatternRouter {
   private readonly parsed = new Map<string, IParsedPattern | null>();
 
   /** the most specific published route matching the URL — or null: an honest 404 */
-  resolve(routes: readonly IPublishedRoute[], url: URL | string): IResolvedRoute | null {
+  resolve<TRoute extends IPublishedRoute = IPublishedRoute>(routes: readonly TRoute[], url: URL | string): IResolvedRoute<TRoute> | null {
     const target = typeof url === 'string' ? new URL(url, 'http://route') : url;
-    let best: { parsed: IParsedPattern; resolved: IResolvedRoute } | null = null;
+    let best: { parsed: IParsedPattern; resolved: IResolvedRoute<TRoute> } | null = null;
     for (const route of routes) {
       const parsed = this.parse(route.pattern);
       if (!parsed) continue;

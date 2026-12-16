@@ -107,6 +107,7 @@ export function createContentSchemas(z: typeof Z): TContentSchemas {
     meta: createPageMetaSchema(z).optional(),
     fallback: canonicalReference.optional(),
     devOnly: z.boolean().optional(),
+    private: z.boolean().optional(),
     settings: settings.optional(),
     children: z.array(treeNode),
     ssr: z.boolean().optional(),

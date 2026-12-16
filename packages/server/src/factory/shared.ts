@@ -35,6 +35,7 @@ export {
   MATCHED_ROUTE_HEADER,
   modeOfIsolate,
   outward,
+  PRIVATE_PAGE_HEADER,
   privateDescriptorPathOf,
   PROVIDER_HEADER,
   RECOMPOSE_REFS_MAX,

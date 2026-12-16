@@ -33,7 +33,7 @@ export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
 export { DISABLED_EXTENSIONS_HEADER, disabledExtensionsOf, encodeDisabledExtensions } from './ssr/extensions';
 export { selectExtensionPointCandidates } from './factory/extensionPointGate';
 export type { IExtensionPointCandidate } from './factory/extensionPointGate';
-export { CACHEABLE_ID_RE, MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER } from './factory/shared';
+export { CACHEABLE_ID_RE, MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER, PRIVATE_PAGE_HEADER } from './factory/shared';
 export type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant, TStoreView } from './factory/shared';
 export type { IFactoryTelemetry };
 

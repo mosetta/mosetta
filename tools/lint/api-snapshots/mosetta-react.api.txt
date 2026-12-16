@@ -18,6 +18,7 @@ export interface IComponentSide<TSettings> {
   readonly definesSlots?: readonly string[] | undefined;
   readonly editorChrome?: boolean | undefined;
   readonly extendsSlot?: IExtensionSlotTarget | undefined;
+  readonly private?: boolean | undefined;
   readonly provides?: IRefProviderDeclaration<TSettings> | undefined;
 }
 export interface IExtensionSlotProps<TContext = unknown> {

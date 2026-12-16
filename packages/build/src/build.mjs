@@ -40,6 +40,7 @@ import {
   extractComponentDefaultSettings,
   extractEditorPreviewSize,
   normalizeComponentExtensions,
+  normalizeComponentPrivate,
   normalizeEditorPreviewSize,
 } from './preflight.mjs';
 import { describeTelemetryEvents, PALETTE_TELEMETRY_EVENTS_FILE, TELEMETRY_EVENTS_SUFFIX } from './telemetryEvents.mjs';
@@ -295,6 +296,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     let eventsFile = null;
     let describedEvents = null;
     let componentExtensions = null;
+    let componentPrivate = undefined;
     let editorPreviewSize = undefined;
     if (m.type === 'editor' && evaluate && /\bpreviewSize\b/.test(cached.jsCode)) {
       const extractedEditor = await memo(`editor-meta:${full}`, () => extractEditorPreviewSize({
@@ -306,13 +308,14 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       const stem = m.stem ?? path.posix.basename(m.name);
       settingsFile = m.settingsFile ?? path.join(path.dirname(m.file), `${stem}${SETTINGS_SUFFIX}`);
       const hasSettingsFile = fileSystem.exists(settingsFile);
-      const declaresExtension = /\b(?:definesSlots|extendsSlot)\b/.test(cached.jsCode);
+      const declaresMeta = /\b(?:definesSlots|extendsSlot|private)\b/.test(cached.jsCode);
       let extractedComponent = null;
-      if (evaluate && (hasSettingsFile || declaresExtension)) {
+      if (evaluate && (hasSettingsFile || declaresMeta)) {
         extractedComponent = await memo(`component-meta:${full}`, () => extractComponentDefaultSettings({
           jsCode: cached.jsCode, full, evaluate,
         }));
         componentExtensions = normalizeComponentExtensions(full, extractedComponent);
+        componentPrivate = normalizeComponentPrivate(full, extractedComponent);
       }
       if (hasSettingsFile) {
         if (evaluate) {
@@ -337,7 +340,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
           () => describeTelemetryEvents(fileSystem, eventsFile, { resolver, engine, evaluate, frameworkDir, sourceBase: root }));
       }
     }
-    return { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents, componentExtensions, editorPreviewSize };
+    return { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents, componentExtensions, componentPrivate, editorPreviewSize };
   });
 
   const editorPreviewSizeByTile = new Map();
@@ -349,7 +352,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
 
   const moduleResults = [];
   let skippedSettings = 0;
-  for (const { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents, componentExtensions, editorPreviewSize } of builtModules) {
+  for (const { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents, componentExtensions, componentPrivate, editorPreviewSize } of builtModules) {
     // the descriptor below gets AUGMENTED (edges to css entities, integrity) — the cached object
     // must stay untouched, otherwise edits would accumulate from iteration to iteration
     const r = { ...cached, descriptor: { ...cached.descriptor, dependencies: [...cached.descriptor.dependencies] } };
@@ -412,6 +415,9 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       }
       if (componentExtensions?.extendsSlot) {
         r.descriptor.extendsSlot = componentExtensions.extendsSlot;
+      }
+      if (componentPrivate === true) {
+        r.descriptor.private = true;
       }
       const pairedPreviewSize = editorPreviewSizeByTile.get(`${m.namespace}/${m.name}/${m.version}`);
       if (pairedPreviewSize !== undefined) {

@@ -708,16 +708,32 @@ describe('factory/gateAnswer (runAndCacheAnswer)', () => {
     await Promise.all(priv.pendingWork);
     expect(cache.entries.size).toBe(0);
 
-    // Authenticated request bypasses shared cache completely
-    const auth = makeContext({
+    // Private page bypasses shared cache completely and returns private, no-store
+    const privLine = makeContext({
       cache,
-      request: new Request('https://demo.mosetta.dev/hello', {
-        headers: { authorization: 'Bearer tok', [IDENTITY_HEADER]: 'user' },
+      line: { isPrivate: true },
+      request: new Request('https://demo.mosetta.dev/account', {
+        headers: { authorization: 'Bearer tok', [IDENTITY_HEADER]: 'user', cookie: 'session=alice', 'x-custom': 'yes' },
       }),
     });
-    await runAndCacheAnswer(auth.deps, auth.ctx);
-    await Promise.all(auth.pendingWork);
+    const privRes = await runAndCacheAnswer(privLine.deps, privLine.ctx);
+    await Promise.all(privLine.pendingWork);
+    expect(privRes.headers.get('cache-control')).toBe('private, no-store');
     expect(cache.entries.size).toBe(0);
+
+    // Public page strips cookies/auth/custom headers before SSR and shares edge cache
+    const pubCache = makeCache();
+    const pubWithAuth = makeContext({
+      cache: pubCache,
+      request: new Request('https://demo.mosetta.dev/hello', {
+        headers: { authorization: 'Bearer tok', [IDENTITY_HEADER]: 'user', cookie: '_ga=1; _fbp=2', 'x-custom': 'yes' },
+      }),
+    });
+    const pubRes = await runAndCacheAnswer(pubWithAuth.deps, pubWithAuth.ctx);
+    await Promise.all(pubWithAuth.pendingWork);
+    expect(pubRes.headers.get('cache-control')).toBe('private, no-cache');
+    expect(pubRes.headers.get('etag')).toMatch(/^W\/"[a-f0-9]{24}"$/);
+    expect(pubCache.entries.size).toBe(1);
 
     // Invalid engine hand-over header returns 502
     const badHandOver = makeContext({

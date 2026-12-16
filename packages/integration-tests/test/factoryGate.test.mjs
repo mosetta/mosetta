@@ -5,7 +5,9 @@
 // stores mapped, code fetched by store refs, composed with the universal glue. Run in plain node
 // with a fake Worker Loader that runs the glue; the REAL workerd path is covered by siteIsolate,
 // serverActionE2E and the workbench e2e.
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
@@ -34,6 +36,7 @@ const state = {
   catalog: '1', // the public catalog's generation — browser-only modules live only there
   generation: null, // the content's generation marker; null → 404 → nothing kept at the edge
   roots: ROOTS, // null → 404 → derived from the live revisions
+  routes: [], // optional published routes in manifest.json (e.g. private: true)
   published: [], // publish markers, for the derivation
   docs: {}, // `pages/<name>/versions/<rev>.json` → doc, for the derivation
   metas: {}, // published projection verifies the revision against its real metadata
@@ -49,6 +52,7 @@ const state = {
   engine: `const TAG = 'echo';
   let sideHits = 0;
   let queryHits = 0;
+  let htmlHits = 0;
   export default {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -70,6 +74,15 @@ const state = {
       if (url.pathname === '/bigrefs') return new Response('x'.repeat(200 * 1024), { status: 409, headers: { 'x-mosetta-recompose-refs': '1' } });
       if (url.pathname === '/greedy-refs') return new Response(JSON.stringify({ ids: ['${EXTRA}'] }), { status: 409, headers: { 'x-mosetta-recompose-refs': '1' } });
       if (url.pathname === '/query') return new Response('search=' + url.search + '|n=' + (++queryHits));
+      if (url.pathname === '/html-pub' || url.pathname === '/html-priv') {
+        const body = '<!doctype html><html><body>render=' + (++htmlHits)
+          + '|gen=' + String(request.headers.get('x-mosetta-content-generation'))
+          + '|cookie=' + String(request.headers.get('cookie'))
+          + '|custom=' + String(request.headers.get('x-custom'))
+          + '|auth=' + String(request.headers.get('authorization'))
+          + '</body></html>';
+        return new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      }
       if (url.pathname === '/forever') return new Response('kept', { headers: { 'cache-control': 'public, max-age=31536000, immutable' } });
       if (url.pathname === '/headers') {
         const headers = new Headers({ 'content-type': 'application/json' });
@@ -126,7 +139,11 @@ const state = {
         try { write = 'status ' + (await stub.put('pages/probe.json', '{}')).status; } catch (e) { write = 'refused: ' + e.message; }
       }
       const read = stub ? (await stub.get('config.json')).status : 'no stub';
-      return new Response(JSON.stringify({ intent: cap && cap.intent, write, read, body: await request.text() }));
+      const base = { intent: cap && cap.intent, write, read, body: await request.text() };
+      if (request.headers.has('x-action-echo')) {
+        return new Response(JSON.stringify({ ...base, cookie: request.headers.get('cookie'), custom: request.headers.get('x-custom') }));
+      }
+      return new Response(JSON.stringify(base));
     },
   };`,
 };
@@ -179,7 +196,7 @@ describe('the factory gate', () => {
           generation: state.generation ?? '',
           config: manifestConfig,
           icon: state.icon?.pointer ?? null,
-          routes: [],
+          routes: state.routes,
           gone: [],
           prefabs: {},
           roots: state.roots,
@@ -449,18 +466,27 @@ describe('the factory gate', () => {
     expect(identities.filter(one => one !== null).every(one => one === identity)).toBe(true);
   });
 
-  it('removes private authentication and scope context from pages and previews while actions keep their caller', async () => {
+  it('strips cookies/auth/custom headers on public pages while private previews and actions keep their caller', async () => {
     const headers = {
       authorization: 'Bearer site-test-key', 'x-mosetta-site': 'bridge-test-key',
       'x-mosetta-identity': JSON.stringify({ id: 'alice', may: [{ projectId: 'project', permission: '*', scopeId: '*' }] }),
       'x-mosetta-project-access': JSON.stringify({ projectId: 'project', scopeIds: ['common', 'private-blog'] }),
       cookie: 'mosetta-session=private-session; cart=1',
     };
-    for (const url of ['/private-carriers', '/private-carriers?previewToken=home.draft-one1']) {
-      const response = await call(url, { headers });
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ authorization: null, siteKey: null, identity: null, access: null, cookie: 'cart=1' });
-    }
+    const publicRes = await call('/private-carriers', { headers });
+    expect(publicRes.status).toBe(200);
+    expect(await publicRes.json()).toEqual({ authorization: null, siteKey: null, identity: null, access: null, cookie: null });
+
+    const previewRes = await call('/private-carriers?previewToken=home.draft-one1', { headers });
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(await previewRes.json()).toEqual({
+      authorization: 'Bearer site-test-key',
+      siteKey: null,
+      identity: headers['x-mosetta-identity'],
+      access: null,
+      cookie: 'cart=1',
+    });
     const probe = state.probe;
     state.probe = `export default { fetch(request) { return Response.json({
       authorization: request.headers.get('authorization'), siteKey: request.headers.get('x-mosetta-site'),
@@ -884,16 +910,25 @@ describe('the factory gate', () => {
     }
   });
 
-  it('the session cookie and the runner\'s own control headers never come from outside; the project\'s cookies do', async () => {
-    const res = await call('/headers', { headers: {
+  it('strips all cookies and custom headers on public pages while private previews keep project cookies and drop boundary cookies', async () => {
+    const pubRes = await call('/headers', { headers: {
+      cookie: 'theme=dark; mosetta-session=platform-wide-token; cart=1',
+      'x-test-identity': 'stripped-on-public',
+      'x-mosetta-recomposed': '1',
+      'x-mosetta-site-engine': OTHER_ENGINE,
+      'x-mosetta-content-generation': '"forged"',
+    } });
+    expect(await pubRes.json()).toEqual({ cookie: null, identity: null, recomposed: null, engine: null, generation: null });
+    const privRes = await call('/headers?previewToken=home.draft-one1', { headers: {
       cookie: 'theme=dark; mosetta-session=platform-wide-token; cart=1',
       'x-test-identity': 'kept',
       'x-mosetta-recomposed': '1',
       'x-mosetta-site-engine': OTHER_ENGINE,
       'x-mosetta-content-generation': '"forged"',
     } });
-    expect(await res.json()).toEqual({ cookie: 'theme=dark; cart=1', identity: 'kept', recomposed: null, engine: null, generation: null });
-    const alone = await call('/headers', { headers: { cookie: 'mosetta-session=platform-wide-token' } });
+    expect(privRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(await privRes.json()).toEqual({ cookie: 'theme=dark; cart=1', identity: 'kept', recomposed: null, engine: null, generation: null });
+    const alone = await call('/headers?previewToken=home.draft-one1', { headers: { cookie: 'mosetta-session=platform-wide-token' } });
     expect((await alone.json()).cookie, 'nothing left: no cookie header at all').toBeNull();
   });
 
@@ -911,5 +946,93 @@ describe('the factory gate', () => {
     const names = sites(shared.log);
     expect(names, 'a site per project').toHaveLength(2);
     expect(names.some((n) => n.includes('project-a')) && names.some((n) => n.includes('project-b'))).toBe(true);
+  });
+
+  it('caches public HTML on VPS disk via FsResponseCache, serves 304 without disk/worker, invalidates on publish, and bypasses private routes', async () => {
+    const bundledCache = await esbuild.build({
+      entryPoints: [path.resolve(here, '..', '..', 'vps', 'src', 'fsResponseCache.ts')],
+      bundle: true, format: 'esm', platform: 'node', target: 'es2022', external: ['node:*'], write: false, logLevel: 'silent',
+    });
+    const { FsResponseCache } = await importCode(bundledCache.outputFiles[0].text);
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-gate-fscache-'));
+    try {
+      const fsCache = new FsResponseCache({ dir: cacheDir, maxBytes: 4 * 1024 * 1024 });
+      state.generation = 'vps-html-1';
+      state.routes = [
+        { pattern: '/html-pub', name: 'htmlPub', rev: 1, blob: 'pages/htmlPub/versions/1.json' },
+        { pattern: '/html-priv', name: 'htmlPriv', rev: 1, blob: 'pages/htmlPriv/versions/1.json', private: true },
+      ];
+      const gate1 = new FactoryGate(fakeLoader(), origin, undefined, null, fsCache);
+      const r1 = await gate1.fetch(new Request('http://render:3000/html-pub', {
+        headers: { cookie: '_ga=GA1.1.1; _fbp=fb.1.2; session=leak', authorization: 'Bearer tok', 'x-custom': 'no' },
+      }));
+      expect(r1.status).toBe(200);
+      expect(r1.headers.get('cache-control')).toBe('private, no-cache');
+      const etag1 = r1.headers.get('etag');
+      expect(etag1).toMatch(/^W\/"[a-f0-9]{24}"$/);
+      const body1 = await r1.text();
+      expect(body1).toContain('cookie=null|custom=null|auth=null');
+      await settled();
+
+      // Fresh gate sharing the same FsResponseCache: disk hit, zero site isolates woken
+      const freshLoader = fakeLoader();
+      const gate2 = new FactoryGate(freshLoader, origin, undefined, null, fsCache);
+      const r2 = await gate2.fetch(new Request('http://render:3000/html-pub', {
+        headers: { cookie: '_ga=GA1.2.999; _fbp=fb.9.9', 'x-custom': 'different' },
+      }));
+      expect(r2.status).toBe(200);
+      expect(r2.headers.get('etag')).toBe(etag1);
+      expect(await r2.text()).toBe(body1);
+      expect(sites(freshLoader.log), 'disk cache hit wakes zero site isolates').toEqual([]);
+      expect(fsCache.stats().diskReads).toBe(1);
+
+      // Conditional 304 answered from in-memory metadata: 0 body, 0 disk reads, 0 worker wakeups
+      const diskReadsBefore304 = fsCache.stats().diskReads;
+      const r304 = await gate2.fetch(new Request('http://render:3000/html-pub', {
+        headers: { 'if-none-match': etag1, cookie: '_ga=other' },
+      }));
+      expect(r304.status).toBe(304);
+      expect(r304.headers.get('etag')).toBe(etag1);
+      expect(r304.headers.get('cache-control')).toBe('private, no-cache');
+      expect(await r304.text()).toBe('');
+      expect(fsCache.stats().diskReads, '304 does not touch disk').toBe(diskReadsBefore304);
+      expect(sites(freshLoader.log), '304 wakes zero site isolates').toEqual([]);
+
+      // Publish bumps generation -> new render & new ETag even when stale If-None-Match is sent
+      state.generation = 'vps-html-2';
+      const rAfterPublish = await gate2.fetch(new Request('http://render:3000/html-pub', {
+        headers: { 'if-none-match': etag1 },
+      }));
+      expect(rAfterPublish.status).toBe(200);
+      expect(rAfterPublish.headers.get('etag')).not.toBe(etag1);
+      expect(await rAfterPublish.text()).toContain('gen="g-vps-html-2"');
+      expect(sites(freshLoader.log), 'publish wakes the site isolate once').toHaveLength(1);
+
+      // Private route (private: true in manifest.json): bypasses cache, forwards cookies & custom headers, private no-store
+      const pAlice = await gate2.fetch(new Request('http://render:3000/html-priv', {
+        headers: { cookie: 'app=alice; mosetta-session=stripme', authorization: 'Bearer a', 'x-custom': 'alice-hdr' },
+      }));
+      expect(pAlice.status).toBe(200);
+      expect(pAlice.headers.get('cache-control')).toBe('private, no-store');
+      expect(await pAlice.text()).toContain('cookie=app=alice|custom=alice-hdr|auth=Bearer a');
+
+      const pBob = await gate2.fetch(new Request('http://render:3000/html-priv', {
+        headers: { cookie: 'app=bob', authorization: 'Bearer b', 'x-custom': 'bob-hdr' },
+      }));
+      expect(pBob.headers.get('cache-control')).toBe('private, no-store');
+      expect(await pBob.text()).toContain('cookie=app=bob|custom=bob-hdr|auth=Bearer b');
+
+      // ServerAction POST from a public page still receives full app cookies & custom headers
+      const actRes = await gate2.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, {
+        method: 'POST',
+        headers: { cookie: 'app=alice; mosetta-session=stripme', 'x-custom': 'act-hdr', 'x-action-echo': '1' },
+        body: 'payload',
+      }));
+      expect(await actRes.json()).toMatchObject({ cookie: 'app=alice', custom: 'act-hdr', body: 'payload' });
+    } finally {
+      state.generation = null;
+      state.routes = [];
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
   });
 });

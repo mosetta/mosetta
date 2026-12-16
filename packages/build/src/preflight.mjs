@@ -362,6 +362,20 @@ export function normalizeComponentExtensions(full, raw) {
   return { definesSlots, extendsSlot };
 }
 
+/**
+ * Validates and normalizes `private` extracted from a component or root component side.
+ * Throws a fatal preflight error when a tile declares a non-boolean `private` value.
+ */
+export function normalizeComponentPrivate(full, raw) {
+  const value = raw?.isPrivate;
+  if (value === undefined) return undefined;
+  if (typeof value === 'boolean') return value ? true : undefined;
+  throw createPreflightError(
+    'INVALID_PRIVATE_FLAG',
+    `${full}: invalid private declaration — expected a boolean (true or false)`,
+  );
+}
+
 const PREVIEW_SIZE_PRESETS = new Set(['compact', 'card', 'wide']);
 
 /**
@@ -530,6 +544,7 @@ let usedExternalStub = false;
 let value = undefined;
 let definesSlots = undefined;
 let extendsSlot = undefined;
+let isPrivate = undefined;
 try {
   globalThis.__mosetta__ = {};
   ${jsCode}
@@ -555,6 +570,9 @@ try {
       }
       if (spec.extendsSlot !== undefined && !containsStub(spec.extendsSlot)) {
         extendsSlot = spec.extendsSlot;
+      }
+      if (spec.private !== undefined && !containsStub(spec.private)) {
+        isPrivate = spec.private;
       }
       if (typeof spec.defaultSettings === 'function') {
         hasDefaultSettings = true;
@@ -584,10 +602,10 @@ try {
     }
   }
 }
-export const result = { isRoot, hasDefaultSettings, usedExternalStub, value, loadError, callError, definesSlots, extendsSlot };
+export const result = { isRoot, hasDefaultSettings, usedExternalStub, value, loadError, callError, definesSlots, extendsSlot, isPrivate };
 `;
   const evaluated = await evaluate(harness);
-  return evaluated?.result ?? { isRoot: false, hasDefaultSettings: false, usedExternalStub: false, value: undefined, loadError: null, callError: null, definesSlots: undefined, extendsSlot: undefined };
+  return evaluated?.result ?? { isRoot: false, hasDefaultSettings: false, usedExternalStub: false, value: undefined, loadError: null, callError: null, definesSlots: undefined, extendsSlot: undefined, isPrivate: undefined };
 }
 
 /**

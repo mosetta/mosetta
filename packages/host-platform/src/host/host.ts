@@ -31,6 +31,7 @@ import {
   withDisabledDistributions,
   withDisabledExtensions,
   withDraftAccess,
+  withPrivatePage,
   withPublicOrigin,
 } from './hostHeaders';
 import { handleExtensionPointHttp, isExtensionPointRequest, queryExtensionPoint } from './extensionPointBroker';
@@ -166,14 +167,16 @@ function prepareRunnerInward(
   config: IHostConfig,
   options: { readonly hasPreview: boolean; readonly lookKey: string | null },
 ): Request {
+  const url = new URL(admitted.url);
   const identified = ProjectAccess.withContext(withIdentity(admitted, null), {
     projectId: config.projectId ?? 'site',
     scopeIds: config.scopeIds ?? ['common'],
   });
-  return withDefaultIcon(withLook(withDraftAccess(withDisabledExtensions(withDisabledDistributions(
+  const isPrivatePage = !url.pathname.startsWith('/api/server-action/') && isEditingSurface(url, config);
+  return withDefaultIcon(withLook(withPrivatePage(withDraftAccess(withDisabledExtensions(withDisabledDistributions(
     withPublicOrigin(identified, config.publicOrigin),
-    disabledAtPath(new URL(admitted.url).pathname, config.disabledDistributions, config.renderDisabled),
-  ), config.disabledExtensions ?? []), options.hasPreview), options.lookKey));
+    disabledAtPath(url.pathname, config.disabledDistributions, config.renderDisabled),
+  ), config.disabledExtensions ?? []), options.hasPreview), isPrivatePage), options.lookKey));
 }
 
 function keepActionAlive(request: Request, url: URL, config: IHostConfig): boolean {

@@ -40,6 +40,8 @@ export interface IModuleDescriptor {
   readonly extendsSlot?: IExtensionSlotTarget;
   /** Optimal preview stage size declared on the tile's editor side (`compact`, `card`, `wide`, or `{ width, height? }`). */
   readonly previewSize?: TPreviewSize;
+  /** True when the tile requires per-visitor headers/cookies during SSR (disables shared HTML caching on pages using it). */
+  readonly private?: boolean;
 }
 
 export interface ICatalogEntry extends IModuleDescriptor {

@@ -13,6 +13,7 @@ import {
 import type { TContentKind, TPrefabType, TRevisionStatus } from './model';
 import { draftPath, draftsPrefix, entityPath, listPrefix, metaPath, versionPath } from './paths';
 import { rootsEntryOf } from './roots';
+import type { IRootsEntryOptions } from './roots';
 import { endpointSpecOf } from './endpoints';
 import { CONTENT_TRANSPORT_TOKEN, ContentTransportError } from './transport';
 import type { IContentTransport } from './transport';
@@ -177,9 +178,9 @@ export class ContentRepository {
 
   /** Promotes a draft into the next published version; `title` names the publication if given. */
   async publish(
-    ...args: [kind: TContentKind, name: string, draftId: string, title?: string]
+    ...args: [kind: TContentKind, name: string, draftId: string, title?: string, rootsOptions?: IRootsEntryOptions]
   ): Promise<number> {
-    const [kind, name, draftId, title] = args;
+    const [kind, name, draftId, title, rootsOptions] = args;
     const meta = await this.requireUnlocked(kind, name);
     const { doc } = await this.loadDraft(kind, name, draftId);
     if (kind === 'pages') await this.refuseFrozenRoute(name, (doc as { pattern?: unknown }).pattern);
@@ -201,7 +202,7 @@ export class ContentRepository {
       await this.sync.syncMarkers(name, { pattern, rev });
       if (typeof pattern === 'string') await this.sync.clearGone(pattern);
     }
-    await this.sync.syncRoots(kind, name, rootsEntryOf(kind, published));
+    await this.sync.syncRoots(kind, name, rootsEntryOf(kind, published, rootsOptions));
     await this.sync.markGeneration();
     return rev;
   }

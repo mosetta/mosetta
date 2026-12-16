@@ -1,25 +1,10 @@
-import {
-  ContentError,
-  contentBlobOf,
-  draftTitleOf,
-  endpointIssues,
-  endpointSpecOf,
-  isEndpointDoc,
-  MAX_PUBLISHED_BYTES,
-  pageAsPrefab,
-  pageReferences,
-  prefabAsPage,
-  publishedFormOf,
-  PublishValidationError,
-  referenceIssues,
-  revisionTitleOf,
-  startedPage,
-} from '@mosetta/content';
+import { ContentError, contentBlobOf, draftTitleOf, endpointIssues, endpointSpecOf, isEndpointDoc, MAX_PUBLISHED_BYTES, pageAsPrefab, pageReferences, prefabAsPage, publishedFormOf, PublishValidationError, referenceIssues, revisionTitleOf, startedPage } from '@mosetta/content';
 import type { TContentKind, IContentMutationTarget, IPageDoc, IPrefabDoc, TContentMutationResult } from '@mosetta/content';
 import { mediaReferences } from '@mosetta/content/media';
 import { SqlMediaLibrary } from '@mosetta/tenancy';
 import { PageEditEngine } from '@mosetta/content/pageEdits';
-import { rootsEntryOf } from '@mosetta/content/roots';
+import { privateTileIdsOf, rootsEntryOf } from '@mosetta/content/roots';
+import type { IRootsEntryOptions } from '@mosetta/content/roots';
 import { AccessPassPolicy, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
@@ -210,7 +195,31 @@ export async function executeSaveAction(ctx: ITargetActionContext, store: IStore
   return committed.ok ? { ok: true } : mapManifestFailure(committed);
 }
 
-async function validatePublishedDocument(ctx: ITargetActionContext, published: unknown): Promise<string | null> {
+async function privatePrefabsForRefs(
+  host: IContentActionHost,
+  projectId: string,
+  refs: readonly string[],
+): Promise<Set<string> | undefined> {
+  if (!refs.some((ref) => ref.includes('/prefab'))) return undefined;
+  const manifest = await host.manifests.buildManifest(projectId);
+  const flagged = Object.entries(manifest.roots.prefabs)
+    .filter(([, entry]) => entry.private === true)
+    .map(([prefabName]) => prefabName);
+  return flagged.length ? new Set(flagged) : undefined;
+}
+
+function buildRootsOptions(
+  privateTiles: Set<string> | undefined,
+  privatePrefabs: Set<string> | undefined,
+): IRootsEntryOptions | undefined {
+  if (!privateTiles?.size && !privatePrefabs?.size) return undefined;
+  return { ...(privateTiles?.size ? { privateTiles } : {}), ...(privatePrefabs?.size ? { privatePrefabs } : {}) };
+}
+
+async function validatePublishedDocument(
+  ctx: ITargetActionContext,
+  published: unknown,
+): Promise<{ readonly livePattern: string | null; readonly rootsOptions?: IRootsEntryOptions }> {
   const { host, projectId, entity } = ctx;
   const { kind, name } = entity;
   const issues: string[] = [];
@@ -219,26 +228,27 @@ async function validatePublishedDocument(ctx: ITargetActionContext, published: u
   const edited: IPageDoc = kind === 'prefabs' ? prefabAsPage(published as IPrefabDoc) : published as IPageDoc;
   const address = kind === 'pages' && isEndpointDoc(published);
   const refs = address ? [] : pageReferences(edited);
+  let privateTiles: Set<string> | undefined;
   if (address) {
     issues.push(...endpointIssues(edited));
   } else {
     const descriptors = await host.state.catalogue.descriptors(refs);
-    const known = new Set(descriptors.map((descriptor) => descriptor.id));
-    issues.push(...referenceIssues(refs, known, kind, name));
+    issues.push(...referenceIssues(refs, new Set(descriptors.map((d) => d.id)), kind, name));
     issues.push(...treeSettingsIssues(edited, blockSchemas(descriptors as readonly ICatalogSettingsEntry[])).map(settingsIssueLine));
+    privateTiles = privateTileIdsOf(descriptors);
   }
   const fromDrafts = (published as IPageDoc).previewOverride;
-  if (fromDrafts) {
-    issues.push(`this page shows blocks from drafts (${fromDrafts}) — release them, then take the released version in each block's version menu`);
-  }
+  if (fromDrafts) issues.push(`this page shows blocks from drafts (${fromDrafts}) — release them, then take the released version in each block's version menu`);
   let livePattern: string | null = null;
+  let privatePrefabs: Set<string> | undefined;
   if (kind === 'pages') {
     const pattern = (published as { pattern?: unknown }).pattern;
     livePattern = typeof pattern === 'string' ? pattern : null;
     issues.push(...await host.pagePublishIssues({ projectId, name, livePattern, refs }));
+    privatePrefabs = await privatePrefabsForRefs(host, projectId, refs);
   }
   if (issues.length > 0) throw new PublishValidationError(issues);
-  return livePattern;
+  return { livePattern, rootsOptions: buildRootsOptions(privateTiles, privatePrefabs) };
 }
 
 async function assertMediaPublishable(host: IContentActionHost, stored: unknown): Promise<void> {
@@ -266,14 +276,14 @@ export async function executePublishAction(ctx: ITargetActionContext, store: ISt
   await assertMediaPublishable(host, stored);
 
   const published = publishedFormOf(stored);
-  const livePattern = await validatePublishedDocument(ctx, published);
+  const { livePattern, rootsOptions } = await validatePublishedDocument(ctx, published);
   if (contentBlobOf(published).bytes.byteLength > MAX_PUBLISHED_BYTES) {
     throw new ContentError('TOO_LARGE', `${entity.kind}/${entity.name}: published document exceeds ${MAX_PUBLISHED_BYTES / 1024} KiB`);
   }
   const blob = await putIndexedBlob(host, store, published);
   const committed = await host.manifests.publish(check, {
     projectId, ...target, blobKey: blob.key, blobSha256: blob.sha256, pattern: livePattern,
-    rootsEntry: rootsEntryOf(entity.kind, published), generation: crypto.randomUUID(), draftId: draft.draftId, expectedDraftSeq: draft.seq,
+    rootsEntry: rootsEntryOf(entity.kind, published, rootsOptions), generation: crypto.randomUUID(), draftId: draft.draftId, expectedDraftSeq: draft.seq,
     title: revisionTitleOf(parsed.publishTitle),
     ...(entity.kind === 'pages' ? { endpoint: endpointSpecOf(published)?.kind ?? null } : {}),
   });

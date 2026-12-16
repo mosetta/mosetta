@@ -12,6 +12,7 @@ import type { IHttpFetcher } from '@mosetta/host-platform/internal';
 import { createDevIdp } from './devIdp';
 import type { IDevIdp } from './devIdp';
 import { EdgeRuntimeWorkerLoader, VPS_CAPABILITY_PATH } from './edgeRuntimeLoader';
+import { createVpsResponseCache } from './fsResponseCache';
 import { VpsApiGateway } from './vpsApiGateway';
 import { VpsAuthRouter } from './vpsAuthService';
 import { VpsClusterCoordinator } from './vpsClusterCoordinator';
@@ -259,6 +260,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   });
   apiGatewayRef = apiGateway;
 
+  const responseCache = createVpsResponseCache(env, runtime, parsePositiveInt);
   const platformHost = new VpsPlatformHost({
     config: cfg,
     providers,
@@ -269,6 +271,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     platformFetcher,
     identityConsumerEnv,
     fetchImpl: loopback.fetch,
+    responseCache,
     waitUntil: runtime.waitUntil,
   });
   platformHostRef = platformHost;

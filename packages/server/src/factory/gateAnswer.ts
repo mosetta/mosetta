@@ -1,13 +1,22 @@
-import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
+import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
-import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
-import { BLOCK_HEADER, ENDPOINT_HEADER, HostContextCodec, IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
+import { BLOCK_HEADER, ENDPOINT_HEADER, HostContextCodec } from '@mosetta/server-action/core';
 import { TRACE_ID_HEADER } from '@mosetta/telemetry-core';
-import { SITE_ICON_HEADER } from '../seo';
+import { PUBLIC_ORIGIN_HEADER, SITE_ICON_HEADER } from '../seo';
 import type { ServerTiming } from '../serverTiming';
-import { CACHE_KEY_PARAM, disabledDistributionsOf, pageCallerWord } from '../siteComposition';
+import { CACHE_KEY_PARAM, disabledDistributionsOf } from '../siteComposition';
 import { disabledExtensionsOf } from '../ssr/extensions';
 import type { IResponseCache } from '../types';
+import {
+  etagMatches,
+  isHtmlOrDocument,
+  markPrivateNoStoreResponse,
+  notModifiedResponse,
+  privateSiteInwardHeaders,
+  publicSiteInwardHeaders,
+  sharedFreshness,
+  weakEtagOf,
+} from './cachePolicy';
 import { buildSiteLine } from './gateRouting';
 import type { IGateDeps, ILineChosen, ISiteAsked } from './gateRouting';
 import type { IFactoryTelemetry } from './gateTelemetry';
@@ -28,19 +37,26 @@ interface IExecutionState {
   iso: ILineInstruction;
   engine: string | null;
   cacheKey: Request | null;
+  etagSeed: string | null;
 }
 
-function buildCacheKey(cache: IResponseCache | null, options: {
+interface IKeyInputs {
   readonly method: string;
   readonly address: URL;
   readonly iso: ILineInstruction;
   readonly epoch: string;
   readonly content: string | null;
-}): Request | null {
-  if (!cache || options.method !== 'GET' || !CACHEABLE_ID_RE.test(options.iso.cacheId)) return null;
+}
+
+function buildCanonicalKeyUrl(options: IKeyInputs): string | null {
+  if (options.method !== 'GET' || !CACHEABLE_ID_RE.test(options.iso.cacheId)) return null;
   const url = new URL(options.address);
   url.searchParams.set(CACHE_KEY_PARAM, `${options.iso.cacheId}@${options.epoch}${options.content ? `@${options.content}` : ''}@http2`);
-  return new Request(url.toString(), { method: 'GET' });
+  return url.toString();
+}
+
+function buildCacheKey(cache: IResponseCache | null, keyUrl: string | null): Request | null {
+  return cache && keyUrl ? new Request(keyUrl, { method: 'GET' }) : null;
 }
 
 function createReplayBuilder(ctx: {
@@ -53,7 +69,10 @@ function createReplayBuilder(ctx: {
 }): (flags: { recomposed?: boolean; engine?: string | null }) => Request {
   const method = ctx.line.call?.method ?? ctx.request.method;
   return (flags) => {
-    const headers = inwardHeaders(ctx.request.headers);
+    const siteIso = isSiteIsolate(ctx.currentIso());
+    const headers = siteIso
+      ? (ctx.line.isPrivate ? privateSiteInwardHeaders(ctx.request.headers) : publicSiteInwardHeaders(ctx.request.headers))
+      : inwardHeaders(ctx.request.headers);
     if (flags.recomposed) headers.set(RECOMPOSED_HEADER, '1');
     if (flags.engine) headers.set(SITE_ENGINE_HEADER, flags.engine);
     if (ctx.line.vouched) headers.set(CONTENT_GENERATION_HEADER, ctx.line.vouched);
@@ -61,42 +80,8 @@ function createReplayBuilder(ctx: {
     if (ctx.line.endpointWord) headers.set(ENDPOINT_HEADER, ctx.line.endpointWord);
     if (ctx.telemetry?.trace.traceId) headers.set(TRACE_ID_HEADER, ctx.telemetry.trace.traceId);
     if (ctx.line.call?.body) headers.set('content-type', 'application/json');
-    if (isSiteIsolate(ctx.currentIso())) {
-      headers.delete(SITE_HEADER);
-      headers.delete('authorization');
-      headers.delete(PROJECT_ACCESS_HEADER);
-      const who = pageCallerWord(headers.get(IDENTITY_HEADER));
-      if (who) headers.set(IDENTITY_HEADER, who);
-      else headers.delete(IDENTITY_HEADER);
-    }
     return new Request(ctx.line.call?.url ?? ctx.line.url.toString(), { method, headers, body: ctx.body, signal: ctx.request.signal });
   };
-}
-
-function freshnessSeconds(headers: Headers): number {
-  const directives = (headers.get('cache-control') ?? '').toLowerCase().split(',').map((part) => part.trim());
-  if (directives.some((part) => /^(?:private|no-store|no-cache)(?:\s*=|$)/.test(part))) return 0;
-  const getLifetime = (name: string): number | undefined => {
-    const values = directives.filter((part) => part.split('=')[0].trim() === name);
-    if (!values.length) return undefined;
-    const value = values[0].slice(name.length).trim().match(/^=\s*(?:"(\d+)"|(\d+))$/);
-    return values.length === 1 && value ? Number(value[1] ?? value[2]) : 0;
-  };
-  const date = Date.parse(headers.get('date') ?? '');
-  const age = Math.max(Number(headers.get('age') ?? 0), Number.isFinite(date) ? Math.floor((Date.now() - date) / 1000) : 0, 0);
-  const explicit = getLifetime('s-maxage') ?? getLifetime('max-age');
-  const expires = headers.get('expires');
-  if (explicit === undefined && expires !== null) return Math.min(600, Math.floor((Date.parse(expires) - Date.now()) / 1000));
-  return Math.min(600, (explicit ?? 600) - age);
-}
-
-/** The shared cache has URL-only keys and no revalidation operation. */
-function sharedFreshness(answer: Response): number {
-  const headers = answer.headers;
-  if (answer.status !== 200 || headers.has(RECOMPOSE_REFS_HEADER)
-    || headers.has(SITE_ENGINE_HEADER) || headers.has(DEGRADED_HEADER) || headers.has('set-cookie')
-    || headers.get('vary')?.trim()) return 0;
-  return freshnessSeconds(headers);
 }
 
 function encodeBoundedBlock(line: ILineChosen): string | null {
@@ -108,25 +93,56 @@ function encodeBoundedBlock(line: ILineChosen): string | null {
   return word;
 }
 
-function storeAnswerIfCacheable(deps: IGateDeps, ctx: IAnswerContext, options: { readonly cacheKey: Request | null; readonly answer: Response }): void {
-  if (!options.cacheKey) return;
-  const ttl = sharedFreshness(options.answer);
-  if (!(ttl > 0)) return;
-  const stored = new Response(options.answer.clone().body, options.answer);
-  stored.headers.set(RENDER_CONTROL_HEADER, options.answer.headers.get('cache-control') ?? '');
-  stored.headers.set('Cache-Control', `public, max-age=${Math.floor(ttl)}`);
-  ctx.waitUntil(deps.mosaicCache!.put(options.cacheKey, stored).catch(() => undefined));
+function contentTagFor(request: Request, line: ILineChosen, generation: string | null): string | null {
+  if (!generation) return null;
+  const icon = request.headers.get(SITE_ICON_HEADER);
+  const publicOrigin = request.headers.get(PUBLIC_ORIGIN_HEADER)?.replace(/\/+$/, '') ?? '';
+  let tag = icon ? `${generation}@${iconTagOf(icon)}` : generation;
+  if (publicOrigin && publicOrigin !== line.url.origin) tag = `${tag}@o${iconTagOf(publicOrigin)}`;
+  return tag;
 }
 
-async function matchEdgeCache(deps: IGateDeps, timing: ServerTiming, key: Request | null): Promise<Response | null> {
-  if (!key) return null;
-  return (await timing.measure('cache', () => deps.mosaicCache!.match(key).catch(() => undefined))) ?? null;
+async function matchEdgeCache(
+  deps: IGateDeps,
+  timing: ServerTiming,
+  options: { readonly key: Request | null; readonly ifNoneMatch: string | null },
+): Promise<Response | null> {
+  if (!options.key) return null;
+  const cache = deps.mosaicCache!;
+  const lookup = options.ifNoneMatch && cache.matchConditional
+    ? () => cache.matchConditional!(options.key!, options.ifNoneMatch!).catch(() => undefined)
+    : () => cache.match(options.key!).catch(() => undefined);
+  return (await timing.measure('cache', lookup)) ?? null;
+}
+
+async function finalizeCacheHit(
+  cached: Response,
+  ctx: IAnswerContext,
+  ifNoneMatch: string | null,
+): Promise<Response> {
+  if (cached.status === 304) {
+    ctx.telemetry?.trace.step('cache.hit', 'edge', { statusCode: 304 });
+    return asServed(cached);
+  }
+  const served = asServed(cached);
+  if (ifNoneMatch && etagMatches(ifNoneMatch, served.headers.get('etag'))) {
+    await served.body?.cancel();
+    ctx.telemetry?.trace.step('cache.hit', 'edge', { statusCode: 304 });
+    return notModifiedResponse(served.headers);
+  }
+  ctx.telemetry?.trace.step('cache.hit', 'edge', { statusCode: served.status });
+  return served;
 }
 
 async function switchToEngine(
   deps: IGateDeps,
   ctx: IAnswerContext,
-  options: { readonly next: string; readonly state: IExecutionState; readonly keyOf: (target: ILineInstruction) => Request | null },
+  options: {
+    readonly next: string;
+    readonly state: IExecutionState;
+    readonly keysOf: (target: ILineInstruction) => { readonly cacheKey: Request | null; readonly etagSeed: string | null };
+    readonly ifNoneMatch: string | null;
+  },
 ): Promise<Response | null> {
   if (!isEngineId(options.next)) return text(502, `mosetta factory gate: bad engine hand-over (${options.next})`);
   deps.engines.set(ctx.line.address, options.next);
@@ -143,25 +159,28 @@ async function switchToEngine(
   if (handed instanceof Response) return handed;
   options.state.iso = handed;
   options.state.engine = options.next;
-  options.state.cacheKey = options.keyOf(handed);
-  const found = await matchEdgeCache(deps, ctx.timing, options.state.cacheKey);
-  return found && !found.headers.has(SITE_ENGINE_HEADER) ? asServed(found) : null;
+  const nextKeys = options.keysOf(handed);
+  options.state.cacheKey = nextKeys.cacheKey;
+  options.state.etagSeed = nextKeys.etagSeed;
+  const found = await matchEdgeCache(deps, ctx.timing, { key: options.state.cacheKey, ifNoneMatch: options.ifNoneMatch });
+  return found && !found.headers.has(SITE_ENGINE_HEADER) ? finalizeCacheHit(found, ctx, options.ifNoneMatch) : null;
 }
 
 async function tryServeFromEdgeCache(
   deps: IGateDeps,
   ctx: IAnswerContext,
-  options: { readonly state: IExecutionState; readonly keyOf: (target: ILineInstruction) => Request | null },
+  options: {
+    readonly state: IExecutionState;
+    readonly keysOf: (target: ILineInstruction) => { readonly cacheKey: Request | null; readonly etagSeed: string | null };
+    readonly ifNoneMatch: string | null;
+  },
 ): Promise<Response | null> {
-  const cached = await matchEdgeCache(deps, ctx.timing, options.state.cacheKey);
+  const cached = await matchEdgeCache(deps, ctx.timing, { key: options.state.cacheKey, ifNoneMatch: options.ifNoneMatch });
   if (!cached) return null;
   const word = cached.headers.get(SITE_ENGINE_HEADER);
-  if (word === null) {
-    ctx.telemetry?.trace.step('cache.hit', 'edge', { statusCode: cached.status });
-    return asServed(cached);
-  }
+  if (word === null) return finalizeCacheHit(cached, ctx, options.ifNoneMatch);
   await cached.text();
-  return switchToEngine(deps, ctx, { next: word, state: options.state, keyOf: options.keyOf });
+  return switchToEngine(deps, ctx, { next: word, state: options.state, keysOf: options.keysOf, ifNoneMatch: options.ifNoneMatch });
 }
 
 async function runWithEngineHandOver(
@@ -169,47 +188,93 @@ async function runWithEngineHandOver(
   ctx: IAnswerContext,
   options: {
     readonly state: IExecutionState;
-    readonly keyOf: (target: ILineInstruction) => Request | null;
+    readonly keysOf: (target: ILineInstruction) => { readonly cacheKey: Request | null; readonly etagSeed: string | null };
     readonly replay: (flags: { recomposed?: boolean; engine?: string | null }) => Request;
+    readonly ifNoneMatch: string | null;
   },
-): Promise<Response> {
+): Promise<{ readonly response: Response; readonly fromCache: boolean }> {
   const { site, grants, timing, waitUntil } = ctx;
-  const { state, keyOf, replay } = options;
+  const { state, keysOf, replay, ifNoneMatch } = options;
   const invoke = (flags: { readonly engine?: string | null }) => deps.lines.runLearning({
     iso: state.iso, replay, flags, resolver: site.resolver, selector: site.selector,
     epoch: site.epoch, registry: site.registry, grants, timing, look: site.override?.key ?? null,
   });
   const first = await invoke(state.engine ? { engine: state.engine } : {});
-  if (state.engine !== null || !isSiteIsolate(state.iso) || !first.headers.has(SITE_ENGINE_HEADER)) return first;
+  if (state.engine !== null || !isSiteIsolate(state.iso) || !first.headers.has(SITE_ENGINE_HEADER)) {
+    return { response: first, fromCache: false };
+  }
   const word = first.headers.get(SITE_ENGINE_HEADER) ?? '';
   await first.body?.cancel();
   if (state.cacheKey && isEngineId(word)) waitUntil(deps.mosaicCache!.put(state.cacheKey, handOverRecord(word)).catch(() => undefined));
-  const moved = await switchToEngine(deps, ctx, { next: word, state, keyOf });
-  if (moved) return moved;
+  const moved = await switchToEngine(deps, ctx, { next: word, state, keysOf, ifNoneMatch });
+  if (moved) return { response: moved, fromCache: true };
   const second = await invoke({ engine: state.engine });
-  return second.headers.has(SITE_ENGINE_HEADER) ? text(502, 'mosetta factory gate: engine hand-over limit (1) exceeded') : second;
+  const final = second.headers.has(SITE_ENGINE_HEADER) ? text(502, 'mosetta factory gate: engine hand-over limit (1) exceeded') : second;
+  return { response: final, fromCache: false };
 }
 
-/** STAGE 3 — executes the chosen line with edge-cache lookup, engine hand-over, and caching. */
+function storeRenderedInCache(
+  deps: IGateDeps,
+  ctx: IAnswerContext,
+  options: { readonly cacheKey: Request | null; readonly answer: Response; readonly headers: Headers; readonly ttl: number },
+): void {
+  if (!options.cacheKey) return;
+  const stored = new Response(options.answer.clone().body, {
+    status: options.answer.status,
+    statusText: options.answer.statusText,
+    headers: options.headers,
+  });
+  stored.headers.set(RENDER_CONTROL_HEADER, options.headers.get('cache-control') ?? '');
+  stored.headers.set('Cache-Control', `public, max-age=${Math.floor(options.ttl)}`);
+  ctx.waitUntil(deps.mosaicCache!.put(options.cacheKey, stored).catch(() => undefined));
+}
+
+async function finalizeRenderedAnswer(
+  deps: IGateDeps,
+  ctx: IAnswerContext,
+  options: { readonly state: IExecutionState; readonly answer: Response; readonly ifNoneMatch: string | null },
+): Promise<Response> {
+  const { state, answer, ifNoneMatch } = options;
+  if (!isSiteIsolate(state.iso)) return answer;
+  if (ctx.line.isPrivate) return markPrivateNoStoreResponse(answer);
+  const ttl = sharedFreshness(answer);
+  if (!(ttl > 0)) {
+    return answer.headers.has(DEGRADED_HEADER) ? markPrivateNoStoreResponse(answer) : answer;
+  }
+  const etag = state.etagSeed ? await weakEtagOf(state.etagSeed) : null;
+  const headers = new Headers(answer.headers);
+  if (etag && !headers.has('etag')) headers.set('etag', etag);
+  if (isHtmlOrDocument(answer)) headers.set('cache-control', 'private, no-cache');
+  storeRenderedInCache(deps, ctx, { cacheKey: state.cacheKey, answer, headers, ttl });
+  if (ifNoneMatch && etagMatches(ifNoneMatch, headers.get('etag'))) {
+    await answer.body?.cancel();
+    return notModifiedResponse(headers);
+  }
+  return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
+}
+
+/** STAGE 3 — executes the chosen line with edge-cache lookup, engine hand-over, ETag/304, and caching. */
 export async function runAndCacheAnswer(deps: IGateDeps, ctx: IAnswerContext): Promise<Response> {
   const { request, site, line, telemetry } = ctx;
   const body = line.call?.body ?? (request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer());
   const blockWord = encodeBoundedBlock(line);
-  const icon = request.headers.get(SITE_ICON_HEADER);
-  const contentTag = site.generation ? (icon ? `${site.generation}@${iconTagOf(icon)}` : site.generation) : null;
-  const mayShare = !request.headers.has('authorization') && !request.headers.has('cookie')
-    && !request.headers.has(IDENTITY_HEADER)
-    && !/\b(?:no-cache|no-store|max-age=0)\b/i.test(request.headers.get('cache-control') ?? '');
-  const keyOf = (target: ILineInstruction): Request | null => (mayShare && site.generation && !site.override
-    ? buildCacheKey(deps.mosaicCache, { method: request.method, address: line.url, iso: target, epoch: site.epoch, content: contentTag })
-    : null);
-  const state: IExecutionState = { iso: line.iso, engine: null, cacheKey: keyOf(line.iso) };
+  const contentTag = contentTagFor(request, line, site.generation);
+  const mayShare = !line.isPrivate && !line.preview && !site.override;
+  const keysOf = (target: ILineInstruction): { readonly cacheKey: Request | null; readonly etagSeed: string | null } => {
+    const keyUrl = mayShare && site.generation
+      ? buildCanonicalKeyUrl({ method: request.method, address: line.url, iso: target, epoch: site.epoch, content: contentTag })
+      : null;
+    return { cacheKey: buildCacheKey(deps.mosaicCache, keyUrl), etagSeed: keyUrl };
+  };
+  const initialKeys = keysOf(line.iso);
+  const state: IExecutionState = { iso: line.iso, engine: null, cacheKey: initialKeys.cacheKey, etagSeed: initialKeys.etagSeed };
+  const ifNoneMatch = request.method === 'GET' ? request.headers.get('if-none-match') : null;
   const replay = createReplayBuilder({ request, line, body, blockWord, currentIso: () => state.iso, telemetry });
 
-  const edgeHit = await tryServeFromEdgeCache(deps, ctx, { state, keyOf });
+  const edgeHit = await tryServeFromEdgeCache(deps, ctx, { state, keysOf, ifNoneMatch });
   if (edgeHit) return edgeHit;
 
-  const answer = await runWithEngineHandOver(deps, ctx, { state, keyOf, replay });
-  storeAnswerIfCacheable(deps, ctx, { cacheKey: state.cacheKey, answer });
-  return answer;
+  const { response: answer, fromCache } = await runWithEngineHandOver(deps, ctx, { state, keysOf, replay, ifNoneMatch });
+  if (fromCache) return answer;
+  return finalizeRenderedAnswer(deps, ctx, { state, answer, ifNoneMatch });
 }

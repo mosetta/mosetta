@@ -156,7 +156,8 @@ export async function synthesizeManifest(env: IContentEnv): Promise<{ readonly b
   for (const name of await entityNames(env, 'pages')) {
     const live = await readLiveDoc(env, 'pages', name);
     if (!live) continue;
-    roots = withRootsEntry(roots, 'pages', name, rootsEntryOf('pages', live.doc));
+    const entry = rootsEntryOf('pages', live.doc);
+    roots = withRootsEntry(roots, 'pages', name, entry);
     if (typeof live.doc.pattern === 'string' && live.doc.pattern.startsWith('/')) {
       const spec = endpointSpecOf(live.doc);
       routes.push({
@@ -165,6 +166,7 @@ export async function synthesizeManifest(env: IContentEnv): Promise<{ readonly b
         rev: live.rev,
         blob: versionPath('pages', name, live.rev),
         ...(spec ? { endpoint: spec.kind } : {}),
+        ...(entry.private ? { private: true } : {}),
       });
     }
   }

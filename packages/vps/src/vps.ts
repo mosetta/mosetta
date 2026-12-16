@@ -8,6 +8,8 @@
 export { VPS_CLIENT_IP_HEADER, caddyClientIp } from './clientIp';
 export { InMemoryRateLimiter } from './rateLimiter';
 export type { IInMemoryRateLimiterOptions } from './rateLimiter';
+export { DEFAULT_HTML_CACHE_DIR, DEFAULT_HTML_CACHE_MAX_MB, FsResponseCache } from './fsResponseCache';
+export type { IFsResponseCacheFs, IFsResponseCacheOptions, IFsResponseCacheStats } from './fsResponseCache';
 export {
   VpsConfigError,
   VpsError,

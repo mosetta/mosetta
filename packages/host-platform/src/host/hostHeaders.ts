@@ -2,7 +2,7 @@ import type { IDisabledExtension } from '@mosetta/core/internal';
 import { parseTileId } from '@mosetta/core/naming';
 import { DRAFT_ACCESS_HEADER, HostContextCodec, SITE_HEADER } from '@mosetta/server-action/core';
 import type { ISiteCode } from '@mosetta/server-action/core';
-import { DISABLED_DISTRIBUTIONS_HEADER, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions } from '@mosetta/server/factoryGate';
+import { DISABLED_DISTRIBUTIONS_HEADER, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions, PRIVATE_PAGE_HEADER } from '@mosetta/server/factoryGate';
 import { PUBLIC_ORIGIN_HEADER } from '@mosetta/server/seo';
 import type { IResponseCache } from '@mosetta/server/types';
 import { crossOrigin } from './gateKeeper';
@@ -97,6 +97,14 @@ export function withDraftAccess(request: Request, allowed: boolean): Request {
   const headers = new Headers(request.headers);
   headers.delete(DRAFT_ACCESS_HEADER);
   if (allowed) headers.set(DRAFT_ACCESS_HEADER, '1');
+  return new Request(request, { headers });
+}
+
+/** Marks an editing surface or private-site page so FactoryGate bypasses shared HTML caching. */
+export function withPrivatePage(request: Request, isPrivate: boolean): Request {
+  const headers = new Headers(request.headers);
+  headers.delete(PRIVATE_PAGE_HEADER);
+  if (isPrivate) headers.set(PRIVATE_PAGE_HEADER, '1');
   return new Request(request, { headers });
 }
 

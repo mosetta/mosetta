@@ -36,6 +36,8 @@ export interface ITileDescriptor {
   readonly definesSlots?: readonly string[];
   /** Target UI extension slot this guest tile attaches to. */
   readonly extendsSlot?: IExtensionSlotTarget;
+  /** True when this tile requires per-visitor headers/cookies during SSR (disables shared HTML caching). */
+  readonly private?: boolean;
 }
 
 export type TTileDescriptors = Readonly<Record<string, ITileDescriptor>>;

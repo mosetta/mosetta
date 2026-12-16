@@ -30,6 +30,7 @@ import type { IPrivateServiceAdmission } from '@mosetta/host-platform/wiring';
 import { IdentityError } from '@mosetta/identity';
 import { HostMediaBridge, MediaAuthorityServer } from '@mosetta/media';
 import type { IHostContext } from '@mosetta/server/storeCapability';
+import type { IResponseCache } from '@mosetta/server/types';
 import {
   SERVICE_IO_INTERNAL_MIGRATIONS,
   SERVICE_TECHNICAL_INTERNAL_MIGRATIONS,
@@ -63,6 +64,7 @@ export interface IVpsPlatformHostOptions {
   readonly platformFetcher: IHttpFetcher;
   readonly identityConsumerEnv: IIdentityConsumerEnv;
   readonly fetchImpl: typeof fetch;
+  readonly responseCache?: IResponseCache | null;
   readonly waitUntil?: (work: Promise<unknown>) => void;
 }
 
@@ -120,6 +122,7 @@ export class VpsPlatformHost {
       platformFetcher: options.platformFetcher,
       identityConsumerEnv: options.identityConsumerEnv,
       baseExports,
+      responseCache: options.responseCache,
       waitUntil: options.waitUntil,
     });
     this.serveCabinet = cabinetHost.serve;
@@ -197,6 +200,7 @@ export class VpsPlatformHost {
       scheme: cfg.scheme,
       internalSecret: cfg.internalSecret,
       runnerPool: this.platformRunnerPool,
+      cache: () => this.opts.responseCache ?? null,
       databaseGrant: vpsDatabaseGrant,
       clientIp: caddyClientIp,
       platformConfig: (opts) => authorities.platformConfigOf(opts),

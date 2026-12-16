@@ -5,6 +5,7 @@ import type { TContentKind, IContentMeta, IBlueprintNodeDoc, IPageDoc, IPrefabDo
 import { publishedFormOf } from './model';
 import { endpointEntryOf, endpointSpecOf, isEndpointDoc, isReservedRoute } from './endpoints';
 import { prefabAsPage, projectNamespaceOf, unitOf } from './units';
+import { privateTileIdsOf } from './roots';
 import { CONFIG_PATH, metaPath } from './paths';
 import type { IContentTransport } from './transport';
 import type { TContentSchemas } from './schemas';
@@ -112,6 +113,7 @@ export class ContentPublisher {
     const edited = publicationPageOf(kind, doc);
     const address = kind === 'pages' && isEndpointDoc(doc);
     const refs = address ? [] : pageReferences(edited);
+    let privateTiles: Set<string> | undefined;
     if (address) {
       issues.push(...endpointIssues(edited));
     } else {
@@ -119,6 +121,7 @@ export class ContentPublisher {
       const known = new Set(descriptors.map((d) => d.id));
       issues.push(...referenceIssues(refs, known, kind, name));
       issues.push(...await this.settingsIssues(edited, descriptors));
+      privateTiles = privateTileIdsOf(descriptors);
     }
     const fromDrafts = (doc as IPageDoc).previewOverride;
     if (fromDrafts) issues.push(`this page shows blocks from drafts (${fromDrafts}) — release them, then take the released version in each block's version menu`);
@@ -133,6 +136,6 @@ export class ContentPublisher {
     }
 
     if (issues.length) throw new PublishValidationError(issues);
-    return this.content.publish(kind, name, draftId, title);
+    return this.content.publish(kind, name, draftId, title, privateTiles?.size ? { privateTiles } : undefined);
   }
 }

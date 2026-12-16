@@ -18,6 +18,7 @@ import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, ser
 import type { IMatchedEndpoint } from '../siteEndpoints';
 import type { IResponseCache } from '../types';
 import { serviceHandOver } from './gateTelemetry';
+import { isSiteLinePrivate } from './cachePolicy';
 import type { LineRunner } from './lineRunner';
 import { EMPTY_FTD, text } from './shared';
 import type { IGrants, StoreResolver } from './shared';
@@ -42,6 +43,7 @@ export interface ILineChosen {
   readonly iso: ILineInstruction;
   readonly url: URL;
   readonly preview: boolean;
+  readonly isPrivate?: boolean;
   readonly address: string;
   readonly disabled: readonly string[];
   readonly vouched: string | null;
@@ -98,12 +100,8 @@ export async function buildSiteLine(
     : await deps.knowledge.blueprintManifestFor(site.manager, site.selector, site.generation);
   const neededVersions = preview ? null : neededVersionsFromRoots(written);
   const read = await deps.knowledge.tileDescriptorFor({
-    manager: site.manager,
-    registry: site.registry,
-    selector: site.selector,
-    epoch: site.epoch,
-    override: site.override,
-    neededVersions,
+    manager: site.manager, registry: site.registry, selector: site.selector,
+    epoch: site.epoch, override: site.override, neededVersions,
   });
   const snap = read ?? EMPTY_FTD;
   if (!written) return text(503, 'mosetta factory gate: the content store did not answer — try again');
@@ -127,11 +125,8 @@ async function serveActionOffers(
   ctx: { readonly site: ISiteAsked; readonly disabled: readonly string[]; readonly timing: ServerTiming },
 ): Promise<Response> {
   const snap = await ctx.timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
-    manager: ctx.site.manager,
-    registry: ctx.site.registry,
-    selector: ctx.site.selector,
-    epoch: ctx.site.epoch,
-    neededVersions: new Map(),
+    manager: ctx.site.manager, registry: ctx.site.registry, selector: ctx.site.selector,
+    epoch: ctx.site.epoch, neededVersions: new Map(),
   }));
   if (!snap) return text(503, 'mosetta factory gate: the catalogs did not answer — try again');
   const services = servicesOffered(snap.entities, (id) => snap.privateTileHostOf?.has(id) ?? false);
@@ -259,6 +254,14 @@ async function resolveWrittenManifest(deps: IGateDeps, site: ISiteAsked, preview
   return deps.knowledge.blueprintManifestFor(site.manager, site.selector, site.generation);
 }
 
+async function normalizedRequestUrl(deps: IGateDeps, site: ISiteAsked, asked: URL): Promise<URL> {
+  if (asked.pathname.startsWith(ACTION_ROUTE_PREFIX)) return asked;
+  const ignored = site.manifest !== undefined
+    ? ignoredQueryOfManifest(site.manifest)
+    : await deps.knowledge.ignoredQueryFor(site.manager, site.selector, site.generation);
+  return normalizedSiteUrl(asked, ignored);
+}
+
 /** STAGE 2 — routes the request to offers, a site endpoint, a server action, or the site line. */
 export async function chooseLineFor(
   deps: IGateDeps,
@@ -267,11 +270,7 @@ export async function chooseLineFor(
   const { request, site, grants, timing } = ctx;
   const asked = new URL(request.url);
   const action = asked.pathname.startsWith(ACTION_ROUTE_PREFIX);
-  const url = action
-    ? asked
-    : normalizedSiteUrl(asked, site.manifest !== undefined
-      ? ignoredQueryOfManifest(site.manifest)
-      : await deps.knowledge.ignoredQueryFor(site.manager, site.selector, site.generation));
+  const url = await normalizedRequestUrl(deps, site, asked);
   const preview = url.searchParams.has('previewToken');
   const address = `${deps.scope}|${site.selector}:${site.epoch}:${preview ? 'preview' : 'live'}:${url.pathname}`;
   const disabled = disabledDistributionsOf(request.headers);
@@ -288,5 +287,10 @@ export async function chooseLineFor(
   const iso = await timing.measure('route', () => buildSiteLine(deps, {
     site, preview, engine: deps.engines.peek(address) ?? null, url, disabled, disabledExtensions, readAlready: written,
   }));
-  return iso instanceof Response ? iso : { ...chosen, iso, block: null, endpointWord: null };
+  if (iso instanceof Response) return iso;
+  const isPrivate = isSiteLinePrivate({
+    request, url, preview, selector: site.selector, overrideKey: site.override?.key ?? null,
+    hasViewKey: Boolean(grants.viewKey), manifest: site.manifest, written, knowledge: deps.knowledge,
+  });
+  return { ...chosen, iso, isPrivate, block: null, endpointWord: null };
 }

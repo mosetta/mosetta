@@ -13,6 +13,7 @@ import {
 import type { IPortableProjectEnv } from '@mosetta/host-platform/wiring';
 import { HostMediaBridge } from '@mosetta/media';
 import type { IHostContext } from '@mosetta/server/storeCapability';
+import type { IResponseCache } from '@mosetta/server/types';
 import { VPS_CLIENT_IP_HEADER, caddyClientIp } from './clientIp';
 import type { EdgeRuntimeWorkerLoader } from './edgeRuntimeLoader';
 import { createVpsHostContext, createVpsHostExports } from './exportsBridge';
@@ -33,6 +34,7 @@ export interface IVpsCabinetHostOptions {
   readonly platformFetcher: IHttpFetcher;
   readonly identityConsumerEnv: IIdentityConsumerEnv;
   readonly baseExports: IVpsHostExportsOptions;
+  readonly responseCache?: IResponseCache | null;
   readonly waitUntil?: (work: Promise<unknown>) => void;
 }
 
@@ -77,7 +79,7 @@ export class VpsCabinetHost {
         databaseGrant: vpsDatabaseGrant,
         clientIp: caddyClientIp,
       }),
-      runner: (config) => this.runnerCache.get(config),
+      runner: (config) => this.runnerCache.get(config, this.opts.responseCache ?? null),
       identityDiscovery: (req) => hostIdentityDiscoveryFor(req, cfg.authOrigin, cfg.allowInsecure),
       createIdentity: (req, config) => (cfg.authOrigin
         ? new IdentityHostAccess(req, config.projectId ?? 'site', identityConsumerEnv, { editPages: config.editPages })

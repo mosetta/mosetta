@@ -164,7 +164,8 @@ export async function deploy(root, { registryFile, content = false, forceContent
           if (!doc) continue;
           const blob = contentMod.contentBlobOf(doc);
           blobs.set(blob.key, blob.bytes);
-          roots = contentMod.withRootsEntry(roots, 'pages', name, contentMod.rootsEntryOf('pages', doc));
+          const pageEntry = contentMod.rootsEntryOf('pages', doc);
+          roots = contentMod.withRootsEntry(roots, 'pages', name, pageEntry);
           if (typeof doc.pattern === 'string' && doc.pattern.startsWith('/')) {
             const spec = contentMod.endpointSpecOf(doc);
             routes.push({
@@ -173,6 +174,7 @@ export async function deploy(root, { registryFile, content = false, forceContent
               rev: meta.live,
               blob: blob.key,
               ...(spec ? { endpoint: spec.kind } : {}),
+              ...(pageEntry.private ? { private: true } : {}),
             });
           }
         }

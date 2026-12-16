@@ -94,6 +94,8 @@ export interface ISiteManifestRoute {
   readonly rev: number;
   readonly blob: string;
   readonly endpoint?: 'handler' | 'action';
+  /** True when the route contains a `private: true` tile or manual `private: true` override. */
+  readonly private?: boolean;
 }
 
 export interface ISiteManifestPrefab {
@@ -197,15 +199,25 @@ function parseManifestIcon(raw: unknown): ISiteManifestIcon | null | 'invalid' {
   return { tag: rawIcon.tag, type: rawIcon.type };
 }
 
+function isRouteIdentityValid(r: Record<string, unknown>): boolean {
+  return typeof r.pattern === 'string' && r.pattern.startsWith('/')
+    && typeof r.name === 'string' && ENTITY_NAME_RE.test(r.name)
+    && typeof r.rev === 'number' && Number.isSafeInteger(r.rev) && r.rev >= 1;
+}
+
 function parseManifestRoute(item: unknown): ISiteManifestRoute | null {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
   const r = item as Record<string, unknown>;
-  if (typeof r.pattern !== 'string' || !r.pattern.startsWith('/')) return null;
-  if (typeof r.name !== 'string' || !ENTITY_NAME_RE.test(r.name)) return null;
-  if (typeof r.rev !== 'number' || !Number.isSafeInteger(r.rev) || r.rev < 1) return null;
-  if (!manifestBlobAllowed('pages', r.name, r.rev, r.blob)) return null;
+  if (!isRouteIdentityValid(r) || !manifestBlobAllowed('pages', r.name as string, r.rev as number, r.blob)) return null;
   const endpoint = r.endpoint === 'handler' || r.endpoint === 'action' ? r.endpoint : undefined;
-  return { pattern: r.pattern, name: r.name, rev: r.rev, blob: r.blob as string, ...(endpoint ? { endpoint } : {}) };
+  return {
+    pattern: r.pattern as string,
+    name: r.name as string,
+    rev: r.rev as number,
+    blob: r.blob as string,
+    ...(endpoint ? { endpoint } : {}),
+    ...(r.private === true ? { private: true } : {}),
+  };
 }
 
 function parseSingleManifestPrefab(name: string, value: unknown): ISiteManifestPrefab | null {

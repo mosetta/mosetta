@@ -19,7 +19,9 @@
  * translations for texts — and `useSettings` resolves the reference before the block sees it.
  * `provides` makes the block such a provider: a name and a pure adapter over its own settings that
  * other blocks' settings may reference as `{ "$ref": "<name>/<key>" }`. `editorChrome` says the
- * editor side has a part for the page's toolbar.
+ * editor side has a part for the page's toolbar. `private` marks a tile whose SSR render requires
+ * per-visitor request headers (cookies, Authorization, or custom headers); pages containing a
+ * private tile bypass shared HTML caching and are served with `Cache-Control: private, no-store`.
  */
 
 /**
@@ -94,6 +96,12 @@ export interface IComponentSide<TSettings> {
   readonly definesSlots?: readonly string[];
   /** Target UI extension slot this guest tile attaches to. */
   readonly extendsSlot?: IExtensionSlotTarget;
+  /**
+   * Marks this tile as requiring per-visitor request headers (cookies, Authorization, or custom
+   * headers) during SSR. Pages containing a private tile bypass shared HTML caching and are served
+   * with `Cache-Control: private, no-store`.
+   */
+  readonly private?: boolean;
 }
 
 /**
@@ -250,6 +258,11 @@ export interface IRootComponentSide {
   mount: (element: HTMLElement, options: IMountOptions) => IMountHandle;
   /** Named UI extension slots this root chrome opens via `<ExtensionSlot>`. */
   readonly definesSlots?: readonly string[];
+  /**
+   * Marks this root tile as requiring per-visitor request headers during SSR. Pages using a
+   * private root bypass shared HTML caching and are served with `Cache-Control: private, no-store`.
+   */
+  readonly private?: boolean;
 }
 
 export function defineRootComponentSide(module: IRootComponentSide): IRootComponentSide {
