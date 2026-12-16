@@ -3,7 +3,7 @@ import type { ISiteManifest } from '@mosetta/content/manifest';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { IDENTITY_HEADER } from '@mosetta/server-action/core';
 import { RequestTrace } from '@mosetta/telemetry-core';
-import { isPrivateSiteRoute, etagMatches } from '../src/factory/cachePolicy';
+import { isPrivateSiteRoute, etagMatches, sharedFreshness } from '../src/factory/cachePolicy';
 import { runAndCacheAnswer } from '../src/factory/gateAnswer';
 import type { IGateDeps, ILineChosen, ISiteAsked } from '../src/factory/gateRouting';
 import { PRIVATE_PAGE_HEADER } from '../src/factory/shared';
@@ -359,5 +359,14 @@ describe('PM-0085 HTML caching, public SSR stripping, private tiles, and ETag/30
       request: new Request('https://demo.test/', { headers: { [PRIVATE_PAGE_HEADER]: '1' } }),
       url: new URL('https://demo.test/'),
     })).toBe(true);
+  });
+
+  it('allows transport Vary: Accept-Encoding from edge runtimes while skipping non-encoding Vary headers', () => {
+    expect(sharedFreshness(new Response('<html/>', { headers: { 'content-type': 'text/html' } }))).toBe(600);
+    expect(sharedFreshness(new Response('<html/>', { headers: { 'content-type': 'text/html', vary: 'Accept-Encoding' } }))).toBe(600);
+    expect(sharedFreshness(new Response('<html/>', { headers: { 'content-type': 'text/html', vary: ' accept-encoding ' } }))).toBe(600);
+    expect(sharedFreshness(new Response('<html/>', { headers: { 'content-type': 'text/html', vary: 'Accept-Encoding, Accept-Language' } }))).toBe(0);
+    expect(sharedFreshness(new Response('<html/>', { headers: { 'content-type': 'text/html', vary: 'Accept-Language' } }))).toBe(0);
+    expect(sharedFreshness(new Response('<html/>', { headers: { 'content-type': 'text/html', vary: '*' } }))).toBe(0);
   });
 });

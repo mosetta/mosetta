@@ -122,12 +122,21 @@ function freshnessSeconds(headers: Headers): number {
   return Math.min(600, (explicit ?? 600) - age);
 }
 
+function hasUncacheableVary(headers: Headers): boolean {
+  const raw = headers.get('vary');
+  if (!raw) return false;
+  return raw.split(',').some((part) => {
+    const name = part.trim().toLowerCase();
+    return Boolean(name) && name !== 'accept-encoding';
+  });
+}
+
 /** Shared-cache freshness TTL in seconds; 0 when the response must not enter the shared HTML cache. */
 export function sharedFreshness(answer: Response): number {
   const headers = answer.headers;
   if (answer.status !== 200 || headers.has(RECOMPOSE_REFS_HEADER)
     || headers.has(SITE_ENGINE_HEADER) || headers.has(DEGRADED_HEADER) || headers.has('set-cookie')
-    || headers.get('vary')?.trim()) return 0;
+    || hasUncacheableVary(headers)) return 0;
   return freshnessSeconds(headers);
 }
 

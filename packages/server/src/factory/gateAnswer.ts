@@ -224,6 +224,7 @@ function storeRenderedInCache(
     statusText: options.answer.statusText,
     headers: options.headers,
   });
+  stored.headers.delete('vary');
   stored.headers.set(RENDER_CONTROL_HEADER, options.headers.get('cache-control') ?? '');
   stored.headers.set('Cache-Control', `public, max-age=${Math.floor(options.ttl)}`);
   ctx.waitUntil(deps.mosaicCache!.put(options.cacheKey, stored).catch(() => undefined));
