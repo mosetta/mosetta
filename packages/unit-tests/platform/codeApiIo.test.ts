@@ -47,7 +47,9 @@ async function setup(target = 'palettes/project', withSourcePin = false, retry?:
     weakArtifacts: false,
     afterArtifact: undefined as ((path: string) => Promise<void>) | undefined,
   };
-  const send: typeof fetch = async (input, init) => {
+  async function send(this: unknown, input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
+    // Native Worker fetch rejects calls with a store instance as its receiver.
+    if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
     const request = new Request(input, init), path = new URL(request.url).pathname;
     physical.push({ method: request.method, path, authorization: request.headers.get('authorization') });
     if (retry) return retry.send(request);
@@ -69,7 +71,7 @@ async function setup(target = 'palettes/project', withSourcePin = false, retry?:
     objects.set(path, await request.text());
     if (artifact && !path.includes('/releases/bindings/')) await control.afterArtifact?.(decodeURIComponent(path));
     return new Response(null, { status: 200, headers: { etag: '"fixture"' } });
-  };
+  }
   const codePort = (opened: { operation: typeof operation; handle: object; catalogue: SqlProjectCataloguePublish; executor: SqlProjectIo }, releaseStores = { public: pair[0], private: pair[1] }) => ({
     fetch: (request: Request) => codeIoFetch(request, () => Promise.resolve({ operation: 'release.push', ...releaseStores,
       physical: { ...opened, providerGeneration: opened.operation.target.providerGeneration, releaseStores } }), send),
@@ -291,7 +293,8 @@ describe('immutable package release on weak artifact storage', () => {
 
     const resumed = await code.fetch(await pushPalette('accepted server'), { CODE_IO: await f.anotherPort() });
     expect(resumed.status).toBe(200);
-    const publicStore = { get: (key: string) => f.send(`https://s3.test/code/public/${key.split('/').map(encodeURIComponent).join('/')}`) };
+    const { send } = f;
+    const publicStore = { get: (key: string) => send(`https://s3.test/code/public/${key.split('/').map(encodeURIComponent).join('/')}`) };
     const manifest = await (await publicStore.get(releaseFiles.manifest)).json();
     expect(await readStoreCatalog(publicStore)).toEqual(manifest.entities);
     const publicModule = await publicStore.get(releaseFiles.component);

@@ -118,7 +118,7 @@ export class RootCodeStore implements IStoreCapability {
     this.side = provider.store === 'public-code' ? 'public' : 'private';
     this.operation = operation;
     this.context = context;
-    this.send = send;
+    this.send = send.bind(globalThis);
     this.palette = context.operation.target.name.startsWith('palettes/')
       ? context.operation.target.name.slice('palettes/'.length)
       : undefined;
