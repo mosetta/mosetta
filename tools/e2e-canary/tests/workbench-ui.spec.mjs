@@ -445,17 +445,20 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await overlayDel.click();
         await expect(tree.getByTestId('tree-node-row')).toHaveCount(countBefore, { timeout: 15_000 });
 
-        // Reorder a block inside Tree view (hover row -> click tree-move-button -> hover move-zone -> click tree-move-tip).
-        const movableRow = tree.getByTestId('tree-node-row').filter({ has: ownerPage.getByTestId('tree-move-button') }).last();
+        // A pointer starts a drag. Use keyboard activation for the accessible position chooser.
+        const rows = tree.getByTestId('tree-node-row');
+        const treeOrder = () => rows.evaluateAll((items) => items.map((item) => [item.dataset.nodeId, item.dataset.depth]));
+        const beforeMove = await treeOrder();
+        const movableRow = rows.filter({ has: ownerPage.getByTestId('tree-move-button') }).last();
         await expect(movableRow).toBeVisible({ timeout: 15_000 });
         await movableRow.hover();
-        await movableRow.getByTestId('tree-move-button').click();
-        const moveZone = tree.locator('.tree-view__move-zone').first();
-        await expect(moveZone).toBeAttached({ timeout: 10_000 });
-        await moveZone.hover();
-        const tip = moveZone.getByTestId('tree-move-tip');
-        await expect(tip).toBeVisible({ timeout: 10_000 });
-        await tip.click();
+        await movableRow.getByTestId('tree-move-button').press('Enter');
+        const tip = tree.getByTestId('tree-move-tip').first();
+        await expect(tip).toBeFocused({ timeout: 10_000 });
+        await tip.press('Enter');
+        await expect(tip).toHaveCount(0);
+        await expect(rows).toHaveCount(countBefore);
+        await expect.poll(treeOrder).not.toEqual(beforeMove);
 
         // Inspector toggle & Fullscreen toggle.
         const inspectToggle = ownerPage.getByTestId('canvas-inspect-toggle');
