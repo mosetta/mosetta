@@ -92,18 +92,21 @@ export function stripHeavyFields(descriptor, options = {}) {
   if (Array.isArray(telemetryEvents) && telemetryEvents.length > 0) out.hasTelemetryEvents = true;
   if (Array.isArray(paletteTelemetryEvents) && paletteTelemetryEvents.length > 0) out.hasPaletteTelemetryEvents = true;
   if (options.hasEditor) out.hasEditor = true;
+  if (options.previewSize !== undefined && out.previewSize === undefined) out.previewSize = options.previewSize;
   return out;
 }
 
-function editorFacetKeys(entities) {
-  const keys = new Set();
+function editorFacetMeta(entities) {
+  const meta = new Map();
   for (const entity of entities) {
     const ref = entity?.reference;
     if (ref?.type === 'editor' && ref.namespace && ref.name && ref.version) {
-      keys.add(`${ref.namespace}/${ref.name}/${ref.version}`);
+      meta.set(`${ref.namespace}/${ref.name}/${ref.version}`, {
+        previewSize: entity.previewSize,
+      });
     }
   }
-  return keys;
+  return meta;
 }
 
 function collectTransitiveDeps(roots, depMap) {
@@ -174,7 +177,7 @@ export function buildSideCatalog(entities, options = {}) {
   const allDeps = new Map(extraDeps ? Object.entries(extraDeps) : []);
   for (const [id, dep] of deps) allDeps.set(id, dep);
 
-  const editors = editorFacetKeys(entities ?? []);
+  const editors = editorFacetMeta(entities ?? []);
   const palettes = {};
   const manifests = new Map();
 
@@ -182,8 +185,11 @@ export function buildSideCatalog(entities, options = {}) {
     const stripped = bucket.items.map((item) => {
       const ref = item.reference;
       const isComponent = ref?.type === 'component';
-      const hasEditor = isComponent && editors.has(`${ref.namespace}/${ref.name}/${ref.version}`);
-      return stripHeavyFields(item, { hasEditor });
+      const editorMeta = isComponent ? editors.get(`${ref.namespace}/${ref.name}/${ref.version}`) : undefined;
+      return stripHeavyFields(item, {
+        hasEditor: Boolean(editorMeta),
+        ...(editorMeta?.previewSize !== undefined ? { previewSize: editorMeta.previewSize } : {}),
+      });
     });
     const usedDeps = includeDeps ? collectTransitiveDeps(stripped, allDeps) : [];
     manifests.set(releaseManifestKeyOf(bucket.pkg, bucket.version), {

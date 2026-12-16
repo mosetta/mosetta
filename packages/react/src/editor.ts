@@ -12,7 +12,15 @@
  */
 
 export { defineEditorSide } from './utils/definers';
-export type { IBlockVariant, IEditorSide, IPreviewTree, TPreviewSpec } from './utils/definers';
+export type {
+  IBlockVariant,
+  IEditorSide,
+  IPreviewSizeDimensions,
+  IPreviewTree,
+  TPreviewSize,
+  TPreviewSizePreset,
+  TPreviewSpec,
+} from './utils/definers';
 export { useRawSettings } from './hooks/NodeContext';
 export { useSettingsDraft } from './hooks/useSettingsDraft';
 export type { ISettingsDraft } from './hooks/useSettingsDraft';

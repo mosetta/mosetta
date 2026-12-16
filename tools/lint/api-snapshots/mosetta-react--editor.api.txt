@@ -1,5 +1,5 @@
 // Author SDK API Snapshot — @mosetta/react/editor
-// Frozen public surface (26 public exports; 0 @internal excluded)
+// Frozen public surface (29 public exports; 0 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export declare function BlockInspector({ tab, children }: { tab?: TInspectorTab; children?: ReactNode; }): ReactNode;
 export declare function defineEditorSide<TSettings = { [x: string]: unknown; }>(module: IEditorSide<TSettings>): IEditorSide<TSettings>;
@@ -18,6 +18,7 @@ export interface IEditorSide<TSettings = Record<string, unknown>> {
   readonly Endpoint?: FC | undefined;
   readonly preview?: TPreviewSpec | undefined;
   readonly previewServices?: readonly TConstructable[] | undefined;
+  readonly previewSize?: TPreviewSize | undefined;
   readonly upgrade?: ((settings: Record<string, unknown>, from: string) => Partial<TSettings>) | undefined;
   readonly variants?: readonly IBlockVariant<TSettings>[] | undefined;
 }
@@ -25,6 +26,10 @@ export interface IMediaUpload {
   preview?(reference: string): string | null;
   publish?(reference: string): Promise<string>;
   upload(file: File, onProgress?: (fraction: number) => void): Promise<string>;
+}
+export interface IPreviewSizeDimensions {
+  readonly height?: number | undefined;
+  readonly width: number;
 }
 export interface IPreviewTree {
   readonly children: readonly IBlueprintNode[];
@@ -53,6 +58,8 @@ export interface ISettingsDraft<TSettings = Record<string, unknown>> {
 export declare function PageInspector({ children }: { children?: ReactNode; }): ReactNode;
 export type TEditorPlacement = 'settings' | 'chrome' | 'endpoint';
 export type TInspectorTab = 'main' | 'styles' | 'other' | (string & {});
+export type TPreviewSize = TPreviewSizePreset | IPreviewSizeDimensions;
+export type TPreviewSizePreset = 'compact' | 'card' | 'wide';
 export type TPreviewSpec = 'self' | IPreviewTree;
 export declare function useEditorEndpoint(): IEditorEndpoint | null;
 export declare function useEditorPlacement(): TEditorPlacement;

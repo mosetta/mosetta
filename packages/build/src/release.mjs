@@ -314,18 +314,23 @@ function isGeneratedCatalogKey(key) {
 }
 
 function normalizeBuiltCatalog(entities) {
-  const editors = new Set();
+  const editors = new Map();
   for (const entity of entities ?? []) {
     const ref = entity?.reference;
     if (ref?.type === 'editor' && ref.namespace && ref.name && ref.version) {
-      editors.add(`${ref.namespace}/${ref.name}/${ref.version}`);
+      editors.set(`${ref.namespace}/${ref.name}/${ref.version}`, entity.previewSize);
     }
   }
   return (entities ?? []).map((entity) => {
     if (!entity || typeof entity !== 'object') return entity;
     const ref = entity.reference;
-    const hasEditor = ref?.type === 'component' && editors.has(`${ref.namespace}/${ref.name}/${ref.version}`);
-    return stripHeavyFields(entity, { hasEditor });
+    const key = ref?.type === 'component' ? `${ref.namespace}/${ref.name}/${ref.version}` : null;
+    const hasEditor = key !== null && editors.has(key);
+    const previewSize = hasEditor ? editors.get(key) : undefined;
+    return stripHeavyFields(entity, {
+      hasEditor,
+      ...(previewSize !== undefined ? { previewSize } : {}),
+    });
   });
 }
 

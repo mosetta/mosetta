@@ -362,6 +362,119 @@ export function normalizeComponentExtensions(full, raw) {
   return { definesSlots, extendsSlot };
 }
 
+const PREVIEW_SIZE_PRESETS = new Set(['compact', 'card', 'wide']);
+
+/**
+ * Validates and normalizes `previewSize` extracted from an editor side (`defineEditorSide`).
+ * Throws a fatal preflight error when a tile declares an invalid preview size.
+ */
+export function normalizeEditorPreviewSize(full, raw) {
+  const value = raw?.previewSize;
+  if (value === undefined) return undefined;
+  if (typeof value === 'string' && PREVIEW_SIZE_PRESETS.has(value)) return value;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const validWidth = typeof value.width === 'number' && Number.isFinite(value.width) && value.width > 0;
+    const validHeight = value.height === undefined
+      || (typeof value.height === 'number' && Number.isFinite(value.height) && value.height > 0);
+    if (validWidth && validHeight) {
+      return value.height !== undefined ? { width: value.width, height: value.height } : { width: value.width };
+    }
+  }
+  throw createPreflightError(
+    'INVALID_PREVIEW_SIZE',
+    `${full}: invalid previewSize declaration — expected "compact" | "card" | "wide" or { width: number, height?: number }`,
+  );
+}
+
+/**
+ * Safely extracts `previewSize` from a built passive CJS editor facet by stubbing external
+ * dependencies with recursive Proxies and capturing `defineEditorSide(spec)`.
+ */
+export async function extractEditorPreviewSize({ jsCode, full, evaluate }) {
+  const harness = `
+const STUB_MARK = Symbol.for('mosetta.preflight.stub');
+function makeStub(tag) {
+  const fn = function Stub() { return null; };
+  return new Proxy(fn, {
+    get(_t, prop) {
+      if (prop === STUB_MARK) return true;
+      if (prop === '__esModule') return true;
+      if (prop === Symbol.toPrimitive) return () => tag;
+      if (prop === 'then') return undefined;
+      if (prop === 'default') return fn;
+      return makeStub(tag + '.' + String(prop));
+    },
+    apply() { return makeStub(tag + '()'); },
+    construct() { return makeStub('new ' + tag); },
+  });
+}
+function containsStub(val, seen = new Set()) {
+  if (val === null || (typeof val !== 'object' && typeof val !== 'function')) return false;
+  if (val[STUB_MARK] === true) return true;
+  if (seen.has(val)) return false;
+  seen.add(val);
+  if (Array.isArray(val)) return val.some((item) => containsStub(item, seen));
+  for (const v of Object.values(val)) {
+    if (containsStub(v, seen)) return true;
+  }
+  return false;
+}
+let captured = null;
+const editorStub = new Proxy({}, {
+  get(_t, prop) {
+    if (prop === '__esModule') return true;
+    if (prop === 'defineEditorSide') return (spec) => { captured = spec; return spec; };
+    return makeStub('editor.' + String(prop));
+  },
+});
+const hadMosetta = Object.prototype.hasOwnProperty.call(globalThis, '__mosetta__');
+const prevMosetta = globalThis.__mosetta__;
+const prevGlobalKeys = new Set(Reflect.ownKeys(globalThis));
+let loadError = null;
+let previewSize = undefined;
+try {
+  globalThis.__mosetta__ = {};
+  ${jsCode}
+  const entry = globalThis.__mosetta__[${JSON.stringify(full)}];
+  const factory = Array.isArray(entry) ? entry[0] : null;
+  const mod = { exports: {} };
+  const meta = { url: 'https://preflight.local/tile.editor.js', import: async () => makeStub('lazy') };
+  if (typeof factory === 'function') {
+    try {
+      factory((id) => {
+        const s = String(id);
+        return (s.includes('@mosetta/react/editor@') || s === '@mosetta/react/editor'
+          || s.includes('@mosetta/react@') || s === '@mosetta/react')
+          ? editorStub
+          : makeStub(s);
+      }, mod.exports, mod, meta);
+    } catch (err) {
+      loadError = err instanceof Error ? err.message : String(err);
+    }
+    const spec = captured ?? mod.exports?.default ?? null;
+    if (spec && typeof spec === 'object' && spec.previewSize !== undefined && !containsStub(spec.previewSize)) {
+      previewSize = spec.previewSize;
+    }
+  }
+} finally {
+  if (hadMosetta) globalThis.__mosetta__ = prevMosetta;
+  else delete globalThis.__mosetta__;
+  for (const key of Reflect.ownKeys(globalThis)) {
+    if (!prevGlobalKeys.has(key)) {
+      try {
+        delete globalThis[key];
+      } catch {
+        // non-configurable global property; ignore
+      }
+    }
+  }
+}
+export const result = { previewSize, loadError };
+`;
+  const evaluated = await evaluate(harness);
+  return evaluated?.result ?? { previewSize: undefined, loadError: null };
+}
+
 /**
  * Safely extracts `defaultSettings()` and extension slot metadata from a built passive CJS
  * component factory by stubbing external dependencies with recursive Proxies and capturing

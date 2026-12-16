@@ -38,7 +38,9 @@ import {
   checkServerFacetBundle,
   explainCapabilityMismatch,
   extractComponentDefaultSettings,
+  extractEditorPreviewSize,
   normalizeComponentExtensions,
+  normalizeEditorPreviewSize,
 } from './preflight.mjs';
 import { describeTelemetryEvents, PALETTE_TELEMETRY_EVENTS_FILE, TELEMETRY_EVENTS_SUFFIX } from './telemetryEvents.mjs';
 import { DocIndex, renderPaletteDocs, renderTileDocs, tileDocHref, tileDocModule } from './docs.mjs';
@@ -293,6 +295,13 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     let eventsFile = null;
     let describedEvents = null;
     let componentExtensions = null;
+    let editorPreviewSize = undefined;
+    if (m.type === 'editor' && evaluate && /\bpreviewSize\b/.test(cached.jsCode)) {
+      const extractedEditor = await memo(`editor-meta:${full}`, () => extractEditorPreviewSize({
+        jsCode: cached.jsCode, full, evaluate,
+      }));
+      editorPreviewSize = normalizeEditorPreviewSize(full, extractedEditor);
+    }
     if (m.type === 'component') {
       const stem = m.stem ?? path.posix.basename(m.name);
       settingsFile = m.settingsFile ?? path.join(path.dirname(m.file), `${stem}${SETTINGS_SUFFIX}`);
@@ -328,12 +337,19 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
           () => describeTelemetryEvents(fileSystem, eventsFile, { resolver, engine, evaluate, frameworkDir, sourceBase: root }));
       }
     }
-    return { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents, componentExtensions };
+    return { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents, componentExtensions, editorPreviewSize };
   });
+
+  const editorPreviewSizeByTile = new Map();
+  for (const { m, editorPreviewSize } of builtModules) {
+    if (m.type === 'editor' && editorPreviewSize !== undefined) {
+      editorPreviewSizeByTile.set(`${m.namespace}/${m.name}/${m.version}`, editorPreviewSize);
+    }
+  }
 
   const moduleResults = [];
   let skippedSettings = 0;
-  for (const { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents, componentExtensions } of builtModules) {
+  for (const { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents, componentExtensions, editorPreviewSize } of builtModules) {
     // the descriptor below gets AUGMENTED (edges to css entities, integrity) — the cached object
     // must stay untouched, otherwise edits would accumulate from iteration to iteration
     const r = { ...cached, descriptor: { ...cached.descriptor, dependencies: [...cached.descriptor.dependencies] } };
@@ -397,12 +413,18 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       if (componentExtensions?.extendsSlot) {
         r.descriptor.extendsSlot = componentExtensions.extendsSlot;
       }
+      const pairedPreviewSize = editorPreviewSizeByTile.get(`${m.namespace}/${m.name}/${m.version}`);
+      if (pairedPreviewSize !== undefined) {
+        r.descriptor.previewSize = pairedPreviewSize;
+      }
       // its PAGE: what its sides say of it in doc comments, as Markdown beside it — `doc.md`
       const docModule = tileDocs.get(r.full);
       if (docModule) {
         r.descriptor.doc = docFileOf();
         out.set(`${PUB}/${dir}/${r.descriptor.doc}`, renderTileDocs(docModule, { schema: r.descriptor.settings ?? null, href: docHref(docModule) }));
       }
+    } else if (m.type === 'editor' && editorPreviewSize !== undefined) {
+      r.descriptor.previewSize = editorPreviewSize;
     }
     out.set(`${PUB}/${jsonKey}`, JSON.stringify(r.descriptor, null, 2));
     if (r.css && cssKey) out.set(`${PUB}/${cssKey}`, r.css);

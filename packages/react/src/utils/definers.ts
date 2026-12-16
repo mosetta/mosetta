@@ -30,10 +30,13 @@
  * site pointed at one of the tile's handlers. `preview` says how the block is shown before it is
  * placed — `'self'` (itself with default settings) or a small tree; without one the picker shows
  * no preview. `previewServices` arrange the specimen's environment (a seeded session, canned
- * data) so the real component renders. `variants` are its states worth seeing side by side, by
- * name, as settings over `defaultSettings()` and children. `upgrade(settings, from)` moves
- * settings written for an earlier version when an author updates the block on a page; without
- * it the settings move as they are and what the new version added comes from `defaultSettings()`.
+ * data) so the real component renders. `previewSize` hints the optimal preview stage width in
+ * the palette wall (`'compact'` ≈ 320px, `'card'` ≈ 520px default, `'wide'` ≈ 1024px, or explicit
+ * `{ width, height? }`) and is emitted into the release manifest before tile JS loads. `variants`
+ * are its states worth seeing side by side, by name, as settings over `defaultSettings()` and
+ * children. `upgrade(settings, from)` moves settings written for an earlier version when an author
+ * updates the block on a page; without it the settings move as they are and what the new version
+ * added comes from `defaultSettings()`.
  */
 
 /**
@@ -112,6 +115,19 @@ export interface IPreviewTree {
   readonly children: readonly IBlueprintNode[];
 }
 
+export type TPreviewSizePreset = 'compact' | 'card' | 'wide';
+
+export interface IPreviewSizeDimensions {
+  readonly width: number;
+  readonly height?: number;
+}
+
+/**
+ * Optimal stage width hint for rendering a tile in the palette preview wall before its JS loads:
+ * `'compact'` (~320px), `'card'` (~520px default), `'wide'` (~1024px), or explicit `{ width, height? }`.
+ */
+export type TPreviewSize = TPreviewSizePreset | IPreviewSizeDimensions;
+
 /**
  * One named state of a block worth seeing — "Primary", "Without a description", "Three columns".
  * The workbench shows every variant of a block side by side, live, on the block's own page, and
@@ -143,6 +159,12 @@ export interface IEditorSide<TSettings = Record<string, unknown>> {
   /** the form of an address's settings — the handler's placement on the site */
   readonly Endpoint?: FC;
   readonly preview?: TPreviewSpec;
+  /**
+   * Optional stage width hint for the palette preview wall (`'compact'`, `'card'`, `'wide'`, or
+   * `{ width, height? }`). Emitted into the release manifest so the wall reserves the right stage
+   * width before loading tile JS.
+   */
+  readonly previewSize?: TPreviewSize;
   /**
    * DI services that arrange the SPECIMEN's environment so the LIVE component can render — a
    * seeded editing session, a canned data source. Registered into the preview application's

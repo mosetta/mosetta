@@ -56,7 +56,7 @@ export declare function draftManifestKeyOf(pkg: string, draftId: string): string
 export declare function compareSemverStrings(a: string, b: string): number;
 export declare function stripHeavyFields<T extends Record<string, unknown>>(
   descriptor: T,
-  options?: { readonly hasEditor?: boolean },
+  options?: { readonly hasEditor?: boolean; readonly previewSize?: unknown },
 ): Record<string, unknown>;
 export declare function buildSideCatalog<T extends ITileDescriptorLike = ITileDescriptorLike>(
   entities: readonly T[],

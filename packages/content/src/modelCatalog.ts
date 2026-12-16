@@ -10,6 +10,15 @@ export interface IModuleDescriptorReference {
   readonly version: string;
 }
 
+export type TPreviewSizePreset = 'compact' | 'card' | 'wide';
+
+export interface IPreviewSizeDimensions {
+  readonly width: number;
+  readonly height?: number;
+}
+
+export type TPreviewSize = TPreviewSizePreset | IPreviewSizeDimensions;
+
 export interface IModuleDescriptor {
   readonly id: string;
   readonly reference: IModuleDescriptorReference;
@@ -29,6 +38,8 @@ export interface IModuleDescriptor {
   readonly definesSlots?: readonly string[];
   /** Named UI extension slot this tile attaches to as a guest. */
   readonly extendsSlot?: IExtensionSlotTarget;
+  /** Optimal preview stage size declared on the tile's editor side (`compact`, `card`, `wide`, or `{ width, height? }`). */
+  readonly previewSize?: TPreviewSize;
 }
 
 export interface ICatalogEntry extends IModuleDescriptor {
