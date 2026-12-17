@@ -8,6 +8,7 @@ import type { IStoreConnector } from '@mosetta/stores';
 import { siteIconAddress } from '@mosetta/content/siteIcon';
 import { BlockReader } from './blockReader';
 import { withBoundedBrowserCaching } from './browserCaching';
+import { applyAdmittedCacheControl, isServerCachedAction, mergeActionExecutionGrants } from './factory/actionCache';
 import { FactoryContentStores } from './factory/contentStores';
 import { serveExtensionPointInGate } from './factory/extensionPointGate';
 import { runAndCacheAnswer } from './factory/gateAnswer';
@@ -16,7 +17,7 @@ import type { IGateDeps, ILineChosen, ISiteAsked } from './factory/gateRouting';
 import { applyGateTelemetry, createTelemetryGrant, serveFavicon } from './factory/gateTelemetry';
 import type { IFactoryTelemetry } from './factory/gateTelemetry';
 import { LineRunner } from './factory/lineRunner';
-import type { IRequestExecution, TRequestExecution } from './factory/requestExecution';
+import type { TRequestExecution } from './factory/requestExecution';
 import { ARTIFACT_LRU, PROVIDER_HEADER, StoreResolver, outward, shortTag, text, withSlash } from './factory/shared';
 import type { IGrants, TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './factory/shared';
 import { withPageVariants } from './factory/variantGate';
@@ -41,25 +42,6 @@ export type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant, TStoreView } fr
 export type { IFactoryTelemetry };
 
 const FAVICON_PATH = '/favicon.ico';
-
-function mergeExecutionGrants(base: IGrants, context: IRequestExecution): IGrants {
-  return {
-    ...base,
-    store: context.store ?? base.store,
-    secrets: context.secrets === undefined ? base.secrets : context.secrets,
-    database: context.database === undefined ? base.database : context.database,
-    callerOutbound: context.callerOutbound ?? null,
-    personal: context.personal ?? null,
-    platform: context.platform ?? null,
-    code: context.code ?? null,
-  };
-}
-
-function markPrivateNoStore(answer: Response): Response {
-  const headers = new Headers(answer.headers);
-  headers.set('cache-control', 'private, no-store');
-  return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
-}
 
 export class FactoryGate {
   private readonly loader: IWorkerLoader | null;
@@ -252,14 +234,18 @@ export class FactoryGate {
       actionName: line.actionName ?? null,
       ...(line.actionCapabilities !== undefined ? { capabilities: line.actionCapabilities } : {}),
       ...(line.actionOptionalCapabilities?.length ? { optionalCapabilities: line.actionOptionalCapabilities } : {}),
+      ...(line.actionCache ? { cache: line.actionCache } : {}),
     }));
     if (context instanceof Response) return context;
     const effectiveLine: ILineChosen = context.stripBlock ? { ...checkedLine, block: null } : checkedLine;
     const answer = await this.answer({
-      request: context.request, site, line: effectiveLine, grants: mergeExecutionGrants(grants, context), timing, waitUntil, telemetry,
+      request: context.request, site, line: effectiveLine,
+      grants: mergeActionExecutionGrants(grants, context, isServerCachedAction(effectiveLine)), timing, waitUntil, telemetry,
     });
-    const hasPrivateScope = Boolean(context.personal || context.platform || context.code || context.store || grants.viewKey);
-    return hasPrivateScope ? markPrivateNoStore(answer) : answer;
+    return applyAdmittedCacheControl(answer, context, {
+      hasViewKey: Boolean(grants.viewKey),
+      hasClientCache: Boolean(effectiveLine.actionCache?.client),
+    });
   }
 
   private registryForOrigin(origin: string): readonly IStoreConnector[] {

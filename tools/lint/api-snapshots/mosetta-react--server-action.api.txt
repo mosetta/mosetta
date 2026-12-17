@@ -1,5 +1,5 @@
 // Author SDK API Snapshot — @mosetta/react/server-action
-// Frozen public surface (10 public exports; 0 @internal excluded)
+// Frozen public surface (14 public exports; 0 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export interface IExtensionPointItem<TData = unknown> {
   readonly action: string;
@@ -14,6 +14,16 @@ export interface IExtensionPointState<TData = unknown> {
   readonly results: readonly IExtensionPointItem<TData>[];
   readonly status: "idle" | "loading" | "success" | "error";
 }
+export interface IServerActionCacheControl {
+  clear(): void;
+  invalidateAction<TIn extends {}, TOut>(token: ServerActionToken<TIn, TOut>, input?: TIn): void;
+  invalidateTags(tags: readonly string[]): void;
+  setUserScope(userId: string | null): void;
+}
+export interface IServerActionClientCache {
+  readonly swrSec?: number | undefined;
+  readonly ttlSec: number;
+}
 export interface IServerActionStreamRun<TIn, TEvent> {
   readonly running: boolean;
   start(input: TIn, onEvent: (event: TEvent) => void): Promise<IServerActionStreamEnd>;
@@ -27,6 +37,7 @@ export interface IUseExtensionPointOptions<TIn = Record<string, unknown>> {
 }
 export interface IUseServerActionOptions<TIn extends {}, TOut> {
   readonly allowInPreview?: boolean | undefined;
+  readonly clientCache?: IServerActionClientCache | undefined;
   readonly input?: TIn | undefined;
   readonly invalidates?: readonly string[] | undefined;
   readonly start?: EServerActionStart | undefined;
@@ -34,6 +45,7 @@ export interface IUseServerActionOptions<TIn extends {}, TOut> {
   readonly tags?: readonly string[] | undefined;
   readonly token: ServerActionToken<TIn, TOut>;
 }
+export declare function notifyAuthChange(userId?: string | null): void;
 export declare class ServerActionCallError extends ReactBindingError {
   constructor(code: string, message?: string, issues?: readonly unknown[]);
   readonly code: string;
@@ -41,5 +53,6 @@ export declare class ServerActionCallError extends ReactBindingError {
 }
 export declare function useExtensionPoint<TIn = { [x: string]: unknown; }, TData = unknown>(options: IUseExtensionPointOptions<TIn>): IExtensionPointState<TData>;
 export declare function useServerAction<TIn extends {}, TOut>(options: IUseServerActionOptions<TIn, TOut>): ServerData<TOut, TIn>;
+export declare function useServerActionCache(): IServerActionCacheControl;
 export declare function useServerActionCall<TIn extends {}, TOut>(token: ServerActionToken<TIn, TOut>, options?: { readonly invalidates?: readonly string[]; readonly allowInPreview?: boolean; }): (input: TIn) => Promise<TOut>;
 export declare function useServerActionStream<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, options?: { readonly allowInPreview?: boolean; }): IServerActionStreamRun<TIn, TEvent>;

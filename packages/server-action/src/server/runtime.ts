@@ -10,6 +10,7 @@ import {
   CALLER_TOKEN,
   DESCRIBE_HEADER,
   ENDPOINT_HEADER,
+  formatClientActionCacheControl,
   HostContextCodec,
   IDENTITY_HEADER,
   JsonServerSerializer,
@@ -24,11 +25,12 @@ import { DATABASE_TOKEN, databaseOf } from './database';
 import {
   __createSyntheticServerActionToken,
   __createSyntheticServerEndpointToken,
+  ACTION_ABOUT,
   ServerAction,
   ServerEndpoint,
   ServerStreamAction,
 } from './definitions';
-import type { IServerEndpointCall } from './definitions';
+import type { IMarkedAction, IServerEndpointCall } from './definitions';
 import { ServiceDescriber } from './describe';
 import { PLATFORM_TOKEN, platformOf } from './platform';
 import { ServerActionStreamResponder } from './streamResponder';
@@ -83,6 +85,12 @@ function errorJsonResponse(error: Record<string, unknown>, status: number, trace
 function refusalResponse({ caller, kind, nameKey, name, traceId }: IRefusalOptions & { readonly traceId?: string }): Response {
   const code = caller ? `${kind}_FORBIDDEN` : `${kind}_UNAUTHORIZED`;
   return errorJsonResponse({ code, [nameKey]: name }, caller ? 403 : 401, traceId);
+}
+
+function clientCacheHeaderOf(action: TAnyAction): string | null {
+  const cache = (action.constructor as unknown as IMarkedAction | null)?.[ACTION_ABOUT]?.about?.cache;
+  const client = cache && cache !== 'none' ? cache.client : undefined;
+  return client && client.ttlSec > 0 ? formatClientActionCacheControl(client) : null;
 }
 
 function withTraceHeader(response: Response, traceId: string | undefined): Response {
@@ -270,7 +278,14 @@ export class ServerSideRunner {
     }
     const output = (await found.action({ input: validInput, block: scope.block })) as unknown;
     const serialized = await serializer.serializeIntoString(output as object);
+    const cacheControl = clientCacheHeaderOf(found);
     scope.trace?.step('action.ok', 'action', { statusCode: 200, attrs: { actionName } });
-    return new Response(serialized.content, { status: 200, headers: { 'content-type': serialized.contentType } });
+    return new Response(serialized.content, {
+      status: 200,
+      headers: {
+        'content-type': serialized.contentType,
+        ...(cacheControl ? { 'cache-control': cacheControl } : {}),
+      },
+    });
   }
 }

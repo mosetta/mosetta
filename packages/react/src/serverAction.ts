@@ -86,7 +86,7 @@ import {
   ServerActionStreamToken,
   ServerActionToken,
 } from '@mosetta/server-action/core';
-import type { IServerActionStreamEnd } from '@mosetta/server-action/core';
+import type { IServerActionClientCache, IServerActionStreamEnd } from '@mosetta/server-action/core';
 import {
   IServerDataHandle,
   ServerActionStreamClient,
@@ -108,7 +108,10 @@ import {
 export { ServerActionCallError } from './errors';
 export { useExtensionPoint } from './hooks/useExtensionPoint';
 export type { IExtensionPointState, IUseExtensionPointOptions } from './hooks/useExtensionPoint';
-export type { IExtensionPointItem } from '@mosetta/server-action/core';
+export { useServerActionCache } from './hooks/useServerActionCache';
+export type { IServerActionCacheControl } from './hooks/useServerActionCache';
+export { notifyAuthChange } from '@mosetta/server-action/client';
+export type { IExtensionPointItem, IServerActionClientCache } from '@mosetta/server-action/core';
 
 export interface IUseServerActionOptions<TIn extends {}, TOut> {
   readonly token: ServerActionToken<TIn, TOut>;
@@ -123,6 +126,8 @@ export interface IUseServerActionOptions<TIn extends {}, TOut> {
   readonly invalidates?: readonly string[];
   /** explicitly opt in a safe read-only query to run inside preview mode (default: false) */
   readonly allowInPreview?: boolean;
+  /** optional client cache TTL/SWR policy (also populated automatically from `@DiServerAction` `cache.client`) */
+  readonly clientCache?: IServerActionClientCache;
 }
 
 export function useServerAction<TIn extends {}, TOut>(
@@ -173,6 +178,7 @@ export function useServerAction<TIn extends {}, TOut>(
       tags: mergeActionTags(token.tags, options.tags),
       request: { fullId, actionName: token.actionName, input: options.input, ...(origin ? { origin } : {}) },
       customSerializer: token.customSerializer,
+      clientCache: options.clientCache,
     });
     if (mode.serverExecutes) recorder!.onQueryStart(key);
   }
@@ -191,7 +197,7 @@ export function useServerAction<TIn extends {}, TOut>(
   if (mode.serverExecutes && key !== null) {
     // eslint-disable-next-line @typescript-eslint/only-throw-error -- Suspense protocol
     if (data.isLoading()) throw data.waiter;
-    recorder!.onQuerySettled(key, data);
+    recorder!.onQuerySettled(key, data, manager.clientCacheOf(key));
   }
 
   // eslint-disable-next-line @typescript-eslint/only-throw-error -- Suspense protocol (opt-in)

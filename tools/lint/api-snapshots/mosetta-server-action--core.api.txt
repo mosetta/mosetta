@@ -1,5 +1,5 @@
 // Author SDK API Snapshot — @mosetta/server-action/core
-// Frozen public surface (26 public exports; 45 @internal excluded)
+// Frozen public surface (30 public exports; 48 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export declare const ACTION_CAPABILITIES: readonly TActionCapability[];
 export declare const BLOCK_TOKEN: SingleDiToken<IBlock | null>;
@@ -26,6 +26,7 @@ export interface IContent<T> {
 }
 export interface IDescribedAction {
   readonly address?: { readonly route?: string; } | undefined;
+  readonly cache?: IServerActionCacheConfig | undefined;
   readonly capabilities?: readonly TActionCapability[] | undefined;
   readonly description: string;
   readonly input: { readonly [x: string]: unknown; };
@@ -77,6 +78,14 @@ export interface IModuleDescription {
   readonly handlers: readonly IDescribedHandler[];
   readonly permissions?: readonly IDescribedPermission[] | undefined;
 }
+export interface IServerActionCacheConfig {
+  readonly client?: IServerActionClientCache | undefined;
+  readonly server?: IServerActionServerCache | undefined;
+}
+export interface IServerActionClientCache {
+  readonly swrSec?: number | undefined;
+  readonly ttlSec: number;
+}
 export interface IServerActionError {
   readonly code: string;
   readonly issues?: unknown[] | undefined;
@@ -91,9 +100,13 @@ export interface IServerActionRequest {
   readonly origin?: string | null | undefined;
 }
 export interface IServerActionResult<TOutput = unknown> {
+  readonly clientCache?: IServerActionClientCache | undefined;
   readonly error?: IServerActionError | undefined;
   readonly output?: TOutput | undefined;
   readonly requestHash: string;
+}
+export interface IServerActionServerCache {
+  readonly ttlSec: number;
 }
 export interface IServerActionStreamEnd {
   readonly error?: IServerActionError | undefined;
@@ -137,3 +150,4 @@ export declare class ServerActionToken<TIn extends {}, TOut> {
   readonly tags?: readonly string[] | undefined;
 }
 export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound' | 'admin.api';
+export type TServerActionCache = 'none' | IServerActionCacheConfig;

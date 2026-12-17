@@ -65,6 +65,17 @@
  * `capabilities` / `optionalCapabilities` fields. Disabling a required capability via host policy
  * fails closed with `403 FORBIDDEN` before the isolate runs; disabling an optional capability runs
  * the action without that grant so it can degrade cleanly.
+ *
+ * Declarative caching (`cache`, default `'none'`):
+ * - `cache: { client: { ttlSec, swrSec? } }` caches successful read-only responses strictly in the
+ *   calling user's browser (`Cache-Control: private, max-age=...`), safe for personalized reads and
+ *   automatically cleared on invalidation or sign-out.
+ * - `cache: { server: { ttlSec } }` caches public, non-personalized responses in the host's shared
+ *   response cache keyed by project, action, palette version, and canonical arguments. The host
+ *   strips `Cookie`, `Authorization`, and caller identity before invoking the action, and the build
+ *   preflight rejects combining `cache.server` with permissions, private capabilities, or caller/session checks.
+ * - Both `server` and `client` may be declared together for public reads that also benefit from
+ *   local browser reuse.
  */
 
 /**
@@ -222,7 +233,7 @@ export type { IDatabaseRpc } from './database';
 export { ACTION_CAPABILITIES, BLOCK_TOKEN, CALLER_TOKEN, ServerActionStreamToken } from '../core/core';
 /** @internal */
 export { HostContextCodec, IDENTITY_HEADER } from '../core/core';
-export type { ISiteCode, ISiteOfCall, IBlock, ICaller, IDescribedAction, IDescribedHandler, IDescribedPermission, IEndpointCall, IModuleDescription, TActionCapability } from '../core/core';
+export type { ISiteCode, ISiteOfCall, IBlock, ICaller, IDescribedAction, IDescribedHandler, IDescribedPermission, IEndpointCall, IModuleDescription, IServerActionCacheConfig, IServerActionClientCache, IServerActionServerCache, TActionCapability, TServerActionCache } from '../core/core';
 /** @internal */
 export { ZodJsonSchemaConverter } from './jsonSchema';
 /** @internal */

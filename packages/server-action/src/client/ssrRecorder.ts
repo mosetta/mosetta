@@ -5,7 +5,7 @@
 // ONE head entry: the action-cache script the client reads before hydration (stage 4).
 import { SingleDiToken } from '@mosetta/di';
 import { ACTION_CACHE_HEAD_KEY, ISsrRenderChannel } from '@mosetta/runtime/client';
-import { IServerActionError } from '../core/core';
+import { IServerActionClientCache, IServerActionError } from '../core/core';
 import type { ServerDataManager } from './manager';
 import { ErrorServerData, ServerData, SuccessServerData } from './serverData';
 
@@ -16,7 +16,11 @@ export { ACTION_CACHE_HEAD_KEY } from '@mosetta/runtime/client';
 export const ACTION_CACHE_ELEMENT_ID = 'mosettaActionCache';
 
 /** cache payload: query key → settled result (errors ride too — first-render parity, stage 4) */
-export type TActionCacheEntry = { output?: unknown; error?: IServerActionError };
+export type TActionCacheEntry = {
+  output?: unknown;
+  error?: IServerActionError;
+  clientCache?: IServerActionClientCache;
+};
 
 // null in the browser and in channel-less server renders (the v1 Loading-stub degenerate)
 export const SSR_ACTION_RECORDER_TOKEN = new SingleDiToken<SsrActionRecorder | null>('@mosetta/server-action/ssr-recorder');
@@ -39,7 +43,7 @@ export function seedManagerFromDocument(manager: ServerDataManager): void {
   for (const [key, entry] of Object.entries(parsed)) {
     manager.seedQuery(key, entry.error
       ? new ErrorServerData<unknown>(entry.error)
-      : new SuccessServerData<unknown>(entry.output));
+      : new SuccessServerData<unknown>(entry.output), entry.clientCache);
   }
 }
 
@@ -61,10 +65,10 @@ export class SsrActionRecorder {
 
   /** idempotent per key — called on the RETRY render that sees Success/Error (never from .then) */
   // TIn=never: the start-callback position is contravariant, never accepts every ServerData
-  onQuerySettled(key: string, data: ServerData<unknown, never>): void {
+  onQuerySettled(key: string, data: ServerData<unknown, never>, clientCache?: IServerActionClientCache): void {
     if (!this.begun.has(key) || this.settled.has(key)) return;
     this.settled.add(key);
-    if (data.isSuccess()) this.results[key] = { output: data.serverData };
+    if (data.isSuccess()) this.results[key] = clientCache ? { output: data.serverData, clientCache } : { output: data.serverData };
     else if (data.isError()) this.results[key] = { error: data.serverError };
     try {
       // one keyed entry, last write wins — each settle re-ships the WHOLE accumulated map

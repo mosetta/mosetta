@@ -1,5 +1,5 @@
 // Author SDK API Snapshot — @mosetta/server-action/server
-// Frozen public surface (46 public exports; 48 @internal excluded)
+// Frozen public surface (50 public exports; 48 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export declare const ACTION_CAPABILITIES: readonly TActionCapability[];
 export declare const BLOCK_TOKEN: SingleDiToken<IBlock | null>;
@@ -49,6 +49,7 @@ export interface IDatabaseStatement {
 }
 export interface IDescribedAction {
   readonly address?: { readonly route?: string; } | undefined;
+  readonly cache?: IServerActionCacheConfig | undefined;
   readonly capabilities?: readonly TActionCapability[] | undefined;
   readonly description: string;
   readonly input: { readonly [x: string]: unknown; };
@@ -104,6 +105,7 @@ export interface ISecrets {
 }
 export interface IServerActionAbout {
   readonly address?: boolean | { readonly route?: string; } | undefined;
+  readonly cache?: TServerActionCache | undefined;
   readonly capabilities?: readonly TActionCapability[] | undefined;
   readonly description?: string | undefined;
   readonly mcp?: { readonly name: string; readonly description: string; readonly readOnly?: boolean; } | undefined;
@@ -119,9 +121,20 @@ export interface IServerActionAccess<TIn> {
   input: TIn;
   request: Request;
 }
+export interface IServerActionCacheConfig {
+  readonly client?: IServerActionClientCache | undefined;
+  readonly server?: IServerActionServerCache | undefined;
+}
+export interface IServerActionClientCache {
+  readonly swrSec?: number | undefined;
+  readonly ttlSec: number;
+}
 export interface IServerActionPayload<TIn> {
   block: IBlock | null;
   input: TIn;
+}
+export interface IServerActionServerCache {
+  readonly ttlSec: number;
 }
 export interface IServerEndpointAbout {
   readonly description: string;
@@ -197,3 +210,4 @@ export declare const SITE_TOKEN: SingleDiToken<ISiteOfCall>;
 export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound' | 'admin.api';
 export type TDatabaseValue = string | number | boolean | null | ArrayBuffer;
 export declare const TELEMETRY_TOKEN: SingleDiToken<ITelemetry>;
+export type TServerActionCache = 'none' | IServerActionCacheConfig;

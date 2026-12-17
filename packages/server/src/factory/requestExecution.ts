@@ -1,4 +1,4 @@
-import type { IEndpointCall, ICallerFetch, TActionCapability } from '@mosetta/server-action/core';
+import type { IEndpointCall, ICallerFetch, IServerActionCacheConfig, TActionCapability } from '@mosetta/server-action/core';
 import type { IArtifactRef } from '@mosetta/router/core';
 import type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './shared';
 
@@ -15,6 +15,8 @@ export interface IExecutionTarget {
   readonly capabilities?: readonly TActionCapability[];
   /** Optional capabilities declared on `@DiServerAction` in the cached catalog. */
   readonly optionalCapabilities?: readonly TActionCapability[];
+  /** Declarative cache policy declared on `@DiServerAction` in the cached catalog. */
+  readonly cache?: IServerActionCacheConfig;
 }
 
 /** Private invocation ports. No entry is written into a cached Worker Loader configuration. */

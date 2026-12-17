@@ -1,7 +1,7 @@
 import { DiService, SingleDiToken } from '@mosetta/di';
 import type { TConstructable } from '@mosetta/di';
 import { z, ZodType } from 'zod';
-import type { IBlock, ICaller, IDescribedPermission, IEndpointCall, ServerActionStreamToken, ServerActionToken, ServerSerializer, TActionCapability } from '../core/core';
+import type { IBlock, ICaller, IDescribedPermission, IEndpointCall, ServerActionStreamToken, ServerActionToken, ServerSerializer, TActionCapability, TServerActionCache } from '../core/core';
 import { ServerActionInvariantError } from '../errors';
 import type { IIsolateContext, IServerActionIsolateEnv } from './tokens';
 
@@ -80,6 +80,8 @@ export interface IServerActionAbout {
   readonly optionalCapabilities?: readonly TActionCapability[];
   /** data extension point(s) this action provides (namespaced `<namespace>.<point>` string or array) */
   readonly provides?: string | readonly string[];
+  /** optional declarative caching policy (`'none'` by default) */
+  readonly cache?: TServerActionCache;
 }
 
 export interface IServerEndpointAbout {

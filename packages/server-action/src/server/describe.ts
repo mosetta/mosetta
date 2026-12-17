@@ -5,6 +5,7 @@ import type { IDescribedAction, IDescribedHandler, IDescribedPermission, IModule
 import { ServerActionInvariantError } from '../errors';
 import { ACTION_ABOUT, ENDPOINT_ABOUT } from './definitions';
 import type { ICreateSchema, IMarkedAction, IMarkedEndpoint } from './definitions';
+import { cacheOffer } from './cacheValidation';
 import { ZodJsonSchemaConverter } from './jsonSchema';
 
 function inputSchemaOf(target: unknown): Record<string, unknown> {
@@ -163,6 +164,7 @@ function describeActionEntry(
   const base = {
     ...mcpOffer(marked),
     ...providesOffer(marked),
+    ...cacheOffer(service, marked, { capabilities, optionalCapabilities }),
     name: marked.name,
     description: about?.description ?? '',
     input,

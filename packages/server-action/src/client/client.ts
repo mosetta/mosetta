@@ -13,6 +13,8 @@ import { SERVER_DATA_MANAGER } from './manager';
 
 export * from './serverData';
 export * from './stableStringify';
+export { AUTH_CHANGE_CHANNEL, AUTH_CHANGE_EVENT, notifyAuthChange } from './authReset';
+export type { IAuthChangeDetail } from './authReset';
 export { SERVER_DATA_MANAGER, ServerDataManager } from './manager';
 export type { ICallOptions, IServerDataHandle } from './manager';
 export { FetchServerActionExecutor, OriginFetchServerActionExecutor } from './executor';
@@ -43,11 +45,12 @@ export function registerServerActionClient(di: DiContainer, ssrChannel?: ISsrRen
     di.registerServices(FetchServerActionExecutor);
     di.registerValueOfToken(EXECUTION_ENV_TOKEN, 'browser');
     di.registerValueOfToken(SSR_ACTION_RECORDER_TOKEN, null);
+    const manager = di.getByToken(SERVER_DATA_MANAGER);
+    manager.enableBrowserAuthReset();
     // hydration seeds (stage 4): server-computed results from the head cache script — parked in
     // the manager, consumed by each query's first ensureQuery (mirror parity, no refetch).
-    // Instantiated eagerly ONLY when the page actually carries a cache.
     if (typeof document !== 'undefined' && document.getElementById(ACTION_CACHE_ELEMENT_ID)) {
-      seedManagerFromDocument(di.getByToken(SERVER_DATA_MANAGER));
+      seedManagerFromDocument(manager);
     }
   }
 }

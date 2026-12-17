@@ -41,6 +41,44 @@ function actionAdmissionError(error: unknown): Response {
   return Response.json({ error: { code: failure.code, message: failure.message } }, { status: failure.status, headers: { 'cache-control': 'no-store' } });
 }
 
+async function admitServerCachedAction(
+  selected: Request,
+  config: IHostConfig,
+  options: { readonly measure: TActionMeasure; readonly admission: Awaited<ReturnType<NonNullable<IHostConfig['actionCapabilityAdmission']>>> | undefined },
+): Promise<IRequestExecution | Response> {
+  const gated = await options.measure('admission.gate', () => gateActionRequest(selected, config));
+  if (gated instanceof Response) return gated;
+  const anonymous = withSite(withDraftAccess(withIdentity(gated, null), false), config.siteCode);
+  return limitActionGrants({ request: anonymous, callerOutbound: null }, options.admission instanceof Response ? undefined : options.admission);
+}
+
+async function admitStandardAction(
+  selected: Request,
+  target: IExecutionTarget,
+  options: {
+    readonly config: IHostConfig;
+    readonly trace: ReturnType<HostActionTrace['forTarget']> | undefined;
+    readonly measure: TActionMeasure;
+    readonly admission: Awaited<ReturnType<NonNullable<IHostConfig['actionCapabilityAdmission']>>> | undefined;
+  },
+): Promise<IRequestExecution | Response> {
+  const { config, trace, measure, admission } = options;
+  const resolvedAdmission = admission instanceof Response ? undefined : admission;
+  const special = await measure('admission.special', () => specialActionExecution(config, selected, target));
+  if (special) {
+    if (!(special instanceof Response)) trace?.admit(special.request);
+    return limitActionGrants(special, resolvedAdmission);
+  }
+  const gated = await measure('admission.gate', () => gateActionRequest(selected, config));
+  if (gated instanceof Response) return gated;
+  const identified = await admitIdentity(gated, config, measure);
+  trace?.admit(identified);
+  const draftAccess = await measure('admission.preview', () => resolveDraftAccess(gated, identified, config));
+  const inward = withSite(withDraftAccess(identified, draftAccess), config.siteCode);
+  const granted = await config.execution?.(inward, target, measure, resolvedAdmission?.evaluation) ?? { request: inward };
+  return limitActionGrants(granted, resolvedAdmission);
+}
+
 export function createHostExecution(config: IHostConfig, actionTrace?: HostActionTrace): TRequestExecution {
   return async (selected, target) => {
     const trace = actionTrace?.forTarget(target);
@@ -48,19 +86,10 @@ export function createHostExecution(config: IHostConfig, actionTrace?: HostActio
     try {
       const admission = await config.actionCapabilityAdmission?.(target);
       if (admission instanceof Response) return admission;
-      const special = await measure('admission.special', () => specialActionExecution(config, selected, target));
-      if (special) {
-        if (!(special instanceof Response)) trace?.admit(special.request);
-        return limitActionGrants(special, admission);
+      if (target.cache?.server) {
+        return await admitServerCachedAction(selected, config, { measure, admission });
       }
-      const gated = await measure('admission.gate', () => gateActionRequest(selected, config));
-      if (gated instanceof Response) return gated;
-      const identified = await admitIdentity(gated, config, measure);
-      trace?.admit(identified);
-      const draftAccess = await measure('admission.preview', () => resolveDraftAccess(gated, identified, config));
-      const inward = withSite(withDraftAccess(identified, draftAccess), config.siteCode);
-      const granted = await config.execution?.(inward, target, measure, admission?.evaluation) ?? { request: inward };
-      return limitActionGrants(granted, admission);
+      return await admitStandardAction(selected, target, { config, trace, measure, admission });
     } catch (error) {
       // safe: action execution boundary returns sanitized identity failure JSON
       return actionAdmissionError(error);

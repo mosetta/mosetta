@@ -11,6 +11,7 @@ import {
   IExecuteServerActionOptions,
   IServerActionError,
   IServerActionResult,
+  parseClientActionCacheControl,
   SERVER_ACTION_EXECUTOR_TOKEN,
   serverActionRoute,
   ServerActionExecutor,
@@ -81,7 +82,8 @@ export class FetchServerActionExecutor extends ServerActionExecutor {
 
       if (response.ok) {
         const output = (await serializer.parseFromResponse(response)) as TOutput;
-        return { requestHash, output };
+        const clientCache = parseClientActionCacheControl(response.headers.get('cache-control'));
+        return clientCache ? { requestHash, output, clientCache } : { requestHash, output };
       }
 
       return {

@@ -4,7 +4,7 @@ import type { IBlueprintManifest } from '@mosetta/content/roots';
 import type { ISiteManifest } from '@mosetta/content/manifest';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { BLOCK_GIVEN_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, HostContextCodec, serverActionRoute, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
-import type { IBlock, IDescribedAction, TActionCapability } from '@mosetta/server-action/core';
+import type { IBlock, IDescribedAction, IServerActionCacheConfig, TActionCapability } from '@mosetta/server-action/core';
 import type { IStoreConnector, StoreConnectors } from '@mosetta/stores';
 import type { BlockReader } from '../blockReader';
 import { blockFitsModule } from '../blockReader';
@@ -56,6 +56,7 @@ export interface ILineChosen {
   readonly actionName?: string | null;
   readonly actionCapabilities?: readonly TActionCapability[];
   readonly actionOptionalCapabilities?: readonly TActionCapability[];
+  readonly actionCache?: IServerActionCacheConfig | null;
 }
 
 /** Shared collaborators passed from `FactoryGate` into pipeline stage helpers. */
@@ -150,11 +151,12 @@ function actionNeedsBlockSettings(described: IDescribedAction | null): boolean {
     || Boolean(described.optionalCapabilities?.includes('block.settings'));
 }
 
-function actionMetaOf(actionName: string, described: IDescribedAction | null): Pick<ILineChosen, 'actionName' | 'actionCapabilities' | 'actionOptionalCapabilities'> {
+function actionMetaOf(actionName: string, described: IDescribedAction | null): Pick<ILineChosen, 'actionName' | 'actionCapabilities' | 'actionOptionalCapabilities' | 'actionCache'> {
   return {
     actionName: actionName || null,
     ...(described?.capabilities !== undefined ? { actionCapabilities: described.capabilities } : {}),
     ...(described?.optionalCapabilities?.length ? { actionOptionalCapabilities: described.optionalCapabilities } : {}),
+    ...(described?.cache ? { actionCache: described.cache } : {}),
   };
 }
 
@@ -228,12 +230,8 @@ async function resolveActionLine(
     return serviceHandOver(await readActionBlock(deps, { request, site, timing, fullId }));
   }
   const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
-    manager: site.manager,
-    registry: site.registry,
-    selector: site.selector,
-    epoch: site.epoch,
-    override: site.override,
-    neededVersions: fullId ? extractPackageVersionsFromRefs([fullId]) : new Map(),
+    manager: site.manager, registry: site.registry, selector: site.selector, epoch: site.epoch,
+    override: site.override, neededVersions: fullId ? extractPackageVersionsFromRefs([fullId]) : new Map(),
   }));
   const iso = actionLineInstruction(chosen.url.pathname, site.registry, chosen.disabled, grants.actions, snap);
   if (iso instanceof Response) return iso;

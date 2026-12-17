@@ -1,5 +1,6 @@
 import { SingleDiToken } from '@mosetta/di';
 import { formatTileId } from '@mosetta/runtime/naming';
+import type { IServerActionClientCache } from './cache';
 
 // ---- canonical naming ----
 /** canonical full-id of a SERVER module: <pkg>@<ver>/<tile>/server */
@@ -37,6 +38,8 @@ export interface IServerActionResult<TOutput = unknown> {
   readonly requestHash: string;
   readonly output?: TOutput;
   readonly error?: IServerActionError;
+  /** Client-side cache policy propagated from `@DiServerAction(..., { cache: { client } })`. */
+  readonly clientCache?: IServerActionClientCache;
 }
 
 export interface IContent<T> {

@@ -35,6 +35,7 @@ import {
   checkBundleSizeBudgets,
   checkCatalogBudget,
   checkClientFacetImports,
+  checkServerActionCaching,
   checkServerFacetBundle,
   explainCapabilityMismatch,
   extractComponentDefaultSettings,
@@ -97,6 +98,8 @@ class OutputFS {
 const FATAL_DESCRIBE_CODES = new Set([
   'CAPABILITY_MISMATCH',
   'INVALID_CAPABILITY',
+  'INVALID_ACTION_CACHE',
+  'UNSAFE_SERVER_ACTION_CACHE',
   'INVALID_EXTENSION_POINT',
   'INVALID_MCP_TOOL',
   'CONFLICTING_PERMISSION',
@@ -716,7 +719,9 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
           directImports: built.directImports ?? [],
           internalPalette: Boolean(sm.internalPalette),
         });
-        return { ...built, offers: evaluate ? await offersOf(built.jsCode, evaluate) : null };
+        const offers = evaluate ? await offersOf(built.jsCode, evaluate) : null;
+        checkServerActionCaching({ full: built.full, offers });
+        return { ...built, offers };
       });
       return { sm, ok: true, s };
     } catch (e) {

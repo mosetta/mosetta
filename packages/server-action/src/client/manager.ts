@@ -1,77 +1,27 @@
-// ServerDataManager v2: the query cache + tag invalidation + manual (mutation) handles.
-// Subscriptions live on ENTRIES (persistent, with unsubscribe — the useSyncExternalStore contract),
-// snapshots are immutable ServerData instances replaced only on transitions. Invalidation of a tag
-// refetches ACTIVE entries immediately (stale-while-refetch: the previous Success stays visible until
-// the fresh result lands) and lazily marks inactive ones (refetch on next mount — entries are kept so
-// a subscribe can never race a deletion).
-//
-// Cancellation model: each run of a query owns a GENERATION + an AbortController.
-// The generation is the source of truth about whose landing counts — a superseded run's response is
-// discarded even if it slips past the abort (abort and landing can race within one tick). The abort
-// is network hygiene on top: superseded/abandoned requests actually disappear from the wire (devtools
-// shows them as cancelled, not as zombie in-flights). Mutations are NEVER aborted: by the time anyone
-// could cancel, the write is already on the server, and skipping the .then would lose `invalidate`.
+// ServerDataManager v2: query cache with TTL/SWR client caching, tag & explicit invalidation,
+// auth-change reset, and manual (mutation) handles.
 import { DiInject, DiService, SingleDiToken } from '@mosetta/di';
 import { ServerActionInvariantError } from '../errors';
 import {
   ClientSerializer,
+  IServerActionClientCache,
   IServerActionRequest,
   IServerActionResult,
   SERVER_ACTION_EXECUTOR_TOKEN,
   ServerActionExecutor,
 } from '../core/core';
+import { attachAuthResetListeners } from './authReset';
+import type { IAuthChangeDetail } from './authReset';
 import {
-  IdleServerData,
-  IManualStart,
-  LoadingServerData,
-  ServerData,
-  serverDataOfResult,
-} from './serverData';
+  applySeedToEntry,
+  buildManualHandle,
+  computeClientCacheWindows,
+  isUnauthorizedActionError,
+} from './managerSupport';
+import type { ICallOptions, ICreateManualOptions, IEnsureQueryOptions, IQueryEntry, ISeedEntry, IServerDataHandle } from './managerSupport';
+import { LoadingServerData, ServerData, serverDataOfResult } from './serverData';
 
-export interface IEnsureQueryOptions {
-  readonly key: string;
-  readonly tags: readonly string[];
-  readonly request: IServerActionRequest;
-  readonly customSerializer?: ClientSerializer;
-}
-
-export interface ICreateManualOptions {
-  readonly fullId: string;
-  readonly actionName: string;
-  readonly invalidates: readonly string[];
-  readonly customSerializer?: ClientSerializer;
-  /** where each call comes from (blockOrigin), read when it starts — a mounted block can change pages */
-  readonly originOf?: () => string | null;
-}
-
-export interface ICallOptions {
-  readonly fullId: string;
-  readonly actionName: string;
-  readonly input: unknown;
-  readonly invalidates: readonly string[];
-  readonly customSerializer?: ClientSerializer;
-  /** where the call comes from (blockOrigin) */
-  readonly origin?: string | null;
-}
-
-/** the hook-facing subscription surface — same shape for query entries and manual handles */
-export interface IServerDataHandle<TOut, TIn = unknown> {
-  subscribe(listener: () => void): () => void;
-  snapshot(): ServerData<TOut, TIn>;
-}
-
-interface IQueryEntry {
-  readonly tags: readonly string[];
-  readonly listeners: Set<() => void>;
-  current: ServerData<unknown>;
-  inflight: Promise<void> | null;
-  /** controller of the CURRENT generation's request; null once it lands */
-  controller: AbortController | null;
-  /** bumped by every run (and by last-unsubscribe abort) — an older run's landing is discarded */
-  generation: number;
-  invalidated: boolean;
-  run(): void;
-}
+export type { ICallOptions, ICreateManualOptions, IEnsureQueryOptions, IServerDataHandle };
 
 export const SERVER_DATA_MANAGER = new SingleDiToken<ServerDataManager>('@mosetta/server-action/data-manager');
 
@@ -79,34 +29,91 @@ export const SERVER_DATA_MANAGER = new SingleDiToken<ServerDataManager>('@mosett
 export class ServerDataManager {
   private readonly entries = new Map<string, IQueryEntry>();
 
-  // hydration seeds: server-computed results parked until the OWNING hook mounts —
-  // ensureQuery consumes a seed instead of fetching, so the entry keeps the hook's tags and the
-  // first client render shows the SAME data the server rendered (no Loading flash, no refetch)
-  private readonly seeds = new Map<string, ServerData<unknown>>();
+  private readonly seeds = new Map<string, ISeedEntry>();
+
+  private now: () => number = () => Date.now();
+
+  private userScope: string | null | undefined = undefined;
+
+  private detachAuthListeners: (() => void) | null = null;
 
   constructor(
     @DiInject(SERVER_ACTION_EXECUTOR_TOKEN)
     private readonly executor: ServerActionExecutor,
   ) {}
 
-  /** park a server-computed snapshot for the key; consumed by the first ensureQuery */
-  seedQuery(key: string, data: ServerData<unknown>): void {
-    if (!this.entries.has(key)) this.seeds.set(key, data);
+  /** Overrides the clock used for `ttlSec` / `swrSec` freshness checks (primarily for deterministic tests). */
+  setClock(clock: () => number): void {
+    this.now = clock;
   }
 
-  /**
-   * Idempotent by key; called during render (the standard start-on-first-read pattern — safe because
-   * repeated calls are no-ops). A previously invalidated inactive entry refetches here, keeping its
-   * stale snapshot until the fresh result arrives.
-   */
-  ensureQuery({ key, tags, request, customSerializer }: IEnsureQueryOptions): void {
-    const existing = this.entries.get(key);
-    if (existing) {
-      if (existing.invalidated && !existing.inflight) existing.run();
+  /** Enables automatic browser-side cache resets on auth-change events, cross-tab logout, and bfcache restore. */
+  enableBrowserAuthReset(): void {
+    if (this.detachAuthListeners) return;
+    this.detachAuthListeners = attachAuthResetListeners((detail) => this.handleAuthEvent(detail));
+  }
+
+  /** Detaches any browser auth listeners registered by `enableBrowserAuthReset()`. */
+  dispose(): void {
+    this.detachAuthListeners?.();
+    this.detachAuthListeners = null;
+  }
+
+  private handleAuthEvent(detail: IAuthChangeDetail | null): void {
+    if (detail && 'userId' in detail) {
+      const next = detail.userId ?? null;
+      if (this.userScope !== undefined && this.userScope === next && next !== null) return;
+      this.userScope = next;
+    } else {
+      this.userScope = null;
+    }
+    this.clear();
+  }
+
+  /** Tracks the active caller scope and automatically clears all cached entries on user switch or sign-out. */
+  setUserScope(scope: string | null): void {
+    const prev = this.userScope;
+    this.userScope = scope;
+    if (prev !== undefined && prev !== scope) this.clear();
+  }
+
+  /** park a server-computed snapshot for the key; consumed by the first ensureQuery */
+  seedQuery(key: string, data: ServerData<unknown>, clientCache?: IServerActionClientCache): void {
+    if (!this.entries.has(key)) this.seeds.set(key, { data, clientCache });
+  }
+
+  /** Returns the active client cache policy recorded for a query key, if any. */
+  clientCacheOf(key: string): IServerActionClientCache | undefined {
+    return this.entries.get(key)?.clientCache ?? undefined;
+  }
+
+  private refreshIfNeeded(entry: IQueryEntry): void {
+    if (entry.inflight) return;
+    if (entry.invalidated) {
+      entry.run();
       return;
     }
+    if (entry.expiresAt === null || !entry.current.isSuccess()) return;
+    const ts = this.now();
+    if (ts < entry.expiresAt) return;
+    if (entry.staleUntil !== null && ts < entry.staleUntil) {
+      entry.run();
+      return;
+    }
+    entry.run({ clearStale: true });
+  }
 
+  /** Idempotent by key; starts on first read and enforces `ttlSec` / `swrSec` freshness windows. */
+  ensureQuery({ key, tags, request, customSerializer, clientCache }: IEnsureQueryOptions): void {
+    const existing = this.entries.get(key);
+    if (existing) {
+      if (clientCache && !existing.clientCache) existing.clientCache = clientCache;
+      this.refreshIfNeeded(existing);
+      return;
+    }
     const entry: IQueryEntry = {
+      fullId: request.fullId,
+      actionName: request.actionName,
       tags,
       listeners: new Set(),
       current: undefined as unknown as ServerData<unknown>,
@@ -114,64 +121,72 @@ export class ServerDataManager {
       controller: null,
       generation: 0,
       invalidated: false,
-      run: () => {
-        // supersede the previous try: cancel it on the wire AND orphan its landing by the bump
-        // (the two are separate on purpose — a response can land in the same tick the abort fires)
-        entry.controller?.abort();
-        const gen = ++entry.generation;
-        const controller = new AbortController();
-        entry.controller = controller;
-        entry.invalidated = false;
-        const promise = this.executor
-          .executeServerAction({ request, requestHash: key, customSerializer, signal: controller.signal })
-          .then((result) => {
-            if (gen !== entry.generation) return; // orphaned: a newer generation owns this entry
-            entry.inflight = null;
-            entry.controller = null;
-            entry.current = serverDataOfResult(result);
-            // a tag invalidation landed mid-flight while nobody could refetch (entry was inactive) —
-            // this result is already suspect: show it as the stale and immediately go again
-            if (entry.invalidated && entry.listeners.size > 0) entry.run();
-            for (const listener of entry.listeners) listener();
-          })
-          .catch(() => {
-            // abort — always initiated by this manager (supersession or last-unsubscribe); swallowed
-            // so the waiter promise NEVER rejects (opt-in suspense throws it in both runtimes)
-          });
-        entry.inflight = promise;
-        // no data yet → (re)issue Loading with the CURRENT waiter, so a suspense retry after an
-        // aborted try suspends on a live promise instead of spinning on a settled one; a stale
-        // Success/Error stays visible instead (stale-while-refetch)
-        if (!entry.current || entry.current.isLoading()) {
-          entry.current = new LoadingServerData<unknown>(promise);
-        }
-      },
+      clientCache: clientCache ?? null,
+      expiresAt: null,
+      staleUntil: null,
+      run: (runOptions) => this.runEntry(key, entry, { request, customSerializer, clearStale: Boolean(runOptions?.clearStale) }),
     };
     this.entries.set(key, entry);
     const seed = this.seeds.get(key);
     if (seed) {
-      // hydration parity (v1: seed without revalidation-on-mount) — a later tag invalidation
-      // refetches through the normal run() path
       this.seeds.delete(key);
-      entry.current = seed;
+      applySeedToEntry(entry, seed, { fallbackCache: clientCache, nowMs: this.now() });
       return;
     }
     entry.run();
+  }
+
+  private runEntry(
+    key: string,
+    entry: IQueryEntry,
+    options: { readonly request: IServerActionRequest; readonly customSerializer?: ClientSerializer; readonly clearStale: boolean },
+  ): void {
+    entry.controller?.abort();
+    const gen = ++entry.generation;
+    const controller = new AbortController();
+    entry.controller = controller;
+    entry.invalidated = false;
+    const promise = this.executor
+      .executeServerAction({ request: options.request, requestHash: key, customSerializer: options.customSerializer, signal: controller.signal })
+      .then((result) => {
+        if (gen !== entry.generation) return;
+        entry.inflight = null;
+        entry.controller = null;
+        entry.current = serverDataOfResult(result);
+        this.applyResultCachePolicy(key, entry, result);
+        if (entry.invalidated && entry.listeners.size > 0) entry.run();
+        for (const listener of entry.listeners) listener();
+      })
+      .catch(() => {
+        // safe: abort initiated by this manager (supersession, clear, or last-unsubscribe)
+      });
+    entry.inflight = promise;
+    if (options.clearStale || !entry.current || entry.current.isLoading()) {
+      entry.current = new LoadingServerData<unknown>(promise);
+    }
+  }
+
+  private applyResultCachePolicy(key: string, entry: IQueryEntry, result: IServerActionResult<unknown>): void {
+    if (result.error) {
+      entry.expiresAt = null;
+      entry.staleUntil = null;
+      if (isUnauthorizedActionError(result.error)) this.clearOtherEntries(key);
+      return;
+    }
+    const effective = result.clientCache ?? entry.clientCache;
+    entry.clientCache = effective;
+    const windows = computeClientCacheWindows(this.now(), effective);
+    entry.expiresAt = windows.expiresAt;
+    entry.staleUntil = windows.staleUntil;
   }
 
   subscribe(key: string, listener: () => void): () => void {
     const entry = this.entries.get(key);
     if (!entry) return () => {};
     entry.listeners.add(listener);
-    // revival: the entry was cancelled/invalidated while nobody watched (e.g. its fetch was aborted
-    // between this hook's render and its effect-phase subscription)
-    if (entry.invalidated && !entry.inflight) entry.run();
+    this.refreshIfNeeded(entry);
     return () => {
       entry.listeners.delete(listener);
-      // last watcher gone with a request still in flight → nobody wants the answer: cancel on the
-      // wire, orphan the landing, refetch on the next mount. Covers unmount AND a hook switching
-      // cache keys (debounced-search style). The entry itself is kept — subscribe never races a
-      // deletion — and revives via ensureQuery/subscribe.
       if (entry.listeners.size === 0 && entry.inflight) {
         entry.generation += 1;
         entry.controller?.abort();
@@ -202,61 +217,74 @@ export class ServerDataManager {
     return false;
   }
 
+  private invalidateEntry(entry: IQueryEntry): void {
+    entry.expiresAt = null;
+    entry.staleUntil = null;
+    if (entry.listeners.size > 0) entry.run();
+    else entry.invalidated = true;
+  }
+
   /** tag invalidation: active entries refetch now, inactive refetch on next mount */
   invalidate(tags: readonly string[]): void {
     if (!tags.length) return;
     const hit = new Set(tags);
     for (const entry of this.entries.values()) {
-      if (!entry.tags.some((t) => hit.has(t))) continue;
-      if (entry.listeners.size > 0) {
-        // unconditionally: run() itself cancels+orphans an in-flight PRE-invalidation try — its
-        // response was computed before the write and must never be presented as fresh
-        entry.run();
+      if (entry.tags.some((t) => hit.has(t))) this.invalidateEntry(entry);
+    }
+  }
+
+  /** Explicit invalidation of one query entry by its exact key. */
+  invalidateKey(key: string): void {
+    this.seeds.delete(key);
+    const entry = this.entries.get(key);
+    if (entry) this.invalidateEntry(entry);
+  }
+
+  /** Explicit invalidation of all cached entries for a server tile (optionally narrowed to one action). */
+  invalidateAction(fullId: string, actionName?: string): void {
+    for (const entry of this.entries.values()) {
+      if (entry.fullId !== fullId) continue;
+      if (actionName !== undefined && entry.actionName !== actionName) continue;
+      this.invalidateEntry(entry);
+    }
+  }
+
+  /** Hard reset of all cached client entries (e.g. on sign-out or user switch). */
+  clear(): void {
+    this.clearOtherEntries(null);
+  }
+
+  private clearOtherEntries(keepKey: string | null): void {
+    this.seeds.clear();
+    for (const [key, entry] of [...this.entries.entries()]) {
+      if (keepKey !== null && key === keepKey) continue;
+      entry.controller?.abort();
+      entry.controller = null;
+      entry.inflight = null;
+      entry.generation += 1;
+      entry.expiresAt = null;
+      entry.staleUntil = null;
+      if (entry.listeners.size === 0) {
+        this.entries.delete(key);
       } else {
-        entry.invalidated = true;
+        entry.run({ clearStale: true });
+        for (const listener of entry.listeners) listener();
       }
     }
   }
 
-  /** one call awaited by its caller — no cache entry, no snapshot: its answer, and, once it succeeds,
-   *  the tags it invalidates (a mutation's contract). Never aborted, like a mutation. */
   async call<TOut>({ fullId, actionName, input, invalidates, customSerializer, origin }: ICallOptions): Promise<IServerActionResult<TOut>> {
     const request: IServerActionRequest = { fullId, actionName, input, ...(origin ? { origin } : {}) };
     const result = await this.executor.executeServerAction<TOut>({ request, requestHash: `${fullId}/${actionName}#call`, customSerializer });
-    if (!result.error) this.invalidate(invalidates);
+    if (isUnauthorizedActionError(result.error)) this.clear();
+    else if (!result.error) this.invalidate(invalidates);
     return result;
   }
 
-  /** a per-hook mutation handle (START_MANUAL): never cached, never aborted (the write is already
-   *  on the server; killing the .then would silently lose `invalidate`), input arrives at start(input) */
-  createManual<TIn, TOut>({ fullId, actionName, invalidates, customSerializer, originOf }: ICreateManualOptions): IServerDataHandle<TOut, TIn> {
-    const listeners = new Set<() => void>();
-    const notify = () => {
-      for (const listener of listeners) listener(); 
-    };
-
-    let current: ServerData<TOut, TIn>;
-    const start: IManualStart<TIn> = (input) => {
-      const origin = originOf?.() ?? null;
-      const request: IServerActionRequest = { fullId, actionName, input, ...(origin ? { origin } : {}) };
-      const promise = this.executor
-        .executeServerAction<TOut>({ request, requestHash: `${fullId}/${actionName}#manual`, customSerializer })
-        .then((result) => {
-          current = serverDataOfResult<TOut, TIn>(result, start);
-          if (!result.error) this.invalidate(invalidates);
-          notify();
-        });
-      current = new LoadingServerData<TOut, TIn>(promise, start);
-      notify();
-    };
-    current = new IdleServerData<TOut, TIn>(start);
-
-    return {
-      subscribe: (listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      snapshot: () => current,
-    };
+  createManual<TIn, TOut>(options: ICreateManualOptions): IServerDataHandle<TOut, TIn> {
+    return buildManualHandle<TIn, TOut>(this.executor, options, {
+      onInvalidate: (tags) => this.invalidate(tags),
+      onUnauthorized: () => this.clear(),
+    });
   }
 }

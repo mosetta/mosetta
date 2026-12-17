@@ -61,6 +61,8 @@
  * Stop — the action's `signal` aborts: it stops working and spending.
  */
 
+import type { IServerActionCacheConfig } from './cache';
+
 // ---- module description contract ----
 /**
  * Declarative host capabilities a server action may request on `@DiServerAction` / `@DiServerStreamAction`.
@@ -112,6 +114,8 @@ export interface IDescribedAction {
   readonly optionalCapabilities?: readonly TActionCapability[];
   /** data extension points this action provides (namespaced `<namespace>.<point>` identifiers) */
   readonly provides?: readonly string[];
+  /** normalized declarative caching policy (`undefined` when `'none'` / uncached) */
+  readonly cache?: IServerActionCacheConfig;
 }
 
 /** @internal Host batch endpoint path for querying data extension points. */
@@ -183,6 +187,18 @@ export {
   EServerActionStart,
   ServerActionToken,
 } from './serializers';
+export type {
+  IServerActionClientCache,
+  IServerActionServerCache,
+  IServerActionCacheConfig,
+  TServerActionCache,
+} from './cache';
+/** @internal Action Cache-Control wire codecs — not part of Author SDK. */
+export {
+  MAX_ACTION_CACHE_TTL_SEC,
+  formatClientActionCacheControl,
+  parseClientActionCacheControl,
+} from './cache';
 /** @internal Host serialization and execution plumbing — not part of Author SDK. */
 export {
   fullServerTileId,

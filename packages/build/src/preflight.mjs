@@ -376,6 +376,53 @@ export function normalizeComponentExtensions(full, raw) {
   return { definesSlots, extendsSlot, variantSlotSwitch: normalizeVariantSlotSwitch(full, raw?.variantSlotSwitch) };
 }
 
+const PRIVATE_ACTION_CACHE_CAPABILITIES = new Set(['content.read', 'host.outbound', 'admin.api']);
+
+function isPositiveFiniteTtl(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/**
+ * Validates declarative `cache` metadata in described server actions during `mosetta build`.
+ * Rejects malformed cache declarations (`INVALID_ACTION_CACHE`) and strictly forbids combining
+ * `cache.server` with permissions, private capabilities, or non-read-only actions (`UNSAFE_SERVER_ACTION_CACHE`).
+ */
+export function checkServerActionCaching({ full, offers }) {
+  const actions = offers?.actions;
+  if (!Array.isArray(actions)) return;
+  for (const action of actions) {
+    const cache = action?.cache;
+    if (cache === undefined) continue;
+    if (!cache || typeof cache !== 'object' || Array.isArray(cache)) {
+      throw createPreflightError('INVALID_ACTION_CACHE', `${full} (${action?.name ?? 'action'}): cache must be an object with client and/or server`);
+    }
+    if (cache.client !== undefined) {
+      const validTtl = isPositiveFiniteTtl(cache.client?.ttlSec);
+      const validSwr = cache.client?.swrSec === undefined
+        || (typeof cache.client.swrSec === 'number' && Number.isFinite(cache.client.swrSec) && cache.client.swrSec >= 0);
+      if (!validTtl || !validSwr) {
+        throw createPreflightError('INVALID_ACTION_CACHE', `${full} (${action.name}): invalid cache.client declaration`);
+      }
+    }
+    if (cache.server !== undefined) {
+      if (!isPositiveFiniteTtl(cache.server?.ttlSec)) {
+        throw createPreflightError('INVALID_ACTION_CACHE', `${full} (${action.name}): cache.server.ttlSec must be a positive finite number`);
+      }
+      if (action.permission) {
+        throw createPreflightError('UNSAFE_SERVER_ACTION_CACHE', `${full} (${action.name}): cache.server cannot be combined with permission "${action.permission.name}"`);
+      }
+      const caps = [...(action.capabilities ?? []), ...(action.optionalCapabilities ?? [])];
+      const forbiddenCap = caps.find((cap) => PRIVATE_ACTION_CACHE_CAPABILITIES.has(cap));
+      if (forbiddenCap) {
+        throw createPreflightError('UNSAFE_SERVER_ACTION_CACHE', `${full} (${action.name}): cache.server cannot be combined with private capability "${forbiddenCap}"`);
+      }
+      if (action.readOnly === false || action.mcp?.readOnly === false) {
+        throw createPreflightError('UNSAFE_SERVER_ACTION_CACHE', `${full} (${action.name}): cache.server cannot be used on a non-read-only action`);
+      }
+    }
+  }
+}
+
 /**
  * Validates and normalizes `private` extracted from a component or root component side.
  * Throws a fatal preflight error when a tile declares a non-boolean `private` value.

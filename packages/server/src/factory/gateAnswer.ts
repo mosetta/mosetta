@@ -7,21 +7,13 @@ import type { ServerTiming } from '../serverTiming';
 import { CACHE_KEY_PARAM, disabledDistributionsOf } from '../siteComposition';
 import { disabledExtensionsOf } from '../ssr/extensions';
 import type { IResponseCache } from '../types';
-import {
-  etagMatches,
-  isHtmlOrDocument,
-  markPrivateNoStoreResponse,
-  notModifiedResponse,
-  privateSiteInwardHeaders,
-  publicSiteInwardHeaders,
-  sharedFreshness,
-  weakEtagOf,
-} from './cachePolicy';
+import { actionInwardHeaders, finalizeActionAnswer, resolveActionCacheKey } from './actionCache';
+import { etagMatches, isHtmlOrDocument, markPrivateNoStoreResponse, notModifiedResponse, privateSiteInwardHeaders, publicSiteInwardHeaders, sharedFreshness, weakEtagOf } from './cachePolicy';
 import { VARIANTS_HEADER, VARIANTS_PREVIEW_HEADER } from './boundaryHeaders';
 import { buildSiteLine } from './gateRouting';
 import type { IGateDeps, ILineChosen, ISiteAsked } from './gateRouting';
 import type { IFactoryTelemetry } from './gateTelemetry';
-import { BLOCK_WORD_MAX, CACHEABLE_ID_RE, RENDER_CONTROL_HEADER, asServed, handOverRecord, iconTagOf, inwardHeaders, isEngineId, isSiteIsolate, text } from './shared';
+import { BLOCK_WORD_MAX, CACHEABLE_ID_RE, RENDER_CONTROL_HEADER, asServed, handOverRecord, iconTagOf, isEngineId, isSiteIsolate, text } from './shared';
 import type { IGrants } from './shared';
 
 interface IAnswerContext {
@@ -78,7 +70,7 @@ function createReplayBuilder(ctx: {
     const siteIso = isSiteIsolate(ctx.currentIso());
     const headers = siteIso
       ? (ctx.line.isPrivate ? privateSiteInwardHeaders(ctx.request.headers) : publicSiteInwardHeaders(ctx.request.headers))
-      : inwardHeaders(ctx.request.headers);
+      : actionInwardHeaders(ctx.line, ctx.request.headers);
     if (siteIso) setVariantHeaders(headers, ctx.line);
     if (flags.recomposed) headers.set(RECOMPOSED_HEADER, '1');
     if (flags.engine) headers.set(SITE_ENGINE_HEADER, flags.engine);
@@ -242,10 +234,12 @@ function storeRenderedInCache(
 async function finalizeRenderedAnswer(
   deps: IGateDeps,
   ctx: IAnswerContext,
-  options: { readonly state: IExecutionState; readonly answer: Response; readonly ifNoneMatch: string | null },
+  options: { readonly state: IExecutionState; readonly answer: Response; readonly ifNoneMatch: string | null; readonly mayShareAction: boolean },
 ): Promise<Response> {
-  const { state, answer, ifNoneMatch } = options;
-  if (!isSiteIsolate(state.iso)) return answer;
+  const { state, answer, ifNoneMatch, mayShareAction } = options;
+  if (!isSiteIsolate(state.iso)) {
+    return finalizeActionAnswer({ cacheId: state.iso.cacheId, line: ctx.line, answer, cacheKey: state.cacheKey, mayShare: mayShareAction, store: (entry) => storeRenderedInCache(deps, ctx, entry) });
+  }
   if (ctx.line.isPrivate || ctx.line.variantPreview) return markPrivateNoStoreResponse(answer);
   const ttl = sharedFreshness(answer);
   if (!(ttl > 0)) {
@@ -270,15 +264,18 @@ export async function runAndCacheAnswer(deps: IGateDeps, ctx: IAnswerContext): P
   const blockWord = encodeBoundedBlock(line);
   const contentTag = contentTagFor(request, line, site.generation);
   const mayShare = !line.variantPreview && !line.isPrivate && !line.preview && !site.override;
+  const { mayShareAction, cacheKey: actionKey } = await resolveActionCacheKey({
+    deps, request, site, line, hasViewKey: Boolean(ctx.grants.viewKey), body, blockWord,
+  });
   const keysOf = (target: ILineInstruction): { readonly cacheKey: Request | null; readonly etagSeed: string | null } => {
     const keyUrl = mayShare && site.generation
       ? buildCanonicalKeyUrl({ method: request.method, address: line.url, iso: target, epoch: site.epoch, content: contentTag })
       : null;
     return { cacheKey: buildCacheKey(deps.mosaicCache, keyUrl), etagSeed: keyUrl };
   };
-  const initialKeys = keysOf(line.iso);
+  const initialKeys = actionKey ? { cacheKey: actionKey, etagSeed: null } : keysOf(line.iso);
   const state: IExecutionState = { iso: line.iso, engine: null, cacheKey: initialKeys.cacheKey, etagSeed: initialKeys.etagSeed };
-  const ifNoneMatch = request.method === 'GET' ? request.headers.get('if-none-match') : null;
+  const ifNoneMatch = !mayShareAction && request.method === 'GET' ? request.headers.get('if-none-match') : null;
   const replay = createReplayBuilder({ request, line, body, blockWord, currentIso: () => state.iso, telemetry });
 
   const edgeHit = await tryServeFromEdgeCache(deps, ctx, { state, keysOf, ifNoneMatch });
@@ -286,5 +283,5 @@ export async function runAndCacheAnswer(deps: IGateDeps, ctx: IAnswerContext): P
 
   const { response: answer, fromCache } = await runWithEngineHandOver(deps, ctx, { state, keysOf, replay, ifNoneMatch });
   if (fromCache) return answer;
-  return finalizeRenderedAnswer(deps, ctx, { state, answer, ifNoneMatch });
+  return finalizeRenderedAnswer(deps, ctx, { state, answer, ifNoneMatch, mayShareAction });
 }
