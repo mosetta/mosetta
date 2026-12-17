@@ -98,6 +98,8 @@ export class RegistryProjectAuthorization implements IProjectAuthorizationSource
   }
 }
 
+const CONSENT_PROJECT_CONCURRENCY = 8;
+
 /** Derives selectable role snapshots and trusted browser origins from the primary project registry. */
 export class RegistryIdentityConsent implements IIdentityConsentSource {
   private readonly registry: IProjectRegistry;
@@ -173,12 +175,25 @@ export class RegistryIdentityConsent implements IIdentityConsentSource {
         });
       }
       const memberships = await this.registry.listFor({ id: personId });
-      for (const membership of memberships) {
-        // Membership lists discover projects only; current records and roles authorize the proposal.
-        const project = await this.registry.byId(membership.project.id);
-        if (!project || project.status !== 'active' || !this.globalResource(origin) && !this.originsFor(project).includes(origin!)) continue;
-        templates.push(...await this.projectTemplates(personId, project));
-        if (templates.length > 256) throw new IdentityError('INVALID_REQUEST');
+      const candidates = memberships.filter(({ project }) => (
+        project.status === 'active'
+        && !project.retired
+        && (this.globalResource(origin) || this.originsFor(project).includes(origin!))
+      ));
+      for (let i = 0; i < candidates.length; i += CONSENT_PROJECT_CONCURRENCY) {
+        const batch = candidates.slice(i, i + CONSENT_PROJECT_CONCURRENCY);
+        const batchTemplates = await Promise.all(batch.map(async (membership) => {
+          // Membership lists discover projects only; current records and roles authorize the proposal.
+          const project = await this.registry.byId(membership.project.id);
+          if (!project || project.status !== 'active' || project.retired || (!this.globalResource(origin) && !this.originsFor(project).includes(origin!))) {
+            return [] as IIdentityConsentTemplate[];
+          }
+          return this.projectTemplates(personId, project);
+        }));
+        for (const list of batchTemplates) {
+          templates.push(...list);
+          if (templates.length > 256) throw new IdentityError('INVALID_REQUEST');
+        }
       }
       return templates;
     } catch (error) {

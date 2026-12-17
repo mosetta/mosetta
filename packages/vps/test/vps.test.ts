@@ -983,7 +983,7 @@ describe('createVpsMainHandler host routing', () => {
   });
 
   it('routes auth.*, api.*, platform.*, and unknown hosts accurately', async () => {
-    const handler = createVpsMainHandler(baseEnv);
+    const handler = createVpsMainHandler({ ...baseEnv, VPS_NODE_ID: 'vps4gb' });
 
     // api.* serves OAuth protected resource metadata discovery without requiring SQL.
     const apiDiscovery = await handler(new Request('https://api.mosetta.localhost/.well-known/oauth-protected-resource'));
@@ -997,9 +997,11 @@ describe('createVpsMainHandler host routing', () => {
     const platformMeta = await platformDiscovery.json();
     expect(platformMeta.authorization_servers).toEqual(['https://auth.mosetta.localhost']);
 
-    // auth.* hits AuthServiceHttp (returns structured IdentityError JSON when DB/keys are unset).
+    // auth.* hits AuthServiceHttp (returns structured IdentityError JSON when DB/keys are unset)
+    // and stamps the serving node in Server-Timing for multi-node diagnostics.
     const authRes = await handler(new Request('https://auth.mosetta.localhost/v1/public-keys'));
     expect(authRes.status).toBe(500);
+    expect(authRes.headers.get('server-timing')).toContain('node;dur=0;desc="vps4gb"');
     expect((await authRes.json()).error.code).toBe('INVALID_CONFIG');
 
     // Unrecognized host returns 404.

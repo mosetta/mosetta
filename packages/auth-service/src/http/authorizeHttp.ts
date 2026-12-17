@@ -1,6 +1,7 @@
 import { Errors } from '@mosetta/core';
 import { IdentityBodies, IdentityError, IdentityRedirects } from '@mosetta/identity';
 import type { IIdentityAuthorizationRequest, IdentityAuthorizationService, TProgramKeyExpiry } from '@mosetta/identity';
+import { ServerTiming, withServerTiming } from '@mosetta/server/serverTiming';
 import type { TPlatformTheme } from '@mosetta/ui/platform-theme';
 import { AuthErrorBoundary } from '../errors';
 import { consentChoices, consentPickerScript } from '../ui/consentPicker';
@@ -15,6 +16,7 @@ const SHOW_QUERY_KEYS = new Set(['request', 'preset', 'project', 'expires']);
 const CONFIRM_BASE_KEYS = new Set(['request', 'decision', 'expires']);
 const TEMPLATE_FIELD_RE = /^template\.(0|[1-9]\d{0,2})$/;
 const PERMISSION_FIELD_RE = /^permission\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,3})$/;
+const SLOW_AUTHORIZE_MS = 3_000;
 
 interface IConsentDisplayHints {
   readonly preset?: TProgramKeyPresetId | null;
@@ -97,7 +99,7 @@ export class IdentityAuthorizeHttp {
     if (!IdentityRedirects.valid(origin) || new URL(origin).origin !== origin) throw new IdentityError('INVALID_CONFIG');
   }
 
-  private async begin(query: URLSearchParams): Promise<Response> {
+  private async begin(query: URLSearchParams, timing: ServerTiming): Promise<Response> {
     if (
       !AuthHttpProtocol.hasUniqueKeys(query, BEGIN_QUERY_KEYS)
       || query.get('response_type') !== 'code'
@@ -106,13 +108,13 @@ export class IdentityAuthorizeHttp {
     ) {
       throw new IdentityError('INVALID_REQUEST');
     }
-    const request = await this.authorization.programRequest({
+    const request = await timing.measure('begin', () => this.authorization.programRequest({
       clientId: query.get('client_id') ?? '',
       redirectUri: query.get('redirect_uri') ?? '',
       challenge: query.get('code_challenge') ?? '',
       state: query.get('state') ?? '',
       ...(query.has('resource') ? { resource: query.get('resource')! } : {}),
-    });
+    }));
     return AuthHttpProtocol.redirect(this.origin + '/authorize?request=' + request.nonce);
   }
 
@@ -173,16 +175,19 @@ export class IdentityAuthorizeHttp {
     );
   }
 
-  private async show(request: Request, query: URLSearchParams): Promise<Response> {
-    if (!query.has('request')) return this.begin(query);
+  private async show(request: Request, query: URLSearchParams, timing: ServerTiming): Promise<Response> {
+    if (!query.has('request')) return this.begin(query, timing);
     const { nonce, hints } = parseShowQuery(query);
-    const token = await this.signIn.access(request);
+    const token = await timing.measure('session', () => this.signIn.access(request));
     if (!token) {
       return AuthHttpProtocol.redirect(this.origin + '/start?return=' + encodeURIComponent(this.origin + '/authorize?' + query.toString()));
     }
+    const viewStart = Date.now();
     const held = await this.authorization.view(nonce, token);
+    timing.add('view', Date.now() - viewStart, 'templates=' + (held.view?.templates.length ?? 0));
     if (held.mode === 'browser') {
-      return AuthHttpProtocol.redirect(await this.authorization.approve(nonce, token, []));
+      const location = await timing.measure('approve', () => this.authorization.approve(nonce, token, []));
+      return AuthHttpProtocol.redirect(location);
     }
     return this.consent(nonce, held, { hints, theme: identityTheme(request) });
   }
@@ -195,7 +200,7 @@ export class IdentityAuthorizeHttp {
     return expiry;
   }
 
-  private async confirm(request: Request): Promise<Response> {
+  private async confirm(request: Request, timing: ServerTiming): Promise<Response> {
     const started = Date.now();
     let phase = 'form';
     try {
@@ -203,10 +208,10 @@ export class IdentityAuthorizeHttp {
       const fields = await IdentityBodies.form(request, 16_384);
       validateConfirmFields(fields);
       phase = 'session';
-      const token = await this.signIn.access(request);
+      const token = await timing.measure('session', () => this.signIn.access(request));
       if (!token) throw new IdentityError('INVALID_PASS');
       phase = 'request';
-      const held = await this.authorization.confirmation(fields.request, token);
+      const held = await timing.measure('request', () => this.authorization.confirmation(fields.request, token));
       if (held.mode !== 'program') throw new IdentityError('INVALID_REQUEST');
       const expiry = this.resolveExpiry(fields, held.redirectUri);
       phase = 'selection';
@@ -215,9 +220,9 @@ export class IdentityAuthorizeHttp {
         return this.consent(fields.request, held, { missingSelection: true, hints: { expires: expiry }, theme: identityTheme(request) });
       }
       phase = 'decision';
-      const location = fields.decision === 'deny'
-        ? await this.authorization.deny(fields.request, token)
-        : await this.authorization.approve(fields.request, token, selected, operations, programApproveOptionsFor(expiry));
+      const location = await timing.measure('decision', () => (fields.decision === 'deny'
+        ? this.authorization.deny(fields.request, token)
+        : this.authorization.approve(fields.request, token, selected, operations, programApproveOptionsFor(expiry))));
       return AuthHttpProtocol.redirect(location);
     } catch (error) {
       console.warn('Connection confirmation rejected', {
@@ -236,15 +241,24 @@ export class IdentityAuthorizeHttp {
     if (request.method !== 'GET' && request.method !== 'POST') {
       return AuthHttpProtocol.methodNotAllowed('GET, POST');
     }
+    const started = Date.now();
+    const timing = new ServerTiming();
+    let response: Response;
     try {
-      return request.method === 'GET' ? await this.show(request, url.searchParams) : await this.confirm(request);
+      response = request.method === 'GET' ? await this.show(request, url.searchParams, timing) : await this.confirm(request, timing);
     } catch (error) {
       const failure = AuthErrorBoundary.toFailure(Errors.toError(error));
-      return identityPage(
+      response = identityPage(
         'Connection did not finish',
         '<p class="notice notice--error">' + escape(failure.message) + '</p><p>Return to the application and start a new connection.</p>',
         { status: failure.status, theme: identityTheme(request) },
       );
     }
+    const elapsedMs = Date.now() - started;
+    timing.add('authorize', elapsedMs);
+    if (elapsedMs >= SLOW_AUTHORIZE_MS) {
+      console.warn('Auth authorize slow', { method: request.method, status: response.status, elapsedMs, timing: timing.header() });
+    }
+    return withServerTiming(response, timing);
   }
 }

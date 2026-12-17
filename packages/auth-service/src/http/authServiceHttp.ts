@@ -1,4 +1,5 @@
 import { Errors } from '@mosetta/core';
+import { ServerTiming, withServerTiming } from '@mosetta/server/serverTiming';
 import type { SqlProjectInvitations } from '@mosetta/tenancy';
 import type { IBrowserSessionStore } from '../browser/browserSessionStore';
 import { AuthErrorBoundary } from '../errors';
@@ -82,15 +83,19 @@ export class AuthServiceHttp {
   }
 
   async handle(request: Request): Promise<Response> {
+    const started = Date.now();
+    const timing = new ServerTiming();
+    let response: Response;
     try {
       const pathname = new URL(request.url).pathname;
       const favicon = AuthServiceHttp.tryFavicon(request, pathname);
       if (favicon) return favicon;
       const internalResponse = await this.internal.handle(request);
-      if (internalResponse) return internalResponse;
-      return await this.dispatchPublic(request, pathname);
+      response = internalResponse ?? await this.dispatchPublic(request, pathname);
     } catch (error) {
-      return AuthErrorBoundary.toJsonResponse(Errors.toError(error));
+      response = AuthErrorBoundary.toJsonResponse(Errors.toError(error));
     }
+    timing.add('auth', Date.now() - started);
+    return withServerTiming(response, timing);
   }
 }

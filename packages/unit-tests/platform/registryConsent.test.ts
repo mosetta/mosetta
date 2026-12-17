@@ -84,4 +84,48 @@ describe('registry-backed consent proposals', () => {
     await f.registry.setStatus(f.project.id, 'suspended');
     expect(await f.source.browser('https://blog.example', f.project.id)).toBe(false);
   });
+
+  it('skips deleting, retired, and non-matching projects before per-project byId lookups', async () => {
+    const f = await fixture();
+    await f.registry.setProjectLimit(f.alice, 60);
+    const retiredIds: string[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      const created = await f.registry.create({ subdomain: `old-site-${i}`, owner: f.alice, status: 'active' });
+      if (!created.ok) throw new Error('retired fixture');
+      await f.registry.setStatus(created.project.id, 'deleting');
+      retiredIds.push(created.project.id);
+    }
+    expect((await f.registry.listFor(f.alice)).map((m) => m.project.id)).toEqual(
+      expect.not.arrayContaining(retiredIds),
+    );
+
+    // Even if a custom registry still returns deleting/retired projects from listFor(),
+    // consent template expansion must never issue N+1 byId() calls for them.
+    const rawList = await f.registry.listFor(f.alice);
+    const syntheticMemberships = [
+      ...rawList,
+      ...retiredIds.map((id, i) => ({
+        project: { ...f.project, id, subdomain: `old-site-${i}`, status: 'deleting' as const, retired: true },
+        grants: [{ roleId: 'owner' }],
+      })),
+    ];
+    let byIdCalls = 0;
+    const countingRegistry = Object.create(f.registry) as typeof f.registry;
+    countingRegistry.listFor = () => Promise.resolve(syntheticMemberships);
+    countingRegistry.byId = async (id: string) => {
+      byIdCalls += 1;
+      return f.registry.byId(id);
+    };
+    const countingSource = new RegistryIdentityConsent(countingRegistry, () => f.providers, f.catalogue,
+      { projectsDomain: 'projects.test', platformDomain: 'platform.test', cabinetOrigin: 'https://cabinet.test' });
+
+    const all = await countingSource.templates(f.alice.id, 'https://api.platform.test/mcp');
+    expect(byIdCalls).toBe(2);
+    expect(new Set(all.map((one) => one.projectId))).toEqual(new Set([f.project.id, f.dedicated.id]));
+
+    byIdCalls = 0;
+    const single = await countingSource.templates(f.alice.id, 'https://journal.projects.test/mcp');
+    expect(byIdCalls).toBe(1);
+    expect(new Set(single.map((one) => one.projectId))).toEqual(new Set([f.project.id]));
+  });
 });

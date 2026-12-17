@@ -1,6 +1,7 @@
 import { IdentityBodies, IdentityError } from '@mosetta/identity';
 import type { IIdentityConsentTemplate, IProjectAuthorizationSnapshot } from '@mosetta/identity';
 import { ProjectAllowances } from '@mosetta/identity/authorization';
+import { ServerTiming, withServerTiming } from '@mosetta/server/serverTiming';
 import { asFetch, INTERNAL_SECRET_HEADER, InternalSecretGuard, normalizeBaseUrl, normalizeInternalSecret } from '../internal/internalAuth';
 import type { TInternalFetch } from '../internal/internalAuth';
 import type { IProjectAuthorizationBinding } from './projectAuthorization';
@@ -62,13 +63,19 @@ export class ProjectAuthorizationHttp {
     const denied = this.guard.check(request);
     if (denied) return denied;
     if (request.method !== 'POST') return json(405, { error: { code: 'INVALID_REQUEST', message: 'POST required' } });
+    const timing = new ServerTiming();
+    const op = path.slice(PROJECT_AUTHORIZATION_PREFIX.length + 1);
+    const started = Date.now();
     try {
       const body = await IdentityBodies.json(request, 16_384);
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new IdentityError('INVALID_REQUEST');
-      return await this.dispatch(path, body as Record<string, unknown>);
+      const response = await this.dispatch(path, body as Record<string, unknown>);
+      timing.add('authz', Date.now() - started, op);
+      return withServerTiming(response, timing);
     } catch (error) {
       // safe: internal HTTP boundary translates errors into sanitized JSON failure responses
-      return errorResponse(error);
+      timing.add('authz', Date.now() - started, op);
+      return withServerTiming(errorResponse(error), timing);
     }
   }
 }

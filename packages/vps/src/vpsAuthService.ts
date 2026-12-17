@@ -15,6 +15,7 @@ import { Errors } from '@mosetta/core';
 import { closedTo } from '@mosetta/host-platform/host';
 import type { IHttpFetcher } from '@mosetta/host-platform/internal';
 import { IdentityError } from '@mosetta/identity';
+import { ServerTiming, withServerTiming } from '@mosetta/server/serverTiming';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { caddyClientIp } from './clientIp';
 import type { IDevIdp } from './devIdp';
@@ -67,6 +68,8 @@ function buildAuthEnv(
 export class VpsAuthRouter {
   private readonly supervisorToken?: string;
 
+  private readonly nodeId?: string;
+
   private readonly authEnv: IPortableIdentityEnv;
 
   private readonly registryDb: ISqlDatabase | null;
@@ -79,24 +82,33 @@ export class VpsAuthRouter {
 
   constructor(options: IVpsAuthRouterOptions) {
     this.supervisorToken = options.config.env.VPS_SUPERVISOR_TOKEN;
+    const rawNodeId = options.config.env.VPS_NODE_ID?.trim();
+    this.nodeId = rawNodeId && /^[A-Za-z0-9._-]{1,64}$/.test(rawNodeId) ? rawNodeId : undefined;
     this.authEnv = buildAuthEnv(options.config, options.devIdp, options.platformFetcher);
     this.registryDb = options.registryDb;
     this.fetchImpl = options.fetchImpl;
     this.now = options.now;
   }
 
+  private stampNode(response: Response): Response {
+    if (!this.nodeId) return response;
+    const timing = new ServerTiming();
+    timing.add('node', 0, this.nodeId);
+    return withServerTiming(response, timing);
+  }
+
   readonly handle = async (request: Request): Promise<Response> => {
     const pathname = new URL(request.url).pathname;
     if (!pathname.startsWith('/internal/')) {
       const closed = closedTo(request, identityAddressListOf(this.authEnv), caddyClientIp);
-      if (closed) return closed;
+      if (closed) return this.stampNode(closed);
     }
     if (pathname === VpsBootstrapOwner.PATH) {
       const bootstrapResponse = await VpsBootstrapOwner.handle(request, {
         db: this.registryDb,
         defaultIssuer: this.authEnv.OIDC_ISSUER,
       });
-      if (bootstrapResponse) return bootstrapResponse;
+      if (bootstrapResponse) return this.stampNode(bootstrapResponse);
     }
     try {
       const config = identityConfigOf(this.authEnv, this.registryDb);
@@ -117,14 +129,14 @@ export class VpsAuthRouter {
         signInConfig: (current) => this.buildSignInConfig(config, current, sessions),
         clientIp: caddyClientIp,
       });
-      return await server.handle(request);
+      return this.stampNode(await server.handle(request));
     } catch (error) {
       const cause = Errors.toError(error);
       const failure = cause instanceof IdentityError ? cause : new IdentityError('IDENTITY_UNAVAILABLE');
-      return Response.json(
+      return this.stampNode(Response.json(
         { error: { code: failure.code, message: failure.message } },
         { status: failure.status, headers: { 'cache-control': 'no-store' } },
-      );
+      ));
     }
   };
 

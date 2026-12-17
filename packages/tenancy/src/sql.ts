@@ -212,7 +212,9 @@ export class SqlRegistry implements IProjectRegistry {
   async listFor(user: IUserRef): Promise<IMembership[]> {
     const { results } = await this.db.prepare(
       `SELECT ${PROJECT_COLUMNS}, g.role_id FROM grants g JOIN projects p ON p.id = g.project_id `
-      + 'WHERE g.user_id = ? ORDER BY p.created_at DESC, p.subdomain, g.role_id',
+      + 'WHERE g.user_id = ? AND p.status NOT IN (\'deleting\', \'deleted\') '
+      + 'AND NOT EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id = p.id) '
+      + 'ORDER BY p.created_at DESC, p.subdomain, g.role_id',
     ).bind(user.id).all<IProjectRow & { role_id: string }>();
     const byProject = new Map<string, { project: IProjectRecord; grants: IRoleGrant[] }>();
     for (const row of results) {

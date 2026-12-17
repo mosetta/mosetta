@@ -216,4 +216,44 @@ describe('@mosetta/auth-service portable HTTP service (no Cloudflare)', () => {
       sessions: s.sessions,
     })).toThrow(IdentityError);
   });
+
+  it('emits Server-Timing diagnostics on /authorize begin and show without leaking tokens', async () => {
+    const s = await standaloneStack();
+    const reg = await s.server.handle(new Request(`${s.issuer}/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Timing Probe',
+        redirect_uris: ['https://app.example/cb'],
+        grant_types: ['authorization_code'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+      }),
+    }));
+    expect(reg.status).toBe(201);
+    const { client_id: clientId } = await reg.json() as { client_id: string };
+
+    const begin = await s.server.handle(new Request(
+      `${s.issuer}/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('https://app.example/cb')}&response_type=code&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=st1`,
+    ));
+    expect(begin.status).toBe(302);
+    const beginTiming = begin.headers.get('server-timing') ?? '';
+    expect(beginTiming).toMatch(/auth;dur=\d+/);
+    expect(beginTiming).toMatch(/begin;dur=\d+/);
+    expect(beginTiming).toMatch(/authorize;dur=\d+/);
+
+    const opened = await s.runtimeOf().manager.open({ personId: s.owner.id, kind: 'session', label: 'Browser' });
+    const location = begin.headers.get('location')!;
+    const show = await s.server.handle(new Request(location, {
+      headers: { authorization: `Bearer ${opened.accessToken}` },
+    }));
+    expect(show.status).toBe(200);
+    const showTiming = show.headers.get('server-timing') ?? '';
+    expect(showTiming).toMatch(/auth;dur=\d+/);
+    expect(showTiming).toMatch(/session;dur=\d+/);
+    expect(showTiming).toMatch(/view;dur=\d+;desc="templates=\d+"/);
+    expect(showTiming).toMatch(/authorize;dur=\d+/);
+    expect(showTiming).not.toContain(opened.accessToken);
+    expect(showTiming).not.toContain(s.owner.id);
+  });
 });

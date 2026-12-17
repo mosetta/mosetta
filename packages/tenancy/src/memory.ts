@@ -238,7 +238,9 @@ export class MemoryRegistry implements IProjectRegistry {
     for (const [id, members] of this.memberships) {
       const grants = members.get(user.id);
       const project = this.projects.get(id);
-      if (grants?.length && project) out.push({ project, grants: sortedGrants(grants) });
+      if (grants?.length && project && project.status !== 'deleting' && !project.retired) {
+        out.push({ project, grants: sortedGrants(grants) });
+      }
     }
     return Promise.resolve(out.sort((a, b) => b.project.createdAt.localeCompare(a.project.createdAt) || a.project.subdomain.localeCompare(b.project.subdomain)));
   }

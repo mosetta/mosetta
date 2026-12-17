@@ -203,6 +203,9 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       if (!result.ok) throw new Error(result.message);
       expect(await registry.setStatus(result.project.id, 'active')).toBe(true);
       expect((await registry.bySubdomain('acme'))?.status).toBe('active');
+      expect((await registry.listFor(alice)).map((m) => m.project.id)).toEqual([result.project.id]);
+      expect(await registry.setStatus(result.project.id, 'deleting')).toBe(true);
+      expect(await registry.listFor(alice)).toEqual([]);
       expect(await registry.setStatus('no-such-project', 'active')).toBe(false);
       expect(await registry.bySubdomain('nothing-here')).toBeNull();
     });
