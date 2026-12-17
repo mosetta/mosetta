@@ -32,14 +32,20 @@ export function sameCode(before, after) {
 export async function stageCode(target, { fetchImpl = fetch, probes = PROBES, pause = PAUSE_MS } = {}) {
   const origin = LANDING[target];
   if (!origin) throw new Error(`Unsupported target "${target}" (expected "stage-cf" or "stage-vps")`);
+  const at = new Date().toISOString();
   const codes = new Set();
-  for (let probe = 0; probe < probes; probe += 1) {
-    if (probe > 0) await new Promise((resolve) => setTimeout(resolve, pause));
-    const response = await fetchImpl(`${origin}/`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(30_000) });
-    await response.arrayBuffer();
-    for (const code of codesOf(response.headers.get('server-timing') ?? '')) codes.add(code);
+  try {
+    for (let probe = 0; probe < probes; probe += 1) {
+      if (probe > 0) await new Promise((resolve) => setTimeout(resolve, pause));
+      const response = await fetchImpl(`${origin}/`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(30_000) });
+      await response.arrayBuffer();
+      for (const code of codesOf(response.headers.get('server-timing') ?? '')) codes.add(code);
+    }
+  } catch (error) {
+    // A stage that cannot be read is reported as such; the suites decide whether it works.
+    return { target, at, codes: [], unreadable: error instanceof Error ? error.message : String(error) };
   }
-  return { target, at: new Date().toISOString(), codes: [...codes].sort() };
+  return { target, at, codes: [...codes].sort() };
 }
 
 function readRecord(file) {
@@ -54,11 +60,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!second || !third) throw new Error('usage: stageCode.mjs --diff <before.json> <after.json>');
     const before = readRecord(second);
     const after = readRecord(third);
-    const changed = !sameCode(before, after);
-    if (changed) {
+    const unreadable = [before, after].filter((record) => record.unreadable);
+    const changed = unreadable.length === 0 && !sameCode(before, after);
+    if (unreadable.length > 0) {
+      console.log(`::warning::The code of ${after.target} could not be read around the suites: ${unreadable.map((record) => record.unreadable).join('; ')}.`);
+    } else if (changed) {
       console.log(`::warning::The code of ${after.target} changed while this canary ran. Before: ${before.codes.join(' | ') || 'none'}. After: ${after.codes.join(' | ') || 'none'}. A redeploy or a palette release overlapped the suites.`);
     }
-    console.log(JSON.stringify({ changed, before: before.codes, after: after.codes }));
+    console.log(JSON.stringify({ changed, unreadable: unreadable.length, before: before.codes, after: after.codes }));
   } else {
     console.log(JSON.stringify(await stageCode(first)));
   }

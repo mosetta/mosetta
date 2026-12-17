@@ -103,7 +103,8 @@ jobs:
         working-directory: tools/e2e-canary
         run: |
           mkdir -p reports
-          node scripts/stageCode.mjs "$E2E_TARGET" | tee reports/stage-code-before.json
+          node scripts/stageCode.mjs "${{ matrix.stage }}" > reports/stage-code-before.json
+          cat reports/stage-code-before.json
       - name: Run stage E2E suites (${{ matrix.stage }})
         if: steps.check.outputs.run == 'true'
         working-directory: tools/e2e-canary
@@ -164,7 +165,7 @@ jobs:
         if: always() && steps.check.outputs.run == 'true'
         working-directory: tools/e2e-canary
         run: |
-          node scripts/stageCode.mjs "$E2E_TARGET" > reports/stage-code-after.json
+          node scripts/stageCode.mjs "${{ matrix.stage }}" > reports/stage-code-after.json
           if [ -f reports/stage-code-before.json ]; then
             node scripts/stageCode.mjs --diff reports/stage-code-before.json reports/stage-code-after.json | tee reports/stage-code-diff.json
           fi

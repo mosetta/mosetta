@@ -23,6 +23,19 @@ test('stage code records collect the code descriptors of every node that answers
   await assert.rejects(stageCode('prod', { fetchImpl: async () => new Response() }), /Unsupported target "prod"/);
 });
 
+test('a stage that cannot be read yields an unreadable record instead of a throw', async () => {
+  const record = await stageCode('stage-cf', {
+    probes: 2,
+    pause: 0,
+    fetchImpl: async () => {
+      throw new TypeError('fetch failed');
+    },
+  });
+  assert.deepEqual(record.codes, []);
+  assert.equal(record.unreadable, 'fetch failed');
+  assert.equal(record.target, 'stage-cf');
+});
+
 test('two records name the same code only when every node answers as before', () => {
   const before = { codes: ['a+b', 'c+d'] };
   assert.equal(sameCode(before, { codes: ['c+d', 'a+b'] }), false);
