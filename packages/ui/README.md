@@ -15,3 +15,17 @@ For custom dock layouts, `@mosetta/ui/dock` pairs authored children with their p
 two lines (`summary`) and a `Read guide →` link (`href`, opened in a new tab); Escape or Tab closes the
 panel and returns focus to the button. The panel follows the theme set around the button and stays
 inside the viewport. Pass the module's scope class in `scopeClassName`, as for `Modal`.
+
+### Console and Workbench primitives
+
+Each console primitive ships its own `.dui-*` CSS slice driven by NovaContour theme tokens
+(`@mosetta/ui/platform-theme.css`) with zero raw colors and zero browser `outline` boxes:
+
+- **Controls:** `IconButton` (`./icon-button.css`), `SearchInput` (`./search-input.css`), `Switch`
+  (`./switch.css`), `Checkbox` (`./checkbox.css`), `FieldRow` (`./field-row.css`).
+- **Screen structure:** `PageHeader` (`./page-header.css`, with optional `HelpPopover` via `help`),
+  `SectionCard` (`./section-card.css`), `EmptyState` (`./empty-state.css`), `LoadingSkeleton`
+  (`./loading-skeleton.css`).
+- **Status and data:** `Badge` and `StatusPill` (`./badge.css`), `Tabs`, `TabPanel`, and
+  `SegmentedControl` (`./tabs.css`), `DataTable` (`./data-table.css`), `CopyButton`
+  (`./copy-button.css`).

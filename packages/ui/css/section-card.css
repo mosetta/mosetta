@@ -1,0 +1,96 @@
+/* Granular NovaContour SectionCard styles (.dui-section-card, token-driven, zero raw colors, zero outline). */
+
+.dui-section-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  border: 1px solid var(--nc-border, var(--dui-border));
+  border-radius: 12px;
+  background: var(--nc-surface, var(--dui-card));
+  color: var(--nc-ink, var(--dui-card-foreground));
+}
+
+.dui-section-card--subtle {
+  background: var(--nc-surface-2, var(--dui-secondary));
+}
+
+.dui-section-card--danger {
+  border-color: var(--nc-danger-border, var(--dui-destructive));
+  background: var(--nc-surface, var(--dui-card));
+}
+
+.dui-section-card--pad-none {
+  padding: 0;
+}
+
+.dui-section-card--pad-sm {
+  padding: 12px 14px;
+}
+
+.dui-section-card--pad-md {
+  padding: clamp(14px, 2vw, 20px);
+}
+
+.dui-section-card--pad-lg {
+  padding: clamp(18px, 2.5vw, 26px);
+}
+
+.dui-section-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.dui-section-card__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.dui-section-card__title {
+  margin: 0;
+  color: var(--nc-ink, var(--dui-card-foreground));
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.dui-section-card__desc {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--nc-muted, var(--dui-muted-foreground));
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.dui-section-card__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.dui-section-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dui-section-card__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--nc-border, var(--dui-border));
+}

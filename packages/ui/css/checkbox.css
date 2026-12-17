@@ -1,0 +1,99 @@
+/* Granular NovaContour Checkbox styles (.dui-checkbox, token-driven, zero raw colors, zero outline). */
+
+.dui-checkbox {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.dui-checkbox--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.dui-checkbox__control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.dui-checkbox__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.dui-checkbox__input:focus,
+.dui-checkbox__input:focus-visible {
+  outline: none;
+}
+
+.dui-checkbox__box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--nc-border-strong, var(--dui-input));
+  border-radius: 5px;
+  background: var(--nc-surface-2, var(--dui-background));
+  color: var(--nc-accent-ink, var(--dui-primary-foreground));
+  pointer-events: none;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.dui-checkbox:hover:not(.dui-checkbox--disabled) .dui-checkbox__box {
+  border-color: var(--nc-accent, var(--dui-ring));
+}
+
+.dui-checkbox__input:focus-visible + .dui-checkbox__box {
+  border-color: var(--nc-accent, var(--dui-ring));
+  box-shadow: var(--nc-focus-shadow, 0 0 0 3px var(--dui-ring));
+}
+
+.dui-checkbox__box--checked {
+  border-color: var(--nc-accent, var(--dui-primary));
+  background: var(--nc-accent, var(--dui-primary));
+}
+
+.dui-checkbox__icon {
+  width: 12px;
+  height: 12px;
+}
+
+.dui-checkbox__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dui-checkbox__label {
+  color: var(--nc-ink, var(--dui-foreground));
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.dui-checkbox__desc {
+  color: var(--nc-muted, var(--dui-muted-foreground));
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dui-checkbox__box {
+    transition: none;
+  }
+}

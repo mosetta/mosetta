@@ -1,0 +1,76 @@
+/* Granular NovaContour FieldRow styles (.dui-field-row, token-driven, zero raw colors, zero outline). */
+
+.dui-field-row {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dui-field-row--horizontal {
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 16px;
+}
+
+.dui-field-row__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dui-field-row__label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dui-field-row__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--nc-ink, var(--dui-foreground));
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.dui-field-row__required {
+  color: var(--nc-danger, var(--dui-destructive));
+}
+
+.dui-field-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.dui-field-row__control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dui-field-row__desc {
+  margin: 0;
+  color: var(--nc-muted, var(--dui-muted-foreground));
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.dui-field-row__error {
+  margin: 0;
+  color: var(--nc-danger, var(--dui-destructive));
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+  .dui-field-row--horizontal {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

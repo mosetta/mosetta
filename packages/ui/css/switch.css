@@ -1,0 +1,113 @@
+/* Granular NovaContour Switch styles (.dui-switch, token-driven, zero raw colors, zero outline). */
+
+.dui-switch {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dui-switch--disabled {
+  opacity: 0.55;
+}
+
+.dui-switch__control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  margin-top: 1px;
+  padding: 2px;
+  border: 1px solid var(--nc-border-strong, var(--dui-input));
+  border-radius: 999px;
+  background: var(--nc-surface-2, var(--dui-muted));
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.dui-switch--sm .dui-switch__control {
+  width: 32px;
+  height: 18px;
+}
+
+.dui-switch__control:hover:not(:disabled) {
+  border-color: var(--nc-accent, var(--dui-ring));
+}
+
+.dui-switch__control[aria-checked='true'] {
+  border-color: var(--nc-accent, var(--dui-primary));
+  background: var(--nc-accent, var(--dui-primary));
+}
+
+.dui-switch__control:focus,
+.dui-switch__control:focus-visible {
+  outline: none;
+}
+
+.dui-switch__control:focus-visible {
+  border-color: var(--nc-accent, var(--dui-ring));
+  box-shadow: var(--nc-focus-shadow, 0 0 0 3px var(--dui-ring));
+}
+
+.dui-switch__control:disabled {
+  cursor: not-allowed;
+}
+
+.dui-switch__thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--nc-ink, var(--dui-foreground));
+  transform: translateX(0);
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.dui-switch--sm .dui-switch__thumb {
+  width: 12px;
+  height: 12px;
+}
+
+.dui-switch__control[aria-checked='true'] .dui-switch__thumb {
+  background: var(--nc-accent-ink, var(--dui-primary-foreground));
+  transform: translateX(16px);
+}
+
+.dui-switch--sm .dui-switch__control[aria-checked='true'] .dui-switch__thumb {
+  transform: translateX(14px);
+}
+
+.dui-switch__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dui-switch__label {
+  color: var(--nc-ink, var(--dui-foreground));
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.dui-switch--disabled .dui-switch__label {
+  cursor: not-allowed;
+}
+
+.dui-switch__desc {
+  margin: 0;
+  color: var(--nc-muted, var(--dui-muted-foreground));
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dui-switch__control,
+  .dui-switch__thumb {
+    transition: none;
+  }
+}

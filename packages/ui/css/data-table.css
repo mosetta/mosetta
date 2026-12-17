@@ -1,0 +1,134 @@
+/* Granular NovaContour DataTable styles (.dui-table, token-driven, zero raw colors, zero outline). */
+
+.dui-table-wrap {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.dui-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--nc-ink, var(--dui-foreground));
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.dui-table__caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+.dui-table th,
+.dui-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--nc-border, var(--dui-border));
+  text-align: left;
+  vertical-align: middle;
+}
+
+.dui-table--compact th,
+.dui-table--compact td {
+  padding: 6px 10px;
+}
+
+.dui-table thead th {
+  color: var(--nc-muted, var(--dui-muted-foreground));
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dui-table tbody th {
+  font-weight: 600;
+}
+
+.dui-table tbody tr:last-child th,
+.dui-table tbody tr:last-child td {
+  border-bottom-color: transparent;
+}
+
+.dui-table__row--clickable {
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.dui-table__row--clickable:hover {
+  background: var(--nc-surface-hover, var(--dui-accent));
+}
+
+.dui-table .dui-table__cell--right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dui-table .dui-table__cell--center {
+  text-align: center;
+}
+
+.dui-table .dui-table__cell--numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dui-table__sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.dui-table__sort-btn:hover {
+  background: var(--nc-surface-hover, var(--dui-accent));
+  color: var(--nc-ink, var(--dui-foreground));
+}
+
+.dui-table__sort-btn:focus,
+.dui-table__sort-btn:focus-visible {
+  outline: none;
+}
+
+.dui-table__sort-btn:focus-visible {
+  border-color: var(--nc-accent, var(--dui-ring));
+}
+
+.dui-table__sort-indicator {
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.dui-table__sort-btn[data-sort-dir] .dui-table__sort-indicator {
+  color: var(--nc-accent, var(--dui-primary));
+  opacity: 1;
+}
+
+.dui-table__empty {
+  padding: 24px 16px;
+  color: var(--nc-muted, var(--dui-muted-foreground));
+  font-size: 13.5px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dui-table__row--clickable,
+  .dui-table__sort-btn {
+    transition: none;
+  }
+}

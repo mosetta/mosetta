@@ -1,0 +1,57 @@
+/* Granular NovaContour EmptyState styles (.dui-empty-state, token-driven, zero raw colors, zero outline). */
+
+.dui-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: clamp(24px, 4vw, 40px) clamp(16px, 3vw, 28px);
+  border: 1px dashed var(--nc-border-strong, var(--dui-border));
+  border-radius: 12px;
+  background: var(--nc-surface, var(--dui-card));
+  color: var(--nc-ink, var(--dui-card-foreground));
+  text-align: center;
+}
+
+.dui-empty-state--compact {
+  padding: 20px 16px;
+  gap: 8px;
+}
+
+.dui-empty-state__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--nc-border, var(--dui-border));
+  border-radius: 10px;
+  background: var(--nc-surface-2, var(--dui-secondary));
+  color: var(--nc-muted, var(--dui-muted-foreground));
+}
+
+.dui-empty-state__title {
+  margin: 0;
+  color: var(--nc-ink, var(--dui-foreground));
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.dui-empty-state__desc {
+  margin: 0;
+  max-width: 52ch;
+  color: var(--nc-muted, var(--dui-muted-foreground));
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.dui-empty-state__action {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
