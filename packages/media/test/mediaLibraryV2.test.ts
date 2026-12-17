@@ -267,9 +267,10 @@ describe('PM-0087 Media 2.0 backend', () => {
     const f = await setupMediaV2Fixture();
     const docs = await f.setupProject('docs-site');
     const diagram = f.seedAsset(docs.projectId, { idx: 1, name: 'architecture-diagram.png', published: true });
-    const unused = f.seedAsset(docs.projectId, { idx: 2, name: 'orphan.png', published: true });
+    const paletteImg = f.seedAsset(docs.projectId, { idx: 2, name: 'frontend-render-tree.jpg', published: true });
+    const unused = f.seedAsset(docs.projectId, { idx: 3, name: 'orphan.png', published: true });
 
-    // Seed a published docs page whose Markdown references the diagram via publicUrl (and a legacy v1 empty media_blob_refs row!)
+    // Seed a published docs page whose Markdown references the diagram via publicUrl and palette asset via mosetta-palette-asset:<sha256> (with legacy v2 empty media_blob_refs row!)
     const pageId = crypto.randomUUID();
     f.raw.prepare('INSERT INTO resource_ownership VALUES (?, ?, \'pages\', \'pages/architecture\', ?, \'common\', 1, \'live\')')
       .run(docs.projectId, pageId, crypto.randomUUID());
@@ -277,16 +278,22 @@ describe('PM-0087 Media 2.0 backend', () => {
       .run(docs.projectId, pageId);
     f.raw.prepare('INSERT INTO project_content_versions(project_id, resource_id, rev, status, blob_key, blob_sha256, created_at_ms) VALUES (?, ?, 1, \'published\', \'blobs/arch.json\', \'sha\', 10)')
       .run(docs.projectId, pageId);
-    // Simulate pre-PM-0087 index_version = 1 row where publicUrl was missed
-    f.raw.prepare('INSERT INTO media_blob_refs(project_id, blob_key, refs_json, index_version) VALUES (?, \'blobs/arch.json\', \'[]\', 1)')
+    // Simulate pre-v3 index_version = 2 row where mosetta-palette-asset:<sha256> was missed
+    f.raw.prepare('INSERT INTO media_blob_refs(project_id, blob_key, refs_json, index_version) VALUES (?, \'blobs/arch.json\', \'[]\', 2)')
       .run(docs.projectId);
 
     const docsBlob = {
       id: 'root',
-      children: [{
-        type: 'markdown',
-        settings: { body: `# Architecture\n\n![System overview](${diagram.publicUrl})\n` },
-      }],
+      children: [
+        {
+          type: 'markdown',
+          settings: { body: `# Architecture\n\n![System overview](${diagram.publicUrl})\n` },
+        },
+        {
+          type: '@mosetta/docs@0.0.44/diagram',
+          settings: { src: `mosetta-palette-asset:${paletteImg.sha256}.jpg`, alt: 'Render Tree' },
+        },
+      ],
     };
     const gate = new MediaResourceGate({
       database: f.baseDb,
@@ -307,12 +314,15 @@ describe('PM-0087 Media 2.0 backend', () => {
       readBlob: (key: string) => Promise.resolve(key === 'blobs/arch.json' ? docsBlob : null),
     });
 
-    // Listing triggers v1 -> v2 re-index and finds the Markdown publicUrl reference!
+    // Listing triggers v2 -> v3 re-index and finds both Markdown publicUrl and mosetta-palette-asset:<sha256> references!
     const listed = await lib.run({ action: 'list' }) as { items: Array<{ resourceId: string; inUse: boolean; usages: Array<{ key: string; published: boolean }> }> };
     const diagItem = listed.items.find((x) => x.resourceId === diagram.resourceId)!;
+    const paletteItem = listed.items.find((x) => x.resourceId === paletteImg.resourceId)!;
     const orphanItem = listed.items.find((x) => x.resourceId === unused.resourceId)!;
     expect(diagItem.inUse).toBe(true);
     expect(diagItem.usages).toEqual([expect.objectContaining({ key: 'architecture', published: true })]);
+    expect(paletteItem.inUse).toBe(true);
+    expect(paletteItem.usages).toEqual([expect.objectContaining({ key: 'architecture', published: true })]);
     expect(orphanItem.inUse).toBe(false);
 
     // Unused-only filter in SQL excludes the Markdown-referenced diagram!

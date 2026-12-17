@@ -7,7 +7,7 @@ import { RESOURCE_SQL_NOW } from './reserveSql';
 import { SqlResourceOwnership } from './sqlOwnership';
 import type { IResourceOwnershipRow } from './sqlOwnership';
 
-export const MEDIA_REF_INDEX_VERSION = 2;
+export const MEDIA_REF_INDEX_VERSION = 3;
 
 export interface IMediaBlobIndex {
   readonly blobKey: string;
@@ -39,6 +39,13 @@ export interface IMediaUrlResolutionInput {
   readonly resourceIds?: readonly string[];
   readonly publicUrls?: readonly string[];
   readonly finalKeys?: readonly string[];
+  readonly sha256s?: readonly string[];
+}
+
+export interface IMediaResolvedLookup extends IMediaResourceTarget {
+  readonly sha256: string;
+  readonly finalKey: string;
+  readonly publicUrl: string | null;
 }
 
 interface IMediaDocumentRow extends IResourceOwnershipRow {
@@ -74,7 +81,7 @@ FROM docs d JOIN project_content_entities e USING (project_id,resource_id)
 JOIN resource_ownership o USING (project_id,resource_id)
 LEFT JOIN media_blob_refs b USING (project_id,blob_key)
 WHERE e.deleted=0 AND o.state='live' AND (b.refs_json IS NULL OR b.index_version < ${MEDIA_REF_INDEX_VERSION})
-ORDER BY d.updated_at_ms DESC`;
+ORDER BY d.historical ASC, d.updated_at_ms DESC`;
 
 const USAGES_FOR_RESOURCES = `${DOCS_CTE}
 SELECT o.*, e.name, d.draft_id, d.blob_key, d.historical, b.refs_json, b.index_version
@@ -141,29 +148,31 @@ export class SqlMediaLibrary {
     return results.map(mapDocumentRow);
   }
 
-  /** Resolves candidate publicUrls, finalKeys, and resourceIds to live media targets in one SQL query. */
+  /** Resolves candidate publicUrls, finalKeys, sha256s, and resourceIds to live media targets in one SQL query. */
   async resolveMediaUrls(projectId: string, input: IMediaUrlResolutionInput): Promise<readonly IMediaResourceTarget[]> {
-    const resourceIds = [...new Set(input.resourceIds ?? [])].slice(0, 500);
-    const publicUrls = [...new Set(input.publicUrls ?? [])].slice(0, 500);
-    const finalKeys = [...new Set(input.finalKeys ?? [])].slice(0, 500);
-    if (!resourceIds.length && !publicUrls.length && !finalKeys.length) return [];
+    const rows = await this.resolveMediaLookup(projectId, input);
+    return rows.map(({ resourceId, incarnation }) => ({ resourceId, incarnation }));
+  }
 
+  /** Batch lookup returning keys so callers can map resolved targets back to multiple documents with 1 SQL query. */
+  async resolveMediaLookup(projectId: string, input: IMediaUrlResolutionInput): Promise<readonly IMediaResolvedLookup[]> {
+    const pairs: [string, readonly string[] | undefined][] = [
+      ['s.resource_id IN (SELECT value FROM json_each(?))', input.resourceIds],
+      ['p.public_url IN (SELECT value FROM json_each(?))', input.publicUrls],
+      ['s.final_key IN (SELECT value FROM json_each(?))', input.finalKeys],
+      ['s.sha256 IN (SELECT value FROM json_each(?))', input.sha256s],
+    ];
     const clauses: string[] = [];
     const binds: unknown[] = [projectId];
-    if (resourceIds.length) {
-      clauses.push('s.resource_id IN (SELECT value FROM json_each(?))');
-      binds.push(JSON.stringify(resourceIds));
+    for (const [clause, values] of pairs) {
+      const unique = [...new Set(values ?? [])].slice(0, 500);
+      if (!unique.length) continue;
+      clauses.push(clause);
+      binds.push(JSON.stringify(unique));
     }
-    if (publicUrls.length) {
-      clauses.push('p.public_url IN (SELECT value FROM json_each(?))');
-      binds.push(JSON.stringify(publicUrls));
-    }
-    if (finalKeys.length) {
-      clauses.push('s.final_key IN (SELECT value FROM json_each(?))');
-      binds.push(JSON.stringify(finalKeys));
-    }
+    if (!clauses.length) return [];
     const { results } = await this.db.prepare(
-      `SELECT DISTINCT s.resource_id, s.incarnation
+      `SELECT DISTINCT s.resource_id, s.incarnation, s.sha256, s.final_key, p.public_url
        FROM media_saved_resources s
        JOIN resource_ownership o
          ON o.project_id = s.project_id AND o.resource_id = s.resource_id AND o.incarnation = s.incarnation
@@ -172,9 +181,21 @@ export class SqlMediaLibrary {
        LEFT JOIN media_resource_publications p
          ON p.project_id = s.project_id AND p.resource_id = s.resource_id AND p.incarnation = s.incarnation
        WHERE s.project_id = ? AND m.deleted_at IS NULL AND (${clauses.join(' OR ')})`,
-    ).bind(...binds).all<{ resource_id: string; incarnation: string }>();
+    ).bind(...binds).all<{
+      resource_id: string;
+      incarnation: string;
+      sha256: string;
+      final_key: string;
+      public_url: string | null;
+    }>();
 
-    return results.map((row) => ({ resourceId: row.resource_id, incarnation: row.incarnation }));
+    return results.map((row) => ({
+      resourceId: row.resource_id,
+      incarnation: row.incarnation,
+      sha256: row.sha256,
+      finalKey: row.final_key,
+      publicUrl: row.public_url,
+    }));
   }
 
   async readThumbKey(projectId: string, resourceId: string): Promise<{

@@ -2,7 +2,7 @@ import { mediaReference } from '@mosetta/content/media';
 import type { IMediaResourceTarget } from '@mosetta/content/media';
 import type { FixedCredentialStoreReadAuthority } from '@mosetta/host-platform/authorities';
 import { SqlMediaLibrary, SqlMediaListing, SqlMediaPage } from '@mosetta/tenancy';
-import type { IMediaBlobIndex, IMediaDocument, IMediaListedRow } from '@mosetta/tenancy';
+import type { IMediaDocument, IMediaListedRow } from '@mosetta/tenancy';
 import { MediaAuthError, MediaRequestError, MediaUnavailableError } from './errors';
 import {
   addDocumentUsage,
@@ -13,7 +13,7 @@ import {
   parseMetadataInput,
 } from './mediaLibraryCodec';
 import type { IMediaLibraryItem, IMediaUsage, IUsageSummary } from './mediaLibraryCodec';
-import { resolveDocumentMediaRefs } from './mediaRefScanner';
+import { resolveBatchDocumentMediaRefs } from './mediaRefScanner';
 import { MediaResourceGate } from './mediaResourceGate';
 import { buildSqlSearchPatterns, rankMediaItems } from './mediaSearch';
 import { decodeWebpThumbnail, mediaThumbKeyOf } from './mediaThumbStore';
@@ -21,6 +21,8 @@ import type { IMediaThumbStore } from './mediaThumbStore';
 import { MediaValidator } from './mediaValidation';
 
 const CANDIDATE_SEARCH_LIMIT = 500;
+const MAX_HISTORICAL_BACKFILL_PER_CALL = 16;
+const BACKFILL_BLOB_CONCURRENCY = 8;
 
 export interface IMediaLibraryListResult {
   readonly items: readonly IMediaLibraryItem[];
@@ -261,28 +263,35 @@ export class MediaLibrary {
     return readable.map((row) => formatLibraryItem(row, summaries.get(mediaReference(row.asset))!));
   }
 
-  /** Backfill pre-v2 or unindexed immutable documents once, with bounded I/O and a single SQL write. */
+  /** Backfill pre-v3 or unindexed immutable documents with bounded I/O and O(1) SQL. */
   private async ensureIndexed(): Promise<void> {
     const pending: readonly IMediaDocument[] = await this.#sql.unindexedDocuments(this.gate.projectId);
     if (pending.length === 0) return;
-    const missing = new Set(pending.map((doc) => doc.blobKey));
-    const entries: IMediaBlobIndex[] = [];
-    const iterator = missing.values();
+    const activeKeys = new Set<string>();
+    const historicalKeys = new Set<string>();
+    for (const doc of pending) {
+      if (!doc.historical) activeKeys.add(doc.blobKey);
+      else if (!activeKeys.has(doc.blobKey) && historicalKeys.size < MAX_HISTORICAL_BACKFILL_PER_CALL) {
+        historicalKeys.add(doc.blobKey);
+      }
+    }
+    const batch = [...activeKeys, ...historicalKeys];
+    const loaded: { readonly blobKey: string; readonly document: unknown }[] = [];
+    const iterator = batch.values();
     const worker = async (): Promise<void> => {
       for (const blobKey of iterator) {
         if (!this.#readBlob) throw new MediaUnavailableError('Missing media document reader');
-        const doc = await this.#readBlob(blobKey);
-        if (!doc) {
-          if (pending.some((item) => item.blobKey === blobKey && !item.historical)) {
-            throw new MediaUnavailableError('An active content document is unavailable');
-          }
+        const document = await this.#readBlob(blobKey);
+        if (!document) {
+          if (activeKeys.has(blobKey)) throw new MediaUnavailableError('An active content document is unavailable');
           continue;
         }
-        const refs = await resolveDocumentMediaRefs(this.#sql, this.gate.projectId, doc);
-        entries.push({ blobKey, refs });
+        loaded.push({ blobKey, document });
       }
     };
-    await Promise.all(Array.from({ length: Math.min(4, missing.size) }, worker));
+    await Promise.all(Array.from({ length: Math.min(BACKFILL_BLOB_CONCURRENCY, batch.length) }, worker));
+    if (loaded.length === 0) return;
+    const entries = await resolveBatchDocumentMediaRefs(this.#sql, this.gate.projectId, loaded);
     await this.#sql.index(this.gate.projectId, entries);
   }
 }
