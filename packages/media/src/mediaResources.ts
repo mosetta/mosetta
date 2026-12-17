@@ -18,6 +18,7 @@ import { MediaLibrary } from './mediaLibrary';
 import { MediaListWorkflow } from './mediaListWorkflow';
 import { MediaResourceGate } from './mediaResourceGate';
 import { MediaUploadWorkflow } from './mediaUploadWorkflow';
+import type { IMediaThumbStore } from './mediaThumbStore';
 import type { IMediaCompleteInput, IMediaShareInput } from './mediaValidation';
 import type { IMediaStorageBinding } from './storageModel';
 
@@ -30,6 +31,7 @@ export interface IRootMediaInput {
   readonly reads?: () => Promise<FixedCredentialStoreReadAuthority>;
   readonly preview?: IMediaPreviewAccess;
   readonly readBlob?: (blobKey: string) => Promise<unknown>;
+  readonly thumbs?: IMediaThumbStore | null;
   readonly now?: () => number;
 }
 
@@ -55,12 +57,17 @@ export class RootMediaResources implements IMediaResourcePort {
       now: input.now,
     });
     this.#approval = new MediaApproval(gate, input.reads, input.readBlob);
-    this.#library = new MediaLibrary(gate, input.reads, input.readBlob);
+    this.#library = new MediaLibrary(gate, {
+      reads: input.reads,
+      readBlob: input.readBlob,
+      thumbs: input.thumbs,
+    });
     this.#uploads = new MediaUploadWorkflow(gate);
     this.#access = new MediaAccessWorkflow({
       gate,
       reads: input.reads,
       preview: input.preview,
+      thumbs: input.thumbs,
     });
     this.#listing = new MediaListWorkflow({
       gate,

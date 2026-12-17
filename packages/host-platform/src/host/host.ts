@@ -43,6 +43,7 @@ import { finishRunnerResponse, startHostActionTrace } from './hostActionTelemetr
 import { isExternalServerAction, startHostRequestTrace } from './hostTelemetry';
 import { asLooked, lookOf, withLook } from './previewOverride';
 import { withDefaultIcon } from './siteIcon';
+import { withSsrMediaDimensions } from './ssrMediaDimensions';
 import { isPaletteMcpQuery, paletteMcpListing } from './paletteMcp';
 import { limitActionGrants } from './projectCapabilityAdmission';
 
@@ -235,7 +236,9 @@ async function serveThroughRunner(
   const keepAliveAction = keepActionAlive(request, url, config);
   const response = await (keepAliveAction ? keepAlive(runWork) : runWork);
   const answered = finishRunnerResponse(response, traceSession, { actionTrace, waitUntil, shared: previewToken !== null });
-  const finalResponse = look.on ? asLooked(request, answered, !isEditingSurface(url, config)) : answered;
+  const editing = isEditingSurface(url, config);
+  const enriched = await withSsrMediaDimensions(answered, config.mediaDimensions, editing);
+  const finalResponse = look.on ? asLooked(request, enriched, !editing) : enriched;
   if (isPaletteMcpQuery(request, url)) {
     return withServerTiming(await paletteMcpListing(config, finalResponse), timing);
   }

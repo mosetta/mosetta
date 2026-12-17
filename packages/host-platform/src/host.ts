@@ -6,6 +6,8 @@ export * from './host/resourceScopes';
 export * from './host/hostIdentity';
 export * from './host/apiAccess';
 export * from './host/hostSecrets';
+export * from './host/mediaDescribeHttp';
+export * from './host/ssrMediaDimensions';
 export * from './host/sourceMaps';
 export * from './host/hostTelemetry';
 export * from './host/hostConfigTypes';

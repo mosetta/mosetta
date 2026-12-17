@@ -17,6 +17,11 @@ export interface IMediaListedAsset {
   readonly sha256: string;
   readonly size: number;
   readonly type: string;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly aspectRatio: number | null;
+  readonly durationMs: number | null;
+  readonly thumbKey: string | null;
 }
 
 export interface IMediaListedRow {
@@ -33,7 +38,7 @@ export interface IMediaListQueryOptions {
   readonly all?: boolean;
 }
 
-interface IRawMediaListRow extends IResourceOwnershipRow {
+export interface IRawMediaListRow extends IResourceOwnershipRow {
   readonly final_key: string;
   readonly original_name: string | null;
   readonly created_at: number | null;
@@ -44,10 +49,20 @@ interface IRawMediaListRow extends IResourceOwnershipRow {
   readonly content_type: string;
   readonly publication_state: string | null;
   readonly public_url: string | null;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly aspect_ratio: number | null;
+  readonly duration_ms: number | null;
+  readonly thumb_key: string | null;
 }
 
 // Before library metadata was recorded, only the timestamp and normalized slug survived.
-function metadataOf(row: IRawMediaListRow) {
+export function mediaMetadataOf(row: IRawMediaListRow): {
+  readonly originalName: string;
+  readonly title: string;
+  readonly description: string;
+  readonly createdAt: number;
+} {
   const leaf = row.final_key.split('/').pop() || row.final_key;
   const stamp = /^([a-z0-9]+)-(.+)$/.exec(leaf);
   const originalName = row.original_name ?? stamp?.[2] ?? leaf;
@@ -57,6 +72,28 @@ function metadataOf(row: IRawMediaListRow) {
     title: row.title ?? (base || originalName),
     description: row.description ?? '',
     createdAt: row.created_at ?? (stamp ? parseInt(stamp[1], 36) : 0),
+  };
+}
+
+export function mapListedMediaRow(row: IRawMediaListRow): IMediaListedRow {
+  return {
+    ownership: SqlResourceOwnership.of(row),
+    asset: {
+      resourceId: row.resource_id,
+      incarnation: row.incarnation,
+      finalKey: row.final_key,
+      ...mediaMetadataOf(row),
+      sha256: row.sha256,
+      size: row.size,
+      type: row.content_type,
+      width: row.width ?? null,
+      height: row.height ?? null,
+      aspectRatio: row.aspect_ratio ?? null,
+      durationMs: row.duration_ms ?? null,
+      thumbKey: row.thumb_key ?? null,
+    },
+    published: row.publication_state === 'published',
+    publicUrl: row.publication_state === 'published' ? row.public_url : null,
   };
 }
 
@@ -75,7 +112,8 @@ export class SqlMediaListing {
     const limit = Math.max(1, Math.min(MAX_MEDIA_LIST_LIMIT, Math.trunc(requestedLimit)));
     const hasHash = typeof options.sha256 === 'string' && options.sha256.length > 0;
     const sql = `SELECT o.*, s.final_key, s.sha256, s.size, s.content_type,
-        p.state AS publication_state, p.public_url, m.original_name, m.created_at, m.title, m.description
+        p.state AS publication_state, p.public_url, m.original_name, m.created_at, m.title, m.description,
+        m.width, m.height, m.aspect_ratio, m.duration_ms, m.thumb_key
       FROM media_saved_resources s
       JOIN resource_ownership o
         ON o.project_id = s.project_id
@@ -98,19 +136,6 @@ export class SqlMediaListing {
       ...(options.resourceIds ? [JSON.stringify(options.resourceIds)] : []), options.all ? -1 : limit,
     );
     const { results } = await stmt.all<IRawMediaListRow>();
-    return results.map((row) => ({
-      ownership: SqlResourceOwnership.of(row),
-      asset: {
-        resourceId: row.resource_id,
-        incarnation: row.incarnation,
-        finalKey: row.final_key,
-        ...metadataOf(row),
-        sha256: row.sha256,
-        size: row.size,
-        type: row.content_type,
-      },
-      published: row.publication_state === 'published',
-      publicUrl: row.publication_state === 'published' ? row.public_url : null,
-    }));
+    return results.map(mapListedMediaRow);
   }
 }

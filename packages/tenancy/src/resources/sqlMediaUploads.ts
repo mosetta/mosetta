@@ -113,8 +113,14 @@ export class SqlMediaUploads {
         this.db.prepare(`INSERT INTO media_upload_tickets (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`)
           .bind(...keys.map((key) => key === 'continuation' ? JSON.stringify(ticket[key]) : ticket[key])),
         this.db.prepare(ASSERT_CHANGED_SQL),
-        this.db.prepare('INSERT INTO media_library (project_id, resource_id, original_name, created_at) VALUES (?, ?, ?, ?)')
-          .bind(ticket.projectId, ticket.resourceId, metadata?.originalName ?? null, metadata?.createdAt ?? null),
+        this.db.prepare('INSERT INTO media_library (project_id, resource_id, original_name, created_at, search_text) VALUES (?, ?, ?, ?, ?)')
+          .bind(
+            ticket.projectId,
+            ticket.resourceId,
+            metadata?.originalName ?? null,
+            metadata?.createdAt ?? null,
+            (metadata?.originalName ?? '').toLowerCase(),
+          ),
       ]);
       return {
         ok: true,

@@ -2,6 +2,7 @@ import { mediaReference } from '@mosetta/content/media';
 import type { IMediaListInput, IMediaListItem, IMediaListResult } from '@mosetta/content/media';
 import type { FixedCredentialStoreReadAuthority } from '@mosetta/host-platform/authorities';
 import { SqlMediaListing } from '@mosetta/tenancy';
+import type { IMediaListedRow } from '@mosetta/tenancy';
 import { MediaAuthError, MediaRequestError } from './errors';
 import type { MediaResourceGate } from './mediaResourceGate';
 
@@ -20,6 +21,33 @@ export function mediaDisplayNameOf(finalKey: string): string {
   const leaf = finalKey.split('/').pop() || finalKey;
   const match = STAMP_PREFIX_RE.exec(leaf);
   return match ? match[1] : leaf;
+}
+
+function formatListedItem(row: IMediaListedRow): IMediaListItem {
+  const reference = mediaReference({
+    resourceId: row.asset.resourceId,
+    incarnation: row.asset.incarnation,
+  });
+  const extras = {
+    ...(row.published && row.publicUrl ? { publicUrl: row.publicUrl } : {}),
+    ...(row.asset.width !== null ? { width: row.asset.width } : {}),
+    ...(row.asset.height !== null ? { height: row.asset.height } : {}),
+    ...(row.asset.aspectRatio !== null ? { aspectRatio: row.asset.aspectRatio } : {}),
+    ...(row.asset.durationMs !== null ? { durationMs: row.asset.durationMs } : {}),
+    ...(row.asset.thumbKey ? { thumbUrl: `${reference}?variant=thumb` } : {}),
+  };
+  return {
+    resourceId: row.asset.resourceId,
+    incarnation: row.asset.incarnation,
+    reference,
+    scopeId: row.ownership.scopeId ?? 'common',
+    name: mediaDisplayNameOf(row.asset.finalKey),
+    type: row.asset.type,
+    size: row.asset.size,
+    sha256: row.asset.sha256,
+    published: row.published,
+    ...extras,
+  };
 }
 
 /** Lists caller-readable media assets in one project with O(1) SQL batch authorization. */
@@ -53,21 +81,7 @@ export class MediaListWorkflow {
     const items: IMediaListItem[] = [];
     for (const row of rows) {
       if (!allowed.has(row.ownership.resourceId)) continue;
-      items.push({
-        resourceId: row.asset.resourceId,
-        incarnation: row.asset.incarnation,
-        reference: mediaReference({
-          resourceId: row.asset.resourceId,
-          incarnation: row.asset.incarnation,
-        }),
-        scopeId: row.ownership.scopeId ?? 'common',
-        name: mediaDisplayNameOf(row.asset.finalKey),
-        type: row.asset.type,
-        size: row.asset.size,
-        sha256: row.asset.sha256,
-        published: row.published,
-        ...(row.published && row.publicUrl ? { publicUrl: row.publicUrl } : {}),
-      });
+      items.push(formatListedItem(row));
     }
     return { items };
   }

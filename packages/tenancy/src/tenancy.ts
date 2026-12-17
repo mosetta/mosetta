@@ -166,14 +166,23 @@ export { ACCOUNT_PROJECT_ID, ACCOUNT_SITE_CREATE_PERMISSION } from './identity/s
 export { SqlMediaUploads } from './resources/sqlMediaUploads';
 export type { IMediaTicketRecord, TMediaIssueDirectResult } from './resources/sqlMediaUploads';
 export { SqlMediaResources } from './resources/sqlMediaResources';
-export { SqlMediaLibrary } from './resources/sqlMediaLibrary';
-export type { IMediaDocument, IMediaBlobIndex } from './resources/sqlMediaLibrary';
+export { SqlMediaLibrary, MEDIA_REF_INDEX_VERSION } from './resources/sqlMediaLibrary';
+export type { IMediaDocument, IMediaBlobIndex, IMediaMetadataMutation, IMediaUrlResolutionInput } from './resources/sqlMediaLibrary';
+export { scanDocumentMediaCandidates, resolveDocumentMediaRefs } from './resources/mediaRefScanner';
+export type { IMediaDocumentCandidates } from './resources/mediaRefScanner';
 export { SqlMediaListing } from './resources/sqlMediaListing';
 export type {
   IMediaListedAsset,
   IMediaListedRow,
   IMediaListQueryOptions,
 } from './resources/sqlMediaListing';
+export { SqlMediaPage, DEFAULT_MEDIA_PAGE_LIMIT, MAX_MEDIA_PAGE_LIMIT } from './resources/sqlMediaPage';
+export type {
+  IMediaDimensions,
+  IMediaPageCursor,
+  IMediaPageQueryOptions,
+  IMediaPageResult,
+} from './resources/sqlMediaPage';
 export type {
   IMediaCompleteDirectInput,
   IMediaPublicationRecord32,

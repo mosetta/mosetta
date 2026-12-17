@@ -14,7 +14,14 @@ import { MEDIA_JSON_MAX_BYTES, MEDIA_NO_STORE_HEADERS } from './mediaPaths';
 import type { RootMediaResources } from './mediaResources';
 import type { IMediaCompleteInput, IMediaShareInput } from './mediaValidation';
 
-type TRootMediaPort = IMediaResourcePort & Partial<Pick<RootMediaResources, 'library' | 'approval'>>;
+type TRootMediaPort = Omit<IMediaResourcePort, 'read'> & {
+  readonly read: RootMediaResources['read'];
+} & Partial<Pick<RootMediaResources, 'library' | 'approval'>>;
+
+const ACTION_MAX_BYTES: Readonly<Partial<Record<TMediaMutationAction, number>>> = {
+  library: 256 * 1024,
+  approval: 64 * 1024,
+};
 
 type TMediaMutationAction = 'approval' | 'library' | 'upload' | 'complete' | 'publish' | 'share' | 'list';
 
@@ -149,17 +156,27 @@ export class RootMediaController {
     const token = MediaHttpCodec.parseBearerToken(request);
     const port = await this.#resources(token);
     if (target) {
-      return port.read({
-        ...target,
-        head: request.method === 'HEAD',
-        range: request.headers.get('range') ?? undefined,
-        grant: url.searchParams.get('mediaGrant') ?? undefined,
-      });
+      return this.#dispatchRead(port, target, { request, url });
     }
-    const input = await MediaHttpCodec.readJson(request, ['approval', 'library'].includes(action!) ? 64 * 1024 : MEDIA_JSON_MAX_BYTES);
+    const input = await MediaHttpCodec.readJson(request, ACTION_MAX_BYTES[action!] ?? MEDIA_JSON_MAX_BYTES);
     const value = await this.#dispatchMutation(port, action!, input);
     const conflict = action === 'library' && value && typeof value === 'object' && 'error' in value;
     return Response.json(value, { headers: MEDIA_NO_STORE_HEADERS, status: conflict ? 409 : 200 });
+  }
+
+  #dispatchRead(
+    port: TRootMediaPort,
+    target: IMediaResourceTarget,
+    ctx: { readonly request: Request; readonly url: URL },
+  ): Promise<Response> {
+    const variant = ctx.url.searchParams.get('variant') === 'thumb' ? 'thumb' as const : undefined;
+    return port.read({
+      ...target,
+      head: ctx.request.method === 'HEAD',
+      range: ctx.request.headers.get('range') ?? undefined,
+      grant: ctx.url.searchParams.get('mediaGrant') ?? undefined,
+      ...(variant ? { variant } : {}),
+    });
   }
 
   #isAllowedMethod(method: string, isRead: boolean): boolean {

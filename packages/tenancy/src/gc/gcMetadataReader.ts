@@ -39,6 +39,7 @@ export interface IGcDeletedMediaRow {
   readonly size: number;
   readonly savedKey: string;
   readonly publicKey: string | null;
+  readonly thumbKey?: string | null;
 }
 
 export interface IGcProjectSqlState {
@@ -78,13 +79,8 @@ interface IDraftSqlRow { readonly project_id: string; readonly resource_id: stri
 interface IActiveIoRow { readonly project_id: string; }
 interface IMediaTicketSqlRow { readonly project_id: string; readonly ticket_digest: string; readonly resource_id: string; readonly incarnation: string; readonly staging_key: string; readonly expires_at_ms: number; }
 interface IMediaSavedSqlRow {
-  readonly project_id: string;
-  readonly resource_id: string;
-  readonly saved_key: string;
-  readonly final_key: string;
-  readonly public_url: string | null;
-  readonly size: number;
-  readonly deleted_at: number | null;
+  readonly project_id: string; readonly resource_id: string; readonly saved_key: string; readonly final_key: string;
+  readonly public_url: string | null; readonly size: number; readonly deleted_at: number | null; readonly thumb_key: string | null;
 }
 interface IMediaLeaseSqlRow { readonly project_id: string; readonly id: string; readonly expires_at_ms: number; }
 
@@ -201,6 +197,7 @@ function populateMedia(
         size: row.size,
         savedKey: row.saved_key,
         publicKey: row.public_url ? row.final_key : null,
+        ...(row.thumb_key ? { thumbKey: row.thumb_key } : {}),
       });
     }
   }
@@ -280,7 +277,7 @@ export class GcMetadataReader {
         + `FROM media_upload_tickets t JOIN projects p ON p.id = t.project_id WHERE p.status != 'deleted'${filterSql}`,
       ).bind(...withFilter([])).all<IMediaTicketSqlRow>(),
       db.prepare(
-        'SELECT s.project_id, s.resource_id, s.saved_key, s.final_key, s.size, pub.public_url, m.deleted_at FROM media_saved_resources s '
+        'SELECT s.project_id, s.resource_id, s.saved_key, s.final_key, s.size, pub.public_url, m.deleted_at, m.thumb_key FROM media_saved_resources s '
         + 'LEFT JOIN media_library m ON m.project_id=s.project_id AND m.resource_id=s.resource_id '
         + 'JOIN projects p ON p.id = s.project_id '
         + `LEFT JOIN media_resource_publications pub ON pub.project_id = s.project_id AND pub.resource_id = s.resource_id WHERE p.status != 'deleted'${filterSql}`,

@@ -2,6 +2,7 @@ import { PREVIEW_OPEN_PATH } from '@mosetta/content/preview';
 import { IdentityError } from '@mosetta/identity';
 import type { IExecutionTarget } from '@mosetta/server/factoryGate';
 import type { IHostContext, IPreviewResourceGrant } from '@mosetta/server/storeCapability';
+import { SqlMediaPage } from '@mosetta/tenancy';
 import type { IProjectRecord } from '@mosetta/tenancy';
 import { issuePreview, openPreview } from '../authorities/previewAuthority';
 import type { IRootPreviewReadConfig } from '../authorities/previewAuthority';
@@ -141,6 +142,7 @@ export async function assemblePlatformEventConfig(
       })
       : null,
     mediaFetch,
+    mediaDimensions: (lookup) => new SqlMediaPage(options.resourceReadConfig().database).findDimensions(project.id, lookup),
     ...(identity ? {
       identity,
       execution: hostExecutionOf(identity, { ...eventBase, domainsAvailable: Boolean(eventBase.domains) }, options.ctx),

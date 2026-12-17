@@ -301,7 +301,7 @@ describe('MediaListWorkflow & SqlMediaListing (PM-0005)', () => {
     expect(photo.usages[0]).toMatchObject({ key: 'page-0', draft: true, published: true });
     expect(draft).toMatchObject({ inUse: true, published: false, historical: false });
     expect(draft.usages).toHaveLength(2);
-    expect(await (await library(small.projectId, bobPass.accessToken, list)).json()).toEqual({ items: [] });
+    expect(await (await library(small.projectId, bobPass.accessToken, list)).json()).toEqual({ items: [], totalCount: 0, nextCursor: null });
     const asset = { resourceId: draft.resourceId, incarnation: draft.incarnation };
     const edit = { action: 'edit', ...asset, metadata: { title: 'Winter', description: 'First snow' } };
     expect((await library(small.projectId, bobPass.accessToken, edit)).status).toBe(403);

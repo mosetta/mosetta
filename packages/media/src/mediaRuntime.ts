@@ -29,6 +29,7 @@ import { RootMediaController } from './mediaController';
 import { MediaPreviewDocumentReader } from './mediaPreviewDocumentReader';
 import { MediaPreviewGrants } from './mediaPreviewGrants';
 import { RootMediaResources } from './mediaResources';
+import { StoreMediaThumbStore } from './mediaThumbStore';
 import type { IMediaStorageBinding } from './storageModel';
 
 export { MediaPreviewDocumentReader } from './mediaPreviewDocumentReader';
@@ -130,6 +131,8 @@ export class PortableMediaRuntime {
       providers: projectProviders,
       fallbackRead: opened.readPreview,
     });
+    const contentProvider = projectProviders.find((one) => one.store === 'content');
+    const thumbs = contentProvider ? new StoreMediaThumbStore(contentProvider) : null;
     return new RootMediaResources({
       database: this.#config.database,
       projectId,
@@ -140,6 +143,7 @@ export class PortableMediaRuntime {
         ? () => FixedCredentialStoreReadAuthority.bind(projectId, originalPass, verify(), current, readPrimary, currentIdentity)
         : undefined,
       readBlob: (blobKey) => previewReader.readBlobDocument(blobKey, true),
+      thumbs,
       preview: {
         grants: new MediaPreviewGrants({
           database: this.#config.database,

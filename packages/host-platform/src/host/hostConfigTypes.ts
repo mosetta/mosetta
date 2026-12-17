@@ -18,12 +18,14 @@ import type { IRootSourcePolicies } from '../bridges/sourceBindings';
 import type { IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
 import type { TActionMeasure } from './hostActionTelemetry';
 import type { IHostIdentity } from './hostIdentity';
+import type { IMediaDescriberPort } from './mediaDescribeHttp';
 import type { TPeople } from './people';
 import type { ICapabilityEvaluation } from './hostExecution';
 import type { TProjectCapabilityAdmission } from './projectCapabilityAdmission';
 import type { TPersonalExecution } from './personalExecution';
 import type { TPlatformExecution } from './platformExecution';
 import type { IResourceScopes } from './resourceScopes';
+import type { TMediaDimensionsResolver } from './ssrMediaDimensions';
 
 /** Host-served media route matcher (shared between host routing and @mosetta/media/host). */
 export const hostMediaPath = (pathname: string): boolean => [MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, MEDIA_LIST_PATH,
@@ -153,6 +155,10 @@ export interface IHostConfig {
   readonly paletteService?: IPaletteService;
   /** optional telemetry sink and browser ingest token configuration */
   readonly telemetry?: IHostTelemetry | null;
+  /** optional AI vision describer for Media 2.0 "Describe with AI" */
+  readonly mediaDescriber?: IMediaDescriberPort | null;
+  /** optional batch media dimension lookup for 0-CLS SSR HTML enrichment */
+  readonly mediaDimensions?: TMediaDimensionsResolver | null;
 }
 
 export const DEFAULT_EDIT_PAGES = ['/workbench'];

@@ -11,6 +11,9 @@ export function planDeletedMedia(snapshot: IGcProjectSnapshot, deletes: IGcPlann
     && (!row.publicKey || row.publicKey.startsWith('media/')));
   for (const row of deletedMedia) {
     deletes.push({ store: 'content', key: PRIVATE_MEDIA_PREFIX + row.savedKey, size: row.size, category: 'orphanMedia' });
+    if (row.thumbKey && row.thumbKey.startsWith('thumbs/')) {
+      deletes.push({ store: 'content', key: PRIVATE_MEDIA_PREFIX + row.thumbKey, size: 0, category: 'orphanMedia' });
+    }
     if (row.publicKey) deletes.push({ store: 'media', key: row.publicKey, size: row.size, category: 'orphanMedia' });
   }
   return deletedMedia;

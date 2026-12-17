@@ -1,7 +1,6 @@
 import { ContentError, contentBlobOf, draftTitleOf, endpointIssues, endpointSpecOf, isEndpointDoc, MAX_PUBLISHED_BYTES, pageAsPrefab, pageReferences, prefabAsPage, publishedFormOf, PublishValidationError, referenceIssues, revisionTitleOf, startedPage } from '@mosetta/content';
 import type { TContentKind, IContentMutationTarget, IPageDoc, IPrefabDoc, TContentMutationResult } from '@mosetta/content';
-import { mediaReferences } from '@mosetta/content/media';
-import { SqlMediaLibrary } from '@mosetta/tenancy';
+import { resolveDocumentMediaRefs, SqlMediaLibrary } from '@mosetta/tenancy';
 import { PageEditEngine } from '@mosetta/content/pageEdits';
 import { privateTileIdsOf, rootsEntryOf, variantTilesOf } from '@mosetta/content/roots';
 import type { IRootsEntryOptions } from '@mosetta/content/roots';
@@ -16,9 +15,10 @@ import { putImmutableBlob, syncSiteManifest } from './manifestSync';
 
 // Index the exact immutable bytes before the manifest can expose the new draft or version.
 async function putIndexedBlob(host: IContentActionHost, store: IStoreCapability, document: unknown) {
-  const refs = mediaReferences(document);
+  const mediaSql = new SqlMediaLibrary(host.state.database);
+  const refs = await resolveDocumentMediaRefs(mediaSql, host.state.binding.projectId, document);
   const blob = await putImmutableBlob(store, document);
-  await new SqlMediaLibrary(host.state.database).index(host.state.binding.projectId, [{ blobKey: blob.key, refs }]);
+  await mediaSql.index(host.state.binding.projectId, [{ blobKey: blob.key, refs }]);
   return blob;
 }
 

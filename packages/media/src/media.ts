@@ -25,3 +25,6 @@ export * from './streamDigests';
 export * from './mediaBindings';
 export * from './mediaUploadHeaders';
 export * from './mediaAuthority';
+export * from './mediaSearch';
+export * from './mediaRefScanner';
+export * from './mediaThumbStore';
