@@ -1,7 +1,7 @@
 // RUNNING A LINE: an isolate composed for its instruction (its modules fetched at once, checked
 // against their integrities, with the glue), loaded through the Worker Loader under a name of its
 // code, its grants in its env — and run, learning on the way, replaying once in the grown composition.
-import { RECOMPOSE_REFS_HEADER } from '@mosetta/router/core';
+import { ISOLATE_ENTRY_MODULE, RECOMPOSE_REFS_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import type { IStoreConnector } from '@mosetta/stores';
 import { LruCache } from '../internal/lruCache';
@@ -44,6 +44,7 @@ export interface IRunLearningOptions {
   readonly grants: IGrants;
   readonly timing: ServerTiming;
   readonly look?: string | null;
+  readonly variantKey?: string;
 }
 
 interface IRunLineInput {
@@ -92,9 +93,21 @@ export class LineRunner {
 
   /** Runs a line and handles at most one recomposition-by-reference hop for site isolates. */
   async runLearning(options: IRunLearningOptions): Promise<Response> {
+    // A site normally preloads the union of every page's siblings. With slot switches the
+    // renderer must prune first. Let the usual recompose pass ask for just the selected JS,
+    // keeping learned modules separate even on private visits and cold cache misses.
+    if (options.variantKey && isLiveSite(options.iso)) {
+      const entry = options.iso.modules[ISOLATE_ENTRY_MODULE];
+      const iso = { ...options.iso, cacheId: options.iso.cacheId + '+slots', modules: { [ISOLATE_ENTRY_MODULE]: entry } };
+      return this.runSelectedLine({ ...options, iso });
+    }
+    return this.runSelectedLine(options);
+  }
+
+  private async runSelectedLine(options: IRunLearningOptions): Promise<Response> {
     const { iso, replay, flags, resolver, selector, epoch, registry, grants, timing, look = null } = options;
     const catalogAt = look ? `${selector}|${look}` : selector;
-    const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${catalogAt}:${epoch}:${siteOf(iso.cacheId)}` : null;
+    const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${catalogAt}:${epoch}:${siteOf(iso.cacheId)}${options.variantKey ?? ''}` : null;
     const learnedNow = learnedKey ? await this.learnedModules({ key: learnedKey, resolver, epoch, catalogAt }) : null;
     const first = await this.executeLine({
       iso, request: replay(flags), resolver, selector, epoch, registry, grants,

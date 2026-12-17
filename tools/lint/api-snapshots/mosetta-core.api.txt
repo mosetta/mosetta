@@ -1,5 +1,5 @@
 // Author SDK API Snapshot — @mosetta/core
-// Frozen public surface (16 public exports; 0 @internal excluded)
+// Frozen public surface (17 public exports; 0 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export declare abstract class AppError extends Error {
   isMe(error: unknown): error is this;
@@ -72,6 +72,10 @@ export interface ITileReference {
   readonly namespace: string;
   readonly type: string;
   readonly version: string;
+}
+export interface IVariantSlotSwitch {
+  readonly defaultBranchKey?: string | undefined;
+  readonly settingKey: string;
 }
 export type TAppErrorExposure = 'public' | 'internal';
 export type TPartStyles = Readonly<Partial<Record<TStyleState, TStyleDeclarations>>>;

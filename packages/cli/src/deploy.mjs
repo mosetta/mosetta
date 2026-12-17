@@ -153,6 +153,7 @@ export async function deploy(root, { registryFile, content = false, forceContent
 
       let roots = contentMod.EMPTY_ROOTS;
       const routes = [];
+      const docs = { pages: {}, prefabs: {}, namespace };
       const pagesDir = path.join(root, 'pages');
       if (fs.existsSync(pagesDir)) {
         for (const entry of fs.readdirSync(pagesDir, { withFileTypes: true })) {
@@ -168,6 +169,7 @@ export async function deploy(root, { registryFile, content = false, forceContent
           roots = contentMod.withRootsEntry(roots, 'pages', name, pageEntry);
           if (typeof doc.pattern === 'string' && doc.pattern.startsWith('/')) {
             const spec = contentMod.endpointSpecOf(doc);
+            if (!spec) docs.pages[name] = doc;
             routes.push({
               pattern: doc.pattern,
               name,
@@ -193,12 +195,22 @@ export async function deploy(root, { registryFile, content = false, forceContent
           const blob = contentMod.contentBlobOf(doc);
           blobs.set(blob.key, blob.bytes);
           roots = contentMod.withRootsEntry(roots, 'prefabs', name, contentMod.rootsEntryOf('prefabs', doc));
+          if (doc.root) docs.prefabs[name] = doc.root;
           prefabs[name] = { rev: meta.live, blob: blob.key };
         }
       }
 
       const uploaded = await uploadImmutableBlobs(handle, [...blobs.entries()], { log, label: 'content' });
-      const sortedRoutes = contentMod.sortManifestRoutes(routes);
+      const sortedRoutes = contentMod.sortManifestRoutes(await contentMod.projectVariantRoutes({
+        async release(key) {
+          const local = readJsonFile(path.join(dist, 'public', key));
+          if (local) return local;
+          const response = await manager.pick('public-code', 'get')?.get(key);
+          if (response?.ok) return response.json();
+          await response?.body?.cancel();
+          return null;
+        },
+      }, docs, routes));
       const generation = contentMod.contentBlobDigest(JSON.stringify({
         config: manifestConfig,
         icon,

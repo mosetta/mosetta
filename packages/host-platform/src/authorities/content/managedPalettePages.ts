@@ -144,7 +144,7 @@ async function verifyChanges(context: IManagedPaletteWriter, input: {
   readonly release: IManagedPaletteRelease;
   readonly changes: readonly ISystemPageChange[];
   readonly livePrefabs: ReadonlySet<string>;
-}): Promise<void> {
+}): Promise<ReadonlyMap<string, string> | undefined> {
   const { release, changes, livePrefabs } = input;
   const entries = changes.filter((change) => change.operation !== 'unchanged').map((change) => change.incoming);
   if (!entries.length) return;
@@ -166,6 +166,7 @@ async function verifyChanges(context: IManagedPaletteWriter, input: {
     ...[...artifacts].map(checkPageArtifact),
     ...entries.map((entry) => context.assertPublishedMedia?.(entry.document)),
   ]);
+  return catalog.variantTiles;
 }
 
 async function applyManagedPalettePages(context: IManagedPaletteWriter, release: IManagedPaletteRelease, selection?: IManagedPageSelection): Promise<readonly IManagedPageReceipt[]> {
@@ -177,13 +178,13 @@ async function applyManagedPalettePages(context: IManagedPaletteWriter, release:
   const changes = makeManagedPaletteChanges({ entries: bundle.entries, entities, namespace: context.project.namespace, release, selection });
   if (!changes.length) return [];
   const livePrefabs = new Set(entities.filter((entity) => entity.kind === 'prefabs' && entity.liveRev !== null).map((entity) => entity.name));
-  await verifyChanges(context, { release, changes, livePrefabs });
+  const variantTiles = await verifyChanges(context, { release, changes, livePrefabs });
   const provider = context.providers.find((one) => one.store === 'content' && one.intent === 'read-write');
   if (!provider) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const store = new StoreCapabilityCore({ provider, mode: 'read-write' }, context.fetch);
   await commitPageBundleChanges({
     database: context.database, manifests, project: context.project, revision: head?.revision ?? null,
-    store, changes, guards: context.guards,
+    store, changes, variantTiles, guards: context.guards,
   });
   return changes.map(({ incoming, operation, pattern }) => ({ kind: incoming.kind, name: incoming.name, operation, pattern }));
 }

@@ -331,6 +331,20 @@ function isValidExtensionName(value) {
     && EXTENSION_NAME_RE.test(value);
 }
 
+function normalizeVariantSlotSwitch(full, value) {
+  if (value === undefined) return undefined;
+  const valid = (key) => typeof key === 'string' && key.trim().length > 0;
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !valid(value.settingKey)
+    || (value.defaultBranchKey !== undefined && !valid(value.defaultBranchKey))) {
+    throw createPreflightError(
+      'INVALID_VARIANT_SLOT_SWITCH',
+      `${full}: invalid variantSlotSwitch declaration — expected { settingKey: string, defaultBranchKey?: string }`,
+    );
+  }
+  const { settingKey, defaultBranchKey } = value;
+  return defaultBranchKey === undefined ? { settingKey } : { settingKey, defaultBranchKey };
+}
+
 /**
  * Validates and normalizes `definesSlots` and `extendsSlot` extracted from a component side.
  * Throws a fatal preflight error when a tile declares malformed extension metadata.
@@ -359,7 +373,7 @@ export function normalizeComponentExtensions(full, raw) {
     }
     extendsSlot = slot.order !== undefined ? { target: slot.target, order: slot.order } : { target: slot.target };
   }
-  return { definesSlots, extendsSlot };
+  return { definesSlots, extendsSlot, variantSlotSwitch: normalizeVariantSlotSwitch(full, raw?.variantSlotSwitch) };
 }
 
 /**
@@ -544,6 +558,7 @@ let usedExternalStub = false;
 let value = undefined;
 let definesSlots = undefined;
 let extendsSlot = undefined;
+let variantSlotSwitch = undefined;
 let isPrivate = undefined;
 try {
   globalThis.__mosetta__ = {};
@@ -570,6 +585,9 @@ try {
       }
       if (spec.extendsSlot !== undefined && !containsStub(spec.extendsSlot)) {
         extendsSlot = spec.extendsSlot;
+      }
+      if (spec.variantSlotSwitch !== undefined && !containsStub(spec.variantSlotSwitch)) {
+        variantSlotSwitch = spec.variantSlotSwitch;
       }
       if (spec.private !== undefined && !containsStub(spec.private)) {
         isPrivate = spec.private;
@@ -602,10 +620,10 @@ try {
     }
   }
 }
-export const result = { isRoot, hasDefaultSettings, usedExternalStub, value, loadError, callError, definesSlots, extendsSlot, isPrivate };
+export const result = { isRoot, hasDefaultSettings, usedExternalStub, value, loadError, callError, definesSlots, extendsSlot, variantSlotSwitch, isPrivate };
 `;
   const evaluated = await evaluate(harness);
-  return evaluated?.result ?? { isRoot: false, hasDefaultSettings: false, usedExternalStub: false, value: undefined, loadError: null, callError: null, definesSlots: undefined, extendsSlot: undefined, isPrivate: undefined };
+  return evaluated?.result ?? { isRoot: false, hasDefaultSettings: false, usedExternalStub: false, value: undefined, loadError: null, callError: null, definesSlots: undefined, extendsSlot: undefined, variantSlotSwitch: undefined, isPrivate: undefined };
 }
 
 /**

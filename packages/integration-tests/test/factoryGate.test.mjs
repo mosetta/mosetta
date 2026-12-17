@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tileArtifactPath } from '@mosetta/core/naming';
+import { checkVariants } from './helpers/variantVisits.mjs';
 import { fakeWorkerLoader as fakeLoader } from './fakeWorkerLoader.mjs';
 import { factoryPreviewGrant, factoryStoreGrant } from './harness/factoryPreview.mjs';
 import { STORE_INDEX_KEY, serveThreeTierCatalog } from './helpers/threeTierFixture.mjs';
@@ -102,6 +103,13 @@ const state = {
         cookie: request.headers.get('cookie'),
       });
       const composed = env.COMPOSED ?? [];
+      if (url.pathname === '/variant-loader') {
+        const id = request.headers.get('x-mosetta-variants') === 'x:choose=B' ? '${EXTRA}' : '${HELLO}';
+        if (!composed.includes(id)) {
+          return new Response(JSON.stringify({ ids: [id] }), { status: 409, headers: { 'x-mosetta-recompose-refs': '1' } });
+        }
+        return json({ composed, text: (await import('./' + id + '.js')).default });
+      }
       if (url.pathname === '/learn') {
         const replayed = request.headers.has('x-mosetta-recomposed');
         if (!composed.includes('${EXTRA}') && !replayed) {
@@ -256,6 +264,7 @@ describe('the factory gate', () => {
       if (p.startsWith('/private/')) {
         // the server modules of the site: an action runs only when a private catalog names it
         const priv = [MAIN_ENGINE, OTHER_ENGINE, ACTION].map((id) => ({ id, dependencies: [] }));
+        priv.push(...(state.selectors ?? []));
         if (serveThreeTierCatalog(req, res, p.slice('/private/'.length), `gen-${state.version}`, priv, { includeDeps: false })) {
           return undefined;
         }
@@ -268,6 +277,7 @@ describe('the factory gate', () => {
       const publicPath = (id) => `/${tileArtifactPath(id)}`;
       if (p === privatePath(MAIN_ENGINE)) return res.writeHead(200).end(state.engine);
       if (p === privatePath(OTHER_ENGINE)) return res.writeHead(200).end(state.other);
+      if (state.selectors?.some(({ id }) => p === privatePath(id))) return res.writeHead(200).end(state.probe);
       if (p === privatePath(ACTION)) return res.writeHead(200).end(state.probe);
       if (p === publicPath(HELLO)) {
         state.hits[`${p}${url.search}`] = (state.hits[`${p}${url.search}`] ?? 0) + 1;
@@ -286,6 +296,25 @@ describe('the factory gate', () => {
 
   afterAll(() => {
     server?.close();
+  });
+
+  it('resolves public, private and SPA visits through only their owning palettes', async () => {
+    await checkVariants(FactoryGate, origin, state);
+  });
+
+  it('composes and remembers the selected SSR modules separately on the same route', async () => {
+    state.generation = 'slots';
+    state.routes = [{ pattern: '/variant-loader', name: 'home', rev: 1, blob: 'pages/home/versions/1.json', variants: ['x:choose'] }];
+    try {
+      const gate = new FactoryGate(fakeLoader(), origin);
+      const load = async (choice) => (await gate.fetch(new Request('https://demo.test/variant-loader?__exp=x:choose=' + choice))).json();
+      expect(await load('B')).toEqual({ composed: [EXTRA], text: 'extra-code' });
+      expect(await load('A')).toEqual({ composed: [HELLO], text: 'hello' });
+      expect(await load('B')).toEqual({ composed: [EXTRA], text: 'extra-code' });
+    } finally {
+      state.generation = null;
+      state.routes = [];
+    }
   });
 
   it('answers ping with 204 itself', async () => {

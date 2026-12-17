@@ -149,6 +149,46 @@ describe('client router: a move in place', () => {
     expect(browser.scrolled).toEqual([[0, 0]]);
   });
 
+  it('resolves new variants on the target document request before preparing scripts and styles', async () => {
+    const { browser, router, documents, manager, prepared, a, b } = setup();
+    const shared = '@acme/geo:banner';
+    const switchRef = '@acme/layout@1.2.3/choice';
+    const local = ['@acme/experiments:hero', '@other/promo:hero'];
+    const variants = { [shared]: 'A', [local[0]]: 'B', [local[1]]: 'A' };
+    const catalog = { [switchRef + '/component']: { variantSlotSwitch: { settingKey: 'key' } } };
+    const children = Object.keys(variants).map((key, index) => ({
+      id: String(index), reference: switchRef, settings: { key },
+      children: ['A', 'B'].map((slot) => ({ id: index + slot, reference: '@acme/layout@1.2.3/' + slot, slot, children: [] })),
+    }));
+    manager.setCurrentPage({ ...a, variants: { [shared]: 'A' } } as IPageDocument);
+    documents.set('/b?__mosetta_doc=1', { ...b, children, catalog, variants });
+    expect(browser.calls).toEqual([]);
+    await router.navigate('/b');
+    expect(browser.calls).toEqual(['fetch /b?__mosetta_doc=1', 'push /b']);
+    const next = manager.getCurrentPage() as IPageDocument;
+    expect(prepared).toEqual([next]);
+    expect(next.children.map((child) => child.children.map((c) => c.id))).toEqual([['0A'], ['1B'], ['2A']]);
+    expect(next.variants).toEqual(variants);
+    expect(children[0].children).toHaveLength(2);
+    await router.navigate('/a');
+    await router.navigate('/b');
+    expect(browser.calls.filter((call) => call.startsWith('fetch'))).toEqual([
+      'fetch /b?__mosetta_doc=1', 'fetch /a?__mosetta_doc=1', 'fetch /b?__mosetta_doc=1',
+    ]);
+  });
+
+  it('never applies a shallow route update when a QA override changes or is removed', async () => {
+    const { browser, router, documents, manager, a } = setup();
+    const qa = { ...a, route: { ...a.route!, search: { __exp: 'hero=B' } }, variants: { '@acme/test:hero': 'B' } };
+    documents.set('/a?__exp=hero%3DB&__mosetta_doc=1', qa);
+    expect(await router.navigate('/a?__exp=hero=B', { shallow: true })).toBe(false);
+    await router.navigate('/a?__exp=hero=B');
+    expect(manager.getCurrentPage()).toBe(qa);
+    browser.pop(0);
+    await vi.waitFor(() => expect(manager.getCurrentPage()).toBe(a));
+    expect(browser.calls.at(-1)).toBe('fetch /a?__mosetta_doc=1');
+  });
+
   it('a tab looking at the site with draft blocks keeps its look as it moves', async () => {
     const { browser, router, documents, b } = setup('/a?previewOverride=acme.card%3A3');
     documents.set('/b?previewOverride=acme.card%3A3&__mosetta_doc=1', b);

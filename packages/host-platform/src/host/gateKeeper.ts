@@ -251,7 +251,7 @@ export async function gateKeeper(request: Request, config: TGateConfig, options:
 /** Remove externally supplied host routing words before FactoryGate makes any routing decision. */
 export function stripHostRouting(request: Request): Request {
   const headers = new Headers(request.headers);
-  for (const name of [IDENTITY_HEADER, SERVICE_CALL_HEADER, SITE_HEADER, BLOCK_GIVEN_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, PUBLISH_TARGET_HEADER, PROJECT_ACCESS_HEADER, PRIVATE_PAGE_HEADER, 'x-mosetta-vouched']) headers.delete(name);
+  for (const name of [IDENTITY_HEADER, SERVICE_CALL_HEADER, SITE_HEADER, BLOCK_GIVEN_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, PUBLISH_TARGET_HEADER, PROJECT_ACCESS_HEADER, PRIVATE_PAGE_HEADER, 'x-mosetta-variants', 'x-mosetta-variants-preview', 'x-mosetta-vouched']) headers.delete(name);
   for (const name of [...headers.keys()]) if (name.startsWith('x-mosetta-service-')) headers.delete(name);
   return new Request(request, { headers });
 }

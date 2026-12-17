@@ -19,7 +19,7 @@
 //   with their integrity, like any host's but the primary's.
 
 import { isDepId, packageOfId } from '../naming.mjs';
-import type { IExtensionSlotTarget } from './extensions';
+import type { IExtensionSlotTarget, IVariantSlotSwitch } from './extensions';
 
 /**
  * @doc Tile hosts, merged
@@ -106,6 +106,8 @@ export interface ITileDescriptorLike {
   readonly provider?: string;
   readonly definesSlots?: readonly string[];
   readonly extendsSlot?: IExtensionSlotTarget;
+  /** Render only the selected child slot. The setting names a variant as `<palette>:<key>`. */
+  readonly variantSlotSwitch?: IVariantSlotSwitch;
 }
 
 /** the namespace whose entities any source may hold: one id is one set of bytes */

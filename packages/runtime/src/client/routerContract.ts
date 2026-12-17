@@ -63,7 +63,8 @@ export const addressOf = (url: URL): string => url.pathname + url.search + url.h
  */
 export function rerouteOf(page: IBlueprint, url: URL): IRouteMatch | null {
   const route = page.route;
-  if (!route) return null;
+  // Entering or leaving a QA link needs the gate's document even on the same pattern.
+  if (!route || (route.search?.__exp ?? null) !== url.searchParams.get('__exp')) return null;
   const languages = route.addressing;
   const read: { lang: string | undefined; path: string } = languages
     ? languageScheme(languages.scheme).read(url.pathname, languages)

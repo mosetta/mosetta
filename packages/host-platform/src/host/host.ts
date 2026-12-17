@@ -220,7 +220,10 @@ async function serveThroughRunner(
   const dbGrant = config.projectId ? config.databaseGrant?.(config.projectId, ctx) : undefined;
   const actionExecution = actionTrace ? createHostExecution(config, actionTrace) : execution;
   const invokeRunner = (targetRequest: Request): Promise<Response> => runner.fetch(
-    targetRequest, undefined, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
+    targetRequest, {
+      VARIANT_SECRET: config.sessionSecret ?? undefined,
+      variantSubject: async () => (await config.identity?.caller())?.person.id,
+    }, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
     secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution, traceSession.factoryTelemetry,
   );
   if (isExtensionPointRequest(request, url)) {

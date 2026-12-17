@@ -8,7 +8,7 @@
 // in the catalog, css lives in the entity's assets, the graph is the descriptors' edges.
 // Anything unlisted simply emits nothing. No root facet → scriptEntries null: the page cannot
 // boot.
-import type { IExtensionSlotTarget, TExtensionSlotMap } from '@mosetta/core/internal';
+import type { IVariantSlotSwitch, IExtensionSlotTarget, TExtensionSlotMap } from '@mosetta/core/internal';
 import { entityFilePath, artifactPath, resolveClosure, isCssEntityId, isPackageEntityId } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
 import { depCdnPath, formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
@@ -38,6 +38,7 @@ export interface ITileDescriptor {
   readonly extendsSlot?: IExtensionSlotTarget;
   /** True when this tile requires per-visitor headers/cookies during SSR (disables shared HTML caching). */
   readonly private?: boolean;
+  readonly variantSlotSwitch?: IVariantSlotSwitch;
 }
 
 export type TTileDescriptors = Readonly<Record<string, ITileDescriptor>>;

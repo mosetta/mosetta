@@ -21,12 +21,12 @@ import { PatternRouter } from '../Router';
 import { ssrFullIdOf } from '../router/closure';
 import { GONE_HTML, publicOriginOf, robotsTxt, SEO_CACHE_CONTROL, sitemapXml } from '../seo';
 import type { IBlueprint } from '../types';
-import { alignPage } from '../versionAlignment';
+import { alignLivePage, alignPage } from '../versionAlignment';
 import type { IAlignedPage } from '../versionAlignment';
 import { ClosureLinker, linkIdsOf } from './closureLinker';
 import { resolveSlotExtensions } from './extensions';
 import { readPreviewDocument, renderPreviewDocument } from './previewLoader';
-import { pageOrigin, previewOrigin, renderLiveDocument } from './shellHtml';
+import { pageOrigin, previewOrigin, renderLiveDocument, variantsOf } from './shellHtml';
 import type { ILineTileDescriptor, ILinkedClosure, ISiteLineEnv, ISsrBinding } from './types';
 
 const SITE_PAGES_BUDGET_BYTES = 8 * 1024 * 1024;
@@ -122,7 +122,7 @@ export class SiteRequestHandler {
     if (!resolved) return this.notFoundOrGone(repo, routeUrl);
     const page = await this.loadSitePage(repo, ctx, { name: resolved.route.name, rev: resolved.route.rev, vouched: generation !== null });
     if (!page) return new Response(`site: page ${resolved.route.name}/${resolved.route.rev} not found`, { status: 404 });
-    const aligned = alignPage(withOverrides(page, ctx.env.OVERRIDES), ctx.descriptor.catalog, ctx.descriptor.graph);
+    const aligned = alignLivePage(withOverrides(page, ctx.env.OVERRIDES), ctx.descriptor.catalog, { graph: ctx.descriptor.graph, variants: variantsOf(ctx.request) });
     const view = this.withResolvedExtensions(aligned, ctx);
     const handOver = this.checkOtherEngine(view.doc, ctx);
     if (handOver) return handOver;

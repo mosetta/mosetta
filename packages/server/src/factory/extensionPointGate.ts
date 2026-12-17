@@ -5,7 +5,7 @@ import { parseTileId } from '@mosetta/runtime/naming';
 import { serverActionRoute } from '@mosetta/server-action/core';
 import type { IDescribedAction, IExtensionPointItem, IModuleDescription } from '@mosetta/server-action/core';
 import { PRIMARY_TILE_HOST } from '@mosetta/stores';
-import { jsonErrorResponse } from '../internal/httpHelpers';
+import { jsonErrorResponse, readCapped } from '../internal/httpHelpers';
 import { disabledDistributionsOf } from '../siteComposition';
 import { disabledExtensionsOf } from '../ssr/extensions';
 import type { IGateDeps, ISiteAsked } from './gateRouting';
@@ -75,12 +75,15 @@ export function selectExtensionPointCandidates(options: {
 async function parseProviderReply(
   candidate: IExtensionPointCandidate,
   response: Response,
+  maxBytes?: number,
 ): Promise<IExtensionPointItem | null> {
   if (response.status === 401 || response.status === 403) {
     await response.body?.cancel();
     return null;
   }
-  const body: unknown = await response.json().catch(() => null);
+  const body: unknown = maxBytes
+    ? JSON.parse(new TextDecoder().decode(await readCapped(response, maxBytes)))
+    : await response.json().catch(() => null);
   const errorObj = (body as { error?: { code?: string; message?: string } } | null)?.error;
   if (!response.ok) {
     return {
@@ -96,12 +99,13 @@ async function parseProviderReply(
   return { palette: candidate.palette, action: candidate.action.name, ok: true, data: body };
 }
 
-async function runSingleProvider(
+export async function runSingleProvider(
   candidate: IExtensionPointCandidate,
   options: {
     readonly baseRequest: Request;
     readonly input: unknown;
     readonly timeoutMs: number;
+    readonly maxBytes?: number;
     readonly invoke: (actionRequest: Request) => Promise<Response>;
   },
 ): Promise<IExtensionPointItem | null> {
@@ -119,7 +123,7 @@ async function runSingleProvider(
   });
   try {
     const raced = await Promise.race([
-      options.invoke(actionRequest).then((response) => ({ timedOut: false as const, response })),
+      options.invoke(actionRequest).then((response) => parseProviderReply(candidate, response, options.maxBytes)).then((reply) => ({ timedOut: false as const, reply })),
       new Promise<{ readonly timedOut: true }>((resolve) => {
         controller.signal.addEventListener('abort', () => resolve({ timedOut: true }), { once: true });
       }),
@@ -132,7 +136,7 @@ async function runSingleProvider(
         error: { code: 'PROVIDER_TIMEOUT', message: `Provider timed out after ${options.timeoutMs}ms` },
       };
     }
-    return await parseProviderReply(candidate, raced.response);
+    return raced.reply;
   } catch (caught) {
     // fallback: isolate per-provider runtime error from other providers
     return {

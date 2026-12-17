@@ -18,6 +18,12 @@ export interface IExtensionSlotTarget {
   readonly order?: number;
 }
 
+/** The setting that names the selector-owned variant and the optional fallback slot setting. */
+export interface IVariantSlotSwitch {
+  readonly settingKey: string;
+  readonly defaultBranchKey?: string;
+}
+
 /** Resolved guest tile entry stamped into a page's runtime envelope for a slot. */
 export interface IResolvedExtension {
   /** Canonical component tile reference (`<pkg>@<ver>/<tile>/component`). */

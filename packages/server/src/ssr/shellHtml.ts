@@ -11,9 +11,11 @@ import { AppError } from '@mosetta/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core/internal';
 import type { IRouteMatch } from '@mosetta/core';
 import { DEGRADED_HEADER } from '@mosetta/router/core';
+import type { TPageVariants } from '@mosetta/runtime/variants';
 import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import { RequestTrace, TelemetrySanitizer, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry-core';
 import { SsrTimeoutError } from '../errors';
+import { VARIANTS_HEADER } from '../factory/boundaryHeaders';
 import { MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER } from '../factory/shared';
 import { safeScriptJson } from '../internal/httpHelpers';
 import type { TOverrides } from '../previewOverride';
@@ -33,6 +35,16 @@ const ABORT_DELAY_MS = 100;
 const HARD_DEADLINE_MS = RENDER_TIMEOUT_MS + ABORT_DELAY_MS + 5_000;
 
 let warnedNoBoot = false;
+
+// The gate vouches for a canonical list of qualified id=branch pairs. The same small map
+// travels with both HTML and the SPA document so hydration never has to resolve it again.
+export function variantsOf(request: Request): TPageVariants | undefined {
+  const raw = request.headers.get(VARIANTS_HEADER);
+  return raw ? Object.fromEntries(raw.split(',').map((pair): [string, string] => {
+    const [id, branch] = pair.split('=');
+    return [id, branch];
+  })) : undefined;
+}
 
 export function providersOf(tileHostBases: Readonly<Record<string, string>>): { providers?: Readonly<Record<string, string>> } {
   return Object.keys(tileHostBases).length ? { providers: tileHostBases } : {};

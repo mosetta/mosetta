@@ -1,6 +1,6 @@
 import { safeScriptJson, withSlash } from './internal/httpHelpers';
 import { collectBrowserBoot, tileDescriptorsOf, mosaicTileSlice } from './scriptEntries';
-import { alignPage } from './versionAlignment';
+import { alignLivePage, alignPage } from './versionAlignment';
 import type { IBlueprint, IPageRenderer, IRenderOptions } from './types';
 
 const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -26,7 +26,7 @@ export class ShellRenderer implements IPageRenderer {
     // the unified catalog: boot tags/preloads/styles come from it; the page's closure slice
     // travels IN THE ENVELOPE — the browser runtime handles loading with the same structure
     // …over the page ALIGNED (versionAlignment.ts): one copy of each framework package, its rule resolved
-    const view = alignPage(page, tileDescriptorsOf(catalog));
+    const view = (preview ? alignPage : alignLivePage)(page, tileDescriptorsOf(catalog));
     const boot = collectBrowserBoot(view.doc, view.catalog);
     const envelope = { ...(view.doc as object), catalog: mosaicTileSlice(view.doc, view.catalog) };
     // SRI: cross-origin integrity requires CORS → crossorigin=anonymous

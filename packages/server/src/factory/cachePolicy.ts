@@ -1,6 +1,6 @@
 // Public vs private HTML caching policy, strict public SSR header allowlist, and ETag/304 helpers.
 import { languageOfPath } from '@mosetta/content/i18n-host';
-import type { ISiteManifest } from '@mosetta/content/manifest';
+import type { ISiteManifest, ISiteManifestRoute } from '@mosetta/content/manifest';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import { DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
@@ -164,13 +164,17 @@ export interface IRoutePrivacyInput {
   readonly catalog: TTileDescriptors | null | undefined;
 }
 
-function isMatchedRoutePrivate(input: IRoutePrivacyInput, manifest: ISiteManifest): boolean {
+function routeFor(input: IRoutePrivacyInput): ISiteManifestRoute | undefined {
+  const { manifest } = input;
+  if (input.preview || !manifest?.routes.length) return undefined;
   const routeUrl = new URL(input.url);
   routeUrl.pathname = languageOfPath(input.url.pathname, languagesOfConfig(manifest.config)).pathname;
-  const matched = routeMatcher.resolve(manifest.routes, routeUrl);
-  if (!matched) return false;
-  if (matched.route.private === true) return true;
-  const pageEntry = input.roots?.pages[matched.route.name] ?? manifest.roots.pages[matched.route.name];
+  return routeMatcher.resolve(manifest.routes, routeUrl)?.route;
+}
+
+function isMatchedRoutePrivate(input: IRoutePrivacyInput, route: ISiteManifestRoute): boolean {
+  if (route.private === true) return true;
+  const pageEntry = input.roots?.pages[route.name] ?? input.manifest?.roots.pages[route.name];
   if (!pageEntry) return false;
   return pageEntry.private === true || Boolean(input.catalog && hasPrivateTileInCatalog(pageEntry, input.catalog));
 }
@@ -180,14 +184,14 @@ function isMatchedRoutePrivate(input: IRoutePrivacyInput, manifest: ISiteManifes
  * Private: previews, palette draft overrides, view-scoped hosts, `/workbench/*`, host-asserted editing
  * surfaces, routes marked `private: true` in `manifest.json`, or routes containing a `private: true` tile.
  */
-export function isPrivateSiteRoute(input: IRoutePrivacyInput): boolean {
+export function isPrivateSiteRoute(input: IRoutePrivacyInput, route = routeFor(input)): boolean {
   if (input.preview || input.hasOverride || input.hasViewKey) return true;
   if (input.request.headers.get(PRIVATE_PAGE_HEADER) === '1' || isWorkbenchPath(input.url.pathname)) return true;
-  return Boolean(input.manifest?.routes?.length && isMatchedRoutePrivate(input, input.manifest));
+  return Boolean(route && isMatchedRoutePrivate(input, route));
 }
 
 /** Convenience wrapper used by `chooseLineFor` to classify a chosen site line with aligned catalog tools. */
-export function isSiteLinePrivate(input: {
+export function siteLinePolicy(input: {
   readonly request: Request;
   readonly url: URL;
   readonly preview: boolean;
@@ -197,11 +201,11 @@ export function isSiteLinePrivate(input: {
   readonly manifest: ISiteManifest | null | undefined;
   readonly written: IBlueprintManifest | null | undefined;
   readonly knowledge: SiteKnowledge;
-}): boolean {
+}): { isPrivate: boolean; variantIds?: readonly string[] } {
   const catalogAt = input.overrideKey ? `${input.selector}|${input.overrideKey}` : input.selector;
   const catalog = input.knowledge.keptCatalog(catalogAt);
   const roots = input.written ? manifestAtLatestTools(input.written, catalog, undefined) : null;
-  return isPrivateSiteRoute({
+  const policy = {
     request: input.request,
     url: input.url,
     preview: input.preview,
@@ -210,5 +214,7 @@ export function isSiteLinePrivate(input: {
     manifest: input.manifest,
     roots,
     catalog,
-  });
+  };
+  const route = routeFor(policy);
+  return { isPrivate: isPrivateSiteRoute(policy, route), variantIds: route?.variants };
 }

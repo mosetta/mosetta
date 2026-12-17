@@ -1,14 +1,14 @@
 import { publishedKeysFrom, statusOf } from '@mosetta/content/policy';
 import { ICON_PATH, PUBLISHED_PREFIX, versionPath } from '@mosetta/content/paths';
 import { EMPTY_ROOTS, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
-import { contentBlobDigest, MANIFEST_PATH, sortManifestRoutes } from '@mosetta/content/manifest';
-import type { ISiteManifest, ISiteManifestConfig, ISiteManifestIcon, ISiteManifestPrefab, ISiteManifestRoute } from '@mosetta/content/manifest';
+import { contentBlobDigest, MANIFEST_PATH, projectVariantRoutes, sortManifestRoutes } from '@mosetta/content/manifest';
+import type { IVariantDocuments, ISiteManifest, ISiteManifestConfig, ISiteManifestIcon, ISiteManifestPrefab, ISiteManifestRoute } from '@mosetta/content/manifest';
 import { parseLanguages } from '@mosetta/content/i18n';
 import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
 import { projectNamespaceOf } from '@mosetta/content/units';
 import { endpointSpecOf } from '@mosetta/content/endpoints';
 import { siteIconPointerOf } from '@mosetta/content/siteIcon';
-import type { TContentKind, IContentMeta } from '@mosetta/content';
+import type { TContentKind, IContentMeta, IContentPublicationCatalog } from '@mosetta/content';
 
 export interface IFetcher {
   fetch(input: string | Request, init?: RequestInit): Promise<Response>;
@@ -16,6 +16,8 @@ export interface IFetcher {
 
 export interface IContentEnv {
   readonly PAGES?: IFetcher;
+  readonly FILES?: IFetcher;
+  readonly DEV_PALETTES?: IContentPublicationCatalog;
   readonly PREFABS?: IFetcher;
   /** app root, read-only — the runtime `config.json` is read from here */
   readonly APP?: IFetcher;
@@ -153,6 +155,7 @@ export async function synthesizeManifest(env: IContentEnv): Promise<{ readonly b
   const [config, icon] = await Promise.all([readManifestConfig(env), readManifestIcon(env)]);
   let roots = EMPTY_ROOTS;
   const routes: ISiteManifestRoute[] = [];
+  const docs: IVariantDocuments = { pages: {}, prefabs: {}, namespace: config.namespace };
   for (const name of await entityNames(env, 'pages')) {
     const live = await readLiveDoc(env, 'pages', name);
     if (!live) continue;
@@ -160,6 +163,7 @@ export async function synthesizeManifest(env: IContentEnv): Promise<{ readonly b
     roots = withRootsEntry(roots, 'pages', name, entry);
     if (typeof live.doc.pattern === 'string' && live.doc.pattern.startsWith('/')) {
       const spec = endpointSpecOf(live.doc);
+      if (!spec) docs.pages[name] = live.doc;
       routes.push({
         pattern: live.doc.pattern,
         name,
@@ -174,10 +178,14 @@ export async function synthesizeManifest(env: IContentEnv): Promise<{ readonly b
   for (const name of await entityNames(env, 'prefabs')) {
     const live = await readLiveDoc(env, 'prefabs', name);
     if (!live) continue;
+    if (live.doc.root) docs.prefabs[name] = live.doc.root;
     roots = withRootsEntry(roots, 'prefabs', name, rootsEntryOf('prefabs', live.doc));
     prefabs[name] = { rev: live.rev, blob: versionPath('prefabs', name, live.rev) };
   }
-  const sortedRoutes = sortManifestRoutes(routes);
+  const sortedRoutes = sortManifestRoutes(await projectVariantRoutes({
+    release: (key) => readJson(env.FILES, `current/public/${key}`),
+    attached: env.DEV_PALETTES,
+  }, docs, routes));
   const generation = contentBlobDigest(JSON.stringify({ config, icon, routes: sortedRoutes, prefabs, roots }));
   const manifest: ISiteManifest = {
     version: 1,

@@ -1,4 +1,4 @@
-import { EMPTY_ROOTS, parseRoots, sortManifestRoutes } from '@mosetta/content';
+import { EMPTY_ROOTS, parseRoots, routeVariantFields, sortManifestRoutes } from '@mosetta/content';
 import type { TContentKind, ISiteManifest, ISiteManifestPrefab, ISiteManifestRoute } from '@mosetta/content';
 import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '../../sql';
@@ -87,13 +87,17 @@ export class ContentManifestReadStore {
     const hasRoots = Object.keys(pageRoots).length > 0 || Object.keys(prefabRoots).length > 0;
     const roots = hasRoots ? parseRoots({ pages: pageRoots, prefabs: prefabRoots }) : EMPTY_ROOTS;
 
+    const config = head ? ContentManifestMappers.parseConfigJson(head.config_json) : {};
+    const projected = routes.map((route) => ({
+      ...route, ...routeVariantFields(pageRoots[route.name], prefabRoots, config.namespace),
+    }));
     return {
       version: 1,
       revision: head?.revision ?? 0,
       generation: head?.generation ?? '',
-      config: head ? ContentManifestMappers.parseConfigJson(head.config_json) : {},
+      config,
       icon: head?.icon_tag && head?.icon_type ? { tag: head.icon_tag, type: head.icon_type } : null,
-      routes: sortManifestRoutes(routes),
+      routes: sortManifestRoutes(projected),
       gone: [...new Set(gone.filter((p) => p.startsWith('/')))].sort(),
       prefabs,
       roots,
@@ -266,33 +270,6 @@ export class ContentManifestReadStore {
   }
 
   async liveRoutes(projectId: string): Promise<readonly ISiteManifestRoute[]> {
-    if (!AccessPassPolicy.text(projectId, 512)) throw new IdentityError('INVALID_REQUEST');
-    const rows = await this.db.prepare(
-      'SELECT e.name, e.live_rev, e.endpoint, v.blob_key, v.pattern, v.roots_entry_json '
-      + 'FROM project_content_entities e '
-      + 'JOIN project_content_versions v ON v.project_id = e.project_id AND v.resource_id = e.resource_id AND v.rev = e.live_rev '
-      + 'WHERE e.project_id = ? AND e.kind = \'pages\' AND e.deleted = 0 AND e.live_rev IS NOT NULL AND v.pattern IS NOT NULL',
-    ).bind(projectId).all<{
-      name: string;
-      live_rev: number;
-      endpoint: 'handler' | 'action' | null;
-      blob_key: string;
-      pattern: string;
-      roots_entry_json: string | null;
-    }>();
-    const routes: ISiteManifestRoute[] = [];
-    for (const row of rows.results) {
-      if (!row.pattern.startsWith('/')) continue;
-      const rootsHint = ContentManifestMappers.parseRawJson(row.roots_entry_json);
-      routes.push({
-        pattern: row.pattern,
-        name: row.name,
-        rev: row.live_rev,
-        blob: row.blob_key,
-        ...(row.endpoint ? { endpoint: row.endpoint } : {}),
-        ...(isPrivateRootsHint(rootsHint) ? { private: true } : {}),
-      });
-    }
-    return sortManifestRoutes(routes);
+    return (await this.buildManifest(projectId)).routes;
   }
 }

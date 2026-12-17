@@ -1,3 +1,4 @@
+import { PASSPORT_COOKIE } from './variantPassport';
 import { isDepId, parseTileArtifactPath, parseTileId, tileArtifactPath } from '@mosetta/runtime/naming';
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
@@ -45,6 +46,8 @@ export const ARTIFACT_STORE_CONTROL = 'public, max-age=31536000';
 export const RENDER_CONTROL_HEADER = 'x-mosetta-render-cache-control';
 export const MATCHED_ROUTE_HEADER = 'x-mosetta-matched-route';
 export const MATCHED_PAGE_HEADER = 'x-mosetta-matched-page';
+export const VARIANTS_HEADER = 'x-mosetta-variants';
+export const VARIANTS_PREVIEW_HEADER = 'x-mosetta-variants-preview';
 export const PRIVATE_PAGE_HEADER = 'x-mosetta-private-page';
 
 export const EMPTY_FTD: IFactoryTileDescriptor = { entities: [], catalog: {}, graph: graphOf({}) };
@@ -126,18 +129,18 @@ export function asDescriptor(value: unknown): IPrivateDescriptor | null {
 }
 
 function boundaryCookie(name: string): boolean {
-  return name.startsWith('mosetta-preview.') || name === 'mosetta-look' || name === SESSION_COOKIE || name === DEV_SESSION_COOKIE || name.startsWith(IDENTITY_COOKIE_PREFIX);
+  return name === PASSPORT_COOKIE || name.startsWith('mosetta-preview.') || name === 'mosetta-look' || name === SESSION_COOKIE || name === DEV_SESSION_COOKIE || name.startsWith(IDENTITY_COOKIE_PREFIX);
 }
 
 /** Strips internal routing headers and trust-boundary cookies from an isolate response. */
-export function outward(response: Response): Response {
+export function outward(response: Response, passport?: string): Response {
   const cookies = response.headers.getSetCookie();
   const isBoundary = (line: string): boolean => boundaryCookie(line.split(';', 1)[0].split('=', 1)[0].trim());
   const foreign = cookies.some(isBoundary);
   const hasInternal = response.headers.has(DEGRADED_HEADER)
     || response.headers.has(MATCHED_ROUTE_HEADER)
     || response.headers.has(MATCHED_PAGE_HEADER);
-  if (!foreign && !hasInternal) return response;
+  if (!passport && !foreign && !hasInternal) return response;
   const headers = new Headers(response.headers);
   headers.delete(DEGRADED_HEADER);
   headers.delete(MATCHED_ROUTE_HEADER);
@@ -146,10 +149,13 @@ export function outward(response: Response): Response {
     headers.delete('set-cookie');
     for (const line of cookies) if (!isBoundary(line)) headers.append('set-cookie', line);
   }
+  if (passport) headers.append('set-cookie', passport);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 const INTERNAL_INWARD_HEADERS = [
+  VARIANTS_HEADER,
+  VARIANTS_PREVIEW_HEADER,
   RECOMPOSED_HEADER,
   SITE_ENGINE_HEADER,
   RECOMPOSE_REFS_HEADER,

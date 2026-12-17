@@ -1,4 +1,4 @@
-import { pageReferences, prefabAsPage } from '@mosetta/content';
+import { pageReferences, prefabAsPage, variantTilesOf } from '@mosetta/content';
 import type { IPageDoc, IPrefabDoc } from '@mosetta/content';
 import { endpointSpecOf } from '@mosetta/content/endpoints';
 import { AppError } from '@mosetta/core';
@@ -33,6 +33,7 @@ export async function readSystemPageJson(handle: ConnectorHandle, key: string): 
 }
 
 interface ISystemPageCatalog {
+  readonly variantTiles: ReadonlyMap<string, string>;
   readonly byId: ReadonlyMap<string, { readonly handle: ConnectorHandle; readonly entity: IPageTileDescriptor }>;
   readonly prefabHandles: ReadonlyMap<string, ConnectorHandle>;
 }
@@ -83,7 +84,7 @@ export async function availableCatalogs(stores: StoreConnectors, providers: read
     const primary = stores.pickIn(PRIMARY_TILE_HOST, 'public-code', 'get');
     if (primary) prefabHandles.set('@mosetta/editor/workbench', primary);
   }
-  return { byId, prefabHandles };
+  return { byId, prefabHandles, variantTiles: variantTilesOf([...byId.values()].map(({ entity }) => entity)) };
 }
 
 function checkEndpoints(entries: readonly ISystemPageEntry[], catalog: ISystemPageCatalog): void {

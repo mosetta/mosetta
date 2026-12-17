@@ -14,6 +14,7 @@
 // The HOST DISTRIBUTIVE ROOT is data: the shell stamps `hostBase` into the pageContent envelope
 // at render time (the STORED doc stays environment-agnostic). Absent → resolved relative to the
 // page's own URL ('.'), which covers SSG/static hosting where the page sits at the provider root.
+import { variantEnvelope } from './variants';
 import { Errors } from '@mosetta/core';
 import { parseBlueprintRef, tileArtifactFilename } from './naming.js';
 import {
@@ -71,6 +72,7 @@ interface ITelemetryHandleLike {
 }
 
 interface IBootGlobalThis {
+  __mosettaPreview?: boolean;
   [HOLDER]?: ITilesHolder;
   [PAGE_BOOT]?: IPageBootContext;
   [STARTED]?: Promise<IStartResult | null>;
@@ -93,7 +95,8 @@ export function installLoaderFromPage(): IPageBootContext {
   if (g[PAGE_BOOT]) return g[PAGE_BOOT];
   const el = document.getElementById('pageContent');
   if (!el) throw RuntimeError.pageContentMissing();
-  const tree = JSON.parse(el.textContent ?? '') as IMosaicEnvelope;
+  const page = JSON.parse(el.textContent ?? '') as IMosaicEnvelope;
+  const tree = g.__mosettaPreview ? page : variantEnvelope(page);
 
   // host distributive root: stamped by the shell (`hostBase`), or the page's own directory —
   // SSG serves the page at the provider root, so '.' resolves to it

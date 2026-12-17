@@ -5,10 +5,10 @@
 import { DEFAULT_LANGUAGES } from '@mosetta/content/i18n';
 import { withOptionalSlash } from '../internal/httpHelpers';
 import { withOverrides } from '../previewOverride';
-import { alignPage } from '../versionAlignment';
+import { alignLivePage, alignPage } from '../versionAlignment';
 import { ClosureLinker, createTileDescriptorLoader } from './closureLinker';
 import { resolveSlotExtensions } from './extensions';
-import { renderLiveDocument } from './shellHtml';
+import { renderLiveDocument, variantsOf } from './shellHtml';
 import { SiteRequestHandler } from './siteHandler';
 import type { IRootRenderer, IShellChannel, IShellRequest, ISiteLineEnv, ISsrBinding, ITileHostSnapshot } from './types';
 
@@ -29,7 +29,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
         return siteHandler.handle(request, env, { base, descriptor });
       }
       if (env?.PAGE && env.PREVIEW !== true) {
-        const aligned = alignPage(withOverrides(env.PAGE, env.OVERRIDES), descriptor.catalog, descriptor.graph);
+        const aligned = alignLivePage(withOverrides(env.PAGE, env.OVERRIDES), descriptor.catalog, { graph: descriptor.graph, variants: variantsOf(request) });
         const extensions = resolveSlotExtensions({
           doc: aligned.doc,
           catalog: aligned.catalog,

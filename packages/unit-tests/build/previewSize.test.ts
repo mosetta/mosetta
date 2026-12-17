@@ -6,7 +6,7 @@ import { build } from '../../build/src/build.mjs';
 import { NodeFileSystem } from '../../build/src/node.mjs';
 import { PackagesResolver } from '../../build/src/packagesResolver.mjs';
 import { scanCatalog } from '../../build/src/scanner.mjs';
-import { extractEditorPreviewSize, normalizeEditorPreviewSize } from '../../build/src/preflight.mjs';
+import { extractEditorPreviewSize, normalizeComponentExtensions, normalizeEditorPreviewSize } from '../../build/src/preflight.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 import { evaluateModule } from '../../cli/src/evaluate.mjs';
 import { frameworkResolutions } from '../../cli/src/scanner.mjs';
@@ -172,5 +172,37 @@ describe('PM-0010 IEditorSide.previewSize extraction and manifest propagation', 
       evaluate: evaluateModule,
       log: () => undefined,
     })).rejects.toThrow(/INVALID_PREVIEW_SIZE/);
+  });
+});
+
+describe('variantSlotSwitch component descriptor', () => {
+  it('emits only the keys declared by an ordinary palette in the release catalog', async () => {
+    const fixture = makeFixture({
+      'tiles/switcher/switcher.component.tsx': `
+        import { defineComponentSide } from '@mosetta/react';
+        export default defineComponentSide({
+          Component() { return null; }, defaultSettings() { return {}; },
+          variantSlotSwitch: { settingKey: 'experiment', defaultBranchKey: 'fallback', ignored: true },
+        });
+      `,
+    });
+    const snapshot = await build(fixture.dir, {
+      mode: 'production', fileSystem: nodeFS, resolver: fixture.resolver, engine: await enginePromise,
+      frameworkDir, evaluate: evaluateModule, log: () => undefined,
+    });
+    const manifest = JSON.parse(Buffer.from(snapshot.fs.get('public/preview-demo@1.0.0/manifest.json')).toString('utf8')) as {
+      entities: { id: string; variantSlotSwitch?: unknown }[];
+    };
+    const component = manifest.entities.find((e) => e.id === 'preview-demo@1.0.0/switcher/component');
+    expect(component?.variantSlotSwitch).toEqual({ settingKey: 'experiment', defaultBranchKey: 'fallback' });
+  });
+
+  it('accepts a setting key alone and rejects invalid declarations', () => {
+    const id = 'demo@1.0.0/switcher/component';
+    const minimal = { settingKey: 'test' };
+    expect(normalizeComponentExtensions(id, { variantSlotSwitch: minimal }).variantSlotSwitch).toEqual(minimal);
+    for (const bad of [false, null, [], {}, { settingKey: '' }, { settingKey: 'split', defaultBranchKey: 3 }]) {
+      expect(() => normalizeComponentExtensions(id, { variantSlotSwitch: bad })).toThrow(/INVALID_VARIANT_SLOT_SWITCH/);
+    }
   });
 });

@@ -43,6 +43,7 @@ describe('managed Workbench application routes', () => {
 
   it.each([
     [route, telemetry], [route + '/catalog', telemetry], [route + '/events', telemetry],
+    ['/workbench/experiments', '@mosetta/experiments'],
     [route + '/metrics', telemetry], ['/workbench/forge', '@mosetta/forge'],
   ])('installs the platform release in %s without unlocking the shell', async (pattern, palette) => {
     const result = await plan(pattern, palette);
@@ -53,6 +54,8 @@ describe('managed Workbench application routes', () => {
 
   it('protects the shell against namesakes, foreign routes and occupied pages', async () => {
     for (const result of await Promise.all([
+      plan('/workbench/experiments', '@mosetta/experiments', 'ext/demo'),
+      plan('/workbench/experiments', '@demo/other'),
       plan(route, telemetry, 'ext/demo'), plan(route, telemetry, 'project'), plan(route, '@demo/other'),
       plan(route + '?view=foo'), plan('/workbench/forge'), plan('/workbench/{...rest}'),
       plan(route, telemetry, 'host', [shell, page('legacy', route)]),

@@ -59,7 +59,7 @@
  * the page's head goes through `useAddToHead` during render, not through an effect.
  */
 
-import type { IBlueprintNode, IExtensionSlotTarget } from '@mosetta/core';
+import type { IBlueprintNode, IExtensionSlotTarget, IVariantSlotSwitch } from '@mosetta/core';
 import type { IMountPreview, IRefProviderDeclaration, ISsrRenderChannel, TBindableType } from '@mosetta/runtime/client';
 import type { DiContainer, TConstructable } from '@mosetta/di';
 import type { FC } from 'react';
@@ -96,6 +96,8 @@ export interface IComponentSide<TSettings> {
   readonly definesSlots?: readonly string[];
   /** Target UI extension slot this guest tile attaches to. */
   readonly extendsSlot?: IExtensionSlotTarget;
+  /** Render only the selected child slot. The setting names a variant as `<palette>:<key>`. */
+  readonly variantSlotSwitch?: IVariantSlotSwitch;
   /**
    * Marks this tile as requiring per-visitor request headers (cookies, Authorization, or custom
    * headers) during SSR. Pages containing a private tile bypass shared HTML caching and are served
@@ -258,10 +260,9 @@ export interface IRootComponentSide {
   mount: (element: HTMLElement, options: IMountOptions) => IMountHandle;
   /** Named UI extension slots this root chrome opens via `<ExtensionSlot>`. */
   readonly definesSlots?: readonly string[];
-  /**
-   * Marks this root tile as requiring per-visitor request headers during SSR. Pages using a
-   * private root bypass shared HTML caching and are served with `Cache-Control: private, no-store`.
-   */
+  /** Render only the selected child slot of this page root. */
+  readonly variantSlotSwitch?: IVariantSlotSwitch;
+  /** A private root receives visitor headers during SSR and bypasses shared caching (`private, no-store`). */
   readonly private?: boolean;
 }
 

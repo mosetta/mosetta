@@ -14,7 +14,7 @@ const bundled = await esbuild.build({
     contents: [
       `export { publishedKeysFrom, statusOf, IMMUTABLE } from './policy';`,
       `export { parseGoneKey, versionPath } from './paths';`,
-      `export { contentBlobDigest, MANIFEST_PATH, sortManifestRoutes } from './manifest';`,
+      `export { contentBlobDigest, MANIFEST_PATH, projectVariantRoutes, sortManifestRoutes } from './manifest';`,
       `export { EMPTY_ROOTS, parseRoots, rootsEntryOf, withRootsEntry } from './roots';`,
       `export { parseLanguages } from './i18n';`,
       `export { ignoredQueryOf } from './queryPolicy';`,
@@ -41,6 +41,7 @@ const {
   versionPath,
   contentBlobDigest,
   MANIFEST_PATH,
+  projectVariantRoutes,
   sortManifestRoutes,
   EMPTY_ROOTS,
   parseRoots,
@@ -140,7 +141,7 @@ export async function createStaticProviderHandler({
   const pageEntities = () => collectionEntities('pages', 'page.json');
   const prefabEntities = () => collectionEntities('prefabs', 'prefab.json');
 
-  const synthesizeManifest = () => {
+  const synthesizeManifest = async () => {
     const rawConfig = readJson(path.join(root, 'config.json')) ?? readJson(path.join(sourceRoot, 'config.json'));
     const langs = rawConfig && rawConfig.languages !== undefined ? parseLanguages(rawConfig).languages : undefined;
     const namespace = projectNamespaceOf(rawConfig);
@@ -157,12 +158,14 @@ export async function createStaticProviderHandler({
 
     let derivedRoots = EMPTY_ROOTS;
     const routes = [];
+    const docs = { pages: {}, prefabs: {}, namespace };
     for (const { name, meta, doc } of pageEntities()) {
       if (!meta || typeof meta.live !== 'number' || !doc) continue;
       if (meta.versions && statusOf(meta, meta.live) !== 'published') continue;
       derivedRoots = withRootsEntry(derivedRoots, 'pages', name, rootsEntryOf('pages', doc));
       if (typeof doc.pattern === 'string' && doc.pattern.startsWith('/')) {
         const spec = endpointSpecOf(doc);
+        if (!spec) docs.pages[name] = doc;
         routes.push({
           pattern: doc.pattern,
           name,
@@ -178,6 +181,7 @@ export async function createStaticProviderHandler({
       if (!meta || typeof meta.live !== 'number' || !doc) continue;
       if (meta.versions && statusOf(meta, meta.live) !== 'published') continue;
       derivedRoots = withRootsEntry(derivedRoots, 'prefabs', name, rootsEntryOf('prefabs', doc));
+      if (doc.root) docs.prefabs[name] = doc.root;
       prefabs[name] = { rev: meta.live, blob: versionPath('prefabs', name, meta.live) };
     }
 
@@ -195,7 +199,12 @@ export async function createStaticProviderHandler({
     const storedRoots = storedRootsRaw ? parseRoots(storedRootsRaw) : null;
     const roots = storedRoots && Object.keys(storedRoots.pages).length ? storedRoots : derivedRoots;
 
-    const sortedRoutes = sortManifestRoutes(routes);
+    const sortedRoutes = sortManifestRoutes(await projectVariantRoutes({
+      async release(key) {
+        const bytes = builder.getState().fs.get(`public/${key}`);
+        return bytes ? JSON.parse(Buffer.from(bytes).toString('utf8')) : null;
+      },
+    }, docs, routes));
     const sortedGone = [...new Set(gone)].sort();
     const generation = contentBlobDigest(JSON.stringify({ config, icon, routes: sortedRoutes, gone: sortedGone, prefabs, roots }));
     const manifest = {
@@ -252,14 +261,14 @@ export async function createStaticProviderHandler({
           .filter((key) => key.startsWith(prefix))
           .map((key) => ({ Key: key, Size: 0, ETag: `"${key}"` }));
         if (MANIFEST_PATH.startsWith(prefix)) {
-          const { body, etag } = synthesizeManifest();
+          const { body, etag } = await synthesizeManifest();
           contents.unshift({ Key: MANIFEST_PATH, Size: Buffer.byteLength(body), ETag: etag });
         }
         return send(200, { 'Content-Type': CTYPES['.json'] },
           JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents: contents }));
       }
       if (rest === MANIFEST_PATH) {
-        const { body, etag } = synthesizeManifest();
+        const { body, etag } = await synthesizeManifest();
         if (req.headers.get('if-none-match') === etag) {
           return send(304, { ETag: etag, 'Cache-Control': 'no-cache' }, null);
         }

@@ -18,7 +18,7 @@ import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, ser
 import type { IMatchedEndpoint } from '../siteEndpoints';
 import type { IResponseCache } from '../types';
 import { serviceHandOver } from './gateTelemetry';
-import { isSiteLinePrivate } from './cachePolicy';
+import { siteLinePolicy } from './cachePolicy';
 import type { LineRunner } from './lineRunner';
 import { EMPTY_FTD, text } from './shared';
 import type { IGrants, StoreResolver } from './shared';
@@ -44,6 +44,9 @@ export interface ILineChosen {
   readonly url: URL;
   readonly preview: boolean;
   readonly isPrivate?: boolean;
+  readonly variantIds?: readonly string[];
+  readonly variants?: string;
+  readonly variantPreview?: boolean;
   readonly address: string;
   readonly disabled: readonly string[];
   readonly vouched: string | null;
@@ -288,9 +291,9 @@ export async function chooseLineFor(
     site, preview, engine: deps.engines.peek(address) ?? null, url, disabled, disabledExtensions, readAlready: written,
   }));
   if (iso instanceof Response) return iso;
-  const isPrivate = isSiteLinePrivate({
+  const policy = siteLinePolicy({
     request, url, preview, selector: site.selector, overrideKey: site.override?.key ?? null,
     hasViewKey: Boolean(grants.viewKey), manifest: site.manifest, written, knowledge: deps.knowledge,
   });
-  return { ...chosen, iso, isPrivate, block: null, endpointWord: null };
+  return { ...chosen, iso, ...policy, block: null, endpointWord: null };
 }

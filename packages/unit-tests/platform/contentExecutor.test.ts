@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { z } from 'zod';
-import { createContentSchemas, HostContentMutations, MANIFEST_PATH } from '../../content/src/content';
+import { createContentSchemas, HostContentMutations, MANIFEST_PATH, parseSiteManifest } from '../../content/src/content';
 import type { IContentMutationTarget, ISiteManifest, TContentMutationResult } from '../../content/src/content';
 import { RootContentController, RootContentExecutor } from '../../host-platform/src/authorities';
 import type { TContentPhysicalGate } from '../../host-platform/src/authorities';
@@ -132,6 +132,40 @@ describe('typed Root content mutations', () => {
     expect(await f.manifests.readDraft(f.projectId, 'pages', 'article', forked.draftId)).toBeNull();
     expect(JSON.stringify(created)).not.toMatch(/nonce|authority|plan|recovery|document|seq/);
     expect(JSON.stringify(f.executor)).toBe('{}');
+  });
+
+  it('projects only the variant IDs named by the published tile descriptors onto each route', async () => {
+    const f = await fixture();
+    const switchRef = '@acme/geo-kit@1.2.3/Gate';
+    const ids = ['@acme/geo-kit:eu_promo', '@mosetta/experiments:pricing_split'];
+    const doc = {
+      ...page(), ssr: true, settings: { selector: 'other:plain' },
+      children: [ids[1], ids[0], ids[0], 'bad:key,next=value'].map((selector, index) => ({
+        id: 'item' + index, reference: switchRef, settings: { selector }, ssr: index !== 0, children: [],
+      })),
+    };
+    const made = await f.create('article', doc);
+    const source = await f.catalogue.source(f.projectId);
+    const executor = new RootContentExecutor({
+      database: f.sql,
+      authority: f.root.authority,
+      binding: { projectId: f.projectId, sourceKey: f.sourceKey, sourceGeneration: source.sourceGeneration, open: f.open },
+      schemas: createContentSchemas(z),
+      catalogue: { descriptors: () => Promise.resolve([
+        { id: reference, reference: { namespace: 'project', name: 'Page', type: 'component', version: '1.0.0' } },
+        {
+          id: switchRef + '/component', variantSlotSwitch: { settingKey: 'selector' },
+          reference: { namespace: '@acme/geo-kit', name: 'Gate', type: 'component', version: '1.2.3' },
+        },
+      ]) },
+    });
+    okay(await executor.publish({ target: made.target, draftId: made.draftId }));
+    const raw = f.store.json(MANIFEST_PATH) as ISiteManifest;
+    expect(raw.routes[0].variants).toEqual(ids);
+    expect(raw.roots.pages.article).not.toHaveProperty('variants');
+    expect(parseSiteManifest(raw)).toEqual(raw);
+    expect(await f.manifests.liveRoutes(f.projectId)).toEqual(raw.routes);
+    expect(f.store.json(raw.routes[0].blob)).toEqual(doc);
   });
 
   it('publishes a page and API endpoint into manifest.json and immutable blobs', async () => {

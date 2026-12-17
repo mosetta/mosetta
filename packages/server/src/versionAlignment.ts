@@ -11,6 +11,8 @@
 // the browser's resolver and the isolate's linker remap every edge by it, as they always did — and
 // with a catalog whose edges already lead where the rule says: the closure, the preloads, the
 // integrities and the linked set are the aligned ones, computed by the very same functions.
+import { withVariantSlots } from '@mosetta/runtime/variants';
+import type { TPageVariants } from '@mosetta/runtime/variants';
 import { compareVersions } from '@mosetta/content/versions';
 import {
   depCdnPath,
@@ -248,9 +250,7 @@ function collectSliceDepIds(slice: TTileDescriptors): Set<string> {
   return packageIds;
 }
 
-export function alignPage<TDoc>(given: TDoc, catalog: TTileDescriptors, graph: TDependencyGraph = fullGraphOf(catalog)): IAlignedPage<TDoc> {
-  // the tools first: what they are at decides which packages the page's graphs name
-  const doc = withLatestTools(given, catalog);
+function alignDependencies<TDoc>(doc: TDoc, catalog: TTileDescriptors, graph: TDependencyGraph): IAlignedPage<TDoc> {
   const page = doc as unknown as IVersioned;
   const packageIds = collectSliceDepIds(mosaicTileSlice(doc, catalog));
   const { shared, remap } = resolveRule(page.settings?.versions?.shared, packageIds);
@@ -258,4 +258,19 @@ export function alignPage<TDoc>(given: TDoc, catalog: TTileDescriptors, graph: T
   const aligned = { ...page, settings: { ...(page.settings ?? {}), versions } } as unknown as TDoc;
   if (!remap.size) return { doc: aligned, catalog, graph };
   return { doc: aligned, ...alignedCatalog(catalog, remap) };
+}
+
+export function alignPage<TDoc>(given: TDoc, catalog: TTileDescriptors, graph: TDependencyGraph = fullGraphOf(catalog)): IAlignedPage<TDoc> {
+  return alignDependencies(withLatestTools(given, catalog), catalog, graph);
+}
+
+/** Refuse unselected children before they can influence dependency versions or extension slots. */
+export function alignLivePage<TDoc>(
+  given: TDoc, catalog: TTileDescriptors, options: { graph?: TDependencyGraph; variants?: TPageVariants } = {},
+): IAlignedPage<TDoc> {
+  const page = withLatestTools(given, catalog);
+  const variants = options.variants;
+  const selected = withVariantSlots(page, catalog, variants ?? {});
+  const doc = variants ? { ...selected, variants } : selected;
+  return alignDependencies(doc, catalog, options.graph ?? fullGraphOf(catalog));
 }

@@ -768,6 +768,40 @@ describe('devContent and devContentManifest', () => {
     expect(devPathOf(new URL('https://dev.test/__mosetta__/content/%E0%A4%A'))).toBeNull();
   });
 
+  it('synthesizes route variants from local and attached catalogs, including project prefabs', async () => {
+    const meta = { live: 1, versions: { 1: 'published' } };
+    const local = { reference: 'demo@1.2.3/choose', settings: { flag: 'demo:split' } };
+    const external = { reference: '@acme/geo-kit@1.0.0/choice', settings: { key: '@acme/geo-kit:region' } };
+    const env: IContentEnv = {
+      APP: createMemoryFetcher({ 'config.json': { namespace: 'site' } }),
+      PAGES: createMemoryFetcher({
+        'home/page.json': meta,
+        'home/versions/1.json': { pattern: '/', children: [local, { reference: 'site@live/card/prefab' }] },
+        'info/page.json': meta,
+        'info/versions/1.json': { pattern: '/info', children: [{ ...local, settings: { other: 'demo:split' } }] },
+      }),
+      PREFABS: createMemoryFetcher({
+        'card/prefab.json': meta,
+        'card/versions/1.json': { root: { children: [external] } },
+      }),
+      FILES: createMemoryFetcher({
+        'current/public/demo@1.2.3/manifest.json': {
+          version: 1, pkg: 'demo', release: '1.2.3',
+          entities: [{ id: local.reference + '/component', variantSlotSwitch: { settingKey: 'flag' } }],
+        },
+      }),
+      DEV_PALETTES: { descriptors: () => Promise.resolve([{
+        id: external.reference + '/component', variantSlotSwitch: { settingKey: 'key' },
+        reference: { namespace: '@acme/geo-kit', version: '1.0.0', name: 'choice', type: 'component' },
+      }]) },
+    };
+    const result = await contentObject(new Request('https://dev.test/m'), MANIFEST_PATH, env);
+    const manifest = await result.json() as { routes: { variants?: string[] }[]; roots: unknown };
+    expect(manifest.routes[0].variants).toEqual(['@acme/geo-kit:region', 'demo:split']);
+    expect(manifest.routes[1]).not.toHaveProperty('variants');
+    expect(JSON.stringify(manifest.roots)).not.toContain('variant');
+  });
+
   it('serves manifest, published keys, published immutable docs, derived roots, config, and CRUD with policy checks', async () => {
     const pages = createMemoryFetcher({
       'home/page.json': { live: 1, versions: { 1: 'published', 2: 'draft' } },

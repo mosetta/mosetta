@@ -308,7 +308,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       const stem = m.stem ?? path.posix.basename(m.name);
       settingsFile = m.settingsFile ?? path.join(path.dirname(m.file), `${stem}${SETTINGS_SUFFIX}`);
       const hasSettingsFile = fileSystem.exists(settingsFile);
-      const declaresMeta = /\b(?:definesSlots|extendsSlot|private)\b/.test(cached.jsCode);
+      const declaresMeta = /\b(?:definesSlots|extendsSlot|variantSlotSwitch|private)\b/.test(cached.jsCode);
       let extractedComponent = null;
       if (evaluate && (hasSettingsFile || declaresMeta)) {
         extractedComponent = await memo(`component-meta:${full}`, () => extractComponentDefaultSettings({
@@ -415,6 +415,9 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       }
       if (componentExtensions?.extendsSlot) {
         r.descriptor.extendsSlot = componentExtensions.extendsSlot;
+      }
+      if (componentExtensions?.variantSlotSwitch) {
+        r.descriptor.variantSlotSwitch = componentExtensions.variantSlotSwitch;
       }
       if (componentPrivate === true) {
         r.descriptor.private = true;

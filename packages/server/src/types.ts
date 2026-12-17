@@ -37,6 +37,9 @@ export interface IWorkerLoader {
 // registry (JSON text: IStoreConnector[] with credentials) for the default origin — prod installs
 // name their stores here, dev derives them by the single-origin formula when it is absent.
 export interface IRenderEnv {
+  /** Trusted host input. Both are used only for routes declaring variants. */
+  readonly VARIANT_SECRET?: string;
+  readonly variantSubject?: () => Promise<string | undefined>;
   readonly DEFAULT_PROVIDER_ORIGIN?: string;
   readonly LOADER?: IWorkerLoader;
   readonly PROVIDERS?: string;

@@ -1,3 +1,4 @@
+import type { TPageVariants } from '@mosetta/runtime/variants';
 import type { ILanguages } from '@mosetta/content/i18n';
 import type { IDisabledExtension, TExtensionSlotMap } from '@mosetta/core/internal';
 import type { ITelemetryEvent } from '@mosetta/telemetry-core';
@@ -16,7 +17,7 @@ export interface ISsrBinding {
 }
 
 /** The page envelope stamped into `#pageContent` and handed to the server-rendered root. */
-export type TMosaicEnvelope = IBlueprint & { hostBase: string; ssrRendered: boolean; readonly extensions?: TExtensionSlotMap };
+export type TMosaicEnvelope = IBlueprint & { hostBase: string; ssrRendered: boolean; readonly variants?: TPageVariants; readonly extensions?: TExtensionSlotMap };
 
 /** The per-request head channel carried on the root's props. */
 export interface IShellChannel {

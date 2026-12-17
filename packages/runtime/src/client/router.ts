@@ -17,6 +17,7 @@
  * left the tree. Because rendered nodes are keyed by `id@reference`, shared prefabs (headers,
  * sidebars, layouts) keep their DOM elements and React state intact across page transitions.
  */
+import { variantEnvelope } from '../variants';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core/internal';
 import type { PageManager } from './pageManager';
 import type { IHeadWriter } from './headWriter';
@@ -169,7 +170,10 @@ export class ClientRouter implements IRouter {
 
   private async fetchNextDocument(target: URL): Promise<IPageDocument | null> {
     try {
-      return await this.host.fetchDocument(this.documentUrl(target));
+      // The target document request carries the HttpOnly passport. The gate fills missing
+      // assignments in that request, never on hover or after holder.prepare starts loading CSS.
+      const page = await this.host.fetchDocument(this.documentUrl(target));
+      return page && variantEnvelope(page);
     } catch {
       // fallback: a network or parse failure degrades to a full browser navigation
       return null;

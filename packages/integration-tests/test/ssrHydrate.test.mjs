@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { build } from '../../build/src/build.mjs';
+import { evaluateModule } from '../../cli/src/evaluate.mjs';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
@@ -30,6 +31,8 @@ const require = createRequire(import.meta.url);
 const APP = '@fixture/renderapp@0.0.1/main/component';
 const SSR = '@fixture/renderapp@0.0.1/main/ssr';
 const HELLO = '@fixture/renderapp@0.0.1/hello/component';
+const CHOICE = '@fixture/renderapp@0.0.1/choice/component';
+const COUNTER = '@fixture/renderapp@0.0.1/counter/component';
 const HEADMETA = '@fixture/renderapp@0.0.1/headmeta/component';
 const ACTIONDEMO = '@fixture/renderapp@0.0.1/actiondemo/component';
 
@@ -48,6 +51,17 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
       { id: 'n3', reference: HEADMETA, children: [], settings: { content: 'hydra-meta' } },
       { id: 'n4', reference: ACTIONDEMO, children: [], settings: {} },
     ],
+  };
+
+  const variantPage = {
+    ...PAGE,
+    children: [...PAGE.children, {
+      id: 'switch', reference: CHOICE, settings: { key: '@acme/test:hero', fallback: 'A' },
+      children: [
+        { id: 'counter', reference: COUNTER, slot: 'A', children: [] },
+        { id: 'selected', reference: HELLO, slot: 'B', children: [], settings: { greeting: 'selected-B' } },
+      ],
+    }],
   };
 
   let actionCalls = 0;
@@ -131,7 +145,7 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     };
 
     // ---- server side: real build → composed ssr isolate → HTML (same rig as ssrRender)
-    const state = await build(root, { ...nodeBinding, log: () => {} });
+    const state = await build(root, { ...nodeBinding, evaluate: evaluateModule, log: () => {} });
     const closureSrc = await esbuild.build({
       entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'router', 'closure.ts')],
       bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
@@ -149,8 +163,13 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
 
     // the graph from the three-tier catalog
     const pubModules = readThreeTierCatalogFromMemFs(state.fs, 'public');
+    expect(pubModules.find((m) => m.id === CHOICE)?.variantSlotSwitch).toEqual({ settingKey: 'key', defaultBranchKey: 'fallback' });
     const graph = Object.fromEntries(pubModules.map((e) => [e.id, e.dependencies ?? []]));
-    const CLIENT_MODULES = resolveClosure(collectSsrRefs(PAGE), graph).map((id) => `${id}.js`);
+    // The losing branch has a stylesheet and script, but its code is intentionally unavailable
+    // in the SSR isolate. Linking it even once would degrade the whole page to a client shell.
+    pubModules.find((m) => m.id === COUNTER).assets = ['loser.css'];
+    pubModules.push({ id: COUNTER.replace('/component', '/script') });
+    const CLIENT_MODULES = resolveClosure(collectSsrRefs(variantPage), graph).filter((id) => id !== COUNTER).map((id) => `${id}.js`);
     const PROVIDERS = [{ publicBase: origin, modules: pubModules }];
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-ssr-hydrate-'));
     fs.writeFileSync(path.join(dir, 'module.js'), state.fs.get(`private/${artifactKeyOf(SSR)}`));
@@ -160,8 +179,9 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
       fs.writeFileSync(dest, state.fs.get(`public/${artifactPath(name.replace(/\.js$/, ''))}`));
     }
     const ssrModule = (await import(pathToFileURL(path.join(dir, 'module.js')).href)).default;
-    serverHtml = await (await ssrModule.fetch(new Request(`${requestOrigin}/`), {
-      PROVIDERS, PAGE,
+    const request = new Request(`${requestOrigin}/`, { headers: { 'X-Mosetta-Variants': '@acme/test:hero=B' } });
+    serverHtml = await (await ssrModule.fetch(request, {
+      PROVIDERS, PAGE: variantPage,
     })).text();
 
     // ---- client side: jsdom over the SERVER html, modules from the static dist, unconditional hydrate
@@ -193,6 +213,10 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     // carries the whole doc
     const rootStart = serverHtml.indexOf('<div id="root"');
     const serverRoot = serverHtml.slice(rootStart, serverHtml.indexOf('<script id="pageContent"', rootStart));
+    expect(serverRoot).toContain('selected-B');
+    expect(serverHtml).toContain('"variants":{"@acme/test:hero":"B"}');
+    expect(serverHtml).not.toContain('/counter/');
+    expect(serverHtml).not.toContain('loser.css');
     expect(serverRoot.includes('hydra-server'), 'server rendered the effective-ssr node').toBeTruthy();
     expect(!serverRoot.includes('hole-client'), 'the ssr:false branch is a HOLE in server HTML').toBeTruthy();
     expect(serverHtml.includes('"ssrRendered":true'), 'the envelope says the server actually rendered').toBeTruthy();
@@ -209,6 +233,8 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
       'server head carries the keyed tag of the head-writing module').toBeTruthy();
     const rootEl = await startClient(serverHtml);
     const html = rootEl.innerHTML;
+    expect(html).toContain('selected-B');
+    expect(html).not.toContain('data-counter');
     expect(html.includes('hydra-server'), 'server-rendered node survived hydration').toBeTruthy();
     expect(html.includes('hole-client'), 'the ssr:false hole filled in after mount (client render)').toBeTruthy();
     expect(hydrationErrors.length,

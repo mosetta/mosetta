@@ -1,3 +1,5 @@
+import type { IVariantSlotSwitch } from '@mosetta/core';
+import type { TPageVariants } from './variants';
 import { depCdnPath, entityArtifactPath, formatTileId, isDepId, parseBlueprintRef, tileArtifactFilename, tileArtifactPath } from './naming.js';
 import { extractModuleMatch, versionedUrl } from './resolver.js';
 import type { IModuleLoader } from './loader.js';
@@ -7,10 +9,12 @@ export { addSources, alignSharedDepId, canonicalCatalogId, lookupCatalogEntry, w
 
 export interface IPageNode { reference?: string; lazy?: boolean; children?: IPageNode[]; }
 export interface ITileDescriptor {
+  readonly variantSlotSwitch?: IVariantSlotSwitch;
   id?: string; assets?: string[]; dependencies?: string[];
   lazyDependencies?: string[]; integrity?: string; provider?: string;
 }
 export interface IMosaicEnvelope extends IPageNode {
+  readonly variants?: TPageVariants;
   fallback?: string; providers?: Record<string, string>; settings?: { versions?: unknown };
   hostBase?: string; catalog?: Record<string, ITileDescriptor>;
   extensions?: Readonly<Record<string, readonly { readonly reference: string; readonly palette: string; readonly order: number }[]>>;

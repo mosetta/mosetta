@@ -13,6 +13,9 @@ import type { TContentKind } from './model';
 import { endpointEntryOf, isEndpointDoc, parseEndpointEntry } from './endpoints';
 import type { IEndpointEntry } from './endpoints';
 import { unitOf } from './units';
+import { variantHintsOf } from './variantSlots';
+import type { IVariantHints } from './variantSlots';
+export { variantTilesOf } from './variantSlots';
 
 export const ROOTS_PATH = 'roots.json';
 
@@ -31,6 +34,8 @@ export interface IRootsEntry {
 }
 
 export interface IRootsEntryOptions {
+  /** Canonical component ID to variant setting key. */
+  readonly variantTiles?: ReadonlyMap<string, string>;
   /** Canonical tile IDs (with or without `/component` facet) marked `private: true` in the catalog. */
   readonly privateTiles?: ReadonlySet<string>;
   /** Published prefab names (or `<namespace>/<name>` keys) known to contain a `private: true` tile. */
@@ -155,8 +160,11 @@ function pageRootsEntryOf(doc: unknown, options?: IRootsEntryOptions): IRootsEnt
  * (`ssr: true` on its root), the modules of its tree; a prefab's blocks (it renders within a page,
  * so whatever page it lands in decides whether the server renders — its blocks are named either way).
  */
-export function rootsEntryOf(kind: TContentKind, doc: unknown, options?: IRootsEntryOptions): IRootsEntry {
-  return kind === 'prefabs' ? prefabRootsEntryOf(doc, options) : pageRootsEntryOf(doc, options);
+export function rootsEntryOf(kind: TContentKind, doc: unknown, options?: IRootsEntryOptions): IRootsEntry & IVariantHints {
+  const entry = kind === 'prefabs' ? prefabRootsEntryOf(doc, options) : pageRootsEntryOf(doc, options);
+  if (!options?.variantTiles || entry.endpoint) return entry;
+  const node = kind === 'prefabs' ? (doc as { root?: INodeLike } | null)?.root : doc as INodeLike;
+  return { ...entry, ...variantHintsOf(node, options.variantTiles) };
 }
 
 /** the file with one entity's entry set (or removed, `entry` null) */

@@ -19,6 +19,9 @@ import { LineRunner } from './factory/lineRunner';
 import type { IRequestExecution, TRequestExecution } from './factory/requestExecution';
 import { ARTIFACT_LRU, PROVIDER_HEADER, StoreResolver, outward, shortTag, text, withSlash } from './factory/shared';
 import type { IGrants, TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './factory/shared';
+import { withPageVariants } from './factory/variantGate';
+import type { IVariantVisit } from './factory/variantGate';
+import { VariantPassportCodec } from './factory/variantPassport';
 import { SiteKnowledge } from './factory/siteKnowledge';
 import { LruCache } from './internal/lruCache';
 import { draftConnectorsOf, parsePreviewOverride, PREVIEW_OVERRIDE_HEADER } from './previewOverride';
@@ -81,6 +84,8 @@ export class FactoryGate {
 
   private readonly engines = new LruCache<string, string>(ARTIFACT_LRU * 8);
 
+  private readonly passports = new VariantPassportCodec();
+
   private readonly blocks = new BlockReader();
 
   constructor(
@@ -126,7 +131,7 @@ export class FactoryGate {
   async fetch(
     ...args: [request: Request, env?: IRenderEnv, grant?: TRequestStoreGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant, execution?: TRequestExecution, telemetry?: IFactoryTelemetry]
   ): Promise<Response> {
-    const [request, _env, grant, waitUntil, secrets, actionGrants, outbound, database, execution, telemetry] = args;
+    const [request, env, grant, waitUntil, secrets, actionGrants, outbound, database, execution, telemetry] = args;
     const timing = new ServerTiming();
     const defaultStoreGrant: TRequestStoreGrant = (...grantArgs) => {
       const [g, asked, view, assets] = grantArgs;
@@ -143,11 +148,12 @@ export class FactoryGate {
       outbound: outbound ?? null,
       callerOutbound: null,
     };
+    const visit: IVariantVisit = { env };
     const rawAnswer = await this.serve({
-      request, grants, timing, waitUntil: waitUntil ?? ((work) => void work), execution, telemetry,
+      visit, request, grants, timing, waitUntil: waitUntil ?? ((work) => void work), execution, telemetry,
     });
     const enriched = await applyGateTelemetry(request, rawAnswer, telemetry);
-    const answer = outward(enriched);
+    const answer = outward(enriched, visit.cookie);
     const bounded = withBoundedBrowserCaching(answer);
     if (bounded !== answer) {
       console.warn(`[mosetta factory gate] browser caching bounded for ${new URL(request.url).pathname}: ${answer.headers.get('cache-control') ?? answer.headers.get('expires') ?? `${answer.status} without Cache-Control`}`);
@@ -156,6 +162,8 @@ export class FactoryGate {
   }
 
   private async serve(ctx: {
+    readonly visit?: IVariantVisit;
+    readonly routedSite?: ISiteAsked;
     readonly request: Request;
     readonly grants: IGrants;
     readonly timing: ServerTiming;
@@ -165,7 +173,7 @@ export class FactoryGate {
   }): Promise<Response> {
     const { request, grants, timing, waitUntil, execution, telemetry } = ctx;
     if (new URL(request.url).pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
-    const site = await this.siteAsked(request, timing, grants);
+    const site = ctx.routedSite ?? await this.siteAsked(request, timing, grants);
     if (site instanceof Response) return site;
     if (new URL(request.url).pathname === EXTENSION_POINT_PATH) {
       return serveExtensionPointInGate(this.deps(), {
@@ -176,10 +184,16 @@ export class FactoryGate {
     }
     const asked = await this.attachSiteIcon(request, site, timing);
     if (asked instanceof Response) return asked;
-    const line = await this.lineFor({ request: asked, site, grants, timing });
+    let line = await this.lineFor({ request: asked, site, grants, timing });
     if (line instanceof Response) return line;
     if (execution && line.iso.cacheId.startsWith('sa:')) {
       return this.executeWithAdmission({ asked, site, line, grants, timing, waitUntil, execution, telemetry });
+    }
+    if (line.variantIds?.length && ctx.visit) {
+      line = await withPageVariants(this.deps(), {
+        request: asked, site, line, visit: ctx.visit, codec: this.passports,
+        invoke: (request) => this.serve({ routedSite: site, request, grants, timing, waitUntil, execution, telemetry }),
+      });
     }
     return this.answer({ request: asked, site, line, grants, timing, waitUntil, telemetry });
   }

@@ -20,6 +20,7 @@ export interface IComponentSide<TSettings> {
   readonly extendsSlot?: IExtensionSlotTarget | undefined;
   readonly private?: boolean | undefined;
   readonly provides?: IRefProviderDeclaration<TSettings> | undefined;
+  readonly variantSlotSwitch?: IVariantSlotSwitch | undefined;
 }
 export interface IExtensionSlotProps<TContext = unknown> {
   readonly context?: TContext | undefined;

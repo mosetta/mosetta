@@ -1,9 +1,10 @@
 import type { IBlueprint } from '@mosetta/core';
 import { isRightToLeft } from '@mosetta/core/internal';
+import type { IMosaicEnvelope } from '../bootstrapCatalog';
 import type { IHeadWriter } from './headWriter';
 
 /** What a page's document carries beyond its tree, as the server answers DOCUMENT_QUERY_PARAM. */
-export interface IPageDocument extends IBlueprint {
+export interface IPageDocument extends IBlueprint, Pick<IMosaicEnvelope, 'variants' | 'catalog'> {
   readonly meta?: { readonly title?: string; readonly description?: string } & Record<string, unknown>;
   readonly hostBase?: string;
   readonly settings?: { readonly versions?: unknown } & Record<string, unknown>;

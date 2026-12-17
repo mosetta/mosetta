@@ -107,6 +107,7 @@ function pageVersionStatements(input: {
   readonly database: ISqlDatabase;
   readonly project: IProjectRecord;
   readonly change: ISystemPageChange;
+  readonly variantTiles?: ReadonlyMap<string, string>;
   readonly now: number;
 }): ISqlStatement[] {
   const { database, project, now } = input;
@@ -147,7 +148,7 @@ function pageVersionStatements(input: {
   statements.push(bind(`INSERT INTO project_content_versions
     (project_id, resource_id, rev, status, blob_key, blob_sha256, pattern, roots_entry_json, created_at_ms)
     VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?)`, project.id, resourceId, newRev, blob.key, blob.sha256, pattern,
-  JSON.stringify(rootsEntryOf(incoming.kind, incoming.document)), now));
+  JSON.stringify(rootsEntryOf(incoming.kind, incoming.document, { variantTiles: input.variantTiles })), now));
   if (pattern) statements.push(bind('DELETE FROM project_content_gone WHERE project_id = ? AND pattern = ?', project.id, pattern));
   return statements;
 }
@@ -160,6 +161,7 @@ export async function commitPageBundleChanges(input: {
   readonly project: IProjectRecord;
   readonly revision: number | null;
   readonly changes: readonly ISystemPageChange[];
+  readonly variantTiles?: ReadonlyMap<string, string>;
   readonly guards?: readonly ISqlStatement[];
 }): Promise<void> {
   const { database, manifests, store, project, revision } = input;
@@ -180,7 +182,7 @@ export async function commitPageBundleChanges(input: {
     : bind(`UPDATE project_content_heads SET revision = revision + 1, generation = ?, updated_at_ms = ?
       WHERE project_id = ? AND revision = ? AND ${isReady}`, generation, now, project.id, revision, project.id, project.subdomain);
   const statements: ISqlStatement[] = [...input.guards ?? [], head, assertChanged()];
-  for (const change of writes) statements.push(...pageVersionStatements({ database, project, change, now }));
+  for (const change of writes) statements.push(...pageVersionStatements({ database, project, change, now, variantTiles: input.variantTiles }));
   if (writes.length) await commitSystemPagesBatch({ database, manifests, projectId: project.id, revision, statements });
   // A retry with identical documents must still finish projection after an interrupted release.
   await syncSiteManifest(store, manifests, project.id, (revision ?? 0) + Number(writes.length > 0));
@@ -222,6 +224,6 @@ export async function publishSystemPages(input: {
     revision: operation === 'unchanged' ? existing?.liveRev : existing?.nextRev ?? 1,
   }));
   if (command.action === 'plan') return { digest: bundle.digest, changes: receipt };
-  await commitPageBundleChanges({ database, manifests, store, project, revision: head?.revision ?? null, changes });
+  await commitPageBundleChanges({ database, manifests, store, project, revision: head?.revision ?? null, changes, variantTiles: bundle.variantTiles });
   return { digest: bundle.digest, changes: receipt };
 }

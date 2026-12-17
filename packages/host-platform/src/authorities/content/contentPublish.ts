@@ -3,7 +3,7 @@ import type { TContentKind, IContentMutationTarget, IPageDoc, IPrefabDoc, TConte
 import { mediaReferences } from '@mosetta/content/media';
 import { SqlMediaLibrary } from '@mosetta/tenancy';
 import { PageEditEngine } from '@mosetta/content/pageEdits';
-import { privateTileIdsOf, rootsEntryOf } from '@mosetta/content/roots';
+import { privateTileIdsOf, rootsEntryOf, variantTilesOf } from '@mosetta/content/roots';
 import type { IRootsEntryOptions } from '@mosetta/content/roots';
 import { AccessPassPolicy, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
@@ -208,14 +208,6 @@ async function privatePrefabsForRefs(
   return flagged.length ? new Set(flagged) : undefined;
 }
 
-function buildRootsOptions(
-  privateTiles: Set<string> | undefined,
-  privatePrefabs: Set<string> | undefined,
-): IRootsEntryOptions | undefined {
-  if (!privateTiles?.size && !privatePrefabs?.size) return undefined;
-  return { ...(privateTiles?.size ? { privateTiles } : {}), ...(privatePrefabs?.size ? { privatePrefabs } : {}) };
-}
-
 async function validatePublishedDocument(
   ctx: ITargetActionContext,
   published: unknown,
@@ -228,14 +220,14 @@ async function validatePublishedDocument(
   const edited: IPageDoc = kind === 'prefabs' ? prefabAsPage(published as IPrefabDoc) : published as IPageDoc;
   const address = kind === 'pages' && isEndpointDoc(published);
   const refs = address ? [] : pageReferences(edited);
-  let privateTiles: Set<string> | undefined;
+  let tileOptions: IRootsEntryOptions | undefined;
   if (address) {
     issues.push(...endpointIssues(edited));
   } else {
     const descriptors = await host.state.catalogue.descriptors(refs);
     issues.push(...referenceIssues(refs, new Set(descriptors.map((d) => d.id)), kind, name));
     issues.push(...treeSettingsIssues(edited, blockSchemas(descriptors as readonly ICatalogSettingsEntry[])).map(settingsIssueLine));
-    privateTiles = privateTileIdsOf(descriptors);
+    tileOptions = { privateTiles: privateTileIdsOf(descriptors), variantTiles: variantTilesOf(descriptors) };
   }
   const fromDrafts = (published as IPageDoc).previewOverride;
   if (fromDrafts) issues.push(`this page shows blocks from drafts (${fromDrafts}) — release them, then take the released version in each block's version menu`);
@@ -248,7 +240,7 @@ async function validatePublishedDocument(
     privatePrefabs = await privatePrefabsForRefs(host, projectId, refs);
   }
   if (issues.length > 0) throw new PublishValidationError(issues);
-  return { livePattern, rootsOptions: buildRootsOptions(privateTiles, privatePrefabs) };
+  return { livePattern, rootsOptions: { ...tileOptions, privatePrefabs } };
 }
 
 async function assertMediaPublishable(host: IContentActionHost, stored: unknown): Promise<void> {

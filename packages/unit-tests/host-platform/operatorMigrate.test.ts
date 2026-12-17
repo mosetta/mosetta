@@ -1070,14 +1070,14 @@ describe('managed pages and prefabs of an attached palette', () => {
     const bundle = (version: string, extra = 0) => {
       const component = `${palette}@${version}/main/component`;
       const root = { id: 'root', reference: component, children: [] };
-      for (const [file, body] of threeTierStoreFiles([{ id: component }])) f.codeStore.set(origin + file, JSON.stringify(body));
+      for (const [file, body] of threeTierStoreFiles([{ id: component, variantSlotSwitch: { settingKey: 'experiment' } }])) f.codeStore.set(origin + file, JSON.stringify(body));
       f.codeStore.set(`${origin}${palette}@${version}/main/main.component.js`, 'export default {}');
       const entries = [
         { kind: 'pages', name: 'blog', document: {
           ...root, pattern: '/blog/{slug}',
           children: [{ id: 'intro', reference: `${palette}@live/intro/prefab`, children: [] }],
         } },
-        { kind: 'pages', name: 'topics', document: { ...root, pattern: '/topics' } },
+        { kind: 'pages', name: 'topics', document: { ...root, pattern: '/topics', settings: { experiment: 'article-kit:topics' } } },
         { kind: 'prefabs', name: 'card', document: { root } },
         { kind: 'prefabs', name: 'intro', document: { root } },
         ...Array.from({ length: extra }, (_, index) => ({ kind: 'pages', name: 'extra' + index, document: { ...root, pattern: '/extra/' + index } })),
@@ -1128,6 +1128,9 @@ describe('managed pages and prefabs of an attached palette', () => {
       { name: 'teamCard', operation: 'add' },
       { name: 'teamIntro', operation: 'add' },
     ]);
+    const manifest = await manifests.buildManifest(project.id);
+    expect(manifest.routes.find((route) => route.name === 'topics')?.variants).toEqual(['article-kit:topics']);
+    expect(manifest.routes.find((route) => route.name === 'teamBlog')).not.toHaveProperty('variants');
     expect(await manifests.readEntity(project.id, 'pages', 'teamBlog')).toMatchObject({
       liveRev: 1, locked: true, paletteOrigin: { palette, entry: 'blog', version: '1.0.0', routeOverride: '/team-blog/{slug}' },
     });

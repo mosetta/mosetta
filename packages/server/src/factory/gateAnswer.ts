@@ -17,6 +17,7 @@ import {
   sharedFreshness,
   weakEtagOf,
 } from './cachePolicy';
+import { VARIANTS_HEADER, VARIANTS_PREVIEW_HEADER } from './boundaryHeaders';
 import { buildSiteLine } from './gateRouting';
 import type { IGateDeps, ILineChosen, ISiteAsked } from './gateRouting';
 import type { IFactoryTelemetry } from './gateTelemetry';
@@ -59,6 +60,11 @@ function buildCacheKey(cache: IResponseCache | null, keyUrl: string | null): Req
   return cache && keyUrl ? new Request(keyUrl, { method: 'GET' }) : null;
 }
 
+function setVariantHeaders(headers: Headers, line: ILineChosen): void {
+  if (line.variants) headers.set(VARIANTS_HEADER, line.variants);
+  if (line.variantPreview) headers.set(VARIANTS_PREVIEW_HEADER, '1');
+}
+
 function createReplayBuilder(ctx: {
   readonly request: Request;
   readonly line: ILineChosen;
@@ -73,6 +79,7 @@ function createReplayBuilder(ctx: {
     const headers = siteIso
       ? (ctx.line.isPrivate ? privateSiteInwardHeaders(ctx.request.headers) : publicSiteInwardHeaders(ctx.request.headers))
       : inwardHeaders(ctx.request.headers);
+    if (siteIso) setVariantHeaders(headers, ctx.line);
     if (flags.recomposed) headers.set(RECOMPOSED_HEADER, '1');
     if (flags.engine) headers.set(SITE_ENGINE_HEADER, flags.engine);
     if (ctx.line.vouched) headers.set(CONTENT_GENERATION_HEADER, ctx.line.vouched);
@@ -99,7 +106,7 @@ function contentTagFor(request: Request, line: ILineChosen, generation: string |
   const publicOrigin = request.headers.get(PUBLIC_ORIGIN_HEADER)?.replace(/\/+$/, '') ?? '';
   let tag = icon ? `${generation}@${iconTagOf(icon)}` : generation;
   if (publicOrigin && publicOrigin !== line.url.origin) tag = `${tag}@o${iconTagOf(publicOrigin)}`;
-  return tag;
+  return line.variants ? tag + '@variants:' + line.variants : tag;
 }
 
 async function matchEdgeCache(
@@ -197,6 +204,7 @@ async function runWithEngineHandOver(
   const { state, keysOf, replay, ifNoneMatch } = options;
   const invoke = (flags: { readonly engine?: string | null }) => deps.lines.runLearning({
     iso: state.iso, replay, flags, resolver: site.resolver, selector: site.selector,
+    variantKey: ctx.line.variantIds?.length ? JSON.stringify([site.generation, ctx.line.url.pathname, ctx.line.variants]) : undefined,
     epoch: site.epoch, registry: site.registry, grants, timing, look: site.override?.key ?? null,
   });
   const first = await invoke(state.engine ? { engine: state.engine } : {});
@@ -238,14 +246,14 @@ async function finalizeRenderedAnswer(
 ): Promise<Response> {
   const { state, answer, ifNoneMatch } = options;
   if (!isSiteIsolate(state.iso)) return answer;
-  if (ctx.line.isPrivate) return markPrivateNoStoreResponse(answer);
+  if (ctx.line.isPrivate || ctx.line.variantPreview) return markPrivateNoStoreResponse(answer);
   const ttl = sharedFreshness(answer);
   if (!(ttl > 0)) {
     return answer.headers.has(DEGRADED_HEADER) ? markPrivateNoStoreResponse(answer) : answer;
   }
   const etag = state.etagSeed ? await weakEtagOf(state.etagSeed) : null;
   const headers = new Headers(answer.headers);
-  if (etag && !headers.has('etag')) headers.set('etag', etag);
+  if (etag && (ctx.line.variantIds?.length || !headers.has('etag'))) headers.set('etag', etag);
   if (isHtmlOrDocument(answer)) headers.set('cache-control', 'private, no-cache');
   storeRenderedInCache(deps, ctx, { cacheKey: state.cacheKey, answer, headers, ttl });
   if (ifNoneMatch && etagMatches(ifNoneMatch, headers.get('etag'))) {
@@ -261,7 +269,7 @@ export async function runAndCacheAnswer(deps: IGateDeps, ctx: IAnswerContext): P
   const body = line.call?.body ?? (request.method === 'GET' || request.method === 'HEAD' ? null : await request.arrayBuffer());
   const blockWord = encodeBoundedBlock(line);
   const contentTag = contentTagFor(request, line, site.generation);
-  const mayShare = !line.isPrivate && !line.preview && !site.override;
+  const mayShare = !line.variantPreview && !line.isPrivate && !line.preview && !site.override;
   const keysOf = (target: ILineInstruction): { readonly cacheKey: Request | null; readonly etagSeed: string | null } => {
     const keyUrl = mayShare && site.generation
       ? buildCanonicalKeyUrl({ method: request.method, address: line.url, iso: target, epoch: site.epoch, content: contentTag })

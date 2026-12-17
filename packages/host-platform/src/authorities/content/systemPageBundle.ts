@@ -188,7 +188,7 @@ async function loadBundle(handle: ConnectorHandle, palette: string, command: ISy
   return parsePalettePageBundle(bytes, { palette, version, digest: command.digest });
 }
 
-export async function systemPageBundle(input: ISystemPageBundleInput): Promise<{ readonly digest: string; readonly entries: readonly ISystemPageEntry[] }> {
+export async function systemPageBundle(input: ISystemPageBundleInput): Promise<{ readonly digest: string; readonly entries: readonly ISystemPageEntry[]; readonly variantTiles: ReadonlyMap<string, string> }> {
   const { version, site } = input.command;
   const palette = '@mosetta/' + site;
   const stores = new StoreConnectors(input.providers, input.fetch);
@@ -218,7 +218,7 @@ export async function systemPageBundle(input: ISystemPageBundleInput): Promise<{
       if (!response.ok) throw new SystemPageError('MISSING_ARTIFACT', `Missing palette asset ${file}`);
     }),
   ]);
-  return { digest, entries: prepared };
+  return { digest, entries: prepared, variantTiles: catalog.variantTiles };
 }
 
 export function systemEntryEndpoint(entry: ISystemPageEntry): 'handler' | 'action' | null {

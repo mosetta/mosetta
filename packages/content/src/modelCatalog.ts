@@ -1,4 +1,4 @@
-import type { IExtensionSlotTarget } from '@mosetta/core';
+import type { IExtensionSlotTarget, IVariantSlotSwitch } from '@mosetta/core';
 import type { TWorkbenchRoles } from './workbench';
 import type { IContentMeta } from './model';
 
@@ -38,6 +38,8 @@ export interface IModuleDescriptor {
   readonly definesSlots?: readonly string[];
   /** Named UI extension slot this tile attaches to as a guest. */
   readonly extendsSlot?: IExtensionSlotTarget;
+  /** Render only the selected child slot. The setting names a variant as `<palette>:<key>`. */
+  readonly variantSlotSwitch?: IVariantSlotSwitch;
   /** Optimal preview stage size declared on the tile's editor side (`compact`, `card`, `wide`, or `{ width, height? }`). */
   readonly previewSize?: TPreviewSize;
   /** True when the tile requires per-visitor headers/cookies during SSR (disables shared HTML caching on pages using it). */

@@ -13,7 +13,7 @@ import {
 } from '@mosetta/content';
 import type { IModuleDescriptor, IPageDoc, IPrefabDoc } from '@mosetta/content';
 import { MANIFEST_PATH } from '@mosetta/content/manifest';
-import { rootsEntryOf } from '@mosetta/content/roots';
+import { rootsEntryOf, variantTilesOf } from '@mosetta/content/roots';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { IStoreCapability, IStoreConnector } from '@mosetta/stores';
 import { SqlContentManifest, SqlMediaLibrary } from '@mosetta/tenancy';
@@ -96,6 +96,7 @@ interface IValidateEntityOptions {
   readonly project: IProjectRecord;
   readonly database: ISqlDatabase;
   readonly runtime: Pick<IPortableProjectCreationRuntime, 'schemas' | 'assertPublishedMedia'>;
+  readonly variantTiles: ReadonlyMap<string, string>;
   readonly knownDescriptors: ReadonlySet<string>;
   readonly compiledSchemas: ReturnType<typeof blockSchemas>;
   readonly templatePrefabs: ReadonlySet<string>;
@@ -176,7 +177,7 @@ async function validateTemplateEntity(options: IValidateEntityOptions): Promise<
       versions: [{
         rev: 1, status: 'published', blobKey: blob.key, blobSha256: blob.sha256,
         pattern,
-        rootsEntry: rootsEntryOf(entity.kind, published),
+        rootsEntry: rootsEntryOf(entity.kind, published, { variantTiles: options.variantTiles }),
       }],
     },
   };
@@ -191,6 +192,7 @@ export async function buildTemplateSeedBundle(options: {
   readonly runtime: Pick<IPortableProjectCreationRuntime, 'schemas' | 'assertPublishedMedia'>;
   readonly onPhase: (phase: string) => void;
 }): Promise<{ readonly seedEntities: IContentSeedEntity[]; readonly blobs: Map<string, Uint8Array> }> {
+  const variantTiles = variantTilesOf(options.descriptors);
   const knownDescriptors = new Set(options.descriptors.map((descriptor) => descriptor.id));
   const compiledSchemas = blockSchemas(options.descriptors);
   const templatePrefabs = new Set(options.snapshot.entities.filter((entity) => entity.kind === 'prefabs').map((entity) => entity.name));
@@ -202,7 +204,7 @@ export async function buildTemplateSeedBundle(options: {
     options.onPhase(`validate:${entity.kind}/${entity.name}`);
     const built = await validateTemplateEntity({
       entity, templateNamespace: options.templateNamespace, project: options.project, database: options.database,
-      runtime: options.runtime, knownDescriptors, compiledSchemas, templatePrefabs, seenPatterns,
+      runtime: options.runtime, variantTiles, knownDescriptors, compiledSchemas, templatePrefabs, seenPatterns,
     });
     blobs.set(built.blob.key, built.blob.bytes);
     seedEntities.push(built.seed);

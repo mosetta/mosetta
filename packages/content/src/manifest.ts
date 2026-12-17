@@ -16,11 +16,14 @@
 // Public serving reads one `manifest.json` (conditional GET) plus immutable `blobs/<sha256>.json`
 // and `icons/<tag>.json` payloads. Local `mosetta dev` synthesizes the same `manifest.json` on the
 // fly referencing on-disk `versions/<rev>.json` paths so repositories keep human-readable files.
+import { routeVariantFields } from './variantSlots';
 import { ENTITY_NAME_RE } from './model';
 import type { TContentKind } from './model';
 import { iconDataPath, versionPath } from './paths';
 import { EMPTY_ROOTS, parseRoots } from './roots';
 import type { IBlueprintManifest } from './roots';
+export { isVariantId, routeVariantFields, projectVariantRoutes } from './variantSlots';
+export type { IVariantDocuments } from './variantSlots';
 
 // Pure-ESM synchronous SHA-256 (FIPS 180-4) so `@mosetta/content` bundles cleanly under any
 // esbuild platform (including `neutral` without CJS `main` resolution).
@@ -96,6 +99,8 @@ export interface ISiteManifestRoute {
   readonly endpoint?: 'handler' | 'action';
   /** True when the route contains a `private: true` tile or manual `private: true` override. */
   readonly private?: boolean;
+  /** Unique selector-qualified variant IDs used by the page. Absent for ordinary routes. */
+  readonly variants?: readonly string[];
 }
 
 export interface ISiteManifestPrefab {
@@ -217,6 +222,7 @@ function parseManifestRoute(item: unknown): ISiteManifestRoute | null {
     blob: r.blob as string,
     ...(endpoint ? { endpoint } : {}),
     ...(r.private === true ? { private: true } : {}),
+    ...routeVariantFields(r),
   };
 }
 
