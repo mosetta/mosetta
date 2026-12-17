@@ -1,5 +1,5 @@
 import { PRIVATE_MEDIA_PREFIX } from '@mosetta/content/media';
-import { StoreCapabilityCore } from '@mosetta/stores';
+import { ConnectorHandle } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { MediaRequestError, MediaUnavailableError } from './errors';
 import { mediaBytesMatchType } from './mediaSignature';
@@ -54,7 +54,7 @@ export class StoreMediaThumbStore implements IMediaThumbStore {
 
   async put(thumbKey: string, bytes: Uint8Array): Promise<void> {
     if (!THUMB_KEY_RE.test(thumbKey)) throw new MediaRequestError('Invalid media thumbnail key');
-    const store = new StoreCapabilityCore({ provider: this.#provider, mode: 'read-write' }, this.#fetchImpl);
+    const store = new ConnectorHandle(this.#provider, this.#fetchImpl);
     const res = await store.put(PRIVATE_MEDIA_PREFIX + thumbKey, bytes, {
       contentType: 'image/webp',
       cacheControl: 'public, max-age=31536000, immutable',
@@ -67,7 +67,7 @@ export class StoreMediaThumbStore implements IMediaThumbStore {
 
   async get(thumbKey: string): Promise<Response | null> {
     if (!THUMB_KEY_RE.test(thumbKey)) return null;
-    const store = new StoreCapabilityCore({ provider: this.#provider, mode: 'read' }, this.#fetchImpl);
+    const store = new ConnectorHandle(this.#provider, this.#fetchImpl);
     const res = await store.get(PRIVATE_MEDIA_PREFIX + thumbKey);
     if (res.status === 404) {
       await res.body?.cancel();

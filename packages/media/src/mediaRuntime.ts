@@ -131,7 +131,8 @@ export class PortableMediaRuntime {
       providers: projectProviders,
       fallbackRead: opened.readPreview,
     });
-    const contentProvider = projectProviders.find((one) => one.store === 'content');
+    const contentProvider = projectProviders.find((one) => one.store === 'content' && one.intent === 'read-write')
+      ?? projectProviders.find((one) => one.store === 'content');
     const thumbs = contentProvider ? new StoreMediaThumbStore(contentProvider) : null;
     return new RootMediaResources({
       database: this.#config.database,
