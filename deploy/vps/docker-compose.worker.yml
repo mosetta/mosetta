@@ -20,9 +20,28 @@ services:
       - --primary-grpc-url
       - http://${PRIMARY_HOST:?Set PRIMARY_HOST (Primary WireGuard/VPC IP)}:5001
       - --enable-namespaces
+      - --max-active-namespaces
+      - "${SQLD_REPLICA_MAX_ACTIVE_NAMESPACES:-128}"
     environment:
       SQLD_NODE: replica
       RUST_LOG: ${SQLD_LOG_LEVEL:-info}
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && head -n1 <&3 | grep -q \"200\"'"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     volumes:
       - sqld_replica_data:/var/lib/sqld
     networks:

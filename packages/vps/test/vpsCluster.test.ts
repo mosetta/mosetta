@@ -363,6 +363,25 @@ describe('VPS internal database migrations after namespace provisioning', () => 
     expect(transactions).toHaveLength(0);
   });
 
+  it('retries transient sqld namespace readiness 404s for query and batch after provisioning', async () => {
+    const { registry, requests } = registryWithMissingNamespace('Replicator error: Requested namespace doesn\'t exist', 2);
+    await expect(registry.openInternalDatabase('fixture')!.query('SELECT 1', [])).resolves.toMatchObject({ rows: [] });
+    expect(requests).toEqual([
+      '/v1/namespaces/internal-fixture/create',
+      '/ns/internal-fixture/v2/pipeline',
+      '/ns/internal-fixture/v2/pipeline',
+      '/ns/internal-fixture/v2/pipeline',
+    ]);
+
+    const batchCase = registryWithMissingNamespace('Namespace `app-fixture` doesn\'t exist', 1);
+    await expect(batchCase.registry.openAppDatabase('fixture')!.batch([{ sql: 'SELECT 1', params: [] }])).resolves.toHaveLength(1);
+    expect(batchCase.requests).toEqual([
+      '/v1/namespaces/app-fixture/create',
+      '/ns/app-fixture/v2/pipeline',
+      '/ns/app-fixture/v2/pipeline',
+    ]);
+  });
+
   it('propagates a namespace error once the readiness retries are exhausted', async () => {
     vi.useFakeTimers();
     try {

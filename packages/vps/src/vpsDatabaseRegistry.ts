@@ -77,37 +77,42 @@ function createMediaBackend(options: IVpsDatabaseRegistryOptions): S3MediaStorag
   });
 }
 
-const NAMESPACE_MIGRATION_RETRY_MS = [100, 250, 500, 1000, 1500];
+const NAMESPACE_READY_RETRY_MS = [100, 250, 500, 1000, 1500];
 
-async function migrateWhenNamespaceIsReady(
-  rpc: IDatabaseRpc,
-  migrations: Parameters<IDatabaseRpc['migrate']>[0],
-): ReturnType<IDatabaseRpc['migrate']> {
-  // sqld can acknowledge provisioning before the namespace is available to pipeline requests.
-  for (const delay of NAMESPACE_MIGRATION_RETRY_MS) {
+function isNamespaceNotReadyError(error: unknown): boolean {
+  const cause = error instanceof SqliteMigrationError ? error.parentError : error;
+  return cause instanceof HranaError
+    && cause.status === 404
+    && /\bnamespace(?: `[^`]+`)? doesn't exist\b/i.test(cause.message);
+}
+
+async function runWhenNamespaceIsReady<T>(operation: () => Promise<T>): Promise<T> {
+  // sqld can acknowledge provisioning before the namespace is available to pipeline requests,
+  // including when a worker replica receives the first read or write right after primary creation.
+  for (const delay of NAMESPACE_READY_RETRY_MS) {
     try {
-      return await rpc.migrate(migrations);
+      return await operation();
     } catch (error) {
-      const cause = error instanceof SqliteMigrationError ? error.parentError : error;
-      if (!(cause instanceof HranaError) || cause.status !== 404 || !/\bnamespace(?: `[^`]+`)? doesn't exist\b/i.test(cause.message)) throw error;
+      if (!isNamespaceNotReadyError(error)) throw error;
     }
     await new Promise<void>((resolve) => setTimeout(resolve, delay));
   }
-  return rpc.migrate(migrations);
+  return operation();
 }
 
-function lazyRpcFor(pool: IVpsNamespaceDatabasePool | null, projectId: string, waitForMigrationNamespace = false): IDatabaseRpc | null {
+function lazyRpcFor(pool: IVpsNamespaceDatabasePool | null, projectId: string): IDatabaseRpc | null {
   if (!pool) return null;
   if (typeof pool.ensureRpcFor !== 'function') return pool.rpcFor(projectId);
   const ensure = (): Promise<IDatabaseRpc> => pool.ensureRpcFor!(projectId);
+  const retryReadiness = pool instanceof HranaNamespacePool;
+  async function invoke<T>(call: (rpc: IDatabaseRpc) => Promise<T>): Promise<T> {
+    const rpc = await ensure();
+    return retryReadiness ? runWhenNamespaceIsReady(() => call(rpc)) : call(rpc);
+  }
   return {
-    query: async (sql, params) => (await ensure()).query(sql, params),
-    batch: async (statements) => (await ensure()).batch(statements),
-    migrate: async (migrations) => {
-      const rpc = await ensure();
-      if (waitForMigrationNamespace && pool instanceof HranaNamespacePool) return migrateWhenNamespaceIsReady(rpc, migrations);
-      return rpc.migrate(migrations);
-    },
+    query: (sql, params) => invoke((rpc) => rpc.query(sql, params)),
+    batch: (statements) => invoke((rpc) => rpc.batch(statements)),
+    migrate: (migrations) => invoke((rpc) => rpc.migrate(migrations)),
   };
 }
 
@@ -165,7 +170,7 @@ export class VpsDatabaseRegistry {
 
   readonly openAppDatabase = (projectId: string): IDatabaseRpc | null => lazyRpcFor(this.appDbPool, projectId);
 
-  readonly openInternalDatabase = (projectId: string): IDatabaseRpc | null => lazyRpcFor(this.internalDbPool, projectId, true);
+  readonly openInternalDatabase = (projectId: string): IDatabaseRpc | null => lazyRpcFor(this.internalDbPool, projectId);
 
   readonly currentCabinetProjectIdSync = (): string | undefined => this.explicitCabinetProject
     || this.discoveredCabinetId?.value

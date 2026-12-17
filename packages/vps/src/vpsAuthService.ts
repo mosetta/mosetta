@@ -19,9 +19,18 @@ import { ServerTiming, withServerTiming } from '@mosetta/server/serverTiming';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { caddyClientIp } from './clientIp';
 import type { IDevIdp } from './devIdp';
+import {
+  buildAuthUnavailableLog,
+  emitAuthUnavailableLog,
+  isIdentityUnavailableResponse,
+  observeAuthDatabase,
+} from './vpsAuthDiagnostics';
+import type { IVpsAuthUnavailableLog } from './vpsAuthDiagnostics';
 import { VpsBootstrapOwner } from './vpsBootstrapOwner';
 import { optStr, strOr } from './vpsEnvConfig';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
+
+export type { IVpsAuthUnavailableLog } from './vpsAuthDiagnostics';
 
 export interface IVpsAuthRouterOptions {
   readonly config: IVpsResolvedConfig;
@@ -30,6 +39,7 @@ export interface IVpsAuthRouterOptions {
   readonly platformFetcher: IHttpFetcher;
   readonly fetchImpl: typeof fetch;
   readonly now?: () => number;
+  readonly onUnavailable?: (entry: IVpsAuthUnavailableLog) => void;
 }
 
 function buildAuthEnv(
@@ -78,6 +88,8 @@ export class VpsAuthRouter {
 
   private readonly now?: () => number;
 
+  private readonly onUnavailable: (entry: IVpsAuthUnavailableLog) => void;
+
   private browserSessionStore: SqlBrowserSessionStore | null = null;
 
   constructor(options: IVpsAuthRouterOptions) {
@@ -88,6 +100,7 @@ export class VpsAuthRouter {
     this.registryDb = options.registryDb;
     this.fetchImpl = options.fetchImpl;
     this.now = options.now;
+    this.onUnavailable = options.onUnavailable ?? emitAuthUnavailableLog;
   }
 
   private stampNode(response: Response): Response {
@@ -95,6 +108,15 @@ export class VpsAuthRouter {
     const timing = new ServerTiming();
     timing.add('node', 0, this.nodeId);
     return withServerTiming(response, timing);
+  }
+
+  private logUnavailable(request: Request, error: Error | null, fallbackErrorName?: string): void {
+    this.onUnavailable(buildAuthUnavailableLog({
+      request,
+      nodeId: this.nodeId,
+      error,
+      fallbackErrorName,
+    }));
   }
 
   readonly handle = async (request: Request): Promise<Response> => {
@@ -110,11 +132,17 @@ export class VpsAuthRouter {
       });
       if (bootstrapResponse) return this.stampNode(bootstrapResponse);
     }
+    let observedDbError: Error | null = null;
     try {
-      const config = identityConfigOf(this.authEnv, this.registryDb);
+      const observedDb = this.registryDb
+        ? observeAuthDatabase(this.registryDb, (dbError) => {
+          observedDbError = dbError;
+        })
+        : null;
+      const config = identityConfigOf(this.authEnv, observedDb);
       const identityRuntime = createIdentityRuntime(config);
       this.browserSessionStore ??= new SqlBrowserSessionStore(
-        config.db,
+        this.registryDb ?? config.db,
         () => createIdentityRuntime(identityConfigOf(this.authEnv, this.registryDb)),
         () => identityRuntime.devices.originOf(),
         { nowMs: this.now },
@@ -129,10 +157,17 @@ export class VpsAuthRouter {
         signInConfig: (current) => this.buildSignInConfig(config, current, sessions),
         clientIp: caddyClientIp,
       });
-      return this.stampNode(await server.handle(request));
+      const response = await server.handle(request);
+      if (await isIdentityUnavailableResponse(response)) {
+        this.logUnavailable(request, observedDbError, 'AuthServiceHttp503');
+      }
+      return this.stampNode(response);
     } catch (error) {
       const cause = Errors.toError(error);
       const failure = cause instanceof IdentityError ? cause : new IdentityError('IDENTITY_UNAVAILABLE');
+      if (failure.status === 503 && failure.code === 'IDENTITY_UNAVAILABLE') {
+        this.logUnavailable(request, observedDbError ?? cause);
+      }
       return this.stampNode(Response.json(
         { error: { code: failure.code, message: failure.message } },
         { status: failure.status, headers: { 'cache-control': 'no-store' } },
