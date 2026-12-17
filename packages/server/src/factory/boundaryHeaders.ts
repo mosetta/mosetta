@@ -2,6 +2,7 @@ import { isDepId, parseTileArtifactPath, parseTileId, tileArtifactPath } from '@
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, IDENTITY_COOKIE_PREFIX, DEV_SESSION_COOKIE, SERVICE_CALL_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
+import { TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import type { TStoreIntent } from '@mosetta/stores';
 import { PREVIEW_OVERRIDE_HEADER } from '../previewOverride';
 import { graphOf } from '../scriptEntries';
@@ -101,6 +102,7 @@ export function asServed(kept: Response): Response {
   const headers = new Headers(kept.headers);
   const own = headers.get(RENDER_CONTROL_HEADER);
   headers.delete(RENDER_CONTROL_HEADER);
+  headers.delete(TRACE_ID_HEADER);
   headers.delete('age');
   headers.delete('last-modified');
   if (own) headers.set('cache-control', own);

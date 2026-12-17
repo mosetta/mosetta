@@ -133,7 +133,7 @@ describe('PM-0085 HTML caching, public SSR stripping, private tiles, and ETag/30
       });
       return Promise.resolve(new Response(`<html><body>v${renderCount}</body></html>`, {
         status: 200,
-        headers: { 'content-type': 'text/html; charset=utf-8' },
+        headers: { 'content-type': 'text/html; charset=utf-8', 'x-mosetta-trace-id': `render-trace-${renderCount}` },
       }));
     });
 
@@ -178,6 +178,7 @@ describe('PM-0085 HTML caching, public SSR stripping, private tiles, and ETag/30
     expect(await res2.text()).toBe('<html><body>v1</body></html>');
     expect(res2.headers.get('etag')).toBe(etag1);
     expect(res2.headers.get('cache-control')).toBe('private, no-cache');
+    expect(res2.headers.get('x-mosetta-trace-id')).toBeNull();
     expect(renderCount).toBe(1);
 
     // 3) Conditional repeat visit with If-None-Match -> 304 Not Modified (0 bytes, via matchConditional, worker not called)
