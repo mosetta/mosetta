@@ -241,10 +241,13 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
       ...Object.entries(overrides).map(([name, ref]) => `  ${JSON.stringify(name)}: ${JSON.stringify(ref)}`),
       '',
     ].join('\n');
-    // Keep external test isolated from any parent workspace resolution
+    // Keep external test isolated from any parent workspace resolution. The dev server gets the CPU
+    // budget of the public CI: on a loaded machine the first SSR of a cold isolate spends more than
+    // the default, and its 502 would say nothing about this journey.
     const pnpmEnv = {
       ...process.env,
       npm_config_prefer_offline: 'true',
+      MOSETTA_DEV_MAX_CPU_MS: '250',
     };
 
     // 1. Install @mosetta/cli tarball into a clean runner dir and execute `mosetta init`
@@ -368,7 +371,7 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
     expect(Boolean(heroJson?.settings)).toBe(true);
 
     // 4. Start `mosetta dev` with verified readiness (TOCTOU retry + process/app identity check)
-    const { origin, devChild, loginUrlPath } = await startDevServerVerified({
+    const { origin, devChild, devLogs, loginUrlPath } = await startDevServerVerified({
       appMosettaBin,
       appDir,
       appName: 'my-app',
@@ -379,7 +382,7 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
 
       // 4a. SSR `/` renders starter Hero + Counter
       const homeRes = await fetch(`${origin}/`);
-      expect(homeRes.status).toBe(200);
+      expect(homeRes.status, `mosetta dev answered to the first SSR:\n${devLogs.join('').slice(-4000)}`).toBe(200);
       const homeHtml = await homeRes.text();
       expect(homeHtml).toContain('Welcome to my-app');
       expect(homeHtml).toContain('Clicks');
