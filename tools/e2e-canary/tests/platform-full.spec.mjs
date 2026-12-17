@@ -289,12 +289,28 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         await signInWithWorkOs(editorPage, env, editorCreds);
         await acceptInvitationInBrowser(editorPage, inviteHref);
 
-        // Editor opens Workbench: must NOT see admin navs (Roles / People), sees Secrets nav with read-only stub, and cannot read secrets via API.
+        // Editor opens Workbench: sees the Secrets nav with a read-only stub and cannot read secrets via API.
+        // People and Roles are reachable to every member of a site, and the host decides who may change anything.
+        // Their absence from the sidebar lasted only until the project descriptor had loaded (about half a second),
+        // so a "no admin navs" check raced the sidebar and failed whenever it ran later than that. The access is checked here.
         await editorPage.goto(`${siteOrigin}/workbench`, { waitUntil: 'domcontentloaded' });
         await expect(editorPage.getByTestId('workbench-home')).toBeVisible({ timeout: 45_000 });
-        await expect(editorPage.getByTestId('workbench-nav-roles')).toHaveCount(0);
-        await expect(editorPage.getByTestId('workbench-nav-people')).toHaveCount(0);
         await expect(editorPage.getByTestId('workbench-nav-secrets')).toBeVisible();
+        const editorAccess = await editorPage.evaluate(async () => {
+          const project = await (await fetch('/__mosetta__/project')).json();
+          const members = await (await fetch('/__mosetta__/members')).json();
+          return {
+            editor: project.editor,
+            may: (project.may ?? []).map((grant) => grant.permission),
+            manage: members.manage,
+            assign: members.assign,
+          };
+        });
+        expect(editorAccess.editor).toBe(true);
+        expect(editorAccess.manage ?? false).toBe(false);
+        expect(editorAccess.assign ?? false).toBe(false);
+        expect(editorAccess.may).toEqual(expect.arrayContaining(['content.read', 'content.edit', 'content.publish']));
+        expect(editorAccess.may.filter((permission) => permission.startsWith('roles.'))).toEqual([]);
         await editorPage.getByTestId('workbench-nav-secrets').click();
         await expect(editorPage.getByTestId('wb-secrets-forbidden')).toBeVisible({ timeout: 30_000 });
         await expect(editorPage.getByTestId('site-secret-form')).toHaveCount(0);
