@@ -1,4 +1,5 @@
 import { TelemetrySanitizer } from './sanitize';
+import { experimentAttrs } from './experiments';
 import { TelemetryTokenService } from './token';
 import type { IIngestTokenPayload, ITelemetryEvent, ITelemetryEventInput, ITelemetrySink } from './types';
 
@@ -66,9 +67,11 @@ async function deliverBatch(
   const events: ITelemetryEvent[] = [];
   const host = new URL(request.url).host;
   for (const raw of batch) {
+    // The signed experiment claims override whatever the browser sent with an event.
     const event = TelemetrySanitizer.normalizeEvent({
       ...raw, projectId: claims.projectId, traceId: claims.traceId, visitorHash: claims.visitorHash, host,
       route: claims.route, pageId: claims.pageId, stage: 'client',
+      attrs: { ...raw.attrs, ...experimentAttrs(claims) },
     });
     if (!event || (raw.kind !== undefined && raw.kind !== event.kind)
       || (raw.level !== undefined && raw.level !== event.level)) return new Response(null, { status: 400 });

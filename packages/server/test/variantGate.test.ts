@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { RequestTrace } from '@mosetta/telemetry-core';
 import { inwardHeaders, outward } from '../src/factory/boundaryHeaders';
-import { withPageVariants } from '../src/factory/variantGate';
+import { recordVariantExposure, variantAttrs, withPageVariants } from '../src/factory/variantGate';
 import type { IVariantVisit } from '../src/factory/variantGate';
 import { VariantPassportCodec } from '../src/factory/variantPassport';
 import type { IGateDeps, ILineChosen, ISiteAsked } from '../src/factory/gateRouting';
@@ -81,5 +82,48 @@ describe('variant selection boundary', () => {
     }));
     expect([...headers]).toEqual([['cookie', 'theme=day']]);
     expect(outward(new Response(null, { headers: { 'set-cookie': 'mz_seg=forged' } })).headers.has('set-cookie')).toBe(false);
+  });
+
+  it('keeps the vouched word and the QA mark on the visit for telemetry', async () => {
+    const plain = context(() => Promise.resolve(Response.json(result)));
+    expect((await plain.resolve()).variants).toBe(id + '=test');
+    expect(plain.visit).toMatchObject({ variants: id + '=test', preview: false });
+    const select = vi.fn(() => Promise.resolve(Response.json(result)));
+    const qa = context(select, { url: new URL('https://a.example/path?__exp=main=A') });
+    expect((await qa.resolve()).variants).toBe(id + '=A');
+    expect(qa.visit).toMatchObject({ variants: id + '=A', preview: true });
+    expect(select).not.toHaveBeenCalled();
+    expect(variantAttrs({})).toBeUndefined();
+    expect(variantAttrs({ variants: '@acme/geo-kit:eu_promo=eu,' + id + '=bold', preview: true })).toEqual({
+      experiments: JSON.stringify({ '@acme/geo-kit:eu_promo': 'eu', [id]: 'bold' }), experimentsPreview: true,
+    });
+  });
+
+  it('counts one exposure per experiment of a shown page and marks QA visits', () => {
+    const trace = new RequestTrace({ projectId: 'p1', visitorHash: 'v1' });
+    const recorded = vi.spyOn(trace, 'step');
+    const visit: IVariantVisit = { variants: '@acme/geo-kit:eu_promo=eu,' + id + '=bold' };
+    const shown = (status: number, headers: Record<string, string> = {}) => ({
+      telemetry: { trace }, method: 'GET', answer: new Response(null, { status, headers }),
+    });
+    const attrs = { experiments: JSON.stringify({ '@acme/geo-kit:eu_promo': 'eu', [id]: 'bold' }) };
+
+    recordVariantExposure(visit, shown(200, { 'content-type': 'application/json' }));
+    recordVariantExposure(visit, shown(404, { 'content-type': 'text/html' }));
+    recordVariantExposure(visit, { ...shown(200, { 'content-type': 'text/html' }), method: 'HEAD' });
+    recordVariantExposure(visit, { ...shown(200, { 'content-type': 'text/html' }), telemetry: undefined });
+    expect(recorded).not.toHaveBeenCalled();
+
+    recordVariantExposure(visit, shown(200, { 'content-type': 'text/html; charset=utf-8' }));
+    recordVariantExposure(visit, shown(304));
+    recordVariantExposure({ ...visit, preview: true }, shown(200, { 'content-type': 'application/json', 'x-mosetta-document': '1' }));
+    expect(recorded.mock.calls.map(([name, stage, extra]) => [name, stage, extra?.statusCode, extra?.attrs])).toEqual([
+      ['exposure', 'route', 200, { ...attrs, experiment: '@acme/geo-kit:eu_promo', branch: 'eu' }],
+      ['exposure', 'route', 200, { ...attrs, experiment: id, branch: 'bold' }],
+      ['exposure', 'route', 304, { ...attrs, experiment: '@acme/geo-kit:eu_promo', branch: 'eu' }],
+      ['exposure', 'route', 304, { ...attrs, experiment: id, branch: 'bold' }],
+      ['exposure', 'route', 200, { ...attrs, experimentsPreview: true, experiment: '@acme/geo-kit:eu_promo', branch: 'eu' }],
+      ['exposure', 'route', 200, { ...attrs, experimentsPreview: true, experiment: id, branch: 'bold' }],
+    ]);
   });
 });

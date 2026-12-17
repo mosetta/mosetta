@@ -1,3 +1,4 @@
+import { TelemetryTokenService } from '@mosetta/telemetry-core/token';
 import { CONTENT_COMMAND_PATH } from '@mosetta/content';
 import type { IProjectRecord, IProjectRegistry, ISqlDatabase } from '@mosetta/tenancy';
 import { describe, expect, it, vi } from 'vitest';
@@ -91,6 +92,14 @@ describe('hostTelemetry', () => {
     const clientCfg = await active.factoryTelemetry?.clientConfigFor?.({ route: '/page', pageId: 'home' });
     expect(clientCfg?.ingestUrl).toBe(TELEMETRY_BEACON_PATH);
     expect(clientCfg?.ingestToken).toBeTruthy();
+    // The page's experiments reach browser events as signed claims; a token minted without them stays plain.
+    const verify = (token: string) => TelemetryTokenService.verifyIngestToken(token, 'secret-key-for-signing');
+    expect(await verify(clientCfg!.ingestToken)).not.toHaveProperty('experiments');
+    active.trace!.enrich({ attrs: { experiments: '{"@mosetta/experiments:pricing_split":"bold"}', experimentsPreview: true } });
+    const tagged = await active.factoryTelemetry?.clientConfigFor?.({ route: '/pricing', pageId: 'pricing' });
+    expect(await verify(tagged!.ingestToken)).toMatchObject({
+      route: '/pricing', pageId: 'pricing', experiments: '{"@mosetta/experiments:pricing_split":"bold"}', experimentsPreview: true,
+    });
     active.finish(200);
     expect(waitUntil).toHaveBeenCalled();
   });

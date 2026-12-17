@@ -1,5 +1,5 @@
 import type { IFactoryTelemetry } from '@mosetta/server/factoryGate';
-import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
+import { EXPERIMENTS_ATTR, EXPERIMENTS_PREVIEW_ATTR, RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import { HttpTelemetrySink } from '@mosetta/telemetry-core/http';
 import { TelemetryTokenService } from '@mosetta/telemetry-core/token';
 import { HOST_PROJECT } from './hostConfigTypes';
@@ -98,12 +98,17 @@ export async function startHostRequestTrace(
     ...(!options.isAction && telemetryHost.tokenSecret ? {
       clientConfigFor: async ({ route, pageId }) => {
         const ingestUrl = TELEMETRY_BEACON_PATH;
+        const scopeAttrs = trace.currentContext.attrs;
+        const experiments = scopeAttrs?.[EXPERIMENTS_ATTR];
         const ingestToken = await TelemetryTokenService.signIngestToken({
           projectId,
           traceId: trace.traceId,
           route,
           pageId,
           visitorHash: trace.currentContext.visitorHash,
+          // The page's vouched experiments travel signed: browser events carry them as attrs.
+          ...(typeof experiments === 'string' && experiments ? { experiments } : {}),
+          ...(scopeAttrs?.[EXPERIMENTS_PREVIEW_ATTR] === true ? { experimentsPreview: true } : {}),
           exp: Math.floor(Date.now() / 1000) + 1800,
         }, telemetryHost.tokenSecret!);
         return { ingestUrl, ingestToken, traceId: trace.traceId, projectId, route, pageId };

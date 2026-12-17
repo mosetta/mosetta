@@ -54,6 +54,8 @@ function decodeClaims(rawBytes: Uint8Array, nowMs: number): IIngestTokenPayload 
       ...(typeof parsed.route === 'string' ? { route: parsed.route } : {}),
       ...(typeof parsed.pageId === 'string' ? { pageId: parsed.pageId } : {}),
       ...(typeof parsed.visitorHash === 'string' ? { visitorHash: parsed.visitorHash } : {}),
+      ...(typeof parsed.experiments === 'string' && parsed.experiments ? { experiments: parsed.experiments } : {}),
+      ...(parsed.experimentsPreview === true ? { experimentsPreview: true } : {}),
       exp: parsed.exp,
     };
   } catch {

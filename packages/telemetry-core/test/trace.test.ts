@@ -81,4 +81,23 @@ describe('@mosetta/telemetry-core', () => {
     handle.metric('render.ms', 18.5);
     expect(handleEvents).toEqual(['log:db.warn:warn', 'metric:render.ms:info']);
   });
+
+  it('carries scope attrs on every event, backfills them onto earlier steps and lets an event win', () => {
+    const emitted: Array<{ name: string; attrs: Record<string, unknown> }> = [];
+    const scope = { experiments: '{"@mosetta/experiments:pricing_split":"bold"}', experimentsPreview: true };
+    const trace = new RequestTrace({ host: 'shop.test', path: '/pricing' });
+    trace.step('request.start', 'edge', { attrs: { method: 'GET' } });
+    trace.enrich({ attrs: scope });
+    trace.step('ssr.render', 'ssr');
+    trace.step('exposure', 'route', { attrs: { experiments: '{"@mosetta/experiments:pricing_split":"A"}', branch: 'B' } });
+    trace.handle({ stage: 'ssr' }).event('tile.custom', { cta: 'buy' });
+    trace.finish({ emit: (batch) => emitted.push(...batch.map(({ name, attrs }) => ({ name, attrs }))) }, 200);
+    expect(emitted).toEqual([
+      { name: 'request.start', attrs: { ...scope, method: 'GET' } },
+      { name: 'ssr.render', attrs: scope },
+      { name: 'exposure', attrs: { ...scope, experiments: '{"@mosetta/experiments:pricing_split":"A"}', branch: 'B' } },
+      { name: 'tile.custom', attrs: { ...scope, cta: 'buy' } },
+      { name: 'request.end', attrs: scope },
+    ]);
+  });
 });

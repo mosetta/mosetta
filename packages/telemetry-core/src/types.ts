@@ -31,6 +31,8 @@ export interface ITelemetryContext {
   readonly pageId?: string;
   readonly stage?: TTelemetryStage;
   readonly tile?: ITelemetryTileContext;
+  /** Attrs every event of this scope carries; the event's own attrs win. For request-scoped facts only. */
+  readonly attrs?: Readonly<TTelemetryAttrs>;
 }
 
 export interface ITelemetryEvent {
@@ -116,6 +118,10 @@ export interface IIngestTokenPayload {
   readonly route?: string;
   readonly pageId?: string;
   readonly visitorHash?: string;
+  /** The page's active branches when the token was issued, as JSON `{"<experiment id>":"<branch>"}`. */
+  readonly experiments?: string;
+  /** The token was issued for a QA visit that forces branches (`?__exp=`). */
+  readonly experimentsPreview?: boolean;
   readonly exp: number;
 }
 

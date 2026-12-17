@@ -9,11 +9,12 @@ import { ROOTS_PATH } from '@mosetta/content/roots';
 import type { TModuleFactory, TFactoryRegistry } from '@mosetta/runtime/loader';
 import type { ConnectorHandle } from '@mosetta/stores';
 import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
+import type { ITelemetryEvent } from '@mosetta/telemetry-core';
 import { contentObject, devPathOf, handleContent, listContentKeys } from '../src/devContent';
 import type { IContentEnv, IFetcher } from '../src/devContentManifest';
 import { runAndCacheAnswer } from '../src/factory/gateAnswer';
 import type { IGateDeps, ILineChosen, ISiteAsked } from '../src/factory/gateRouting';
-import { appendTelemetryScript, applyGateTelemetry, serveFavicon, serviceHandOver } from '../src/factory/gateTelemetry';
+import { appendTelemetryScript, applyGateTelemetry, createTelemetryGrant, serveFavicon, serviceHandOver } from '../src/factory/gateTelemetry';
 import type { IFactoryTelemetry } from '../src/factory/gateTelemetry';
 import { BLOCK_WORD_MAX, handOverRecord, MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER } from '../src/factory/shared';
 import type { IGrants } from '../src/factory/shared';
@@ -420,6 +421,21 @@ describe('factory/gateTelemetry', () => {
 
     const empty = appendTelemetryScript(new Response(null, { status: 200 }), cfg as never);
     expect(await empty.text()).toContain('<script id="mosettaTelemetry"');
+  });
+
+  it('tags isolate events with the request scope attrs, which win over isolate values', () => {
+    const trace = new RequestTrace({ projectId: 'p1', traceId: 'tr-9' });
+    const emitted: ITelemetryEvent[][] = [];
+    const grant = createTelemetryGrant({
+      trace, emitEvents: (events) => emitted.push([...events]),
+    })!({ brand: '@a/b', name: 'tile', version: '1.0.0', side: 'server' });
+    void grant.emit([{ name: 'step.one', projectId: 'other', traceId: 'spoof', attrs: { experiments: 'forged', own: 1 } }]);
+    trace.enrich({ attrs: { experiments: '{"x":"A"}', experimentsPreview: true } });
+    void grant.emit([{ name: 'step.two', attrs: { experiments: 'forged' } }]);
+    expect(emitted.map((events) => events.map(({ name, projectId, traceId, attrs }) => ({ name, projectId, traceId, attrs })))).toEqual([
+      [{ name: 'step.one', projectId: 'p1', traceId: 'tr-9', attrs: { experiments: 'forged', own: 1 } }],
+      [{ name: 'step.two', projectId: 'p1', traceId: 'tr-9', attrs: { experiments: '{"x":"A"}', experimentsPreview: true } }],
+    ]);
   });
 
   it('records action, SSR, degraded SSR, and client telemetry injection via applyGateTelemetry', async () => {

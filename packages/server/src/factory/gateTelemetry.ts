@@ -34,6 +34,8 @@ export function createTelemetryGrant(
       const sanitized: ITelemetryEvent[] = [];
       for (const raw of list.slice(0, 64)) {
         if (!raw || typeof raw.name !== 'string') continue;
+        // The request's scope attrs (the vouched page experiments) tag isolate events and win over isolate values.
+        const scopeAttrs = telemetry.trace.currentContext.attrs;
         const normalized = TelemetrySanitizer.normalizeEvent(
           {
             ...raw,
@@ -44,6 +46,7 @@ export function createTelemetryGrant(
             tileName: raw.tileName || tile.name,
             tileVersion: raw.tileVersion || tile.version,
             tileSide: raw.tileSide || tile.side,
+            ...(scopeAttrs ? { attrs: { ...raw.attrs, ...scopeAttrs } } : {}),
           },
           {
             projectId,

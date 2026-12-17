@@ -241,7 +241,7 @@ export class TelemetrySanitizer {
       durationMs: clampMetric(input.durationMs),
       errorFingerprint,
       message,
-      attrs: TelemetrySanitizer.sanitizeAttrs(input.attrs),
+      attrs: TelemetrySanitizer.sanitizeAttrs({ ...context.attrs, ...input.attrs }),
     };
   }
 }

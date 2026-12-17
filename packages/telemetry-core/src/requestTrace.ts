@@ -225,7 +225,7 @@ export class RequestTrace {
     }, mergeContext(this.context, subContext));
   }
 
-  /** Return all collected events backfilled with final resolved project/route/page metadata. */
+  /** Return all collected events backfilled with final resolved project/route/page metadata and scope attrs. */
   toEvents(): readonly ITelemetryEvent[] {
     const ctx = this.context;
     return this.events.map((ev) => ({
@@ -236,6 +236,7 @@ export class RequestTrace {
       route: ev.route || ctx.route || '',
       pageId: ev.pageId || ctx.pageId || '',
       path: ev.path || ctx.path || '',
+      ...(ctx.attrs ? { attrs: TelemetrySanitizer.sanitizeAttrs({ ...ctx.attrs, ...ev.attrs }) } : {}),
     }));
   }
 

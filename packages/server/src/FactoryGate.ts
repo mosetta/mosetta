@@ -20,7 +20,7 @@ import { LineRunner } from './factory/lineRunner';
 import type { TRequestExecution } from './factory/requestExecution';
 import { ARTIFACT_LRU, PROVIDER_HEADER, StoreResolver, outward, shortTag, text, withSlash } from './factory/shared';
 import type { IGrants, TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './factory/shared';
-import { withPageVariants } from './factory/variantGate';
+import { recordVariantExposure, variantAttrs, withPageVariants } from './factory/variantGate';
 import type { IVariantVisit } from './factory/variantGate';
 import { VariantPassportCodec } from './factory/variantPassport';
 import { SiteKnowledge } from './factory/siteKnowledge';
@@ -134,6 +134,7 @@ export class FactoryGate {
     const rawAnswer = await this.serve({
       visit, request, grants, timing, waitUntil: waitUntil ?? ((work) => void work), execution, telemetry,
     });
+    recordVariantExposure(visit, { telemetry, method: request.method, answer: rawAnswer });
     const enriched = await applyGateTelemetry(request, rawAnswer, telemetry);
     const answer = outward(enriched, visit.cookie);
     const bounded = withBoundedBrowserCaching(answer);
@@ -176,6 +177,9 @@ export class FactoryGate {
         request: asked, site, line, visit: ctx.visit, codec: this.passports,
         invoke: (request) => this.serve({ routedSite: site, request, grants, timing, waitUntil, execution, telemetry }),
       });
+      // The vouched branches tag every event of this visit, the steps already included.
+      const attrs = variantAttrs(ctx.visit);
+      if (attrs) telemetry?.trace.enrich({ attrs });
     }
     return this.answer({ request: asked, site, line, grants, timing, waitUntil, telemetry });
   }

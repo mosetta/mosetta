@@ -142,6 +142,26 @@ describe('Signed first-party beacons', () => {
     }]);
   });
 
+  it('tags browser events with the signed experiment claims, which win over browser values', async () => {
+    const traceId = TraceIdGenerator.newTraceId();
+    const experiments = '{"@mosetta/experiments:pricing_split":"bold"}';
+    const exp = Math.floor(Date.now() / 1000) + 600;
+    const token = await TelemetryTokenService.signIngestToken({ projectId: 'site-a', traceId, experiments, experimentsPreview: true, exp }, tokenSecret);
+    const received: ITelemetryEvent[] = [];
+    const target = { tokenSecret, projectId: 'site-a', sink: { emit: (batch: readonly ITelemetryEvent[]) => received.push(...batch) } };
+    const events = [{ name: 'cta.click', attrs: { experiments: '{"forged":"A"}' } }, { name: 'cta.view' }];
+    expect((await acceptBeacon(request(), bytes({ token, events }), target)).status).toBe(202);
+    expect(received.map(({ name, attrs }) => ({ name, attrs }))).toEqual([
+      { name: 'cta.click', attrs: { experiments, experimentsPreview: true } },
+      { name: 'cta.view', attrs: { experiments, experimentsPreview: true } },
+    ]);
+    // A token without the claims leaves what the browser sent.
+    const plain = await TelemetryTokenService.signIngestToken({ projectId: 'site-a', traceId, exp }, tokenSecret);
+    received.length = 0;
+    await acceptBeacon(request(), bytes({ token: plain, events }), target);
+    expect(received.map(({ attrs }) => attrs)).toEqual([{ experiments: '{"forged":"A"}' }, {}]);
+  });
+
   it('bounds signed visitor traffic across traces and isolates projects', async () => {
     const sink = { emit: () => undefined };
     const send = async (projectId: string) => {

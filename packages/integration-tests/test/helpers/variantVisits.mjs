@@ -47,9 +47,11 @@ function harness(Gate, origin) {
   }
   const loader = { get: () => ({ getEntrypoint: () => ({ fetch }) }) };
   const gate = new Gate(loader, origin, undefined, null, cache);
-  const visit = (path, headers = {}, user) => gate.fetch(new Request('https://shop.test' + path, { headers: { ...spoofed, ...headers } }), {
-    VARIANT_SECRET: 'test-only', variantSubject: async () => user,
-  });
+  const visit = (path, headers = {}, user, telemetry) => gate.fetch(
+    new Request('https://shop.test' + path, { headers: { ...spoofed, ...headers } }),
+    { VARIANT_SECRET: 'test-only', variantSubject: async () => user },
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, telemetry,
+  );
   return { calls, renders, stored, visit };
 }
 
@@ -128,6 +130,50 @@ async function checkNavigation({ visit, calls, renders }) {
   expect(renders.at(-1)).toEqual({ word: null, cookie: null, preview: null });
 }
 
+// The gate owns the only place that knows a visit's branches: it tags the request's trace with them
+// and counts one exposure per experiment whenever a page document is actually shown.
+async function checkTelemetry(harness) {
+  const seen = [];
+  const trace = {
+    traceId: 'trace-1',
+    enrich: (patch) => seen.push(['enrich', patch]),
+    step: (name, stage, extra) => seen.push([name, stage, extra]),
+  };
+  const page = (path, headers = {}, user) => harness.visit(path, headers, user, { trace });
+  const tagged = (word, preview = false) => ['enrich', {
+    attrs: { experiments: JSON.stringify(word), ...(preview ? { experimentsPreview: true } : {}) },
+  }];
+  const exposures = (word, statusCode, preview = false) => Object.entries(word).map(([experiment, branch]) => ['exposure', 'route', {
+    statusCode, attrs: { experiments: JSON.stringify(word), ...(preview ? { experimentsPreview: true } : {}), experiment, branch },
+  }]);
+  const pricing = { [geo]: 'eu', [split]: 'B' };
+
+  const first = await page('/pricing');
+  expect(seen).toEqual([tagged(pricing), ...exposures(pricing, 200), ['ssr.render', 'ssr', { statusCode: 200, level: 'info' }]]);
+  seen.length = 0;
+  const cookie = cookieOf(first);
+  const etag = first.headers.get('etag');
+  expect((await page('/pricing', { cookie })).status).toBe(200);
+  expect(seen).toEqual([
+    tagged(pricing), ['cache.hit', 'edge', { statusCode: 200 }], ...exposures(pricing, 200),
+    ['ssr.render', 'ssr', { statusCode: 200, level: 'info' }],
+  ]);
+  seen.length = 0;
+  expect((await page('/pricing', { cookie, 'if-none-match': etag })).status).toBe(304);
+  expect(seen).toEqual([tagged(pricing), ['cache.hit', 'edge', { statusCode: 304 }], ...exposures(pricing, 304)]);
+  seen.length = 0;
+  const forced = { [geo]: 'eu', [split]: 'A' };
+  await page('/pricing?__exp=' + split + '=A', { cookie });
+  expect(seen).toEqual([tagged(forced, true), ...exposures(forced, 200, true), ['ssr.render', 'ssr', { statusCode: 200, level: 'info' }]]);
+  seen.length = 0;
+  const next = { [geo]: 'eu', [second]: 'C', [split]: 'B' };
+  await page('/next?__mosetta_doc=1', { cookie });
+  expect(seen).toEqual([tagged(next), ...exposures(next, 200), ['ssr.render', 'ssr', { statusCode: 200, level: 'info' }]]);
+  seen.length = 0;
+  await page('/ordinary', { cookie });
+  expect(seen.filter(([name]) => name === 'enrich' || name === 'exposure')).toEqual([]);
+}
+
 export async function checkVariants(Gate, origin, state) {
   state.generation = 'variants';
   state.routes = [route('/pricing', [split, geo]), route('/start', [split]), route('/next', [split, second, geo]), route('/account', [split], true)];
@@ -138,6 +184,7 @@ export async function checkVariants(Gate, origin, state) {
     await checkPublic(harness(Gate, origin));
     expect(state.hits[siblingPath] ?? 0, 'unrequested public JS never enters the initial site isolate').toBe(before);
     await checkNavigation(harness(Gate, origin));
+    await checkTelemetry(harness(Gate, origin));
   } finally {
     state.generation = null;
     state.routes = [];

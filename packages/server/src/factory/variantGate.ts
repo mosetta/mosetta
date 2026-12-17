@@ -1,10 +1,14 @@
 import { isVariantId } from '@mosetta/content/manifest';
 import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
+import { EXPERIMENTS_ATTR, EXPERIMENTS_PREVIEW_ATTR } from '@mosetta/telemetry-core';
+import type { TTelemetryAttrs } from '@mosetta/telemetry-core';
 import type { IRenderEnv } from '../types';
 import { disabledExtensionsOf } from '../ssr/extensions';
 import { runSingleProvider, selectExtensionPointCandidates } from './extensionPointGate';
 import type { IExtensionPointCandidate } from './extensionPointGate';
+import { isHtmlOrDocument } from './cachePolicy';
 import type { IGateDeps, ILineChosen, ISiteAsked } from './gateRouting';
+import type { IFactoryTelemetry } from './gateTelemetry';
 import { MAX_TTL_SEC } from './variantPassport';
 import type { IVariantPassport, VariantPassportCodec } from './variantPassport';
 
@@ -14,6 +18,10 @@ const POINT = 'mosetta.variant.selector';
 export interface IVariantVisit {
   readonly env?: IRenderEnv;
   cookie?: string;
+  /** The sorted `id=branch` word the gate vouched for on this visit. */
+  variants?: string;
+  /** A QA link (`?__exp=`) forced at least one branch of this visit. */
+  preview?: boolean;
 }
 
 interface IVariantContext {
@@ -125,5 +133,36 @@ export async function withPageVariants(deps: IGateDeps, ctx: IVariantContext): P
     const branch = preview.get(id) ?? passport.entries[id]?.[0];
     if (branch) pairs.push(id + '=' + branch);
   }
-  return { ...line, variants: pairs.join(','), variantPreview: preview.size > 0 };
+  visit.variants = pairs.join(',');
+  visit.preview = preview.size > 0;
+  return { ...line, variants: visit.variants, variantPreview: visit.preview };
+}
+
+function entriesOf(visit: Pick<IVariantVisit, 'variants'>): [string, string][] {
+  return (visit.variants ?? '').split(',').filter(Boolean).map((pair): [string, string] => {
+    const at = pair.indexOf('=');
+    return [pair.slice(0, at), pair.slice(at + 1)];
+  });
+}
+
+/** Attrs every event of a visit with experiments carries: the vouched branches and the QA mark. */
+export function variantAttrs(visit: Pick<IVariantVisit, 'variants' | 'preview'>): TTelemetryAttrs | undefined {
+  if (!visit.variants) return undefined;
+  return {
+    [EXPERIMENTS_ATTR]: JSON.stringify(Object.fromEntries(entriesOf(visit))),
+    ...(visit.preview ? { [EXPERIMENTS_PREVIEW_ATTR]: true } : {}),
+  };
+}
+
+/** Count one real exposure per experiment of a shown page: SSR HTML, its 304, or the document an SPA move fetches. */
+export function recordVariantExposure(visit: IVariantVisit, answered: {
+  readonly telemetry?: IFactoryTelemetry; readonly method: string; readonly answer: Response;
+}): void {
+  const attrs = variantAttrs(visit);
+  if (!answered.telemetry || !attrs || answered.method === 'HEAD') return;
+  // A 304 keeps no content type; with a vouched word it can only revalidate a page document.
+  if (!(answered.answer.status === 304 || (answered.answer.status === 200 && isHtmlOrDocument(answered.answer)))) return;
+  for (const [experiment, branch] of entriesOf(visit)) {
+    answered.telemetry.trace.step('exposure', 'route', { statusCode: answered.answer.status, attrs: { ...attrs, experiment, branch } });
+  }
 }
