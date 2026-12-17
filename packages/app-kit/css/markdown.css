@@ -1,0 +1,114 @@
+/* NovaContour-themed typography for SafeMarkdownView (0 raw colors). */
+
+.nc-md {
+  color: var(--nc-ink);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.nc-md > :first-child {
+  margin-top: 0;
+}
+
+.nc-md > :last-child {
+  margin-bottom: 0;
+}
+
+.nc-md__h1,
+.nc-md__h2,
+.nc-md__h3,
+.nc-md__h4,
+.nc-md__h5,
+.nc-md__h6 {
+  margin: 18px 0 8px;
+  color: var(--nc-ink);
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.nc-md__h1 { font-size: 1.35em; }
+.nc-md__h2 { font-size: 1.2em; }
+.nc-md__h3 { font-size: 1.08em; }
+.nc-md__h4,
+.nc-md__h5,
+.nc-md__h6 { font-size: 1em; }
+
+.nc-md__p {
+  margin: 0 0 10px;
+}
+
+.nc-md__list {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+
+.nc-md__list li {
+  margin: 4px 0;
+}
+
+.nc-md__quote {
+  margin: 10px 0 12px;
+  padding: 6px 14px;
+  border-left: 3px solid var(--nc-accent-border);
+  background: var(--nc-surface-2);
+  border-radius: 0 8px 8px 0;
+  color: var(--nc-muted);
+}
+
+.nc-md__quote p {
+  margin: 4px 0;
+}
+
+.nc-md__inline-code {
+  padding: 1px 5px;
+  border: 1px solid var(--nc-border);
+  border-radius: 5px;
+  background: var(--nc-code-bg);
+  color: var(--nc-code-fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88em;
+}
+
+.nc-md__code-block {
+  margin: 10px 0 12px;
+  border: 1px solid var(--nc-border);
+  border-radius: 9px;
+  background: var(--nc-code-bg);
+  overflow: hidden;
+}
+
+.nc-md__code-lang {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--nc-border);
+  background: var(--nc-code-bar);
+  color: var(--nc-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78em;
+}
+
+.nc-md__pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  color: var(--nc-code-fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88em;
+  line-height: 1.5;
+}
+
+.nc-md__link {
+  color: var(--nc-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.nc-md__link:hover {
+  color: var(--nc-accent-hover);
+}
+
+.nc-md__hr {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--nc-border);
+}

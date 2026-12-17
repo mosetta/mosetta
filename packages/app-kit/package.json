@@ -1,0 +1,47 @@
+{
+  "name": "@mosetta/app-kit",
+  "version": "0.0.1",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/app-kit"
+  },
+  "description": "Portable client and isomorphic utilities for Mosetta apps and tile palettes: typo/layout-tolerant search, zero-HTML SafeMarkdown, formatters, and React mutation, cursor, storage, and hotkey hooks.",
+  "type": "module",
+  "files": [
+    "src",
+    "css",
+    "README.md",
+    "docs.md"
+  ],
+  "exports": {
+    "./search": "./src/search.ts",
+    "./markdown": "./src/markdown.ts",
+    "./markdown/parser": "./src/markdownParser.ts",
+    "./markdown.css": "./css/markdown.css",
+    "./format": "./src/format.ts",
+    "./react": "./src/react.ts"
+  },
+  "peerDependencies": {
+    "react": ">=19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/react": "*",
+    "@types/react-dom": "*",
+    "react": "*",
+    "react-dom": "*",
+    "typescript": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

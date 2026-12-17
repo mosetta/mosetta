@@ -3,6 +3,9 @@
     "minLines": 88
   },
   "packages": {
+    "packages/app-kit": {
+      "minLines": 95
+    },
     "packages/auth-service": {
       "minLines": 94.5
     },
