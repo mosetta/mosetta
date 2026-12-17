@@ -231,6 +231,11 @@ function storeRenderedInCache(
   ctx.waitUntil(deps.mosaicCache!.put(options.cacheKey, stored).catch(() => undefined));
 }
 
+function browserCacheControl(line: ILineChosen): string {
+  // Intermediaries that rewrite HTML can discard the assignment-specific validator.
+  return line.variantIds?.length ? 'private, no-cache, no-transform' : 'private, no-cache';
+}
+
 async function finalizeRenderedAnswer(
   deps: IGateDeps,
   ctx: IAnswerContext,
@@ -248,7 +253,7 @@ async function finalizeRenderedAnswer(
   const etag = state.etagSeed ? await weakEtagOf(state.etagSeed) : null;
   const headers = new Headers(answer.headers);
   if (etag && (ctx.line.variantIds?.length || !headers.has('etag'))) headers.set('etag', etag);
-  if (isHtmlOrDocument(answer)) headers.set('cache-control', 'private, no-cache');
+  if (isHtmlOrDocument(answer)) headers.set('cache-control', browserCacheControl(ctx.line));
   storeRenderedInCache(deps, ctx, { cacheKey: state.cacheKey, answer, headers, ttl });
   if (ifNoneMatch && etagMatches(ifNoneMatch, headers.get('etag'))) {
     await answer.body?.cancel();

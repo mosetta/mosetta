@@ -67,7 +67,7 @@ async function checkPublic(gate) {
   const etag = first.headers.get('etag');
   const expected = geo + '=eu,' + split + '=B';
   expect(await first.text()).toBe(expected);
-  expect(first.headers.get('cache-control')).toBe('private, no-cache');
+  expect(first.headers.get('cache-control')).toBe('private, no-cache, no-transform');
   expect(calls).toHaveLength(2);
   expect(calls).toContainEqual(expect.objectContaining({ missingIds: [geo], path: expect.stringContaining('@acme/geo-kit@2.0.0/') }));
   expect(calls).toContainEqual(expect.objectContaining({ missingIds: [split], path: expect.stringContaining('@mosetta/experiments@2.0.0/') }));
