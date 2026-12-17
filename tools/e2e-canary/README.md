@@ -31,6 +31,10 @@ pnpm install
 E2E_TARGET=prod pnpm run auth:capture
 ```
 
+## Run Isolation
+
+Stage canaries run one at a time per stage (`e2e-canary-stage-cf`, `e2e-canary-stage-vps`): the test owner holds a single site on each stage, and two runs at once compete for it. Each stage job records the code the stage serves before and after the suites (`scripts/stageCode.mjs`) and warns in the job log when a redeploy or a palette release changed it in between.
+
 ## Local Run
 
 ```bash

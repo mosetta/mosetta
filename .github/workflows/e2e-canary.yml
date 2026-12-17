@@ -36,7 +36,9 @@ on:
           - onboarding-agent
 
 concurrency:
-  group: e2e-canary-${{ github.event_name == 'workflow_run' && 'stage-vps' || inputs.target || 'prod' }}
+  # Production keeps one canary at a time for the whole run. The stages are serialized per stage by
+  # the stage job instead, so that a manual run for one stage does not wait for the other.
+  group: e2e-canary-${{ (github.event_name == 'schedule' || inputs.target == 'prod') && 'prod' || format('run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions:
@@ -59,6 +61,11 @@ jobs:
       )
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # One canary at a time per stage. The test owner holds a single site there, and two overlapping
+    # runs report a stage that changes under them — a redeploy, a palette release — not one build.
+    concurrency:
+      group: e2e-canary-${{ matrix.stage }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +98,12 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install chromium --with-deps
+      - name: Record the code the stage serves
+        if: steps.check.outputs.run == 'true'
+        working-directory: tools/e2e-canary
+        run: |
+          mkdir -p reports
+          node scripts/stageCode.mjs "$E2E_TARGET" | tee reports/stage-code-before.json
       - name: Run stage E2E suites (${{ matrix.stage }})
         if: steps.check.outputs.run == 'true'
         working-directory: tools/e2e-canary
@@ -147,6 +160,14 @@ jobs:
             FAIL=1
           fi
           exit $FAIL
+      - name: Report whether the stage changed during the suites
+        if: always() && steps.check.outputs.run == 'true'
+        working-directory: tools/e2e-canary
+        run: |
+          node scripts/stageCode.mjs "$E2E_TARGET" > reports/stage-code-after.json
+          if [ -f reports/stage-code-before.json ]; then
+            node scripts/stageCode.mjs --diff reports/stage-code-before.json reports/stage-code-after.json | tee reports/stage-code-diff.json
+          fi
       - name: Upload stage E2E summary & sanitized reports
         if: always() && steps.check.outputs.run == 'true'
         uses: actions/upload-artifact@v7
@@ -155,6 +176,9 @@ jobs:
           path: |
             tools/e2e-canary/reports/stage-summary.json
             tools/e2e-canary/reports/parity-${{ matrix.stage }}.json
+            tools/e2e-canary/reports/stage-code-before.json
+            tools/e2e-canary/reports/stage-code-after.json
+            tools/e2e-canary/reports/stage-code-diff.json
             tools/e2e-canary/api-smoke-report.json
             tools/e2e-canary/playwright-report-sanitized
           if-no-files-found: ignore
