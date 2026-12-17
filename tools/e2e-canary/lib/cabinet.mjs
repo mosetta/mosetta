@@ -37,7 +37,7 @@ export async function createSiteInCabinet(page, env, subdomain, { retireLeftover
     await expect(form).toBeVisible({ timeout: 20_000 });
   } catch (error) {
     const state = await page.evaluate(() => ({
-      quota: document.querySelector('.cab-heading__count')?.textContent,
+      quota: document.querySelector('header.cab-page-header')?.textContent?.trim() ?? null,
       notice: [...document.querySelectorAll('p.cab-quiet')].map((element) => element.textContent?.slice(0, 160)),
       temporarySites: [...document.querySelectorAll('article.cab-card[data-project^="e2e-"]')]
         .map((element) => element.getAttribute('data-project')),

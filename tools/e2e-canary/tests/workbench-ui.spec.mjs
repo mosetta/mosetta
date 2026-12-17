@@ -250,9 +250,10 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await createSiteInCabinet(ownerPage, env, subdomain);
         siteCreated = true;
 
-        // Cabinet Home limit-reached UI (testowner has project_limit = 1).
+        // Cabinet Home limit-reached UI (testowner has project_limit = 1). The "{owned} of {limit} created"
+        // quota is rendered in the page header (a console Badge since @mosetta/platform@0.0.79).
         await ownerPage.goto(`${env.platformOrigin}/`, { waitUntil: 'domcontentloaded' });
-        await expect(ownerPage.locator('.cab-heading__count')).toContainText(/1 of 1 created/i, { timeout: 30_000 });
+        await expect(ownerPage.locator('header.cab-page-header')).toContainText(/1 of 1 created/i, { timeout: 30_000 });
         await expect(ownerPage.getByTestId('cab-new-site')).toHaveCount(0);
         await expect(ownerPage.getByTestId('cab-move-site')).toHaveCount(0);
         await expect(ownerPage.locator('p.cab-quiet')).toContainText(/You have created all 1 of your sites/i);
