@@ -1,0 +1,31 @@
+{
+  "name": "@mosetta/db-kit",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "Portable data helpers over IDatabase: optimistic-locking DocumentCollection, cursor pagination, and typed ActionErrors.",
+  "type": "module",
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": "./src/db-kit.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mosetta/server-action": "workspace:*"
+  },
+  "devDependencies": {
+    "@mosetta/testing": "workspace:*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/db-kit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

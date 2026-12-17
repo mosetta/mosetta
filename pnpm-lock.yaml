@@ -335,6 +335,16 @@ importers:
         specifier: workspace:*
         version: link:../cli
 
+  packages/db-kit:
+    dependencies:
+      '@mosetta/server-action':
+        specifier: workspace:*
+        version: link:../server-action
+    devDependencies:
+      '@mosetta/testing':
+        specifier: workspace:*
+        version: link:../testing
+
   packages/dev-runtime:
     dependencies:
       '@mosetta/content':
