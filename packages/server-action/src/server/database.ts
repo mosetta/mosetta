@@ -40,6 +40,7 @@
  * ```
  */
 
+import { Errors } from '@mosetta/core';
 import { SingleDiToken } from '@mosetta/di';
 import { ServerActionInvariantError } from '../errors';
 
@@ -187,6 +188,58 @@ class PreparedStatement implements IPreparedStatement {
   }
 }
 
+/**
+ * Completed migration keys memoized for the lifetime of an isolate per underlying `IDatabaseRpc`.
+ * Only completed keys are shared across request-scoped `IDatabase` handles so in-flight I/O
+ * promises are never shared across request contexts.
+ */
+const COMPLETED_MIGRATIONS = new WeakMap<object, Set<string>>();
+
+function migrationCacheKey(migrations: readonly IMigration[]): string {
+  return JSON.stringify(migrations.map((step) => step.name));
+}
+
+function recordCompletedMigration(rpc: object, key: string): void {
+  let done = COMPLETED_MIGRATIONS.get(rpc);
+  if (!done) {
+    done = new Set();
+    COMPLETED_MIGRATIONS.set(rpc, done);
+  }
+  done.add(key);
+}
+
+function createMemoizedMigrate(rpc: IDatabaseRpc): IDatabase['migrate'] {
+  const inFlight = new Map<string, Promise<string[]>>();
+  return async function migrate(migrations: readonly IMigration[]): Promise<{ applied: string[] }> {
+    if (typeof rpc.migrate !== 'function') {
+      throw new ServerActionInvariantError('DATABASE_MIGRATIONS_UNSUPPORTED', 'this host\'s database takes no migrations', {
+        status: 501,
+        exposure: 'internal',
+      });
+    }
+    const key = migrationCacheKey(migrations);
+    if (COMPLETED_MIGRATIONS.get(rpc)?.has(key)) return { applied: [] };
+    const pending = inFlight.get(key);
+    if (pending) {
+      await pending;
+      return { applied: [] };
+    }
+    const tracked = Promise.resolve().then(() => rpc.migrate(migrations)).then(
+      (applied) => {
+        recordCompletedMigration(rpc, key);
+        if (inFlight.get(key) === tracked) inFlight.delete(key);
+        return applied;
+      },
+      (caught: unknown) => {
+        if (inFlight.get(key) === tracked) inFlight.delete(key);
+        throw Errors.toError(caught);
+      },
+    );
+    inFlight.set(key, tracked);
+    return { applied: await tracked };
+  };
+}
+
 /** the D1-shaped client over the stub the host granted — or, without one, a client that says so */
 export function databaseOf(binding: unknown): IDatabase {
   const rpc = binding as IDatabaseRpc | null | undefined;
@@ -203,15 +256,7 @@ export function databaseOf(binding: unknown): IDatabase {
   }
   return {
     prepare: (sql) => new PreparedStatement(rpc, sql),
-    async migrate(migrations) {
-      if (typeof rpc.migrate !== 'function') {
-        throw new ServerActionInvariantError('DATABASE_MIGRATIONS_UNSUPPORTED', 'this host\'s database takes no migrations', {
-          status: 501,
-          exposure: 'internal',
-        });
-      }
-      return { applied: await rpc.migrate(migrations) };
-    },
+    migrate: createMemoizedMigrate(rpc),
     async batch<T>(statements: IPreparedStatement[]) {
       const asked = statements.map((s) => {
         if (!(s instanceof PreparedStatement)) {

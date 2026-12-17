@@ -89,6 +89,92 @@ describe('the database client', () => {
     await expect(databaseOf(older).migrate(steps), 'a stub without the word').rejects.toThrow(/takes no migrations/);
   });
 
+  it('migrate memoizes completed migration sets per database instance and across request handles', async () => {
+    let calls = 0;
+    const rpc: IDatabaseRpc = {
+      query: () => Promise.resolve(answer([], [])),
+      batch: () => Promise.resolve([]),
+      migrate: (steps) => {
+        calls += 1;
+        return Promise.resolve(steps.map((s) => s.name));
+      },
+    };
+    const stepsV1 = [{ name: '0001_init', sql: 'CREATE TABLE a (x)' }];
+    const stepsV2 = [...stepsV1, { name: '0002_more', sql: 'CREATE TABLE b (y)' }];
+    const db = databaseOf(rpc);
+
+    // Concurrent calls on the same db handle deduplicate into one RPC call
+    const [first, concurrent] = await Promise.all([db.migrate(stepsV1), db.migrate(stepsV1)]);
+    expect(first).toEqual({ applied: ['0001_init'] });
+    expect(concurrent).toEqual({ applied: [] });
+    expect(calls).toBe(1);
+
+    // Sequential repeat on the same handle and on a fresh request handle over the same binding
+    expect(await db.migrate(stepsV1)).toEqual({ applied: [] });
+    expect(await databaseOf(rpc).migrate(stepsV1)).toEqual({ applied: [] });
+    expect(calls).toBe(1);
+
+    // Adding a new migration name uses a distinct cache key and runs rpc.migrate again
+    expect(await db.migrate(stepsV2)).toEqual({ applied: ['0001_init', '0002_more'] });
+    expect(calls).toBe(2);
+    expect(await db.migrate(stepsV2)).toEqual({ applied: [] });
+    expect(calls).toBe(2);
+  });
+
+  it('migrate evicts failed attempts so subsequent calls retry', async () => {
+    let attempts = 0;
+    const rpc: IDatabaseRpc = {
+      query: () => Promise.resolve(answer([], [])),
+      batch: () => Promise.resolve([]),
+      migrate: () => {
+        attempts += 1;
+        if (attempts === 1) return Promise.reject(new Error('transient sqlite lock'));
+        return Promise.resolve(['0001_init']);
+      },
+    };
+    const steps = [{ name: '0001_init', sql: 'CREATE TABLE a (x)' }];
+    const db = databaseOf(rpc);
+
+    await expect(db.migrate(steps)).rejects.toThrow(/transient sqlite lock/);
+    expect(attempts).toBe(1);
+
+    // Retry succeeds and is then memoized
+    expect(await db.migrate(steps)).toEqual({ applied: ['0001_init'] });
+    expect(attempts).toBe(2);
+    expect(await db.migrate(steps)).toEqual({ applied: [] });
+    expect(attempts).toBe(2);
+  });
+
+  it('migrate does not share cache between distinct database instances', async () => {
+    let callsA = 0;
+    let callsB = 0;
+    const makeRpc = (onCall: () => void): IDatabaseRpc => ({
+      query: () => Promise.resolve(answer([], [])),
+      batch: () => Promise.resolve([]),
+      migrate: (steps) => {
+        onCall();
+        return Promise.resolve(steps.map((s) => s.name));
+      },
+    });
+    const steps = [{ name: '0001_init', sql: 'CREATE TABLE a (x)' }];
+    const dbA = databaseOf(makeRpc(() => {
+      callsA += 1;
+    }));
+    const dbB = databaseOf(makeRpc(() => {
+      callsB += 1;
+    }));
+
+    expect(await dbA.migrate(steps)).toEqual({ applied: ['0001_init'] });
+    expect(await dbB.migrate(steps)).toEqual({ applied: ['0001_init'] });
+    expect(callsA).toBe(1);
+    expect(callsB).toBe(1);
+
+    expect(await dbA.migrate(steps)).toEqual({ applied: [] });
+    expect(await dbB.migrate(steps)).toEqual({ applied: [] });
+    expect(callsA).toBe(1);
+    expect(callsB).toBe(1);
+  });
+
   it('without a grant every call says there is no database here', async () => {
     const db = databaseOf(undefined);
     expect(() => db.prepare('SELECT 1')).toThrow(/no database here/);
