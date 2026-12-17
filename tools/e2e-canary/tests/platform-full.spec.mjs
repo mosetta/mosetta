@@ -5,7 +5,7 @@ import { attachPageDiagnostics } from '../lib/diagnostics.mjs';
 import { acceptInvitationInBrowser, mintProjectProgramToken, signInWithWorkOs } from '../lib/auth.mjs';
 import { createSiteInCabinet, retireSiteInCabinet, verifyCabinetSiteSettings } from '../lib/cabinet.mjs';
 import { deployCanaryPalette, verifyMcpSession } from '../lib/paletteDeploy.mjs';
-import { insertFromBlockPicker, openSelectedBlockSettings, pickSelectOption, publishCurrentDraft, selectWorkbenchScope, setSiteSecretsInWorkbench, waitForCanvasReady, waitForDraftSaved } from '../lib/workbench.mjs';
+import { insertFromBlockPicker, pickSelectOption, publishCurrentDraft, selectWorkbenchScope, setSiteSecretsInWorkbench, waitForCanvasReady, waitForDraftSaved } from '../lib/workbench.mjs';
 
 test.describe('Mosetta Full Platform E2E Canary', () => {
   test('exercises cabinet, secrets, palette deploy, workbench, prefabs, media, preview, RBAC (2 users), and cleanup', async ({ browser }, testInfo) => {
@@ -140,9 +140,19 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         // Insert Image block and upload a private PNG.
         await insertFromBlockPicker(ownerPage, { query: 'image', kind: 'component' });
 
-        // Open settings of the newly selected Image block and upload our synthetic PNG.
+        // The settings of the newly selected Image block open by their own button. The outline appears
+        // once the block has a box; until then the canvas shows the settings by itself and withdraws
+        // them when the box arrives. The button belongs to that closed state, and settings opened by
+        // it stay open through the upload, the review and the preview.
         await waitForCanvasReady(ownerPage);
-        const settingsPopover = await openSelectedBlockSettings(ownerPage);
+        const settingsButton = ownerPage.getByTestId('inspector-settings-button');
+        await expect(settingsButton).toBeVisible({ timeout: 45_000 });
+        await expect(settingsButton).toHaveAttribute('aria-pressed', 'false');
+        const settingsPopover = ownerPage.getByTestId('canvas-settings');
+        await expect(settingsPopover).toBeHidden();
+        await settingsButton.click();
+        await expect(settingsPopover).toBeVisible({ timeout: 20_000 });
+        await expect(settingsButton).toHaveAttribute('aria-pressed', 'true');
         const uploadInput = settingsPopover.locator('input[type="file"][data-field="upload"]');
         await expect(uploadInput).toBeAttached({ timeout: 20_000 });
         await uploadInput.setInputFiles({
@@ -175,11 +185,8 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
           await previewTab.close();
         }
 
-        // Now publish the picture itself, then publish /probe.
-        if (!(await settingsPopover.isVisible())) {
-          await ownerPage.getByTestId('inspector-settings-button').click();
-          await expect(settingsPopover).toBeVisible({ timeout: 20_000 });
-        }
+        // Now publish the picture itself, then publish /probe. The settings opened by the button are still open.
+        await expect(settingsPopover).toBeVisible({ timeout: 20_000 });
         await expect(publishPictureBtn).toBeVisible({ timeout: 20_000 });
         await publishPictureBtn.click();
         await expect(settingsPopover.locator('[data-upload-status]')).toContainText(/File published/i, { timeout: 45_000 });
@@ -347,20 +354,22 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         // Negative check: Editor attempting to see or create pages in Common (outside Blog Editor role) must be refused.
         await editorPage.getByTestId('workbench-nav-pages').click();
         await expect(editorPage.getByTestId('pages-panel')).toBeVisible({ timeout: 30_000 });
-        const scopePickerOptions = await editorPage.getByTestId('workbench-scope-picker').locator('option').allInnerTexts().catch(() => []);
-        if (scopePickerOptions.some((text) => text.trim().toLowerCase() === 'common')) {
+        // The stage hosts declare scopes, and Common is among them for every member. Production keeps
+        // the check behind the scope list its host actually offers.
+        const offeredScopes = await editorPage.getByTestId('workbench-scope-picker').locator('option').allInnerTexts().catch(() => []);
+        if (env.target !== 'prod' || offeredScopes.some((text) => text.trim().toLowerCase() === 'common')) {
           await selectWorkbenchScope(editorPage, 'Common');
           await expect(editorPage.locator('li[data-test-id="pages-route"][data-pattern="/probe"]')).toHaveCount(0);
-          if (await editorPage.getByTestId('pages-panel-create').isVisible()) {
-            editorDiag.ignorePattern('/createPage');
-            await editorPage.getByTestId('pages-panel-create').click();
-            const deniedModal = editorPage.getByTestId('pages-create-modal');
-            await expect(deniedModal).toBeVisible({ timeout: 15_000 });
-            await deniedModal.getByTestId('pages-create-input').fill('/denied-common');
-            await deniedModal.getByTestId('pages-create-submit').click();
-            await expect(deniedModal).toContainText(/CONTENT_COMMAND_REFUSED|forbidden|refused/i, { timeout: 20_000 });
-            await deniedModal.locator('button').filter({ hasText: /cancel|close/i }).first().click().catch(() => editorPage.keyboard.press('Escape'));
-          }
+          // The panel offers its create button to every member; the host is what refuses the command.
+          editorDiag.ignorePattern('/createPage');
+          await expect(editorPage.getByTestId('pages-panel-create')).toBeVisible();
+          await editorPage.getByTestId('pages-panel-create').click();
+          const deniedModal = editorPage.getByTestId('pages-create-modal');
+          await expect(deniedModal).toBeVisible({ timeout: 15_000 });
+          await deniedModal.getByTestId('pages-create-input').fill('/denied-common');
+          await deniedModal.getByTestId('pages-create-submit').click();
+          await expect(deniedModal).toContainText(/CONTENT_COMMAND_REFUSED|forbidden|refused/i, { timeout: 20_000 });
+          await deniedModal.locator('button').filter({ hasText: /cancel|close/i }).first().click().catch(() => editorPage.keyboard.press('Escape'));
         }
 
         editorDiag.assertClean('editor RBAC session');
