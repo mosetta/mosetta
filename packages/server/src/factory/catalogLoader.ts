@@ -138,18 +138,32 @@ function mergeSourceEntities(options: {
   return [...merged.values()];
 }
 
-async function readSourceCatalog(options: IReadSourceOptions): Promise<ITileDescriptor[] | null> {
+interface ISourceCatalogRead {
+  readonly entities: ITileDescriptor[];
+  readonly latest: ReadonlyMap<string, string>;
+}
+
+function latestByPackageOf(index: IStoreIndex, allowed: ReadonlySet<string> | null): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [pkg, entry] of Object.entries(index.palettes)) {
+    if (allowed && !allowed.has(pkg)) continue;
+    if (entry.latest) out.set(pkg, entry.latest);
+  }
+  return out;
+}
+
+async function readSourceCatalog(options: IReadSourceOptions): Promise<ISourceCatalogRead | null> {
   const handle = options.manager.pickIn(options.source, options.store, 'get');
-  if (!handle) return [];
+  if (!handle) return { entities: [], latest: new Map() };
   try {
     if (options.isDraft) {
       const entities = await readManifestFile({ handle, key: RELEASE_MANIFEST_NAME, immutable: false });
-      return entities ? [...entities] : null;
+      return entities ? { entities: [...entities], latest: new Map() } : null;
     }
     const indexRes = await handle.get(STORE_INDEX_KEY);
     if (indexRes.status === 404) {
       await indexRes.body?.cancel();
-      return [];
+      return { entities: [], latest: new Map() };
     }
     if (!indexRes.ok) {
       await indexRes.body?.cancel();
@@ -162,7 +176,8 @@ async function readSourceCatalog(options: IReadSourceOptions): Promise<ITileDesc
     const lists = await Promise.all(
       keys.map((key) => readManifestFile({ handle, key, cache: options.manifestCache, immutable: true })),
     );
-    return mergeSourceEntities({ lists, index, allowed, includePrefabs: options.store === 'public-code' });
+    const entities = mergeSourceEntities({ lists, index, allowed, includePrefabs: options.store === 'public-code' });
+    return entities ? { entities, latest: latestByPackageOf(index, allowed) } : null;
   } catch {
     // fallback: unreachable code store returns null so caller serves previous catalog rather than caching empty
     return null;
@@ -181,16 +196,18 @@ export async function mergeSiteCatalogs(options: {
   const { manager, registry, selector, override, neededVersions, manifestCache } = options;
   const draftOf = new Map((override?.rules ?? []).map((rule) => [draftSourceOf(rule.namespace, rule.draft), rule]));
   const sources = tileHostsOf(registry);
-  const parts = await Promise.all(sources.map(async (key): Promise<{ key: string; public: ITileDescriptor[] | null; private: ITileDescriptor[] | null; over?: string }> => {
+  const parts = await Promise.all(sources.map(async (key): Promise<{ key: string; public: ITileDescriptor[] | null; private: ITileDescriptor[] | null; privateLatest: ReadonlyMap<string, string>; over?: string }> => {
     const draft = draftOf.get(key);
     const isDraft = Boolean(draft);
     const [pub, priv] = await Promise.all([
       readSourceCatalog({ manager, registry, source: key, store: 'public-code', isDraft, neededVersions, manifestCache }),
       readSourceCatalog({ manager, registry, source: key, store: 'private-code', isDraft, neededVersions, manifestCache }),
     ]);
-    if (!draft || pub === null || priv === null) return { key, public: pub, private: priv };
+    if (!draft || pub === null || priv === null) {
+      return { key, public: pub?.entities ?? null, private: priv?.entities ?? null, privateLatest: priv?.latest ?? new Map() };
+    }
     const over = baseHostKeyFor(registry, draft.namespace);
-    return { key, ...overlayOf(override!, draft.namespace, draft.draft, { public: pub, private: priv }), over };
+    return { key, ...overlayOf(override!, draft.namespace, draft.draft, { public: pub.entities, private: priv.entities }), privateLatest: new Map(), over };
   }));
   if (parts.some((part) => part.public === null || part.private === null)) return null;
   const merged = mergeTileHosts(parts.map((part) => ({ key: part.key, public: part.public!, private: part.private!, ...(part.over ? { over: part.over } : {}) })));
@@ -215,6 +232,7 @@ export async function mergeSiteCatalogs(options: {
       };
     }),
     privateTileHostOf: merged.private.tileHostOf,
+    privateLatestOf: new Map(parts.map((part) => [part.key, part.privateLatest])),
     privateCatalog: tileDescriptorsOf(merged.private.entities),
     offers: new Map(merged.private.entities.flatMap((entity) => {
       const offers = descriptorOffers(entity);

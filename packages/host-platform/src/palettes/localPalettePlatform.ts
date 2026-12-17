@@ -15,6 +15,7 @@ import type { IExternalTileHostsHere } from '../platform/externalTileHostsHttp';
 import { editorRecovery, RECOVERY_PATH } from '../platform/editorRecovery';
 import { handlePaletteCapabilities, PALETTE_CAPABILITIES_PATH, paletteReleaseNeedsConsent } from '../platform/paletteCapabilitiesHttp';
 import { handlePaletteExtensions, PALETTE_EXTENSIONS_PATH } from '../platform/paletteExtensionsHttp';
+import { handlePaletteServerVersions, PALETTE_SERVER_VERSIONS_PATH } from '../platform/paletteServerVersionsHttp';
 import { DISTRIBUTIONS_PATH, handlePalettesSwitch } from '../platform/palettesSwitch';
 import { palettesKeyOf, platformDistributionsOf } from '../platform/provisioningStores';
 import { renderDisabledOf } from './installedServices';
@@ -39,6 +40,7 @@ export interface ILocalPaletteRequest {
   readonly paletteKey: string;
   readonly disabled: readonly string[];
   readonly disabledExtensions: readonly IDisabledExtension[];
+  readonly retiredPaletteVersions: readonly string[];
   readonly renderDisabled: readonly string[];
   readonly admit: TProjectCapabilityAdmission;
   nativePolicy(palette: string, version: string): Promise<{ serverAllowed: boolean; needsConsent: boolean }>;
@@ -56,6 +58,7 @@ export function isLocalPaletteRoute(pathname: string): boolean {
     || pathname === EXTERNAL_TILE_HOSTS_PATH
     || pathname === PALETTE_CAPABILITIES_PATH
     || pathname === PALETTE_EXTENSIONS_PATH
+    || pathname === PALETTE_SERVER_VERSIONS_PATH
     || pathname.startsWith(EXTERNAL_CODE_PATH);
 }
 
@@ -161,6 +164,7 @@ export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror:
         paletteKey: palettesKeyOf(project),
         disabled: project.disabledDistributions ?? [],
         disabledExtensions: project.disabledExtensions ?? [],
+        retiredPaletteVersions: project.retiredPaletteVersions ?? [],
         renderDisabled: renderDisabledOf(project),
         admit: projectCapabilityAdmissionOf(() => Promise.resolve(project)),
         async nativePolicy(palette, version) {
@@ -193,6 +197,7 @@ export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror:
             set: (disabled) => registry.setDisabledDistributions(PROJECT_ID, disabled),
           }, true);
           if (pathname === PALETTE_EXTENSIONS_PATH) return handlePaletteExtensions(request, ports.paletteExtensions, true);
+          if (pathname === PALETTE_SERVER_VERSIONS_PATH) return handlePaletteServerVersions(request, ports.paletteServerVersions, true);
           return pathname === EXTERNAL_TILE_HOSTS_PATH
             ? handleExternalTileHosts(request, { ...ports.externalTileHosts, ...pages }, { manage: true, owner: true, publish: true })
             : handlePaletteCapabilities(request, ports.paletteCapabilities, true);

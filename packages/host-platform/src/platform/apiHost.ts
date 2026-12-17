@@ -39,19 +39,11 @@ import {
 } from './apiConfig';
 import type { IApiHost, IPublishTarget, TEnsurePaletteOutcome } from './apiConfig';
 import { handleSourcesRoute } from './apiSources';
+import { serveApiProjectPaletteRoute } from './apiProjectPalettes';
 
 export {
-  ApiConfigError,
-  ApiModules,
-  PALETTE_ID_HEADER,
-  PALETTES_KEY,
-  PROJECT_HEADER,
-  apiPaletteProject,
-  codePublishPhase,
-  paletteTarget,
-  paletteTargetName,
-  parsePaletteTemplate,
-  parsePublishTargets,
+  ApiConfigError, ApiModules, PALETTE_ID_HEADER, PALETTES_KEY, PROJECT_HEADER,
+  apiPaletteProject, codePublishPhase, paletteTarget, paletteTargetName, parsePaletteTemplate, parsePublishTargets,
 };
 export type { IApiHost, IPublishTarget, TEnsurePaletteOutcome };
 
@@ -268,6 +260,8 @@ async function serveAvailableApi(request: Request, host: IApiHost): Promise<Resp
   }
   const forgeResponse = await serveForgeProxy(request, host, url.pathname);
   if (forgeResponse) return forgeResponse;
+  const projectPaletteResponse = await serveApiProjectPaletteRoute(request, host, url.pathname);
+  if (projectPaletteResponse) return projectPaletteResponse;
 
   const route = matchApiRoute(url.pathname);
   if (!route) return failResponse(404, 'NOT_HERE', 'no such address on the API');

@@ -158,6 +158,7 @@ export function projectConfigFor(
     },
     disabledDistributions: project.disabledDistributions ?? [],
     disabledExtensions: project.disabledExtensions,
+    retiredPaletteVersions: project.retiredPaletteVersions ?? [],
     renderDisabled: renderDisabledOf(project),
     databaseGrant: ports.databaseGrant,
     clientIp: ports.clientIp,

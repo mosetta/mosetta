@@ -26,6 +26,7 @@ import { overriddenReference } from './previewOverride';
 import type { TOverrides } from './previewOverride';
 
 export { ACTION_ROUTE_PREFIX, BlueprintManifestUnreadable, parseServerActionRoute };
+export { RETIRED_VERSIONS_HEADER, retiredVersionsOf } from './factory/actionVersionGate';
 
 /** the live site of a project: every page, one isolate per engine and set */
 export const SITE_PREFIX = 'site:';
@@ -89,6 +90,8 @@ export interface IFactoryTileDescriptor {
   readonly sources?: readonly ITileHostBase[];
   /** a private entity's id → the source it is read from; absent from it — not the site's */
   readonly privateTileHostOf?: ReadonlyMap<string, string>;
+  /** Per-source `pkg -> latest` map read from each non-draft private `index.json`. */
+  readonly privateLatestOf?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** The same trusted private catalogue used to choose the actual routed monolith. */
   readonly privateCatalog?: TTileDescriptors;
   /** in a look with overrides: the blocks led to their drafts' versions */

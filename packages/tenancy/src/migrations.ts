@@ -277,4 +277,7 @@ CREATE INDEX media_publications_url_idx
 CREATE INDEX media_saved_final_key_idx
   ON media_saved_resources(project_id, final_key);
 ` },
+  { name: '0020_retired_palette_versions', sql: `-- Emergency-retired legacy palette versions (\`pkg@ver\` JSON array) blocked from direct ServerAction calls.
+ALTER TABLE projects ADD COLUMN retired_palette_versions TEXT;
+` },
 ];

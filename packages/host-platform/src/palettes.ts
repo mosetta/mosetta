@@ -1,6 +1,14 @@
 export { ExternalTileHostPolicy } from './palettes/externalTileHostPolicy';
 export { paletteReleaseOffersOf } from './palettes/paletteReleaseOffers';
 export type { IPaletteActionOffer, IPaletteReleaseOffers, TReadExternalPaletteOffers } from './palettes/paletteReleaseOffers';
+export { computeLegacyServerVersions, readPaletteServerVersions } from './palettes/paletteServerVersions';
+export type {
+  ILegacyServerVersion,
+  ILegacyVersionEndpointRef,
+  ILegacyVersionPageRef,
+  ILegacyVersionPrefabRef,
+  IPaletteServerVersionsSummary,
+} from './palettes/paletteServerVersions';
 export type {
   IExternalTileHostUrlOptions,
   TCatalogProbeResult,

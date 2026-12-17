@@ -17,6 +17,7 @@ import { apiCallerJson } from '../platform/apiAccess';
 import type { IApiIdentity } from '../platform/apiAccess';
 import { apiPaletteProject, codePublishPhase, paletteTarget, serveApi } from '../platform/apiHost';
 import type { IApiHost, IPublishTarget } from '../platform/apiHost';
+import { PALETTE_SERVER_VERSIONS_PATH } from '../platform/paletteServerVersionsHttp';
 import { runBuildRequest } from '../platform/buildCoordinator';
 import type { IPortableSitesConfig } from './apiWiringConfig';
 import { assertOkForwardResponse } from './apiWiringReach';
@@ -129,6 +130,30 @@ function forgeCacheOf(targets: ReadonlyMap<string, IPublishTarget>): IForgeArtif
   return cached;
 }
 
+function forwardProjectServerVersionsOf(
+  sites: IPortableSitesConfig,
+  identity: IApiIdentity,
+  options?: IApiReachNetworkOptions,
+): NonNullable<IApiHost['forwardProjectServerVersions']> {
+  return async ({ project, route, request }) => {
+    const scheme = options?.scheme ?? 'https';
+    const query = new URLSearchParams({ palette: route.palette });
+    if (route.kind === 'restore-version') query.set('version', route.version);
+    const targetUrl = `${scheme}://${project.subdomain}.${sites.projectsDomain}${PALETTE_SERVER_VERSIONS_PATH}?${query}`;
+    const method = route.kind === 'server-versions' ? 'GET' : route.kind === 'retire-version' ? 'POST' : 'DELETE';
+    const body = method === 'POST' ? await request.text() : undefined;
+    const inner = new Request(targetUrl, {
+      method,
+      headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+      ...(body !== undefined ? { body } : {}),
+    });
+    const clientIpHeader = options?.clientIpHeader ?? 'cf-connecting-ip';
+    const address = options?.clientIp ? options.clientIp(request) : (request.headers.get('cf-connecting-ip') ?? undefined);
+    if (address) inner.headers.set(clientIpHeader, address);
+    return identity.forward(inner, (forwarded) => (sites.platform ? sites.platform.fetch(forwarded) : fetch(forwarded)));
+  };
+}
+
 /** Assembles the portable IApiHost facade for serveApi(). */
 export function createApiHost(
   ...args: [ready: IPortableApiReady, ctx: IHostContext | undefined, identity: IApiIdentity, options?: IApiReachNetworkOptions]
@@ -213,6 +238,7 @@ export function createApiHost(
       }
       : null,
     ...(forgeCache ? { forge: { cache: forgeCache } } : {}),
+    forwardProjectServerVersions: ready.sites ? forwardProjectServerVersionsOf(ready.sites, identity, options) : null,
   };
 }
 

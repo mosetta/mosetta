@@ -75,6 +75,8 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
   setPublicOrigin(id: string, origin: string | null): Promise<boolean>;
   /** the namespaces the project disconnects (an empty list connects every one); false — no such project or not namespaces */
   setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean>;
+  /** the legacy `pkg@ver` releases retired from ServerAction calls; false — no such project or invalid entries */
+  setRetiredPaletteVersions(id: string, versions: readonly string[]): Promise<boolean>;
 
   /** the tile palette of this brand, or null */
   palette(brand: string): Promise<IPaletteRecord | null>;

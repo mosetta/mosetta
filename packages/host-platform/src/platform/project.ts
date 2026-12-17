@@ -28,6 +28,8 @@ import { handlePaletteCapabilities, PALETTE_CAPABILITIES_PATH } from './paletteC
 import type { IPaletteCapabilitiesHere } from './paletteCapabilitiesHttp';
 import { handlePaletteExtensions, PALETTE_EXTENSIONS_PATH } from './paletteExtensionsHttp';
 import type { IPaletteExtensionsHere } from './paletteExtensionsHttp';
+import { handlePaletteServerVersions, PALETTE_SERVER_VERSIONS_PATH } from './paletteServerVersionsHttp';
+import type { IPaletteServerVersionsHere } from './paletteServerVersionsHttp';
 import {
   handleSiteExport,
   handleSiteImport,
@@ -42,7 +44,7 @@ import { handleRepositories, REPOSITORIES_PATH } from './resources';
 import { approvedForge, handleForgeAsset } from './forgeAssets';
 import type { IRepositoryReach } from './resources';
 
-export { edgeCache, PROJECT_PATH, VISITOR_BODY_MAX, withDisabledDistributions, withDraftAccess, withPublicOrigin } from '../host/host';
+export { edgeCache, PROJECT_PATH, VISITOR_BODY_MAX, withDisabledDistributions, withDraftAccess, withPublicOrigin, withRetiredVersions } from '../host/host';
 
 export const FORGE_PREFIX = '/__mosetta__/forge';
 
@@ -105,6 +107,7 @@ export interface IProjectConfig extends IHostConfig {
   readonly externalTileHosts?: IExternalTileHostsHere | null;
   readonly paletteCapabilities?: IPaletteCapabilitiesHere | null;
   readonly paletteExtensions?: IPaletteExtensionsHere | null;
+  readonly paletteServerVersions?: IPaletteServerVersionsHere | null;
   /** portable single-site .tar.gz export/import port; absent — returns 501 */
   readonly sitePortability?: ISitePortabilityHere | null;
   /** custom domains attached to this project; absent — returns 501 */
@@ -138,6 +141,7 @@ const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
   [EXTERNAL_TILE_HOSTS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleExternalTileHosts(request, config.externalTileHosts, { manage: mayHere(config, session.sub, 'palettes.manage') || mayHere(config, session.sub, 'content.edit', 'common'), owner: ownsHere(config, session.sub), publish: mayHere(config, session.sub, 'content.publish', 'common') })),
   [PALETTE_CAPABILITIES_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteCapabilities(request, config.paletteCapabilities, ownsHere(config, session.sub))),
   [PALETTE_EXTENSIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteExtensions(request, config.paletteExtensions, ownsHere(config, session.sub))),
+  [PALETTE_SERVER_VERSIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteServerVersions(request, config.paletteServerVersions, ownsHere(config, session.sub) || mayHere(config, session.sub, 'palettes.manage'))),
   [SITE_EXPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteExport(request, config.sitePortability, ownsHere(config, session.sub))),
   [SITE_IMPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteImport(request, config.sitePortability, ownsHere(config, session.sub))),
   [DOMAINS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectDomains(request, config.domains, {

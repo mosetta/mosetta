@@ -33,6 +33,7 @@ import {
   withDraftAccess,
   withPrivatePage,
   withPublicOrigin,
+  withRetiredVersions,
 } from './hostHeaders';
 import { handleExtensionPointHttp, isExtensionPointRequest, queryExtensionPoint } from './extensionPointBroker';
 import { previewNoticePage } from './hostPreviewDoors';
@@ -63,6 +64,7 @@ export {
   withDisabledExtensions,
   withDraftAccess,
   withPublicOrigin,
+  withRetiredVersions,
 };
 export type { IHostExtension };
 
@@ -174,10 +176,10 @@ function prepareRunnerInward(
     scopeIds: config.scopeIds ?? ['common'],
   });
   const isPrivatePage = !url.pathname.startsWith('/api/server-action/') && isEditingSurface(url, config);
-  return withDefaultIcon(withLook(withPrivatePage(withDraftAccess(withDisabledExtensions(withDisabledDistributions(
+  return withDefaultIcon(withLook(withPrivatePage(withDraftAccess(withRetiredVersions(withDisabledExtensions(withDisabledDistributions(
     withPublicOrigin(identified, config.publicOrigin),
     disabledAtPath(url.pathname, config.disabledDistributions, config.renderDisabled),
-  ), config.disabledExtensions ?? []), options.hasPreview), isPrivatePage), options.lookKey));
+  ), config.disabledExtensions ?? []), config.retiredPaletteVersions ?? []), options.hasPreview), isPrivatePage), options.lookKey));
 }
 
 function keepActionAlive(request: Request, url: URL, config: IHostConfig): boolean {

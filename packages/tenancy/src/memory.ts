@@ -2,7 +2,7 @@
 // Single-threaded JS makes every operation atomic by construction.
 import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
-import { asDisabledDistributions, asPublicOrigin, limitOf, OWNER, projectPrefix, subdomainIssue } from './model';
+import { asDisabledDistributions, asPublicOrigin, asRetiredPaletteVersions, limitOf, OWNER, projectPrefix, subdomainIssue } from './model';
 import {
   IIdentity, IMember, IMembership, IPaletteRecord, IPerson, IProjectRecord,
   IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus,
@@ -131,10 +131,7 @@ export class MemoryRegistry implements IProjectRegistry {
       mode: input.mode ?? 'shared',
       storage: input.storage ?? { bucket: null, prefix: projectPrefix(id) },
       createdAt: this.now(),
-      publicOrigin: null,
-      disabledDistributions: [],
-      palettes: [],
-      servedPalettes: [],
+      publicOrigin: null, disabledDistributions: [], retiredPaletteVersions: [], palettes: [], servedPalettes: [],
     };
     this.projects.set(id, project);
     this.memberships.set(id, new Map<string, IRoleGrant[]>([[user.id, [{ roleId: OWNER }]]]));
@@ -230,6 +227,14 @@ export class MemoryRegistry implements IProjectRegistry {
     const value = asDisabledDistributions(namespaces);
     if (!project || value === null) return Promise.resolve(false);
     this.projects.set(id, { ...project, disabledDistributions: value });
+    return Promise.resolve(true);
+  }
+
+  setRetiredPaletteVersions(id: string, versions: readonly string[]): Promise<boolean> {
+    const project = this.projects.get(id);
+    const value = asRetiredPaletteVersions(versions);
+    if (!project || value === null) return Promise.resolve(false);
+    this.projects.set(id, { ...project, retiredPaletteVersions: value });
     return Promise.resolve(true);
   }
 

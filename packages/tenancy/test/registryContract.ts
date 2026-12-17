@@ -261,6 +261,23 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect(await registry.setDisabledDistributions('no-such-project', [])).toBe(false);
     });
 
+    it('a project retires legacy palette versions (pkg@ver) normalized, deduplicated, and sorted', async () => {
+      const registry = await make();
+      const alice = await signedPerson(registry, 'Alice');
+      await registry.setProjectLimit(alice, 1);
+      const result = await registry.create({ subdomain: 'acme', owner: alice });
+      if (!result.ok) throw new Error(result.message);
+      expect((await registry.bySubdomain('acme'))?.retiredPaletteVersions ?? []).toEqual([]);
+      expect(await registry.setRetiredPaletteVersions(result.project.id, ['@mosetta/blog-kit@0.0.12', 'acme@0.0.1', '@mosetta/blog-kit@0.0.12'])).toBe(true);
+      expect((await registry.byId(result.project.id))?.retiredPaletteVersions).toEqual(['@mosetta/blog-kit@0.0.12', 'acme@0.0.1']);
+      expect(await registry.setRetiredPaletteVersions(result.project.id, ['Not A Package@0.0.1'])).toBe(false);
+      expect(await registry.setRetiredPaletteVersions(result.project.id, ['@mosetta/blog-kit@live'])).toBe(false);
+      expect((await registry.byId(result.project.id))?.retiredPaletteVersions).toEqual(['@mosetta/blog-kit@0.0.12', 'acme@0.0.1']);
+      expect(await registry.setRetiredPaletteVersions(result.project.id, [])).toBe(true);
+      expect((await registry.byId(result.project.id))?.retiredPaletteVersions ?? []).toEqual([]);
+      expect(await registry.setRetiredPaletteVersions('no-such-project', [])).toBe(false);
+    });
+
     it('a project\'s own tile palette: its namespace as the brand, made once, attached to its site, gone with the project', async () => {
       const registry = await make();
       const alice = await signedPerson(registry, 'Alice');

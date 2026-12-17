@@ -125,6 +125,14 @@ export class CachedRegistry implements IProjectRegistry {
   async setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean> {
     const result = await this.inner.setDisabledDistributions(id, namespaces);
     this.cache.clear();
+    this.domainCache.clear();
+    return result;
+  }
+
+  async setRetiredPaletteVersions(id: string, versions: readonly string[]): Promise<boolean> {
+    const result = await this.inner.setRetiredPaletteVersions(id, versions);
+    this.cache.clear();
+    this.domainCache.clear();
     return result;
   }
 

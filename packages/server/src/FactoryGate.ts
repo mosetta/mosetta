@@ -33,7 +33,7 @@ import { createStoreCapability, storeGrantFor } from './storeGrant';
 import type { IRenderEnv, IResponseCache, IWorkerLoader } from './types';
 
 export type { TRequestExecution, IRequestExecution, IExecutionTarget } from './factory/requestExecution';
-export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
+export { DISABLED_DISTRIBUTIONS_HEADER, RETIRED_VERSIONS_HEADER, retiredVersionsOf } from './siteComposition';
 export { DISABLED_EXTENSIONS_HEADER, disabledExtensionsOf, encodeDisabledExtensions } from './ssr/extensions';
 export { selectExtensionPointCandidates } from './factory/extensionPointGate';
 export type { IExtensionPointCandidate } from './factory/extensionPointGate';

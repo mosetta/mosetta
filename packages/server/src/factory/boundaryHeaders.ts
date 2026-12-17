@@ -9,6 +9,7 @@ import { PREVIEW_OVERRIDE_HEADER } from '../previewOverride';
 import { graphOf } from '../scriptEntries';
 import { SITE_PREFIX, SITE_PREVIEW_PREFIX } from '../siteComposition';
 import type { IFactoryTileDescriptor } from '../siteComposition';
+import { RETIRED_VERSIONS_HEADER } from './actionVersionGate';
 
 export const COMPAT_DATE = '2024-11-01';
 export const COMPAT_FLAGS = ['nodejs_compat', 'enable_nodejs_fs_module', 'enable_nodejs_os_module', 'enable_request_signal'];
@@ -170,6 +171,7 @@ const INTERNAL_INWARD_HEADERS = [
   MATCHED_ROUTE_HEADER,
   MATCHED_PAGE_HEADER,
   PRIVATE_PAGE_HEADER,
+  RETIRED_VERSIONS_HEADER,
 ] as const;
 
 /** Builds request headers safe to forward into an isolate, removing trust-boundary cookies and internal headers. */

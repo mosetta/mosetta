@@ -2,7 +2,7 @@ import type { IDisabledExtension } from '@mosetta/core/internal';
 import { parseTileId } from '@mosetta/core/naming';
 import { DRAFT_ACCESS_HEADER, HostContextCodec, SITE_HEADER } from '@mosetta/server-action/core';
 import type { ISiteCode } from '@mosetta/server-action/core';
-import { DISABLED_DISTRIBUTIONS_HEADER, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions, PRIVATE_PAGE_HEADER } from '@mosetta/server/factoryGate';
+import { DISABLED_DISTRIBUTIONS_HEADER, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions, PRIVATE_PAGE_HEADER, RETIRED_VERSIONS_HEADER } from '@mosetta/server/factoryGate';
 import { PUBLIC_ORIGIN_HEADER } from '@mosetta/server/seo';
 import type { IResponseCache } from '@mosetta/server/types';
 import { crossOrigin } from './gateKeeper';
@@ -73,6 +73,17 @@ export function withDisabledDistributions(request: Request, namespaces: readonly
   const headers = new Headers(request.headers);
   headers.delete(DISABLED_DISTRIBUTIONS_HEADER);
   if (namespaces.length) headers.set(DISABLED_DISTRIBUTIONS_HEADER, namespaces.join(','));
+  return new Request(request, { headers });
+}
+
+/**
+ * Legacy palette releases (`pkg@ver`) emergency-retired by the project, set strictly by the host.
+ * Any incoming value from outside is always dropped.
+ */
+export function withRetiredVersions(request: Request, versions: readonly string[]): Request {
+  const headers = new Headers(request.headers);
+  headers.delete(RETIRED_VERSIONS_HEADER);
+  if (versions.length) headers.set(RETIRED_VERSIONS_HEADER, versions.join(','));
   return new Request(request, { headers });
 }
 

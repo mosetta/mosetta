@@ -3,9 +3,11 @@ import type { ConnectorHandle, IStoreConnector } from '@mosetta/stores';
 import type { IProjectRecord } from '@mosetta/tenancy';
 import { externalReadStore, readExternalManifest } from '../palettes/externalCodeStore';
 import { installedPaletteOffersOf, paletteReleaseOffersOf } from '../palettes/paletteReleaseOffers';
+import { readPaletteServerVersions } from '../palettes/paletteServerVersions';
 import type { IExternalTileHostsHere } from '../platform/externalTileHostsHttp';
 import type { IPaletteCapabilitiesHere } from '../platform/paletteCapabilitiesHttp';
 import type { IPaletteExtensionsHere } from '../platform/paletteExtensionsHttp';
+import type { IPaletteServerVersionsHere } from '../platform/paletteServerVersionsHttp';
 import type { IPortablePlatformConfig } from './platformWiringConfig';
 
 /** Binds palette catalog and capability changes to the same project and invalidation event. */
@@ -18,6 +20,7 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
   readonly externalTileHosts: IExternalTileHostsHere;
   readonly paletteCapabilities: IPaletteCapabilitiesHere;
   readonly paletteExtensions: IPaletteExtensionsHere;
+  readonly paletteServerVersions: IPaletteServerVersionsHere;
 } {
   const { providers, codeBase, catalogFetch } = input;
   const store = input.mirror ?? externalReadStore(providers, catalogFetch);
@@ -78,5 +81,21 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
       return saved;
     },
   };
-  return { externalTileHosts, paletteCapabilities, paletteExtensions };
+  const paletteServerVersions: IPaletteServerVersionsHere = {
+    read: ({ palette, source }) => readPaletteServerVersions({
+      providers,
+      project,
+      palette,
+      source,
+      readExternal: externalTileHosts.releaseOffers,
+      fetchImpl: catalogFetch,
+    }),
+    retired: () => project.retiredPaletteVersions ?? [],
+    setRetired: async (versions) => {
+      const saved = await platform.registry.setRetiredPaletteVersions(project.id, versions);
+      if (saved) invalidateProject();
+      return saved;
+    },
+  };
+  return { externalTileHosts, paletteCapabilities, paletteExtensions, paletteServerVersions };
 }

@@ -60,6 +60,8 @@ export { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './platform/ex
 export type { IExternalTileHostsHere } from './platform/externalTileHostsHttp';
 export { PALETTE_EXTENSIONS_PATH, handlePaletteExtensions } from './platform/paletteExtensionsHttp';
 export type { IPaletteExtensionsHere } from './platform/paletteExtensionsHttp';
+export { PALETTE_SERVER_VERSIONS_PATH, handlePaletteServerVersions, restorePaletteVersion, retirePaletteVersion } from './platform/paletteServerVersionsHttp';
+export type { IPaletteServerVersionsHere } from './platform/paletteServerVersionsHttp';
 export {
   DOMAINS_PATH,
   DnsOwnershipVerifier,
@@ -92,6 +94,7 @@ export {
   withDisabledDistributions,
   withDraftAccess,
   withPublicOrigin,
+  withRetiredVersions,
 } from './platform/project';
 export type { IPlatformRouteExtension, IProjectConfig } from './platform/project';
 export {

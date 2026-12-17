@@ -1,5 +1,5 @@
 import type { IDisabledExtension } from '@mosetta/core/internal';
-import { isValidPackageName, parsePackageName } from '@mosetta/core/naming';
+import { isValidPackageName, parsePackageName, parseTileId } from '@mosetta/core/naming';
 import type { IRoleDefinition, IRoleAssignment } from '@mosetta/server-action/access';
 
 // The platform's tenancy model: people, projects, who may do what where. Records are plain data
@@ -83,6 +83,8 @@ export interface IProjectRecord {
   readonly publicOrigin?: string | null;
   /** the distributions the project has disconnected, by namespace — none: every one is connected */
   readonly disabledDistributions?: readonly string[];
+  /** legacy palette releases (`pkg@ver`) emergency-retired from ServerAction calls; sorted, unique */
+  readonly retiredPaletteVersions?: readonly string[];
   /**
    * The tile palettes the project's site takes tiles from besides the platform's, by brand, in the
    * order attached. Read with the project by `bySubdomain` and `byId`; absent elsewhere.
@@ -129,6 +131,29 @@ export const paletteIdOf = (unique: string = crypto.randomUUID()): string => `pa
 export function asDisabledDistributions(namespaces: readonly unknown[]): string[] | null {
   if (!namespaces.every((n): n is string => typeof n === 'string' && isValidPackageName(n))) return null;
   return [...new Set(namespaces as string[])].sort();
+}
+
+/** parses one `pkg@ver` retired palette release identifier; null when malformed or `live` */
+export function parseRetiredPaletteVersion(entry: unknown): { readonly pkg: string; readonly version: string } | null {
+  if (typeof entry !== 'string') return null;
+  const trimmed = entry.trim();
+  const at = trimmed.lastIndexOf('@');
+  if (at <= 0 || at === trimmed.length - 1) return null;
+  const pkg = trimmed.slice(0, at);
+  const version = trimmed.slice(at + 1);
+  if (!isValidPackageName(pkg) || version === 'live') return null;
+  return parseTileId(`${pkg}@${version}/_/server`) ? { pkg, version } : null;
+}
+
+/** normalized sorted list of unique `pkg@ver` retired palette versions; null when any entry is invalid */
+export function asRetiredPaletteVersions(entries: readonly unknown[]): string[] | null {
+  const normalized: string[] = [];
+  for (const entry of entries) {
+    const parsed = parseRetiredPaletteVersion(entry);
+    if (!parsed) return null;
+    normalized.push(`${parsed.pkg}@${parsed.version}`);
+  }
+  return [...new Set(normalized)].sort();
 }
 
 /** the role that holds everything on a project: whoever made it, and whoever they share that with — a project always has one */

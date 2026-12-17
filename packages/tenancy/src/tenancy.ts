@@ -8,6 +8,7 @@
 export {
   asDisabledDistributions,
   asPublicOrigin,
+  asRetiredPaletteVersions,
   folded,
   holdsRole,
   isPlatformReservedPaletteBrand,
@@ -16,6 +17,7 @@ export {
   PALETTE_ID_RE,
   paletteBrandIssue,
   paletteIdOf,
+  parseRetiredPaletteVersion,
   PLATFORM_PROJECT,
   PROJECT_STATUSES,
   projectPrefix,

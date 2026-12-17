@@ -4,13 +4,15 @@ import { parseTileId } from '@mosetta/core/naming';
 import { IdentityError } from '@mosetta/identity';
 import { parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import type { IProjectRegistry } from '@mosetta/tenancy';
+import type { IProjectRecord, IProjectRegistry } from '@mosetta/tenancy';
 import { Errors } from '@mosetta/core';
 import type { TCodeIoOperation } from '../authorities/codeIo';
 import { HostPlatformError } from '../errors';
 import type { IForgeProxyOptions } from '../palettes/forgeProxy';
 import type { ISourceStore } from '../palettes/paletteSources';
 import type { IApiIdentity } from './apiAccess';
+import type { TMatchedProjectPaletteRoute } from './apiProjectPalettes';
+import type { IPaletteServerVersionsHere } from './paletteServerVersionsHttp';
 
 /** Header naming the target project (namespace or subdomain) when publishing a multi-brand palette. */
 export const PROJECT_HEADER = 'x-mosetta-project';
@@ -83,6 +85,14 @@ export interface IApiHost {
   lookLink?: ((...args: [brand: string, override: string, request: Request, project?: string]) => Promise<string | null>) | null;
   /** Optional cache/registry/fetch overrides for browser forge npm proxy, framework bundle, and lock resolver. */
   readonly forge?: IForgeProxyOptions | null;
+  /** Optional direct server-versions port for `/v1/projects/:id/palettes/:pkg/...` routes. */
+  readonly projectServerVersions?: ((project: IProjectRecord) => IPaletteServerVersionsHere) | null;
+  /** Optional platform-forwarded handler for `/v1/projects/:id/palettes/:pkg/...` routes. */
+  readonly forwardProjectServerVersions?: ((input: {
+    readonly project: IProjectRecord;
+    readonly route: TMatchedProjectPaletteRoute;
+    readonly request: Request;
+  }) => Promise<Response>) | null;
 }
 
 /** Log only known phases when protected publishing cannot reach its prerequisites. */

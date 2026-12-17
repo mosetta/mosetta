@@ -34,6 +34,7 @@ function buildSnapshot(release: TAvailableRelease, disabled: readonly IDisabledE
     palette: release.palette,
     version: release.version,
     source: release.source,
+    external: release.source.startsWith('ext/'),
     owner,
     slots: release.slots.map((slot) => ({
       id: slot.id,

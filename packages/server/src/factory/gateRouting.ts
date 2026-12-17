@@ -18,6 +18,10 @@ import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, ser
 import type { IMatchedEndpoint } from '../siteEndpoints';
 import type { IResponseCache } from '../types';
 import { serviceHandOver } from './gateTelemetry';
+import {
+  checkActionVersionAllowed, isRetiredActionVersion, neededVersionsFromRoots,
+  retiredActionVersionResponse, retiredVersionsOf,
+} from './actionVersionGate';
 import { siteLinePolicy } from './cachePolicy';
 import type { LineRunner } from './lineRunner';
 import { EMPTY_FTD, text } from './shared';
@@ -70,20 +74,6 @@ export interface IGateDeps {
 }
 
 type TBaseChosen = Omit<ILineChosen, 'iso' | 'block' | 'endpointWord'>;
-
-function neededVersionsFromRoots(written: IBlueprintManifest | null | undefined): Map<string, Set<string>> | null {
-  if (!written) return null;
-  const refs: string[] = [];
-  for (const entry of Object.values(written.pages ?? {})) {
-    if (entry.root) refs.push(entry.root);
-    if (entry.endpoint?.module) refs.push(entry.endpoint.module);
-    for (const ref of entry.refs ?? []) refs.push(ref);
-  }
-  for (const entry of Object.values(written.prefabs ?? {})) {
-    for (const ref of entry.refs ?? []) refs.push(ref);
-  }
-  return extractPackageVersionsFromRefs(refs);
-}
 
 /** Builds a site line instruction for a project engine (live or preview). */
 export async function buildSiteLine(
@@ -181,6 +171,9 @@ async function resolveEndpointLine(
   }));
   const endpoint = ledEndpoint(matched, serverToolLeadOf(snap?.catalog ?? {}, snap?.privateTileHostOf?.keys() ?? []));
   const { module, kind } = endpoint.entry;
+  if (isRetiredActionVersion(module, retiredVersionsOf(request.headers))) {
+    return retiredActionVersionResponse(module);
+  }
   const actionName = (kind === 'action' ? endpoint.entry.action : endpoint.entry.handler) ?? '';
   const path = serverActionRoute(module, actionName);
   const iso = actionLineInstruction(path, site.registry, chosen.disabled, grants.actions, snap);
@@ -218,6 +211,12 @@ async function readActionBlock(
   }));
 }
 
+async function resolveWrittenManifest(deps: IGateDeps, site: ISiteAsked, preview: boolean): Promise<IBlueprintManifest | null | undefined> {
+  if (site.manifest !== undefined) return site.manifest ? site.manifest.roots : null;
+  if (preview) return undefined;
+  return deps.knowledge.blueprintManifestFor(site.manager, site.selector, site.generation);
+}
+
 async function resolveActionLine(
   deps: IGateDeps,
   ctx: { readonly request: Request; readonly site: ISiteAsked; readonly grants: IGrants; readonly timing: ServerTiming; readonly chosen: TBaseChosen },
@@ -235,11 +234,16 @@ async function resolveActionLine(
   }));
   const iso = actionLineInstruction(chosen.url.pathname, site.registry, chosen.disabled, grants.actions, snap);
   if (iso instanceof Response) return iso;
+  const versionCheck = await checkActionVersionAllowed({
+    request, fullId, snap, hasOverride: site.override !== null, hasPreviewToken: chosen.preview,
+    readManifest: () => resolveWrittenManifest(deps, site, false),
+    readDraftBlock: (overrides) => readActionBlock(deps, { request, site, timing, fullId, overrides }),
+  });
+  if (!versionCheck.allowed) return versionCheck.response;
   const described = describedActionOf(snap, fullId, actionName);
   const meta = actionMetaOf(actionName, described);
-  if (!actionNeedsBlockSettings(described)) {
-    return { ...chosen, iso, block: null, endpointWord: null, ...meta };
-  }
+  if (!actionNeedsBlockSettings(described)) return { ...chosen, iso, block: null, endpointWord: null, ...meta };
+  if (versionCheck.block !== undefined) return { ...chosen, iso, block: versionCheck.block, endpointWord: null, ...meta };
   const given = request.headers.get(BLOCK_GIVEN_HEADER);
   if (given !== null) {
     const block = HostContextCodec.parseBlock(given);
@@ -247,12 +251,6 @@ async function resolveActionLine(
   }
   const block = await readActionBlock(deps, { request, site, timing, fullId, overrides: snap?.overrides });
   return { ...chosen, iso, block, endpointWord: null, ...meta };
-}
-
-async function resolveWrittenManifest(deps: IGateDeps, site: ISiteAsked, preview: boolean): Promise<IBlueprintManifest | null | undefined> {
-  if (site.manifest !== undefined) return site.manifest ? site.manifest.roots : null;
-  if (preview) return undefined;
-  return deps.knowledge.blueprintManifestFor(site.manager, site.selector, site.generation);
 }
 
 async function normalizedRequestUrl(deps: IGateDeps, site: ISiteAsked, asked: URL): Promise<URL> {

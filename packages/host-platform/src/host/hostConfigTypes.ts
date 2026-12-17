@@ -137,6 +137,8 @@ export interface IHostConfig {
   readonly renderDisabled?: readonly string[];
   /** individually disabled palette UI slots or data extension points; absent — all enabled */
   readonly disabledExtensions?: readonly IDisabledExtension[];
+  /** legacy palette releases (`pkg@ver`) emergency-retired from ServerAction calls */
+  readonly retiredPaletteVersions?: readonly string[];
   /** how often one address may call a module's actions as a visitor; absent — no limit */
   readonly publicActions?: IRateLimiter | null;
   /** Host-provided factory for an isolate's project database grant (Layer 1 adapter). */

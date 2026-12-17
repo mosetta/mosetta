@@ -121,8 +121,10 @@ describe('reconcileRegistrySchema (0045..0048 pre-squash catchup)', () => {
     // Current registry queries require the numbered release migrations as well as schema repair.
     const palettePolicy = REGISTRY_MIGRATIONS.find(({ name }) => name === '0014_palette_capabilities')!;
     const paletteExtensions = REGISTRY_MIGRATIONS.find(({ name }) => name === '0016_palette_extensions')!;
+    const retiredPaletteVersions = REGISTRY_MIGRATIONS.find(({ name }) => name === '0020_retired_palette_versions')!;
     db.exec(palettePolicy.sql);
     db.exec(paletteExtensions.sql);
+    db.exec(retiredPaletteVersions.sql);
     // Verify SqlRegistry queries touching 0045..0048 tables/columns work end-to-end.
     const registry = new SqlRegistry(d1Like(db));
     const project = await registry.byId('proj_1');
