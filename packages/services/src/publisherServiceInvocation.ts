@@ -30,7 +30,7 @@ interface IFreshService {
 }
 
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,40})?$/;
-const SOURCE_OPS = new Set(['sources', 'check', 'draft', 'release']);
+const SOURCE_OPS = new Set(['sources', 'check', 'draft', 'release', 'lock', 'released']);
 const BUILT_OPS = new Set(['plan', 'push', 'draft', 'drafts']);
 const HOST_DOORS = new Map<string, { readonly grant: string; readonly methods: readonly string[] }>([
   ['/__mosetta__/preview/share', { grant: PREVIEWS_GRANT, methods: ['POST'] }],
@@ -47,7 +47,10 @@ function tailAfterPalette(pathname: string, kind: string, palette: string): stri
 
 function codeCallbackOperation(pathname: string, palette: string, method: string): 'code.edit' | 'code.release' | null {
   const srcOp = tailAfterPalette(pathname, '/v1/palettes/', palette);
-  if (srcOp && SOURCE_OPS.has(srcOp)) return method === (srcOp === 'sources' ? 'GET' : 'POST') ? (srcOp === 'release' ? 'code.release' : 'code.edit') : null;
+  if (srcOp && SOURCE_OPS.has(srcOp)) {
+    const ok = srcOp === 'sources' ? (method === 'GET' || method === 'POST') : method === (srcOp === 'released' ? 'GET' : 'POST');
+    return ok ? (srcOp === 'release' ? 'code.release' : 'code.edit') : null;
+  }
   if (method !== 'POST') return null;
   const builtOp = tailAfterPalette(pathname, '/v1/code/palettes/', palette);
   if (builtOp && BUILT_OPS.has(builtOp)) return builtOp === 'plan' || builtOp === 'push' ? 'code.release' : 'code.edit';

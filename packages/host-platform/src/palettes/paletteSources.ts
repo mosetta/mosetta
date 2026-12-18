@@ -167,11 +167,12 @@ async function stageSnapshotSources(
 }
 
 async function persistBlobs(store: ISourceStore, blobs: ReadonlyMap<string, Uint8Array>): Promise<void> {
-  await Promise.all([...blobs].map(async ([sha, bytes]) => {
+  // Serialize blob writes: RootCodeStore enforces one active Project I/O step per operation.
+  for (const [sha, bytes] of blobs) {
     const res = await store.put(blobKey(sha), bytes, { contentType: 'application/octet-stream', ifNoneMatch: '*' });
     await res.body?.cancel();
     if (!res.ok && res.status !== 412) throw new HostPlatformUnavailableError(`palette sources: writing a file failed (${res.status})`);
-  }));
+  }
 }
 
 async function archiveHead(store: ISourceStore, snapshot: ISnapshot, pkg?: string): Promise<void> {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityRequestCaller } from '@mosetta/identity';
 import { MemoryRegistry } from '@mosetta/tenancy';
+import { writeSnapshot } from '../src/palettes/paletteSources';
 import { apiPaletteProject, intoTarget, resolveOwnNamespacePaletteOwner } from '../src/platform/apiAuth';
 import { serveApi } from '../src/platform/apiHost';
 import type { IApiHost, IPublishTarget } from '../src/platform/apiConfig';
@@ -192,5 +193,35 @@ describe('reserved own-namespace palette authorization', () => {
       requireClean: false,
     };
     await expect(intoTarget(nonOpDocsHost, newMosettaScopeTarget, 'code.edit')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('serializes multi-file blob writes in writeSnapshot so single-step Project I/O stores never collide', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const keys: string[] = [];
+    const store = {
+      get: () => Promise.resolve(new Response(null, { status: 404 })),
+      put: async (key: string) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        keys.push(key);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        return new Response(null, { status: 200, headers: { etag: '"e1"' } });
+      },
+    };
+    const result = await writeSnapshot(store, {
+      base: null,
+      start: { 'package.json': '{"name":"docs"}', 'tsconfig.json': '{}' },
+      write: {
+        'tiles/gleb/gleb.component.tsx': 'export default function Gleb() { return null; }',
+        'tiles/gleb/gleb.styles.css': '.gleb { display: block; }',
+      },
+      by: 'github:andrey',
+    }, 'docs');
+    expect(result.ok).toBe(true);
+    expect(maxInFlight).toBe(1);
+    expect(keys.filter((key) => key.startsWith('sources/blobs/'))).toHaveLength(4);
+    expect(keys.at(-1)).toBe('sources/docs/head.json');
   });
 });

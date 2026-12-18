@@ -340,6 +340,17 @@ describe('publisher delegated admission and per-operation bounds', () => {
     await expect(f.invocation.callback(new Request(`${API}/v1/palettes/foreign/sources`), send)).rejects.toMatchObject({ status: 403 });
   });
 
+  it('allows POST /v1/palettes/<brand>/sources, POST /lock, and GET /released with code.edit while rejecting wrong methods', async () => {
+    const f = await fixture();
+    const send = { fetch: vi.fn(() => Promise.resolve(Response.json({ ok: true }))) };
+    expect((await f.invocation.callback(new Request(`${API}/v1/palettes/shop/sources`, { method: 'POST', body: '{}' }), send)).status).toBe(200);
+    expect((await f.invocation.callback(new Request(`${API}/v1/palettes/shop/lock`, { method: 'POST', body: '{}' }), send)).status).toBe(200);
+    expect((await f.invocation.callback(new Request(`${API}/v1/palettes/shop/released`), send)).status).toBe(200);
+    await expect(f.invocation.callback(new Request(`${API}/v1/palettes/shop/draft`), send)).rejects.toMatchObject({ status: 403 });
+    await expect(f.invocation.callback(new Request(`${API}/v1/palettes/shop/released`, { method: 'POST' }), send)).rejects.toMatchObject({ status: 403 });
+    expect(send.fetch).toHaveBeenCalledTimes(3);
+  });
+
   it('discovers public host capabilities and scopes for a content-edit child without granting management', async () => {
     const f = await fixture(0);
     f.setMay([{ projectId: PROJECT, permission: 'content.edit', scopeId: 'common' }]);
