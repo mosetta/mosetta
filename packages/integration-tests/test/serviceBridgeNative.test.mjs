@@ -61,7 +61,8 @@ describe('physical private service invocation and callbacks', () => {
     expect(alice.status, (await alice.clone().text()).slice(0, 2000)).toBe(200); expect(bob.status, (await bob.clone().text()).slice(0, 2000)).toBe(200);
     const a = await alice.json(); const b = await bob.json();
     expect(a).toMatchObject({ marker: 'alice-marker', first: { status: 200, body: { personId: 'alice', kind: 'delegated', projectId: 'shop-project' } }, code: { status: 200 } });
-    expect(b).toMatchObject({ marker: 'bob-marker', first: { status: 200, body: { personId: 'bob', kind: 'delegated', projectId: 'shop-project' } }, code: { status: 403 } });
+    expect(b).toMatchObject({ marker: 'bob-marker', first: { status: 200, body: { personId: 'bob', kind: 'delegated', projectId: 'shop-project' } }, code: null, site: { origin: 'https://shop.test' } });
+    expect(b.site.code).toBeUndefined();
     expect(a.first.body.tokenId).toBe(a.code.body.tokenId);
     expect(a.first.body.tokenId).toBe(a.caller.tokenId);
     expect(b.first.body.tokenId).toBe(b.caller.tokenId);
