@@ -5,15 +5,16 @@ on:
     workflows: ['Deploy stages']
     types: [completed]
     branches: [main]
-  schedule:
-    # Twice a week: Tuesday and Friday at 06:00 UTC against production.
-    - cron: '0 6 * * 2,5'
+  # Temporarily paused to avoid Cloudflare Dynamic Workers charges on prod; run manually via workflow_dispatch.
+  # schedule:
+  #   # Twice a week: Tuesday and Friday at 06:00 UTC against production.
+  #   - cron: '0 6 * * 2,5'
   workflow_dispatch:
     inputs:
       target:
         description: 'Target installation (prod, stage-cf, stage-vps, or both-stages)'
         required: true
-        default: stage-cf
+        default: stage-vps
         type: choice
         options:
           - prod
