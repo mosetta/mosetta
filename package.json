@@ -34,7 +34,9 @@
     "ui-registry:report": "node tools/ui-registry/cli.mjs report --mode mosetta",
     "action-registry:check": "node tools/action-registry/cli.mjs check --mode mosetta",
     "action-registry:report": "node tools/action-registry/cli.mjs report --mode mosetta",
-    "docs:export": "node tools/docs/docs.mjs export"
+    "docs:export": "node tools/docs/docs.mjs export",
+    "db:stress": "node tools/db-stress/cli.mjs",
+    "test:db-stress": "node --test tools/db-stress/test/*.test.mjs"
   },
   "pnpm": {
     "overrides": {
