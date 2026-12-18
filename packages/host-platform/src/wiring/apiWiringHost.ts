@@ -15,6 +15,7 @@ import { frameworkVersionsOf, paletteTemplate } from '../palettes/paletteRelease
 import { fetchUrlReleasedIds, readStoreReleasedIds } from '../palettes/storeCatalogReader';
 import { apiCallerJson } from '../platform/apiAccess';
 import type { IApiIdentity } from '../platform/apiAccess';
+import { resolveOwnNamespacePaletteOwner } from '../platform/apiAuth';
 import { apiPaletteProject, codePublishPhase, paletteTarget, serveApi } from '../platform/apiHost';
 import type { IApiHost, IPublishTarget } from '../platform/apiHost';
 import { PALETTE_SERVER_VERSIONS_PATH } from '../platform/paletteServerVersionsHttp';
@@ -26,6 +27,24 @@ import type { IApiReachNetworkOptions, IPortableApiReady, IPortableCodeReach, IP
 const LOOK_HOURS = 24 * 7;
 const forgeCaches = new Map<string, IForgeArtifactCache>();
 
+async function resolvePaletteOwner(input: {
+  readonly palettes: NonNullable<IPortableApiReady['palettes']>;
+  readonly brand: string;
+  readonly projectHint?: string;
+  readonly isOperator?: () => Promise<boolean>;
+}) {
+  const { palettes, brand, projectHint, isOperator } = input;
+  const existing = await palettes.registry.palette(brand);
+  if (!existing) {
+    const own = await resolveOwnNamespacePaletteOwner(palettes.registry, brand, projectHint);
+    if (own) return own;
+  }
+  const allowPlatformReserved = !existing && isPlatformReservedPaletteBrand(brand) && isOperator
+    ? await isOperator()
+    : false;
+  return apiPaletteProject(palettes.registry, brand, projectHint, { allowPlatformReserved });
+}
+
 async function paletteTargetOf(
   ...args: [
     palettes: NonNullable<IPortableApiReady['palettes']>,
@@ -35,11 +54,7 @@ async function paletteTargetOf(
   ]
 ): Promise<IPublishTarget | null> {
   const [palettes, brand, projectHint, isOperator] = args;
-  let allowPlatformReserved = false;
-  if (isPlatformReservedPaletteBrand(brand) && !(await palettes.registry.palette(brand)) && isOperator) {
-    allowPlatformReserved = await isOperator();
-  }
-  const project = await apiPaletteProject(palettes.registry, brand, projectHint, { allowPlatformReserved });
+  const project = await resolvePaletteOwner({ palettes, brand, projectHint, isOperator });
   return project ? paletteTarget(palettes.template, brand, project.subdomain) : null;
 }
 
@@ -69,20 +84,6 @@ async function templateFor(sites: IPortableSitesConfig, brand: string): Promise<
   return versions ? paletteTemplate(brand, versions) : null;
 }
 
-async function resolveLookLinkProject(input: {
-  readonly palettes: NonNullable<IPortableApiReady['palettes']>;
-  readonly brand: string;
-  readonly projectHint?: string;
-  readonly isOperator?: () => Promise<boolean>;
-}) {
-  const allowPlatformReserved = isPlatformReservedPaletteBrand(input.brand)
-    && !(await input.palettes.registry.palette(input.brand))
-    && input.isOperator
-    ? await input.isOperator()
-    : false;
-  return apiPaletteProject(input.palettes.registry, input.brand, input.projectHint, { allowPlatformReserved });
-}
-
 async function lookLinkOf(input: {
   readonly palettes: NonNullable<IPortableApiReady['palettes']>;
   readonly sites: IPortableSitesConfig;
@@ -94,7 +95,7 @@ async function lookLinkOf(input: {
   readonly projectHint?: string;
   readonly isOperator?: () => Promise<boolean>;
 }): Promise<string | null> {
-  const project = await resolveLookLinkProject(input);
+  const project = await resolvePaletteOwner(input);
   if (!project) return null;
   const scheme = input.options?.scheme ?? 'https';
   const share = new Request(`${scheme}://${project.subdomain}.${input.sites.projectsDomain}${PREVIEW_SHARE_PATH}`, {

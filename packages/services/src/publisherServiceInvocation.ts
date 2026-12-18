@@ -142,8 +142,13 @@ export class PublisherServiceInvocation {
     return fresh;
   }
 
+  private canAccessCode(fresh: IFreshService): boolean {
+    const policy = new AccessPolicy(fresh.caller.current.projectId, fresh.caller.current.scopeIds);
+    return policy.can(fresh.caller.current, 'code.edit', '*') || policy.can(fresh.caller.current, 'code.release', '*');
+  }
+
   private async code(fresh: IFreshService): Promise<ISiteCode | null> {
-    if (!fresh.grants.every((grant) => grant.includes(CODE_GRANT)) || !this.ports.code) return null;
+    if (!fresh.grants.every((grant) => grant.includes(CODE_GRANT)) || !this.ports.code || !this.canAccessCode(fresh)) return null;
     const code = await this.ports.code();
     if (!code) return null;
     if (code.projectId !== this.plan.consumerProjectId || !isValidPackageName(code.palette)) {
@@ -197,7 +202,7 @@ export class PublisherServiceInvocation {
       })));
       headers.set(SITE_HEADER, HostContextCodec.encodeSite({
         origin: this.plan.consumerOrigin,
-        ...(code && fresh.grants.every((grant) => grant.includes(CODE_GRANT)) ? { code } : {}),
+        ...(code && fresh.grants.every((grant) => grant.includes(CODE_GRANT)) && this.canAccessCode(fresh) ? { code } : {}),
       }));
       return { ...resources, request: ProjectAccess.withContext(new Request(inward, { headers }), access), callerOutbound };
     });

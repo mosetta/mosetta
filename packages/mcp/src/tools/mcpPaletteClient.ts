@@ -141,13 +141,17 @@ export class McpPaletteClient {
 
   async versionFor(name: string, site: string | null): Promise<string> {
     if (site) {
-      const { files } = await this.sourcesOf(site);
-      const pkg = JSON.parse(files['package.json'] ?? '{}') as {
-        dependencies?: Record<string, string>;
-        devDependencies?: Record<string, string>;
-      };
-      const named = pkg.dependencies?.[name] ?? pkg.devDependencies?.[name];
-      if (named && VERSION_RE.test(named)) return named;
+      try {
+        const { files } = await this.sourcesOf(site);
+        const pkg = JSON.parse(files['package.json'] ?? '{}') as {
+          dependencies?: Record<string, string>;
+          devDependencies?: Record<string, string>;
+        };
+        const named = pkg.dependencies?.[name] ?? pkg.devDependencies?.[name];
+        if (named && VERSION_RE.test(named)) return named;
+      } catch {
+        // fallback: unavailable palette sources or unreadable package.json fall back to registry latest
+      }
     }
     const res = await this.fetchImpl(`${this.reach.registry.replace(/\/+$/, '')}/${name.replace('/', '%2f')}`);
     if (!res.ok) throw new McpToolError(`${name} is not in the registry (${res.status})`);

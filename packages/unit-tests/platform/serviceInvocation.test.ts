@@ -226,6 +226,13 @@ describe('publisher delegated admission and per-operation bounds', () => {
     expect(f.caller.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('omits code from SITE_HEADER on admit when the caller has @code grant but lacks code.edit and code.release', async () => {
+    const f = await fixture();
+    f.setMay([{ projectId: PROJECT, permission: 'content.edit', scopeId: 'common' }]);
+    expect((await f.invocation.admit(rawRequest(PUBLISHER), f.run)).status).toBe(200);
+    expect(HostContextCodec.parseSite(f.calls[0].request.headers.get(SITE_HEADER))).toEqual({ origin: SHOP });
+  });
+
   it.each(['session', 'program'])('refuses a valid %s pass instead of treating it as a service delegation', async (kind) => {
     const f = await fixture();
     f.use(kind === 'session' ? f.human.accessToken : f.program.accessToken);

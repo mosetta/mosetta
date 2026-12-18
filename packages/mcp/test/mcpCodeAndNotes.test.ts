@@ -184,7 +184,7 @@ describe('McpCodeToolset', () => {
 
     const tools = new McpCodeToolset(reach, ALICE).tools();
     const byName = (name: string): IMcpTool => tools.find((tool) => tool.name === name)!;
-    return { tools, byName, state };
+    return { tools, byName, state, reach };
   }
 
   it('exposes the exact CODE_TOOL_NAMES set and handles read/search/edit without an installed builder', async () => {
@@ -237,5 +237,18 @@ describe('McpCodeToolset', () => {
     });
     await expect(byName('call_action').call({ site: 'acme', tile: 'hero', action: '123bad' })).rejects.toThrow(/action:/);
     await expect(byName('call_action').call({ site: 'acme', tile: 'hero', action: 'run', version: 'latest' })).rejects.toThrow(/version:/);
+  });
+
+  it('falls back to registry latest in read_package when site palette sources return FORBIDDEN', async () => {
+    const { reach } = await createHarness({ snapshot: null, files: {} });
+    const forbiddenReach: ICodeReach = {
+      ...reach,
+      api: () => Promise.resolve(Response.json({ error: { code: 'FORBIDDEN', message: 'forbidden' } }, { status: 403 })),
+    };
+    const tools = new McpCodeToolset(forbiddenReach, ALICE).tools();
+    const readPackage = tools.find((tool) => tool.name === 'read_package')!;
+    const pkg = await readPackage.call({ package: 'zod', site: 'acme', path: 'AUTHORING.md' }) as { version: string; text: string };
+    expect(pkg.version).toBe('3.24.0');
+    expect(pkg.text).toContain('# Authoring');
   });
 });

@@ -107,6 +107,18 @@ async function resolveNamespacePaletteOwner(registry: IProjectRegistry, brand: s
   return isReadyProject(actual) && actual.namespace === brand ? actual : null;
 }
 
+/** Resolves the ready project that already owns `brand` as its own namespace (honoring an optional matching hint). */
+export async function resolveOwnNamespacePaletteOwner(
+  registry: IProjectRegistry,
+  brand: string,
+  projectHint?: string,
+): Promise<IProjectRecord | null> {
+  const own = await resolveNamespacePaletteOwner(registry, brand);
+  if (!own) return null;
+  if (projectHint && own.namespace !== projectHint && own.subdomain !== projectHint) return null;
+  return own;
+}
+
 /** Resolves the active project owning `brand` (or authorized to claim a new multi-brand palette). */
 export async function apiPaletteProject(
   ...args: [registry: IProjectRegistry, brand: string, projectHint?: string, options?: { readonly allowPlatformReserved?: boolean }]
@@ -114,8 +126,10 @@ export async function apiPaletteProject(
   const [registry, brand, projectHint, options] = args;
   const existing = await registry.palette(brand);
   if (existing) return resolveExistingPaletteOwner(registry, brand, projectHint);
+  const own = await resolveOwnNamespacePaletteOwner(registry, brand, projectHint);
+  if (own) return own;
   if (projectHint && projectHint !== brand) return resolveHintedPaletteOwner(registry, brand, projectHint, options);
-  return resolveNamespacePaletteOwner(registry, brand);
+  return null;
 }
 
 export async function operatorProject(host: IApiHost): Promise<IProjectRecord> {
@@ -157,12 +171,14 @@ export async function mayOperateReservedPalette(host: IApiHost, brand: string): 
 export async function intoTarget(host: IApiHost, target: IPublishTarget, operation: 'code.edit' | 'code.release'): Promise<ICallerOf> {
   if (!target.palette) return checkedCaller(host, await operatorProject(host), [operatorPermissionOf(host), operation]);
   if (target.name !== paletteTargetName(target.palette) || !host.registry) throw new IdentityError('FORBIDDEN');
+  const existing = await host.registry.palette(target.palette);
+  const ownNamespace = existing ? null : await resolveOwnNamespacePaletteOwner(host.registry, target.palette, target.project);
   let allowPlatformReserved = false;
-  if (isPlatformReservedPaletteBrand(target.palette) && !(await host.registry.palette(target.palette))) {
+  if (!existing && !ownNamespace && isPlatformReservedPaletteBrand(target.palette)) {
     if (!(await mayOperateReservedPalette(host, target.palette))) throw new IdentityError('FORBIDDEN');
     allowPlatformReserved = true;
   }
-  const project = await apiPaletteProject(host.registry, target.palette, target.project, { allowPlatformReserved });
+  const project = ownNamespace ?? await apiPaletteProject(host.registry, target.palette, target.project, { allowPlatformReserved });
   if (!project) throw new IdentityError('FORBIDDEN');
   return checkedCaller(host, project, [operation]);
 }

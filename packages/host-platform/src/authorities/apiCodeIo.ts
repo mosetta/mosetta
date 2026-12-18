@@ -5,6 +5,7 @@ import type { IEnsuredProjectPalette, IProjectIoOperation, IProjectIoTarget, IPr
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IApiIdentity } from '../platform/apiAccess';
+import { resolveOwnNamespacePaletteOwner } from '../platform/apiAuth';
 import { apiPaletteProject } from '../platform/apiHost';
 import type { IPublishTarget } from '../platform/apiHost';
 import { codeIoPermission, codeProviderGeneration } from './codeIo';
@@ -25,11 +26,12 @@ interface IBoundCodeIo {
 }
 
 async function hasOperatorReservedClaimAuthority(
-  ...args: [config: IApiCodeIoConfig, credential: string, brand: string, registry: SqlRegistry]
+  ...args: [config: IApiCodeIoConfig, credential: string, brand: string, registry: SqlRegistry, projectHint?: string]
 ): Promise<boolean> {
-  const [config, credential, brand, registry] = args;
+  const [config, credential, brand, registry, projectHint] = args;
   if (!isPlatformReservedPaletteBrand(brand)) return false;
   if (await registry.palette(brand)) return false;
+  if (await resolveOwnNamespacePaletteOwner(registry, brand, projectHint)) return false;
   const operatorPermission = (config.operatorPermission ?? '').trim();
   if (!operatorPermission || !config.cabinetProjectId) return false;
   try {
@@ -56,7 +58,7 @@ async function hasOperatorReservedClaimAuthority(
 async function resolveTargetProject(config: IApiCodeIoConfig, target: IPublishTarget, credential: string): Promise<IProjectRecord> {
   const registry = new SqlRegistry(config.database);
   const allowPlatformReserved = target.palette
-    ? await hasOperatorReservedClaimAuthority(config, credential, target.palette, registry)
+    ? await hasOperatorReservedClaimAuthority(config, credential, target.palette, registry, target.project)
     : false;
   const project = target.palette
     ? await apiPaletteProject(registry, target.palette, target.project, { allowPlatformReserved })
@@ -180,7 +182,7 @@ export async function apiEnsurePalette(
   let outcome: TApiEnsurePaletteResult = { ok: false, code: 'NO_SUCH_PALETTE', message: `the palette ${brand} could not be made` };
   const port = await identity.bindInvocation(async (selected) => {
     const registry = new SqlRegistry(config.database);
-    const allowPlatformReserved = await hasOperatorReservedClaimAuthority(config, selected.credential, brand, registry);
+    const allowPlatformReserved = await hasOperatorReservedClaimAuthority(config, selected.credential, brand, registry, options?.project);
     const project = await apiPaletteProject(registry, brand, options?.project, { allowPlatformReserved });
     if (!project || project.status !== 'active' || project.ready !== true) throw new IdentityError('FORBIDDEN');
     const runtime = await rootResourceRuntime(config, project.id, selected.credential);
