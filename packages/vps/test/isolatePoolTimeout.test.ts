@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { IWorkerCode } from '@mosetta/server/types';
+import { EdgeRuntimeWorkerLoader } from '../src/edgeRuntimeLoader';
 import { isStaleWorkerError, isSupervisorKillError } from '../src/edgeRuntimeTypes';
 import type { IEdgeRuntimeHost } from '../src/edgeRuntimeTypes';
 import { IsolateMaterializer } from '../src/isolateMaterializer';
-import { WarmIsolatePool, isolateLimitsFor, isolateTimeoutFor } from '../src/isolatePool';
+import { WarmIsolatePool, isolateLimitsFor, isolateTimeoutFor, shouldIsolateStream } from '../src/isolatePool';
 
 function stubHost(onWrite?: (filePath: string) => Promise<void> | void) {
   const dirs: string[] = [];
@@ -53,7 +54,52 @@ describe('VPS isolate wall-clock and CPU limit policy (PM-0023)', () => {
     expect(isolateLimitsFor('sa:@acme/shop@1.0.0/code/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
     expect(isolateLimitsFor('sa:@mosetta/api@0.0.23/other/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
     expect(isolateLimitsFor('sa:@mosetta/platform@0.0.48/projects/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
+    expect(isolateLimitsFor('sa:@acme/assistant@0.0.38/assistant/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
+    expect(isolateLimitsFor('sa:@mosetta/assistant@0.0.38/other/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
     expect(isolateLimitsFor('once:1234', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
+  });
+
+  it('extends wall-clock and CPU limits for the trusted assistant isolate and isolates SSE turns into ephemeral workers', async () => {
+    const assistantIso = 'iso:assistant-proj|https://code.mosetta.link/:epoch1:sa:@mosetta/assistant@0.0.38/assistant/server+src:abc+rt:1';
+    expect(isolateLimitsFor(assistantIso, 60_000)).toEqual({
+      workerTimeoutMs: 600_000,
+      cpuTimeSoftLimitMs: 15_000,
+      cpuTimeHardLimitMs: 30_000,
+    });
+    expect(isolateLimitsFor('sa:@mosetta/assistant@0.0.38/assistant/server', 60_000)).toEqual({
+      workerTimeoutMs: 600_000,
+      cpuTimeSoftLimitMs: 15_000,
+      cpuTimeHardLimitMs: 30_000,
+    });
+
+    const sseReq = new Request('https://docs.mosetta.link/api/server-action/@mosetta/assistant@0.0.38/assistant/server/turn', {
+      method: 'POST',
+      headers: { accept: 'text/event-stream' },
+    });
+    const jsonReq = new Request('https://docs.mosetta.link/api/server-action/@mosetta/assistant@0.0.38/assistant/server/tools', {
+      method: 'POST',
+      headers: { accept: 'application/json' },
+    });
+    expect(shouldIsolateStream(assistantIso, sseReq)).toBe(true);
+    expect(shouldIsolateStream(assistantIso, jsonReq)).toBe(false);
+    expect(shouldIsolateStream('site:tenant:ssr', sseReq)).toBe(false);
+    expect(shouldIsolateStream('sa:@acme/assistant@0.0.38/assistant/server', sseReq)).toBe(false);
+
+    const { host, createCalls } = stubHost();
+    const loader = new EdgeRuntimeWorkerLoader(host, { isolatesDir: '/tmp/iso-assistant', capPort: 9001 });
+    const code: IWorkerCode = { mainModule: 'index.js', modules: { 'index.js': 'export default {}' } };
+    const stub = loader.get(assistantIso, () => code);
+    const ep = stub.getEntrypoint('default', { props: { bindings: {} } });
+
+    const first = await ep.fetch(sseReq.clone());
+    await first.text();
+    const second = await ep.fetch(sseReq.clone());
+    await second.text();
+    expect(createCalls).toHaveLength(2);
+    expect(createCalls[0].forceCreate).toBe(true);
+    expect(createCalls[1].forceCreate).toBe(true);
+    expect(createCalls[0].servicePath).not.toBe(createCalls[1].servicePath);
+    loader.dispose();
   });
 
   it('classifies retired and pre-send supervisor cancellations as stale worker errors, preserving mid-request kill detection', () => {

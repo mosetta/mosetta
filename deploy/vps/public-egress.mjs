@@ -102,7 +102,7 @@ export function egressServer(host = 'edge-runtime') {
       } else if (req.url === '/fetch' && req.headers['x-mosetta-egress-url']) {
         const target = new URL(String(req.headers['x-mosetta-egress-url']));
         const result = await fetchExternal(target, { method: req.method, headers: headerFields(req.headers),
-          body: await bodyOf(req), redirect: req.headers['x-mosetta-egress-redirect'], signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(60_000)]) });
+          body: await bodyOf(req), redirect: req.headers['x-mosetta-egress-redirect'], signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(300_000)]) });
         response = result.response;
         publicUrl = result.url.href;
       } else {

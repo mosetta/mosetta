@@ -32,7 +32,7 @@ import type {
 import { isBlockedInternalUrl } from './internalUrlGuard';
 import { IsolateCircuitBreaker } from './isolateCircuitBreaker';
 import { IsolateMaterializer } from './isolateMaterializer';
-import { WarmIsolatePool, normalizePublicOrigins, wrapStreamingResponse } from './isolatePool';
+import { WarmIsolatePool, normalizePublicOrigins, shouldIsolateStream, wrapStreamingResponse } from './isolatePool';
 import { randomToken, toBase64Url } from './vpsEncoding';
 
 export {
@@ -65,7 +65,7 @@ const DEFAULT_ISOLATES_DIR = '/var/lib/mosetta/isolates';
 const DEFAULT_MAX_WARM = 64;
 const DEFAULT_MEMORY_LIMIT_MB = 128;
 const DEFAULT_WORKER_TIMEOUT_MS = 60_000;
-const DEFAULT_MAX_CAP_LIFETIME_MS = 300_000;
+const DEFAULT_MAX_CAP_LIFETIME_MS = 600_000;
 const DEFAULT_CIRCUIT_THRESHOLD = 2;
 const DEFAULT_CIRCUIT_WINDOW_MS = 60_000;
 const DEFAULT_CIRCUIT_COOLDOWN_MS = 30_000;
@@ -178,7 +178,7 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
           name,
           siteKey,
           factory,
-          ephemeral,
+          ephemeral: ephemeral || shouldIsolateStream(name, origReq),
           origReq,
           props: options?.props,
         }),
