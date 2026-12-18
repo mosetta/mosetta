@@ -6,6 +6,7 @@ import type { FactoryGate } from '@mosetta/server/factoryGate';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import { runOperatorMigrationRequest } from '../authorities/content/operatorMigration';
+import type { IProjectPurgeConfig } from '../gc/projectPurge';
 import { runOperatorGcRequest } from '../gc/gcRunner';
 import type { personalPlatformRuntimeOf } from '../authorities/personal/personalPlatform';
 import { PlatformInternalHttp } from '../authorities/platformInternalHttp';
@@ -239,7 +240,7 @@ export function createPlatformInternalHttp(options: IPlatformInternalHttpOptions
   }, options.internalSecret);
 }
 
-interface IInternalRouteOptions {
+interface IInternalRouteOptions extends IProjectPurgeConfig {
   readonly internalSecret: string | undefined;
   readonly projectAuthorizationSource: () => IProjectAuthorizationBinding;
   readonly previewReadConfig: () => IRootPreviewReadConfig;
@@ -264,7 +265,7 @@ async function handleOperatorInternalPost(
   if (!secret || request.headers.get(INTERNAL_SECRET_HEADER) !== secret) return new Response(null, { status: 403 });
   const { database, providers, secrets: configSecrets } = options.previewReadConfig();
   if (isSystemPages) return runSystemPageRequest({ request, database, providers, fetch: options.contentFetch() });
-  if (isGc) return runOperatorGcRequest({ request, database, providers, contentOnly: true, contentFetch: options.contentFetch() });
+  if (isGc) return runOperatorGcRequest({ purge: options, request, database, providers, contentOnly: true, contentFetch: options.contentFetch() });
   return runOperatorMigrationRequest({
     request,
     isRebuild,

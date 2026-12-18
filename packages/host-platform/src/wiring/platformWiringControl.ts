@@ -9,6 +9,7 @@ import type { IStoreConnector } from '@mosetta/stores';
 import { SqlProjectResourceCatalogues, SqlRegistry } from '@mosetta/tenancy';
 import type { IProjectMediaStorageBinding, IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
 import type { IPortableProjectCreationRuntime } from '../authorities/platform/platformCreation';
+import type { IProjectPurgePorts } from '../gc/projectPurge';
 import { rootProjectRetirement } from '../authorities/platform/projectRetirement';
 import { MaterializedProjectAuthorization } from '../authorities/resourceAuthority';
 import { RegistryIdentityConsent, RegistryProjectAuthorization } from '../authorization/projectAuthorization';
@@ -25,6 +26,7 @@ import type { IPortablePlatformConfig, IRootProjectTemplateData } from './platfo
 export interface IPortablePlatformControlOptions {
   readonly database: ISqlDatabase | null;
   readonly cabinetProjectId: string | undefined;
+  readonly projectPurge?: IProjectPurgePorts;
   readonly hasSourcePolicyConfig: boolean;
   readonly policies: () => IRootSourcePolicyPort | undefined;
   readonly platform: () => IPortablePlatformConfig;
@@ -98,7 +100,7 @@ export function portablePlatformControlAuthorityOf(options: IPortablePlatformCon
       },
       removeProject: async (...removeArgs: [originalPass: string, project: IProjectRecord, confirm: string, source: IRootSourceAdmission]) => {
         const [originalPass, project, confirm, source] = removeArgs;
-        const result = await rootProjectRetirement(project.id, originalPass, confirm, { ...base, cabinetProjectId, templateSubdomain }, source);
+        const result = await rootProjectRetirement(project.id, originalPass, confirm, { ...base, cabinetProjectId, templateSubdomain, projectPurge: options.projectPurge }, source);
         platform.invalidatePublicProject?.(project.subdomain);
         return result;
       },

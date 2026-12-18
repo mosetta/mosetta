@@ -47,6 +47,9 @@ function parseJsonListedItem(item: IJsonListedItem): IGcObjectInfo {
 
 function parseJsonListing(trimmed: string): IParsedS3Page {
   const parsed = JSON.parse(trimmed) as { readonly contents?: readonly IJsonListedItem[]; readonly next?: string | null } | readonly IJsonListedItem[];
+  if (!Array.isArray(parsed) && !Array.isArray((parsed as { contents?: unknown }).contents)) {
+    throw new HostPlatformUnavailableError('GC refused a listing without contents');
+  }
   const items: readonly IJsonListedItem[] = Array.isArray(parsed)
     ? parsed
     : ((parsed as { readonly contents?: readonly IJsonListedItem[] }).contents ?? []);
@@ -104,12 +107,22 @@ export class GcStoreClient {
     this.fetchImpl = fetchImpl.bind(globalThis);
   }
 
-  async list(prefix = ''): Promise<readonly IGcObjectInfo[]> {
+  private async listLocal(prefix: string): Promise<readonly IGcObjectInfo[]> {
+    const items = await this.handle.list(prefix);
+    return items.map((o) => ({ key: o.key, size: o.size, etag: o.etag }));
+  }
+
+  firstPage(): Promise<readonly IGcObjectInfo[]> {
+    return this.readListing('', true);
+  }
+
+  list(prefix = ''): Promise<readonly IGcObjectInfo[]> {
+    return this.readListing(prefix, false);
+  }
+
+  private async readListing(prefix: string, single: boolean): Promise<readonly IGcObjectInfo[]> {
     const conn = this.connector.connector;
-    if (conn.transport !== 's3') {
-      const items = await this.handle.list(prefix);
-      return items.map((o) => ({ key: o.key, size: o.size, etag: o.etag }));
-    }
+    if (conn.transport !== 's3') return this.listLocal(prefix);
     const endpoint = conn.endpoint.endsWith('/') ? conn.endpoint : `${conn.endpoint}/`;
     const folder = conn.prefix ?? '';
     const out: IGcObjectInfo[] = [];
@@ -132,9 +145,15 @@ export class GcStoreClient {
         const key = obj.key.slice(folder.length);
         out.push({ ...obj, key });
       }
+      if (single) return this.checkedPage(page, out);
       token = page.nextToken;
     } while (token !== null);
     return prefix ? out : this.inventory?.merge(this.connector, out) ?? out;
+  }
+
+  private checkedPage(page: IParsedS3Page, objects: IGcObjectInfo[]): IGcObjectInfo[] {
+    if (page.nextToken && !objects.length) throw new HostPlatformUnavailableError('Empty truncated GC page');
+    return objects;
   }
 
   async readJson<T>(key: string): Promise<{ readonly value: T; readonly etag: string | null } | null> {

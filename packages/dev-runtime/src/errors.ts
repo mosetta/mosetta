@@ -129,6 +129,7 @@ export class DevSecretsError extends DevRuntimeError {
 
 export type TDevSqlErrorCode
   = | 'INVALID_SQL_PARAM'
+    | 'DATABASE_DELETE_FAILED'
     | 'SQL_NO_ROWS'
     | 'LOCAL_DATABASE_INVENTORY_REQUIRED'
     | 'SQL_EXECUTION_FAILED';

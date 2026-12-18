@@ -1,4 +1,7 @@
 import { IdentityError } from '@mosetta/identity';
+import { PROJECT_COLUMNS, SqlRegistryMappers } from '../sql/mappers';
+import type { IProjectRow } from '../sql/mappers';
+import type { IProjectRecord } from '../model';
 import type { ISqlDatabase } from '../sql';
 import type { IAccessProof } from '@mosetta/identity';
 import { RESOURCE_AUTHORITY_CTE, RESOURCE_CATALOGUE_TRANSITION_GUARD, RESOURCE_CURRENT_GUARD, RESOURCE_FAMILY_GUARD } from '../resources/reserveSql';
@@ -20,7 +23,7 @@ export const PROJECT_RETIREMENT_IDLE_GUARD = `
  AND NOT EXISTS(SELECT 1 FROM projects candidate WHERE candidate.id IN ${affected} AND NOT(1=1 ${PROJECT_IO_PENDING_GUARD.replaceAll('p.id', 'candidate.id')} ${SERVICE_TECHNICAL_PENDING_GUARD.replaceAll('p.id', 'candidate.id')}))`;
 
 interface IRow { retirement_id: string; project_id: string; subdomain: string; person_id: string; credential_key: string; original_proof: string; request_digest: string; retired_at_ms: number }
-/** Only a fixed Root verifier/authority constructs intents. No physical cleanup API exists here. */
+/** Only a fixed Root verifier/authority constructs intents. */
 export class SqlProjectRetirements {
   constructor(private readonly database: ISqlDatabase) {}
 
@@ -28,6 +31,26 @@ export class SqlProjectRetirements {
     const row = await this.database.prepare('SELECT * FROM project_retirements WHERE project_id=?').bind(projectId).first<IRow>();
     return row ? { id: row.retirement_id, projectId: row.project_id, subdomain: row.subdomain, personId: row.person_id, credentialKey: row.credential_key,
       originalProof: JSON.parse(row.original_proof) as IAccessProof, digest: row.request_digest, retiredAtMs: row.retired_at_ms, repeated: true } : null;
+  }
+
+  /** Only the immutable receipt authorizes cleanup. Legacy status changes alone never do. */
+  async pending(projectId: string): Promise<IProjectRecord | null> {
+    const row = await this.database.prepare(`SELECT ${PROJECT_COLUMNS}
+      FROM projects p JOIN project_retirements r ON r.project_id=p.id AND r.subdomain=p.subdomain
+      WHERE p.id=? AND p.status='deleting' AND p.mode='shared' AND p.ready=1`).bind(projectId).first<IProjectRow>();
+    return row ? SqlRegistryMappers.projectOf(row) : null;
+  }
+
+  async completePurge(projectId: string): Promise<void> {
+    const result = await this.database.prepare(`UPDATE projects SET status='deleted'
+      WHERE id=? AND status='deleting' AND EXISTS(
+        SELECT 1 FROM project_retirements WHERE project_id=projects.id AND subdomain=projects.subdomain)
+      RETURNING id`).bind(projectId).first();
+    if (result) return;
+    // A concurrent sweeper may already have completed the same receipt.
+    if (!await this.database.prepare('SELECT 1 FROM projects WHERE id=? AND status=\'deleted\'').bind(projectId).first()) {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
   }
 
   async busy(projectId: string): Promise<boolean> {

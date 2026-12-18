@@ -5,6 +5,7 @@ import {
 } from '@mosetta/auth-service';
 import type { IIdentityConsumerEnv } from '@mosetta/auth-service';
 import { IdentityHostAccess } from '@mosetta/auth-service/consumer';
+import type { IProjectPurgePorts } from '@mosetta/host-platform';
 import {
   personalPlatformRuntimeOf,
   portablePersonalMemoryFetch,
@@ -52,6 +53,7 @@ import type { IVpsProviderStrings } from './vpsProviders';
 import { createVpsSitePortabilityFor } from './vpsSitePortability';
 
 export interface IVpsPlatformAuthoritiesOptions {
+  readonly projectPurge: IProjectPurgePorts;
   readonly config: IVpsResolvedConfig;
   readonly providers: IVpsProviderStrings;
   readonly db: VpsDatabaseRegistry;
@@ -68,10 +70,13 @@ export interface IVpsPlatformAuthoritiesOptions {
  * used by both the multi-tenant platform host and the cabinet front-door host.
  */
 export class VpsPlatformAuthorities {
+  readonly projectPurge: IProjectPurgePorts;
+
   private readonly opts: IVpsPlatformAuthoritiesOptions;
 
   constructor(options: IVpsPlatformAuthoritiesOptions) {
     this.opts = options;
+    this.projectPurge = options.projectPurge;
   }
 
   readonly platformEnvOf = (): IPortablePlatformEnv => {
@@ -178,6 +183,7 @@ export class VpsPlatformAuthorities {
   readonly controlAuthority = (): ReturnType<typeof portablePlatformControlAuthorityOf> => {
     const { config: cfg, providers, db, identityConsumerEnv, fetchImpl } = this.opts;
     return portablePlatformControlAuthorityOf({
+      projectPurge: this.projectPurge,
       database: db.strongRegistryDb,
       cabinetProjectId: db.currentCabinetProjectIdSync(),
       hasSourcePolicyConfig: Boolean((cfg.env.ROOT_SOURCE_MODE?.trim() || 'origin') === 'origin'),

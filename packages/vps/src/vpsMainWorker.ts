@@ -222,16 +222,19 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   const apiFetcher: IHttpFetcher = { fetch: (req) => apiGatewayRef.handle(req) };
   const platformFetcher: IHttpFetcher = { fetch: (req) => platformHostRef.handlePlatformRequest(req) };
   const identityConsumerEnv = createIdentityConsumerEnv(env, cfg, authFetcher);
+  const shared = { config: cfg, providers, db, loader, identityConsumerEnv };
 
   const authorities = new VpsPlatformAuthorities({
-    config: cfg,
-    providers,
-    db,
-    loader,
+    ...shared,
+    projectPurge: {
+      destroyProjectDatabases: db.destroyProjectDatabases,
+      storeFetch: loopback.rawStoreFetch,
+      purgeCode: (id) => apiGatewayRef.purgeCode(id, loopback.rawStoreFetch, mutableObjects),
+      waitUntil: runtime.waitUntil,
+    },
     rateLimiter: cluster.rateLimiter,
     onPublicProjectInvalidated: cluster.onPublicProjectInvalidated,
     apiFetcher,
-    identityConsumerEnv,
     fetchImpl: loopback.fetch,
   });
 
@@ -246,13 +249,9 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   authRouterRef = authRouter;
 
   const apiGateway = new VpsApiGateway({
+    ...shared,
     publicReadFetch: loopback.publicReadFetch,
-    config: cfg,
-    providers,
-    db,
-    loader,
     platformFetcher,
-    identityConsumerEnv,
     baseFetch,
     storeFetch: loopback.fetch,
     bindingInventory: mutableObjects?.bindingInventory,
@@ -262,14 +261,10 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
 
   const responseCache = createVpsResponseCache(env, runtime, parsePositiveInt);
   const platformHost = new VpsPlatformHost({
-    config: cfg,
-    providers,
-    db,
-    loader,
+    ...shared,
     authorities,
     apiGateway,
     platformFetcher,
-    identityConsumerEnv,
     fetchImpl: loopback.fetch,
     responseCache,
     waitUntil: runtime.waitUntil,

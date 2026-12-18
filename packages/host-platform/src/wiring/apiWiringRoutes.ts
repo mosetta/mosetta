@@ -6,6 +6,7 @@ import { SqlResourceReconciler } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { reconcileCatalogue } from '../authorities/catalogueRecovery';
 import { systemPageCommand } from '../authorities/content/systemPageBundle';
+import { PURGE_CODE_PATH, purgeRetiredCode } from '../gc/projectPurge';
 import { operatorGcApi } from '../gc/gcApi';
 import type { IRootCodeIoConfig } from '../authorities/codeIoRuntime';
 import { closedTo } from '../host/addressGate';
@@ -269,11 +270,14 @@ async function handleApiPreAuthRoute(clean: Request, options: IApiGatewayOptions
 export async function serveApiGateway(request: Request, options: IApiGatewayOptions): Promise<Response> {
   const internal = new InternalSecretGuard(apiInternalSecretOf(options.env)).matches(request);
   const clean = stripInternalHeaders(request);
-  if (!internal) {
-    const closed = closedTo(clean, projectAddressListOf(options.env), options.clientIp);
-    if (closed) return closed;
-  }
+  const closed = !internal && closedTo(clean, projectAddressListOf(options.env), options.clientIp);
+  if (closed) return closed;
   try {
+    if (new URL(clean.url).pathname === PURGE_CODE_PATH) {
+      if (!internal || clean.method !== 'POST') return new Response(null, { status: 403 });
+      await purgeRetiredCode(options.readyOf().codeIo(), await readOptionalProjectId(clean) ?? '');
+      return new Response(null, { status: 204 });
+    }
     const preAuth = await handleApiPreAuthRoute(clean, options);
     if (preAuth) return preAuth;
     const ready = resolveApiReady(options.readyOf);

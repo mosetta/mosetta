@@ -133,6 +133,9 @@ export class VpsPlatformHost {
     await db.resolveCabinetProjectId();
     const pEnv = authorities.platformEnvOf();
     return servePlatformRequest(request, {
+      projectPurge: authorities.projectPurge,
+      cabinetProjectId: pEnv.CABINET_PROJECT,
+      templateSubdomain: pEnv.ROOT_PROJECT_TEMPLATE?.templateSubdomain ?? 'template',
       internalSecret: platformInternalSecretOf(pEnv),
       allowedIps: platformAddressListOf(pEnv),
       previewKey: platformPreviewKeyOf(pEnv),

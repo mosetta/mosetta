@@ -45,14 +45,14 @@ it('upgrades an existing registry and retires only the authorized project in nat
   const body = await response.text();
   expect(response.status, body).toBe(200);
   expect(JSON.parse(body), body).toMatchObject({
-    upgraded: expect.arrayContaining(['0007_project_retirement_guard']),
+    upgraded: expect.arrayContaining(['0007_project_retirement_guard', '0021_project_purge']),
     repeatedUpgrade: [],
     stale: { ok: false, code: 'CONFLICT' },
     humanRefusal: 'IDENTITY_UNAVAILABLE',
     rolledBack: [['active', 1]],
     published: { ok: true, receipt: { projectId: 'retirement-fixture', repeated: false } },
     retained: { projectId: 'retirement-fixture', repeated: true },
-    projects: [['retirement-fixture', 'deleting'], ['unrelated', 'active']],
-    catalogues: [['retirement-fixture', 2], ['unrelated', 1]],
+    projects: [['retirement-fixture', 'deleted'], ['unrelated', 'active']],
+    catalogues: [['retirement-fixture', 3], ['unrelated', 1]],
   });
 }, 15_000);

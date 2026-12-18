@@ -33,6 +33,7 @@ export interface IRootCodeIoConfig extends IRootResourceRuntimeConfig {
   readonly cabinetProjectId: string;
   readonly operatorPermission?: string | null;
   readonly storeFetch?: typeof fetch;
+  readonly retiredCodeStores?: (subdomain: string) => readonly IStoreConnector[] | null;
   readonly bindingInventory?: () => Promise<IGcBindingInventory>;
   readonly sources: IRootSourcePolicyPort;
   /** Return null if the actual primary descriptor no longer owns this configured target. */

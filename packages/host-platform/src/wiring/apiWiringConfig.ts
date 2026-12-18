@@ -268,6 +268,7 @@ export function portableApiCodeIoConfigOf(options: {
     cabinetProjectId: configured.cabinetProjectId,
     operatorPermission: configured.operatorPermission,
     sources,
+    retiredCodeStores: (subdomain) => configured.palettes && paletteTarget(configured.palettes.template, subdomain, subdomain).providers,
     target: (project, name) => {
       if (project.status !== 'active' || project.ready !== true) return null;
       const target = name.startsWith('palettes/') && configured.palettes

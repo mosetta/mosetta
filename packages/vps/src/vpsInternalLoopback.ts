@@ -122,6 +122,15 @@ export class VpsInternalLoopback {
     this.dispatchInternal = dispatch;
   }
 
+  /** Physical purge addresses the stored bytes even when SQL shadows a legacy S3 object. */
+  readonly rawStoreFetch: typeof fetch = (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    return url.origin === this.cfg.s3InternalVirtualOrigin
+      ? this.forwardVirtualS3(request, url)
+      : this.baseFetch(request);
+  };
+
   /** Returns the `typeof fetch` implementation used for host-side internal calls. */
   readonly fetch: typeof fetch = async (input, init) => {
     const req = input instanceof Request ? (init ? new Request(input, init) : input) : new Request(input, init);

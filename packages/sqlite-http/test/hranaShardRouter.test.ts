@@ -75,4 +75,35 @@ describe('HranaShardRouter & sharded HranaNamespacePool', () => {
       'http://shard2:8082/ns/app-beta/v2/pipeline',
     ]);
   });
+
+  it.each([204, 404])('evicts only the deleted shard namespace on HTTP %i', async (status) => {
+    const router = new HranaShardRouter({
+      shards: [
+        { id: 'a', url: 'http://a:8080', adminUrl: 'http://a:8081', adminAuthToken: 'shard' },
+        { id: 'b', url: 'http://b:8080', adminUrl: 'http://b:8081' },
+      ],
+      overrides: { site: 'a', neighbour: 'b' },
+    });
+    const calls: string[] = [];
+    const pool = new HranaNamespacePool({
+      shardRouter: router, namespacePrefix: 'internal-', adminAuthToken: 'fallback',
+      fetchImpl: (input, init) => {
+        const req = new Request(input, init);
+        calls.push(req.method + ' ' + req.url);
+        if (req.method === 'DELETE') expect(req.headers.get('authorization')).toBe('Bearer shard');
+        return Promise.resolve(new Response(null, { status: req.method === 'DELETE' ? status : 200 }));
+      },
+    });
+    const neighbour = await pool.ensureRpcFor('neighbour');
+    const first = pool.ensureRpcFor('site');
+    await pool.deleteNamespace('site');
+    expect(await pool.ensureRpcFor('site')).not.toBe(await first);
+    expect(await pool.ensureRpcFor('neighbour')).toBe(neighbour);
+    expect(calls).toEqual([
+      'POST http://b:8081/v1/namespaces/internal-neighbour/create',
+      'POST http://a:8081/v1/namespaces/internal-site/create',
+      'DELETE http://a:8081/v1/namespaces/internal-site',
+      'POST http://a:8081/v1/namespaces/internal-site/create',
+    ]);
+  });
 });

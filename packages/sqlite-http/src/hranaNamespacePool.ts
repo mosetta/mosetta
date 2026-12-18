@@ -55,34 +55,66 @@ export class HranaNamespacePool {
     return HranaNamespacePool.normalizeNamespaceName(projectId, this.config.namespacePrefix ?? '');
   }
 
-  /**
-   * Provisions the namespace for `projectId` via `sqld` admin API
-   * (`POST /v1/namespaces/<ns>/create`), treating 409 / already-exists as idempotent success.
-   */
-  async provision(projectId: string): Promise<IHranaNamespaceProvisionResult> {
+  private adminTarget(projectId: string) {
     const namespace = this.namespaceFor(projectId);
     const shard = this.config.shardRouter?.shardFor(projectId);
     const adminUrl = shard?.adminUrl ?? this.config.adminUrl;
     const adminToken = shard?.adminAuthToken ?? this.config.adminAuthToken;
     if (!adminUrl) {
       throw new SqliteValidationError(
-        'Cannot provision namespace: adminUrl is not configured on HranaNamespacePool',
+        'Cannot manage namespace: adminUrl is not configured on HranaNamespacePool',
         { field: 'adminUrl' },
       );
     }
     const provisionKey = shard ? `${shard.id}:${namespace}` : namespace;
+    return { namespace, provisionKey, adminUrl, adminToken };
+  }
+
+  /**
+   * Provisions the namespace for `projectId` via `sqld` admin API
+   * (`POST /v1/namespaces/<ns>/create`), treating 409 / already-exists as idempotent success.
+   */
+  async provision(projectId: string): Promise<IHranaNamespaceProvisionResult> {
+    const target = this.adminTarget(projectId);
+    const { namespace, provisionKey } = target;
     if (this.provisioned.has(provisionKey)) {
       return { namespace, created: false };
     }
     const existing = this.inflightProvisions.get(provisionKey);
     if (existing) return existing;
 
-    const promise = this.requestProvision({ adminUrl, namespace, provisionKey, adminToken });
+    const promise = this.requestProvision(target);
     this.inflightProvisions.set(provisionKey, promise);
     try {
       return await promise;
     } finally {
       this.inflightProvisions.delete(provisionKey);
+    }
+  }
+
+  /** Drop a retired project's namespace on the same shard used for provisioning. */
+  async deleteNamespace(projectId: string): Promise<void> {
+    const { namespace, provisionKey, adminUrl, adminToken } = this.adminTarget(projectId);
+    const pending = this.inflightProvisions.get(provisionKey);
+    if (pending) await pending;
+    const url = `${HranaUrlBuilder.normalizeHttpBaseUrl(adminUrl)}/v1/namespaces/${encodeURIComponent(namespace)}`;
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'DELETE',
+        redirect: 'error',
+        headers: adminToken ? { authorization: `Bearer ${adminToken}` } : {},
+      });
+      await response.text();
+    } catch (error) {
+      throw new HranaError(`Failed to delete sqld namespace "${namespace}"`, { retryable: true, parentError: Errors.toError(error) });
+    } finally {
+      // The server might have committed the delete even if the response was lost.
+      this.provisioned.delete(provisionKey);
+      this.rpcs.delete(namespace);
+    }
+    if (!response.ok && response.status !== 404) {
+      throw new HranaError(`Failed to delete sqld namespace "${namespace}" (HTTP ${response.status})`, { status: response.status });
     }
   }
 

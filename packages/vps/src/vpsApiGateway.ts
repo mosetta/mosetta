@@ -1,3 +1,4 @@
+import { purgeRetiredCode } from '@mosetta/host-platform';
 import type { IGcBindingInventory } from '@mosetta/host-platform';
 import { EGRESS_HOST, egressPort, fetchThroughGateway } from './publicFetch';
 import {
@@ -41,6 +42,7 @@ import type { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
 import { optStr, strOr } from './vpsEnvConfig';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
 import type { IVpsProviderStrings } from './vpsProviders';
+import type { VpsMutableObjects } from './vpsMutableObjects';
 
 export interface IVpsApiGatewayOptions {
   readonly config: IVpsResolvedConfig;
@@ -135,6 +137,13 @@ export class VpsApiGateway {
     });
     return { ...config, bindingInventory: this.opts.bindingInventory };
   };
+
+  async purgeCode(projectId: string, storeFetch: typeof fetch, mutable?: VpsMutableObjects): Promise<void> {
+    const config = { ...this.apiCodeIoConfigOf(), storeFetch, bindingInventory: undefined };
+    const purge = () => purgeRetiredCode(config, projectId);
+    if (mutable) return mutable.purgeRetiredProject(projectId, purge);
+    await purge();
+  }
 
   readonly handle = async (request: Request): Promise<Response> => {
     const { config: cfg, db, identityConsumerEnv } = this.opts;

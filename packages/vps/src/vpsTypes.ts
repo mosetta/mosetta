@@ -108,6 +108,7 @@ export interface IVpsEnv {
 export interface IVpsNamespaceDatabasePool {
   rpcFor(projectId: string): IDatabaseRpc;
   ensureRpcFor?(projectId: string): Promise<IDatabaseRpc>;
+  deleteNamespace?(projectId: string): Promise<void>;
 }
 
 /** Injectable runtime overrides for testing or custom embeddings of `createVpsMainHandler`. */

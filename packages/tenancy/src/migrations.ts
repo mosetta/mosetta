@@ -280,4 +280,11 @@ CREATE INDEX media_saved_final_key_idx
   { name: '0020_retired_palette_versions', sql: `-- Emergency-retired legacy palette versions (\`pkg@ver\` JSON array) blocked from direct ServerAction calls.
 ALTER TABLE projects ADD COLUMN retired_palette_versions TEXT;
 ` },
+  { name: '0021_project_purge', sql: `DROP TRIGGER project_retired_no_restore;
+CREATE TRIGGER project_retired_no_restore BEFORE UPDATE OF status ON projects
+WHEN EXISTS(SELECT 1 FROM project_retirements WHERE project_id=OLD.id)
+ AND NOT ((OLD.status='active' AND NEW.status='deleting')
+       OR (OLD.status='deleting' AND NEW.status='deleted'))
+BEGIN SELECT RAISE(ABORT,'Retired project cannot be restored'); END;
+` },
 ];

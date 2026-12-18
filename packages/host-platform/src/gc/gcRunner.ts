@@ -1,4 +1,6 @@
 import { putAll } from '@mosetta/build/release-artifacts';
+import { collectRetirements } from './projectPurge';
+import type { IProjectPurgeConfig } from './projectPurge';
 import { readGcCatalog } from './gcCatalog';
 import { rememberPrunedBindings } from './gcBindings';
 import { STORE_INDEX_KEY } from '@mosetta/core/catalog';
@@ -35,7 +37,7 @@ import type {
 
 const SOURCE_SNAPSHOT_RE = /^sources\/((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)\/(?:head|snapshots\/(\d+))\.json$/;
 
-export interface IRunOperatorGcOptions {
+export interface IRunOperatorGcOptions extends IProjectPurgeConfig {
   readonly database: ISqlDatabase;
   readonly providers: (project: IProjectRecord) => readonly IStoreConnector[];
   readonly contentFetch: typeof fetch;
@@ -202,18 +204,18 @@ async function prepareGc(options: IRunOperatorGcOptions, policy: ReturnType<type
     projectSubdomain: options.projectSubdomain,
   });
 
-  const inventory = await options.bindingInventory?.();
+  const inventory = sqlSnapshot.projects.length ? await options.bindingInventory?.() : undefined;
   const grouped = !inventory && !options.projectSubdomain && Boolean(options.loadContent || options.referenceProjects);
   const listings = await listGcProjects(sqlSnapshot.projects, { ...options, inventory, grouped });
   const content = options.loadContent ? await collectContent(listings, options.loadContent, nowMs) : undefined;
-  return { content, listings, inventory };
+  return { content, listings, inventory, pending: sqlSnapshot.retirements };
 }
 
 /** Runs portable mark-and-sweep GC across all (or one) projects. Dry-run by default (`apply !== true`). */
 export async function runOperatorGc(options: IRunOperatorGcOptions): Promise<IGcRunResult> {
   const policy = policyOf(options);
   const { apply, nowMs, keepRevisions, graceWindowMs, draftTtlMs } = policy;
-  const { listings, content, inventory } = await prepareGc(options, policy);
+  const { listings, content, inventory, pending } = await prepareGc(options, policy);
   const plans: IGcProjectPlan[] = [];
   let { deletedObjects, deletedBytes, deletedSqlRows } = content?.summary ?? { deletedObjects: 0, deletedBytes: 0, deletedSqlRows: 0 };
 
@@ -234,13 +236,14 @@ export async function runOperatorGc(options: IRunOperatorGcOptions): Promise<IGc
   }
 
   if (apply) await inventory?.flush();
+  const retirements = content ? content.summary.retirements : await collectRetirements(options, apply, pending);
   return {
     ok: true,
     dryRun: !apply,
     applied: apply,
     generatedAt: new Date(nowMs).toISOString(),
     policy: { keepRevisions, graceWindowMs, draftTtlMs },
-    summary: summarizeGcPlans(plans, { deletedObjects, deletedBytes, deletedSqlRows }),
+    summary: { ...summarizeGcPlans(plans, { deletedObjects, deletedBytes, deletedSqlRows }), retirements },
     projects: plans,
   };
 }
@@ -260,6 +263,7 @@ export function parseOperatorGcPayload(raw: Record<string, unknown> | null): Rec
 /** HTTP handler for `/internal/platform/operator/gc`. Defaults strictly to `dryRun: true`. */
 export async function runOperatorGcRequest(input: {
   readonly request: Request;
+  readonly purge?: IProjectPurgeConfig;
   readonly contentOnly?: boolean;
   readonly database: ISqlDatabase;
   readonly providers: (project: IProjectRecord) => readonly IStoreConnector[];
@@ -275,6 +279,7 @@ export async function runOperatorGcRequest(input: {
     return new Response(null, { status: 400 });
   }
   const result = await runOperatorGc({
+    ...input.purge,
     database: input.database,
     providers: input.contentOnly
       ? (project) => input.providers(project).filter((provider) => provider.store === 'content' || provider.store === 'media')

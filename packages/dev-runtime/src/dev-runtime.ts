@@ -56,6 +56,7 @@ export { NodeWorkerLoader } from './isolateLoader';
 export type { INodeWorkerLoaderOptions } from './isolateLoader';
 export { renderIsolateWorkerSource } from './isolateWorkerSource';
 export { NodeProjectDatabase, openNodeSqlStorage, splitSqlStatements } from './nodeSqlStorage';
+export { NodeProjectDatabaseRegistry } from './nodeProjectDatabaseRegistry';
 export type { ISqlCursor, ISqlStorage } from './nodeSqlStorage';
 export { acquireDevProfileWriter } from './devProfileWriter';
 export { importDevSiteArchive } from './devArchiveImport';

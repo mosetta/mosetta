@@ -95,6 +95,35 @@ export class VpsMutableObjects {
 
   readonly bindingInventory = (): Promise<ReleaseBindingInventory> => ReleaseBindingInventory.read(this.db, this.cfg);
 
+  /** SQL pointers can shadow legacy bucket objects and are invisible to S3 listings. */
+  async purgeRetiredProject(projectId: string, purgeCode: () => Promise<void>): Promise<void> {
+    await (this.clock ?? this.ready());
+    const project = await this.db.prepare(
+      `SELECT p.subdomain, p.storage_prefix FROM projects p
+       JOIN project_retirements r ON r.project_id = p.id AND r.subdomain = p.subdomain
+       WHERE p.id = ? AND p.status IN ('deleting', 'deleted') AND p.mode = 'shared'`,
+    ).bind(projectId).first<{ subdomain: string; storage_prefix: string }>();
+    if (!project || !/^[a-z0-9][a-z0-9-]*$/.test(project.subdomain)) throw new VpsStorageError('Missing retired project');
+    const pattern = `projects/${project.subdomain}/*`;
+    const targets = [this.cfg.codeBucket, this.cfg.codePrivateBucket, pattern];
+    const code = 'bucket IN (?, ?) AND object_key GLOB ?';
+    if (this.cfg.env.VPS_SUPERVISOR_TOKEN) {
+      // Stop queued projections before erasing the backing copies. A live PUT must finish first.
+      await this.db.prepare(`DELETE FROM vps_code_outbox WHERE ${code}
+        AND (lease_id IS NULL OR next_attempt_ms <= (julianday('now') - 2440587.5) * 86400000)`).bind(...targets).run();
+      if (await this.db.prepare(`SELECT 1 FROM vps_code_outbox WHERE ${code} LIMIT 1`).bind(...targets).first()) {
+        throw new VpsStorageError('Code pointer projection still in flight', { retryable: true });
+      }
+    }
+    await purgeCode();
+    await this.db.batch([
+      this.db.prepare(`DELETE FROM vps_binding_clock WHERE ${code}`).bind(...targets),
+      this.db.prepare(`DELETE FROM vps_mutable_objects WHERE ${code}`).bind(...targets),
+      this.db.prepare('DELETE FROM vps_mutable_objects WHERE bucket = ? AND object_key = ?')
+        .bind(this.cfg.projectsBucket, project.storage_prefix + 'manifest.json'),
+    ]);
+  }
+
   publicIndex(key: string, request: Request, legacy: TReadLegacyObject): Promise<Response> | null {
     if (!isCodePointer(key) || !READ_METHODS.has(request.method)) return null;
     return this.objects.read(this.cfg.codeBucket, key, legacy)

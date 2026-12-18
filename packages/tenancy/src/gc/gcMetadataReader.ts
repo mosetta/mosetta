@@ -1,3 +1,5 @@
+import { PROJECT_COLUMNS, SqlRegistryMappers } from '../sql/mappers';
+import type { IProjectRow } from '../sql/mappers';
 import type { IProjectRecord } from '../model';
 import type { ISqlDatabase } from '../sql';
 
@@ -57,21 +59,8 @@ export interface IGcProjectSqlState {
 }
 
 export interface IGcSqlSnapshot {
+  readonly retirements: readonly IProjectRecord[];
   readonly projects: readonly IGcProjectSqlState[];
-}
-
-interface IProjectSqlRow {
-  readonly id: string;
-  readonly subdomain: string;
-  readonly status: string;
-  readonly mode: string;
-  readonly storage_bucket: string | null;
-  readonly storage_prefix: string;
-  readonly created_at: string;
-  readonly public_origin: string | null;
-  readonly namespace: string | null;
-  readonly disabled_distributions: string | null;
-  readonly ready: number;
 }
 
 interface IVersionBlobRow { readonly project_id: string; readonly blob_key: string; }
@@ -96,24 +85,6 @@ interface IMutableProjectAcc {
   readonly publishedMediaKeys: Set<string>;
   readonly expiredMediaTickets: IGcExpiredMediaTicketRow[];
   readonly expiredMediaLeases: IGcExpiredMediaLeaseRow[];
-}
-
-function toProjectRecord(row: IProjectSqlRow): IProjectRecord {
-  return {
-    id: row.id,
-    subdomain: row.subdomain,
-    status: row.status as IProjectRecord['status'],
-    mode: row.mode === 'dedicated' ? 'dedicated' : 'shared',
-    storage: {
-      bucket: row.storage_bucket,
-      prefix: row.storage_prefix,
-    },
-    createdAt: row.created_at,
-    publicOrigin: row.public_origin,
-    namespace: row.namespace ?? row.subdomain,
-    disabledDistributions: row.disabled_distributions ? (JSON.parse(row.disabled_distributions) as string[]) : [],
-    ready: row.ready === 1,
-  };
 }
 
 function createAcc(project: IProjectRecord): IMutableProjectAcc {
@@ -234,13 +205,19 @@ export class GcMetadataReader {
     const graceCutoffMs = nowMs - graceWindowMs;
     const draftCutoffMs = Math.min(nowMs - draftTtlMs, graceCutoffMs);
 
-    const projectSql = 'SELECT id, subdomain, status, mode, storage_bucket, storage_prefix, created_at, public_origin, namespace, disabled_distributions, ready '
-      + `FROM projects WHERE status != 'deleted'${projectSubdomain ? ' AND subdomain = ?' : ''} ORDER BY subdomain`;
-    const projectRows = await (projectSubdomain ? db.prepare(projectSql).bind(projectSubdomain) : db.prepare(projectSql)).all<IProjectSqlRow>();
-    if (projectRows.results.length === 0) return { projects: [] };
-
+    const projectSql = `SELECT ${PROJECT_COLUMNS} FROM projects p
+      WHERE p.status != 'deleted' AND (p.status != 'deleting' OR EXISTS (
+        SELECT 1 FROM project_retirements r WHERE r.project_id=p.id AND r.subdomain=p.subdomain))
+      ${projectSubdomain ? ' AND p.subdomain = ?' : ''} ORDER BY p.subdomain`;
+    const projectRows = await (projectSubdomain ? db.prepare(projectSql).bind(projectSubdomain) : db.prepare(projectSql)).all<IProjectRow>();
     const byProject = new Map<string, IMutableProjectAcc>();
-    for (const row of projectRows.results) byProject.set(row.id, createAcc(toProjectRecord(row)));
+    const retirements: IProjectRecord[] = [];
+    for (const row of projectRows.results) {
+      const project = SqlRegistryMappers.projectOf(row);
+      if (project.status !== 'deleting') byProject.set(row.id, createAcc(project));
+      else if (project.ready && project.mode === 'shared') retirements.push(project);
+    }
+    if (!byProject.size) return { projects: [], retirements };
 
     const filterSql = projectSubdomain ? ' AND p.subdomain = ?' : '';
     const withFilter = (base: unknown[]): unknown[] => (projectSubdomain ? [...base, projectSubdomain] : base);
@@ -254,18 +231,18 @@ export class GcMetadataReader {
         + '  FROM project_content_versions v '
         + '  JOIN project_content_entities e ON e.project_id = v.project_id AND e.resource_id = v.resource_id '
         + '  JOIN projects p ON p.id = v.project_id '
-        + `  WHERE p.status != 'deleted' AND e.deleted = 0${filterSql}`
+        + `  WHERE p.status NOT IN ('deleting','deleted') AND e.deleted = 0${filterSql}`
         + ') SELECT DISTINCT project_id, blob_key FROM ranked WHERE rev = live_rev OR rn <= ?',
       ).bind(...withFilter([]), keep).all<IVersionBlobRow>(),
       db.prepare(
         'SELECT d.project_id, d.resource_id, d.draft_id, d.blob_key, d.updated_at_ms '
-        + `FROM project_content_drafts d JOIN projects p ON p.id = d.project_id WHERE p.status != 'deleted'${filterSql}`,
+        + `FROM project_content_drafts d JOIN projects p ON p.id = d.project_id WHERE p.status NOT IN ('deleting','deleted')${filterSql}`,
       ).bind(...withFilter([])).all<IDraftSqlRow>(),
       db.prepare(
         'SELECT DISTINCT o.project_id FROM project_io_operations o '
         // A killed uploader cannot send abandon. After its credential expires, an unclaimed
         // pre-index upload has no remaining writer. Never bypass a pending catalogue or step.
-        + `JOIN projects p ON p.id = o.project_id WHERE p.status != 'deleted' AND (
+        + `JOIN projects p ON p.id = o.project_id WHERE p.status NOT IN ('deleting','deleted') AND (
           o.created_at_ms >= ? OR o.state = 'uncertain' OR (o.state = 'active' AND (
             o.permission <> 'code.release' OR o.credential_end_ms > ?
             OR EXISTS (SELECT 1 FROM project_io_catalogues c WHERE c.operation_id = o.operation_id)
@@ -274,22 +251,22 @@ export class GcMetadataReader {
       ).bind(...withFilter([graceCutoffMs, nowMs])).all<IActiveIoRow>(),
       db.prepare(
         'SELECT t.project_id, t.ticket_digest, t.resource_id, t.incarnation, t.staging_key, t.expires_at_ms '
-        + `FROM media_upload_tickets t JOIN projects p ON p.id = t.project_id WHERE p.status != 'deleted'${filterSql}`,
+        + `FROM media_upload_tickets t JOIN projects p ON p.id = t.project_id WHERE p.status NOT IN ('deleting','deleted')${filterSql}`,
       ).bind(...withFilter([])).all<IMediaTicketSqlRow>(),
       db.prepare(
         'SELECT s.project_id, s.resource_id, s.saved_key, s.final_key, s.size, pub.public_url, m.deleted_at, m.thumb_key FROM media_saved_resources s '
         + 'LEFT JOIN media_library m ON m.project_id=s.project_id AND m.resource_id=s.resource_id '
         + 'JOIN projects p ON p.id = s.project_id '
-        + `LEFT JOIN media_resource_publications pub ON pub.project_id = s.project_id AND pub.resource_id = s.resource_id WHERE p.status != 'deleted'${filterSql}`,
+        + `LEFT JOIN media_resource_publications pub ON pub.project_id = s.project_id AND pub.resource_id = s.resource_id WHERE p.status NOT IN ('deleting','deleted')${filterSql}`,
       ).bind(...withFilter([])).all<IMediaSavedSqlRow>(),
       db.prepare(
         'SELECT l.project_id, l.id, l.expires_at_ms FROM media_preview_leases l '
-        + `JOIN projects p ON p.id = l.project_id WHERE p.status != 'deleted' AND l.expires_at_ms <= ?${filterSql}`,
+        + `JOIN projects p ON p.id = l.project_id WHERE p.status NOT IN ('deleting','deleted') AND l.expires_at_ms <= ?${filterSql}`,
       ).bind(...withFilter([nowMs])).all<IMediaLeaseSqlRow>(),
     ]);
 
     populateContentAndIo(byProject, { versions: versionsRes.results, drafts: draftsRes.results, activeIo: activeIoRes.results }, draftCutoffMs);
     populateMedia(byProject, { tickets: ticketsRes.results, saved: savedRes.results, leases: leasesRes.results }, graceCutoffMs);
-    return { projects: [...byProject.values()].map(finalizeAcc) };
+    return { projects: [...byProject.values()].map(finalizeAcc), retirements };
   }
 }

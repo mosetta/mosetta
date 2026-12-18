@@ -8,10 +8,13 @@ import { ProjectPermissionCatalogues } from '../../permissions/projectPermission
 import { rootResourceRuntime } from '../resourceRuntime';
 import type { IRootResourceRuntimeConfig } from '../resourceRuntime';
 import { logTelemetry } from '../../platform/telemetry';
+import { isProtectedProject, schedulePurge } from '../../gc/projectPurge';
+import type { IProjectPurgePorts } from '../../gc/projectPurge';
 import { PlatformActor } from './platformActor';
 import { PlatformControlFailure } from './platformControl';
 
 export interface IRootProjectRetirementRuntime extends IRootResourceRuntimeConfig {
+  readonly projectPurge?: IProjectPurgePorts;
   readonly sourcePolicy: IRootSourcePolicyPort;
   readonly fetch: typeof fetch;
   readonly cabinetProjectId: string;
@@ -148,7 +151,7 @@ export class RootProjectRetirement {
     const template = await this.#actor.io(() => registry.bySubdomain(this.config.templateSubdomain));
     if (!template) throw new IdentityError('INVALID_CONFIG');
     if (!project || project.status !== 'active') throw new IdentityError('FORBIDDEN');
-    if (project.mode !== 'shared' || project.id === this.config.cabinetProjectId || project.id === template.id) throw new PlatformControlFailure('PROJECT_PROTECTED');
+    if (isProtectedProject(project, this.config) || project.id === template.id) throw new PlatformControlFailure('PROJECT_PROTECTED');
     if (this.confirm.trim().toLowerCase() !== project.subdomain) throw new PlatformControlFailure('CONFIRMATION_MISMATCH');
     await this.pendingPreflight(selected.proof);
     await this.ensureProjectIdle(project);
@@ -165,6 +168,7 @@ export class RootProjectRetirement {
       if (result.code === 'BUSY') await this.logBusy(project);
       throw new PlatformControlFailure(result.code);
     }
+    schedulePurge(this.config, project.id);
     return result.receipt;
   }
 }

@@ -82,5 +82,7 @@ export {
   summarizeGcPlans,
 } from './gc/gcPlanner';
 export { GcStoreClient, parseGcListing } from './gc/gcStoreClient';
+export { purgeRetiredCode, purgeRetiredProject, purgeCodeViaApi } from './gc/projectPurge';
+export type { IProjectPurgePorts } from './gc/projectPurge';
 export { runOperatorGc, runOperatorGcRequest } from './gc/gcRunner';
 export type { IRunOperatorGcOptions } from './gc/gcRunner';

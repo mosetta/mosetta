@@ -19,13 +19,14 @@ import { RegistrySchemaNotReady } from '../platform/registryDatabase';
 import { apiOriginOf, withApiInternalSecret } from './hostWiring';
 import { assertContentSourceForCallback } from './hostWiringAuthorities';
 import type { IPortablePlatformConfig } from './platformWiringConfig';
+import type { IProjectPurgeConfig } from '../gc/projectPurge';
 import { handlePlatformInternalRoutes } from './platformWiringInternal';
 import { isPlatformSite } from './platformWiringServe';
 
 /** Portable top-level platform fetch handler (internal routes -> IP allow-list / shared preview -> servePlatformProject). */
 export async function servePlatformRequest(
   request: Request,
-  options: {
+  options: IProjectPurgeConfig & {
     readonly internalSecret: string | undefined;
     readonly allowedIps: string | undefined;
     readonly previewKey: string | undefined;

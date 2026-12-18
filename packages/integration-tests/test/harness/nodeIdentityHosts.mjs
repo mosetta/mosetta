@@ -115,6 +115,7 @@ import { ConnectorHandle, StoreCapabilityCore, tileHostOf } from '../../../store
 import { NodeWorkerLoader } from '../../../dev-runtime/src/isolateLoader.ts';
 import { DEFAULT_ALLOWED_NODE_BUILTINS } from '../../../dev-runtime/src/limits.ts';
 import { NodeProjectDatabase } from '../../../dev-runtime/src/nodeSqlStorage.ts';
+import { NodeProjectDatabaseRegistry } from '../../../dev-runtime/src/nodeProjectDatabaseRegistry.ts';
 import { freePort } from './freePort.mjs';
 import { readThreeTierCatalogFromDir } from '../helpers/threeTierFixture.mjs';
 
@@ -455,26 +456,10 @@ export async function startNodeIdentityHosts({ sites, people, shared = false }) 
     databases.push(primaryRpc);
     const primaryDb = databaseOf(primaryRpc);
 
-    const appDbs = new Map();
-    const internalDbs = new Map();
-    const appDbOf = (projectId) => {
-      let db = appDbs.get(projectId);
-      if (!db) {
-        db = new NodeProjectDatabase(databaseDir, { fileName: `app-${projectId}.sqlite` });
-        appDbs.set(projectId, db);
-        databases.push(db);
-      }
-      return db;
-    };
-    const internalDbOf = (projectId) => {
-      let db = internalDbs.get(projectId);
-      if (!db) {
-        db = new NodeProjectDatabase(databaseDir, { fileName: `internal-${projectId}.sqlite` });
-        internalDbs.set(projectId, db);
-        databases.push(db);
-      }
-      return db;
-    };
+    const projectDatabases = new NodeProjectDatabaseRegistry(databaseDir);
+    databases.push(projectDatabases);
+    const appDbOf = (projectId) => projectDatabases.app(projectId);
+    const internalDbOf = (projectId) => projectDatabases.internal(projectId);
 
     // ---- Bootstrap primary registry, internal DBs, root source pins, and content seeds ----
     await primaryRpc.migrate(REGISTRY_MIGRATIONS);

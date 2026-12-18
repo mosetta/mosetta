@@ -5,6 +5,7 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import { HranaDatabaseRpc, HranaError, HranaNamespacePool, HranaShardRouter, HranaSqlDatabase, SqliteMigrationError } from '@mosetta/sqlite-http';
 import { SqlRegistry } from '@mosetta/tenancy';
 import type { IManagedMediaProfile, ISqlDatabase } from '@mosetta/tenancy';
+import { VpsConfigError } from './errors';
 import { optStr } from './vpsEnvConfig';
 import type { IVpsEnv, IVpsNamespaceDatabasePool, IVpsResolvedConfig, IVpsRuntime } from './vpsEnvConfig';
 
@@ -171,6 +172,16 @@ export class VpsDatabaseRegistry {
   readonly openAppDatabase = (projectId: string): IDatabaseRpc | null => lazyRpcFor(this.appDbPool, projectId);
 
   readonly openInternalDatabase = (projectId: string): IDatabaseRpc | null => lazyRpcFor(this.internalDbPool, projectId);
+
+  readonly destroyProjectDatabases = async (projectId: string): Promise<void> => {
+    // Never allow lossy namespace normalization to alias a different project's database.
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(projectId)) throw new VpsConfigError('Non-canonical project ID');
+    if (!this.internalDbPool?.deleteNamespace || !this.appDbPool?.deleteNamespace) {
+      throw new VpsConfigError('Project namespace deletion is unavailable');
+    }
+    await this.internalDbPool.deleteNamespace(projectId);
+    await this.appDbPool.deleteNamespace(projectId);
+  };
 
   readonly currentCabinetProjectIdSync = (): string | undefined => this.explicitCabinetProject
     || this.discoveredCabinetId?.value

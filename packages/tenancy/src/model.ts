@@ -42,13 +42,14 @@ export interface IUserRecord extends IPerson {
  * - provisioning: the record exists, its content is being seeded — not served yet
  * - active: served
  * - suspended: kept, not served (abuse, unpaid, the owner's request)
- * - deleting: its content is being removed; the record goes last
+ * - deleting: physical cleanup is pending
+ * - deleted: cleanup succeeded; the project and its retirement receipt reserve the address
  */
 import type { IExternalTileHostRecord } from './externalTileHosts';
 import type { IPaletteCapabilityPolicy } from './paletteCapabilities';
 
-export type TProjectStatus = 'provisioning' | 'active' | 'suspended' | 'deleting';
-export const PROJECT_STATUSES: readonly TProjectStatus[] = ['provisioning', 'active', 'suspended', 'deleting'];
+export type TProjectStatus = 'provisioning' | 'active' | 'suspended' | 'deleting' | 'deleted';
+export const PROJECT_STATUSES: readonly TProjectStatus[] = ['provisioning', 'active', 'suspended', 'deleting', 'deleted'];
 
 /**
  * - shared: served by the platform's common worker, found by its host
@@ -64,7 +65,7 @@ export interface IProjectStorage {
 }
 
 export interface IProjectRecord {
-  /** Authoritative retained logical removal; raw status remains deleting. */
+  /** Authoritative retained logical removal; independent of cleanup progress. */
   readonly retired?: boolean;
   readonly id: string;
   /** the author name of the project's own prefabs (and modules): given from the subdomain at

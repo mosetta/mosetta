@@ -118,6 +118,7 @@ export interface IGcProjectPlan {
 }
 
 export interface IGcRunSummary {
+  readonly retirements?: import('./projectPurge').IPurgeReport;
   readonly projectsScanned: number;
   readonly protectedByActiveIo: number;
   readonly incompleteBindings: number;
