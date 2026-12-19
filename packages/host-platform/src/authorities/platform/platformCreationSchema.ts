@@ -61,7 +61,7 @@ export interface IPortableProjectCreationRuntime extends IPortableProjectMemoryR
 
 export type TRootProjectCreationResult
   = | { readonly ok: true; readonly createdNow: boolean; readonly receipt: IProjectCreationReceipt }
-  | { readonly ok: false; readonly code: 'CONFLICT' | 'SUBDOMAIN_TAKEN' | 'LIMIT_REACHED' | 'TEMPLATE_CHANGED' | 'CREATION_HELD' | 'PROJECT_DELETED' | 'PROJECT_RETIRED'; readonly receipt?: IProjectCreationReceipt };
+  | { readonly ok: false; readonly code: 'INVALID_SUBDOMAIN' | 'CONFLICT' | 'SUBDOMAIN_TAKEN' | 'LIMIT_REACHED' | 'TEMPLATE_CHANGED' | 'CREATION_HELD' | 'PROJECT_DELETED' | 'PROJECT_RETIRED'; readonly receipt?: IProjectCreationReceipt };
 
 export function canonicalJson(value: unknown): string {
   let visited = 0;

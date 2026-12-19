@@ -1,7 +1,7 @@
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
-import { SqlPersonalTaskSeeds, SqlProjectCreations, SqlProjectTemplateSources, projectPrefix } from '@mosetta/tenancy';
+import { SqlPersonalTaskSeeds, SqlProjectCreations, SqlProjectTemplateSources, projectPrefix, subdomainIssue } from '@mosetta/tenancy';
 import type { IProjectCreationReceipt, IProjectRecord, IResourceCatalogueSource } from '@mosetta/tenancy';
 import type { IRootSourceAdmission } from '../../bridges/sourcePolicyPort';
 import { ProjectPermissionCatalogues } from '../../permissions/projectPermissions';
@@ -106,6 +106,9 @@ export class PortableRootProjectCreation {
   }
 
   async create(input: IRootProjectCreateRequest): Promise<TRootProjectCreationResult> {
+    if (input && typeof input.subdomain === 'string' && subdomainIssue(input.subdomain)) {
+      return { ok: false, code: 'INVALID_SUBDOMAIN' };
+    }
     const wanted = normalizeCreateRequest(input);
     return await this.execute(wanted, wanted.initialization);
   }
@@ -115,6 +118,9 @@ export class PortableRootProjectCreation {
     await this.#actor.identity(true);
     if (!input || Object.keys(input).some((key) => !['requestId', 'subdomain', 'intent'].includes(key)) || typeof builder !== 'function'
       || !input.intent || typeof input.intent !== 'object' || Array.isArray(input.intent)) throw new IdentityError('INVALID_REQUEST');
+    if (typeof input.subdomain === 'string' && subdomainIssue(input.subdomain)) {
+      return { ok: false, code: 'INVALID_SUBDOMAIN' };
+    }
     normalizeCreateRequest({ requestId: input.requestId, subdomain: input.subdomain });
     const encoded = canonicalJson(input);
     if (encoded.length > 256_000) throw new IdentityError('INVALID_REQUEST');

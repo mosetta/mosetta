@@ -155,7 +155,7 @@ async function executeMoveIn(
   const createMs = Date.now() - started;
   if (!result.ok) {
     logTelemetry('warn', 'platform.moveIn', { subdomain, ok: false, code: result.code, createMs });
-    throw new PlatformControlFailure(result.code);
+    throw new PlatformControlFailure(result.code, result.code === 'INVALID_SUBDOMAIN' ? 400 : 409);
   }
   const project = result.receipt.project;
   if (!project || project.status !== 'active' || project.ready !== true) throw new IdentityError('IDENTITY_UNAVAILABLE');
@@ -234,7 +234,7 @@ export async function portablePlatformRuntimeOf(props: IRootPlatformInvocationPr
     create: async (_identity, requestId, subdomain): Promise<IPlatformSite> => {
       const creation = new PortableRootProjectCreation(props.credential, source, creationRuntime(), { allowProgramSiteCreate: true });
       const result = await creation.create({ requestId, subdomain });
-      if (!result.ok) throw new PlatformControlFailure(result.code);
+      if (!result.ok) throw new PlatformControlFailure(result.code, result.code === 'INVALID_SUBDOMAIN' ? 400 : 409);
       const project = result.receipt.project;
       if (!project || project.status !== 'active' || project.ready !== true) throw new IdentityError('IDENTITY_UNAVAILABLE');
       return { id: project.id, subdomain: project.subdomain, host: hostOf(project, config.provisioning) };

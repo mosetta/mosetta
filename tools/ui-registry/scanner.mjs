@@ -301,10 +301,11 @@ export function scanWorkspace({
   return scanUiRegistry({
     ...targets,
     requireBrowserCoverage,
-    // The public canary exercises Landing even when its private checkout is absent.
+    // The public canary exercises Landing, Platform, and newer Editor Media 2.0 surfaces even when their separate checkouts are absent.
     ignoredExternalRefPrefixes: paletteDir && fs.existsSync(path.join(paletteDir, 'package.json'))
       && JSON.parse(fs.readFileSync(path.join(paletteDir, 'package.json'), 'utf8')).name === '@mosetta/landing'
-      ? ['platform.'] : ['landing.', 'platform.'],
+      ? ['platform.', 'workbench.media.', 'workbench.media-picker.', 'workbench.publish.']
+      : ['landing.', 'platform.', 'workbench.media.', 'workbench.media-picker.', 'workbench.publish.'],
     baseDir,
   });
 }

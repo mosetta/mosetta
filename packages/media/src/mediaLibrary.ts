@@ -60,6 +60,7 @@ export class MediaLibrary {
   }
 
   async run(input: Record<string, unknown>): Promise<unknown> {
+    if (!this.#reads) this.gate.requireAuthority();
     if (input.action === 'list') return this.listPage(input);
     if (input.action === 'get') return { item: await this.getOne(input.resourceId) };
     if (input.action === 'checkDuplicate') return { duplicate: await this.checkDuplicate(input.sha256) };
@@ -79,12 +80,12 @@ export class MediaLibrary {
   }
 
   private async mutateItem(input: Record<string, unknown>): Promise<unknown> {
+    const authority = this.gate.requireAuthority();
     const target = { resourceId: input.resourceId, incarnation: input.incarnation } as IMediaResourceTarget;
     const isDelete = input.action === 'delete';
     const metadata = isDelete ? null : parseMetadataInput(input.metadata);
     const { thumbBytes, thumbKey } = this.prepareThumb(input, target, isDelete);
     const finalMeta = metadata ? { ...metadata, ...(thumbKey ? { thumbKey } : {}) } : null;
-    const authority = this.gate.requireAuthority();
     const { ownership } = await this.gate.loadLiveTarget(target);
     const intent = {
       operationId: crypto.randomUUID(), projectId: this.gate.projectId,

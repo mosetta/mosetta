@@ -1,3 +1,4 @@
+import { Errors } from '@mosetta/core';
 import { gunzip, parseTar } from '@mosetta/tar';
 import { safeStoreKey } from '@mosetta/stores';
 import { BackupIntegrityError } from './errors';
@@ -77,8 +78,14 @@ function readRegistry(input: Uint8Array | undefined): SiteRegistryState | null {
 export async function verifySiteArchive(archiveBytes: Uint8Array, selected: string | undefined, mediaBytesMatchType: (bytes: Uint8Array, type: string) => boolean): Promise<{
   byName: Map<string, Uint8Array>; manifest: ISiteArchiveManifest; targetProjectId: string; state: SiteRegistryState | null;
 }> {
-  const tarBytes = await gunzip(archiveBytes);
-  const entries = parseTar(tarBytes);
+  let entries: ReturnType<typeof parseTar>;
+  try {
+    const tarBytes = await gunzip(archiveBytes);
+    entries = parseTar(tarBytes);
+  } catch (caught) {
+    // fallback: malformed gzip or tar streams are archive integrity errors (422), not 500 server failures.
+    throw new BackupIntegrityError('Site archive is not a valid .tar.gz archive', { parentError: Errors.toError(caught) });
+  }
   const byName = new Map<string, Uint8Array>();
   for (const { name, data } of entries) {
     if (name !== 'manifest.json') assertArchivePath(name);
