@@ -3,10 +3,39 @@ import { ServerProtocolError } from '../errors';
 import type { ServerTiming } from '../serverTiming';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
 import type { IWorkerCode, TWorkerModule } from '../types';
+import type { IActionBundle } from './actionBundle';
 import type { ArtifactStore } from './artifactStore';
-import { buildWorkerCode } from './recomposeCodec';
+import { buildIsolateName, buildWorkerCode } from './recomposeCodec';
 import { ARTIFACT_LRU, COMPOSE_WAIT_MS } from './shared';
 import type { StoreResolver } from './shared';
+
+/** Prepared composition metadata returned by `LineCompositionCache.prepare()`. */
+export interface IPreparedComposition {
+  readonly ready: Record<string, TWorkerModule> | null;
+  readonly workerName: string;
+  readonly assets: readonly IMaterializedStoreAsset[];
+  readonly isBundled: boolean;
+}
+
+interface ICachedComposition {
+  readonly workerName: string;
+  readonly assets: readonly IMaterializedStoreAsset[];
+  readonly admittedTargets: ReadonlySet<string> | null;
+  readonly isBundled: boolean;
+}
+
+interface IPrepareContext {
+  readonly scope: string;
+  readonly iso: ILineInstruction;
+  readonly actionBundle: IActionBundle | null;
+  readonly resolver: StoreResolver;
+  readonly epoch: string;
+  readonly extraModules: Record<string, TWorkerModule> | null;
+  readonly extraKey: string | null;
+  readonly outbound: unknown;
+  readonly runtimeId: string;
+  readonly timing: ServerTiming | null;
+}
 
 /** Merges recomposed extra modules into a composed module map without overriding explicit entries. */
 export function mergeExtraModules(
@@ -19,44 +48,41 @@ export function mergeExtraModules(
   return modules;
 }
 
+function shouldBundleAction(actionBundle: IActionBundle | null): boolean {
+  return actionBundle !== null && Object.keys(actionBundle.tiles).length > 1;
+}
+
+function canReuseEntry(entry: ICachedComposition | undefined, actionBundle: IActionBundle | null): entry is ICachedComposition {
+  if (!entry) return false;
+  return !actionBundle || Boolean(entry.admittedTargets?.has(actionBundle.targetId));
+}
+
 /**
- * Coordinates cold-start isolate composition so concurrent requests for the same isolate name
- * coalesce rather than composing duplicate bundles, and tracks verified materialized assets.
+ * Coordinates cold-start isolate composition so concurrent requests for the same composition key
+ * coalesce rather than composing duplicate bundles, and caches content-addressed worker names
+ * and verified materialized assets.
  */
 export class LineCompositionCache {
-  private readonly composed = new Set<string>();
-
-  private readonly materialized = new Map<string, readonly IMaterializedStoreAsset[]>();
+  private readonly entries = new Map<string, ICachedComposition>();
 
   private readonly composing = new Map<string, number>();
 
   constructor(private readonly store: ArtifactStore) {}
 
-  assetsFor(name: string): readonly IMaterializedStoreAsset[] {
-    return this.materialized.get(name) ?? [];
-  }
-
-  async prepare(
-    name: string,
-    ctx: {
-      readonly iso: ILineInstruction;
-      readonly resolver: StoreResolver;
-      readonly epoch: string;
-      readonly extraModules: Record<string, TWorkerModule> | null;
-      readonly timing: ServerTiming | null;
-    },
-  ): Promise<Record<string, TWorkerModule> | Response | null> {
-    if (this.composed.has(name)) return null;
-    const step = (): Promise<Record<string, TWorkerModule> | Response | null> => this.composeCoalesced(name, ctx);
-    const composed = await (ctx.timing ? ctx.timing.measure('compose', step) : step());
-    if (composed instanceof Response || composed === null) return composed;
-    return mergeExtraModules(composed, ctx.extraModules);
+  async prepare(compositionKey: string, ctx: IPrepareContext): Promise<IPreparedComposition | Response> {
+    const hit = this.entries.get(compositionKey);
+    if (canReuseEntry(hit, ctx.actionBundle)) {
+      return { ready: null, workerName: hit.workerName, assets: hit.assets, isBundled: hit.isBundled };
+    }
+    const step = (): Promise<IPreparedComposition | Response> => this.composeCoalesced(compositionKey, ctx);
+    return ctx.timing ? ctx.timing.measure('compose', step) : step();
   }
 
   createWorkerCodeFactory(
-    name: string,
+    compositionKey: string,
     ctx: {
       readonly iso: ILineInstruction;
+      readonly actionBundle: IActionBundle | null;
       readonly resolver: StoreResolver;
       readonly epoch: string;
       readonly extraModules: Record<string, TWorkerModule> | null;
@@ -68,48 +94,77 @@ export class LineCompositionCache {
     return async (): Promise<IWorkerCode> => {
       let composedModules = ctx.ready;
       if (!composedModules) {
-        const reloaded = await this.store.compose(ctx.iso, ctx.resolver, ctx.epoch);
+        const reloaded = await this.composeModules(ctx.iso, ctx.actionBundle, { resolver: ctx.resolver, epoch: ctx.epoch });
         if (reloaded instanceof Response) {
           throw new ServerProtocolError({ appErrorType: 'COMPOSITION_FAILED', message: `composition failed (${reloaded.status})`, status: 502 });
         }
-        if (JSON.stringify(this.store.assetsOf(reloaded)) !== JSON.stringify(ctx.assets)) {
-          this.composed.delete(name);
-          this.materialized.delete(name);
+        if (JSON.stringify(this.store.assetsOf(reloaded.modules)) !== JSON.stringify(ctx.assets)) {
+          this.entries.delete(compositionKey);
           throw new ServerProtocolError({ appErrorType: 'MATERIALIZED_ASSETS_CHANGED', message: 'Materialized source assets changed during code reload', status: 502 });
         }
-        composedModules = mergeExtraModules(reloaded, ctx.extraModules);
+        composedModules = mergeExtraModules(reloaded.modules, ctx.extraModules);
       }
       return buildWorkerCode(ctx.iso, composedModules, ctx.outbound);
     };
   }
 
-  private async composeCoalesced(
-    name: string,
-    ctx: { readonly iso: ILineInstruction; readonly resolver: StoreResolver; readonly epoch: string },
-  ): Promise<Record<string, TWorkerModule> | Response | null> {
-    const since = this.composing.get(name);
+  private async composeModules(
+    iso: ILineInstruction,
+    actionBundle: IActionBundle | null,
+    target: { readonly resolver: StoreResolver; readonly epoch: string },
+  ): Promise<{ readonly modules: Record<string, TWorkerModule>; readonly admittedTargets: ReadonlySet<string> | null; readonly isBundled: boolean } | Response> {
+    if (actionBundle && shouldBundleAction(actionBundle)) {
+      return this.store.composeActionBundle(actionBundle, target.resolver, target.epoch);
+    }
+    const composed = await this.store.compose(iso, target.resolver, target.epoch);
+    if (composed instanceof Response) return composed;
+    return {
+      modules: composed,
+      admittedTargets: actionBundle ? new Set([actionBundle.targetId]) : null,
+      isBundled: false,
+    };
+  }
+
+  private async composeCoalesced(compositionKey: string, ctx: IPrepareContext): Promise<IPreparedComposition | Response> {
+    const since = this.composing.get(compositionKey);
     if (since !== undefined) {
-      while (this.composing.get(name) === since && Date.now() - since < COMPOSE_WAIT_MS) {
+      while (this.composing.get(compositionKey) === since && Date.now() - since < COMPOSE_WAIT_MS) {
         await new Promise((r) => setTimeout(r, 25));
       }
-      if (this.composed.has(name)) return null;
+      const hit = this.entries.get(compositionKey);
+      if (canReuseEntry(hit, ctx.actionBundle)) {
+        return { ready: null, workerName: hit.workerName, assets: hit.assets, isBundled: hit.isBundled };
+      }
     }
     const mine = Date.now();
-    this.composing.set(name, mine);
+    this.composing.set(compositionKey, mine);
     try {
-      const result = await this.store.compose(ctx.iso, ctx.resolver, ctx.epoch);
-      if (!(result instanceof Response)) {
-        this.materialized.set(name, this.store.assetsOf(result));
-        this.composed.add(name);
-        if (this.composed.size > ARTIFACT_LRU) {
-          const first = this.composed.values().next().value!;
-          this.composed.delete(first);
-          this.materialized.delete(first);
-        }
+      const result = await this.composeModules(ctx.iso, ctx.actionBundle, { resolver: ctx.resolver, epoch: ctx.epoch });
+      if (result instanceof Response) return result;
+      const assets = this.store.assetsOf(result.modules);
+      const composedModules = mergeExtraModules(result.modules, ctx.extraModules);
+      const workerCode = buildWorkerCode(ctx.iso, composedModules, ctx.outbound);
+      const workerName = await buildIsolateName({
+        scope: ctx.scope,
+        iso: ctx.iso,
+        actionBundle: ctx.actionBundle,
+        workerCode,
+        runtimeId: ctx.runtimeId,
+        extraKey: ctx.extraKey,
+      });
+      this.entries.set(compositionKey, {
+        workerName,
+        assets,
+        admittedTargets: result.admittedTargets,
+        isBundled: result.isBundled,
+      });
+      if (this.entries.size > ARTIFACT_LRU) {
+        const first = this.entries.keys().next().value!;
+        this.entries.delete(first);
       }
-      return result;
+      return { ready: composedModules, workerName, assets, isBundled: result.isBundled };
     } finally {
-      if (this.composing.get(name) === mine) this.composing.delete(name);
+      if (this.composing.get(compositionKey) === mine) this.composing.delete(compositionKey);
     }
   }
 }

@@ -6,18 +6,9 @@ import { LruCache } from '../internal/lruCache';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
 import type { IResponseCache, TWorkerModule } from '../types';
 import { entityDirOf } from '../router/closure';
-import {
-  ARTIFACT_LRU,
-  ARTIFACT_STORE_CONTROL,
-  asDescriptor,
-  errorJson,
-  isSiteIsolate,
-  msg,
-  privateDescriptorPathOf,
-  sriOf,
-  text,
-  toBase64,
-} from './shared';
+import { finalizeActionBundleModules, mergeBundleWasmAssets } from './actionBundle';
+import type { IActionBundle } from './actionBundle';
+import { ARTIFACT_LRU, ARTIFACT_STORE_CONTROL, asDescriptor, errorJson, isSiteIsolate, msg, privateDescriptorPathOf, sriOf, text, toBase64 } from './shared';
 import type { ILocated, IPrivateDescriptor, StoreResolver } from './shared';
 
 interface IFetchedModule {
@@ -27,6 +18,21 @@ interface IFetchedModule {
   readonly code: string | null;
   readonly described: IPrivateDescriptor | null;
   readonly integrityMismatch: boolean;
+}
+
+interface IBundleAdmitContext {
+  readonly modules: Record<string, TWorkerModule>;
+  readonly assets: IMaterializedStoreAsset[];
+  readonly admitted: { readonly id: string; readonly code: string }[];
+  readonly resolver: StoreResolver;
+  readonly epoch: string;
+}
+
+/** Result of composing a multi-tile ServerAction palette bundle. */
+export interface IComposedActionBundle {
+  readonly modules: Record<string, TWorkerModule>;
+  readonly admittedTargets: ReadonlySet<string>;
+  readonly isBundled: boolean;
 }
 
 /** Options for composing co-located wasm assets into an isolate module map. */
@@ -68,6 +74,76 @@ export class ArtifactStore {
     }
     this.compositionAssets.set(modules, Object.freeze(assets));
     return modules;
+  }
+
+  /**
+   * Composes all server tiles of one `palette@version` into a single isolate with a lazy dispatcher.
+   * The invoked `bundle.targetId` fails loudly on missing/corrupt bytes; broken siblings are skipped.
+   */
+  async composeActionBundle(
+    bundle: IActionBundle,
+    resolver: StoreResolver,
+    epoch: string,
+  ): Promise<IComposedActionBundle | Response> {
+    const entries = Object.entries(bundle.tiles).sort(([a], [b]) => a.localeCompare(b));
+    const fetched = await Promise.all(entries.map(([id, ref]) => this.fetchModule(id, ref, { resolver, epoch })));
+    const targetItem = fetched.find((item) => item.name === bundle.targetId);
+    if (!targetItem) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name: bundle.targetId });
+
+    const modules: Record<string, TWorkerModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
+    const assets: IMaterializedStoreAsset[] = [];
+    const admitted: { readonly id: string; readonly code: string }[] = [];
+    const targetFailure = await this.admitBundleTile(targetItem, { modules, assets, admitted, resolver, epoch });
+    if (targetFailure) return targetFailure;
+
+    for (const item of fetched) {
+      if (item.name === bundle.targetId) continue;
+      const failure = await this.admitBundleTile(item, { modules, assets, admitted, resolver, epoch });
+      if (failure) {
+        console.warn(`[mosetta factory gate] ${bundle.release}: sibling ${item.name} skipped from action bundle (${failure.status})`);
+      }
+    }
+    const { admittedTargets, isBundled } = finalizeActionBundleModules(modules, admitted);
+    this.compositionAssets.set(modules, Object.freeze(assets));
+    return { modules, admittedTargets, isBundled };
+  }
+
+  private async admitBundleTile(item: IFetchedModule, ctx: IBundleAdmitContext): Promise<Response | null> {
+    const issue = this.missingOrMismatchResponse(item, { cacheId: `sa:${item.name}`, modules: {} }, false);
+    if (issue && issue !== 'skip') return issue;
+    const { name, ref, located, code, described } = item;
+    const digest = await sriOf(code!);
+    if (described?.integrity && digest !== described.integrity) {
+      return errorJson(502, { code: 'INTEGRITY_MISMATCH', name, id: described.id });
+    }
+    const integrity = located!.integrity ?? described?.integrity;
+    const verifiedSource = Boolean(located!.asset && integrity && digest === integrity);
+    const assetFailure = described
+      ? await this.admitBundleWasmAssets({ described, ref, verifiedSource }, ctx)
+      : null;
+    if (assetFailure) return assetFailure;
+    if (verifiedSource && located!.asset && integrity) {
+      ctx.assets.push(Object.freeze({ ...located!.asset, integrity }));
+    }
+    ctx.admitted.push({ id: name, code: code! });
+    return null;
+  }
+
+  private async admitBundleWasmAssets(
+    tile: { readonly described: IPrivateDescriptor; readonly ref: IArtifactRef; readonly verifiedSource: boolean },
+    ctx: Pick<IBundleAdmitContext, 'modules' | 'assets' | 'resolver' | 'epoch'>,
+  ): Promise<Response | null> {
+    const tileModules: Record<string, TWorkerModule> = {};
+    const tileAssets: IMaterializedStoreAsset[] = [];
+    const missing = await this.composeAssets({
+      modules: tileModules, described: tile.described, resolver: ctx.resolver, epoch: ctx.epoch,
+      provider: tile.ref.provider, assets: tile.verifiedSource ? tileAssets : [],
+    });
+    if (missing) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name: missing, store: tile.ref.store });
+    const conflict = mergeBundleWasmAssets(ctx.modules, tileModules);
+    if (conflict) return errorJson(409, { code: 'BUNDLE_ASSET_CONFLICT', name: conflict });
+    ctx.assets.push(...tileAssets);
+    return null;
   }
 
   private async fetchModule(name: string, ref: IArtifactRef, ctx: { readonly resolver: StoreResolver; readonly epoch: string }): Promise<IFetchedModule> {

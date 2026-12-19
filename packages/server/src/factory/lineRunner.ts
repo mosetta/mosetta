@@ -1,6 +1,7 @@
 // RUNNING A LINE: an isolate composed for its instruction (its modules fetched at once, checked
-// against their integrities, with the glue), loaded through the Worker Loader under a name of its
-// code, its grants in its env — and run, learning on the way, replaying once in the grown composition.
+// against their integrities, with the glue), loaded through the Worker Loader under a content-addressed
+// name of its code and trust tier — and run with per-invocation bindings, learning on the way, replaying
+// once in the grown composition.
 import { ISOLATE_ENTRY_MODULE, RECOMPOSE_REFS_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -8,33 +9,32 @@ import { LruCache } from '../internal/lruCache';
 import { artifactPath, closureHash } from '../router/closure';
 import type { ServerTiming } from '../serverTiming';
 import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
+import { actionBundleSourceIdentity } from './actionBundle';
+import type { IActionBundle } from './actionBundle';
 import { ArtifactStore } from './artifactStore';
 import type { IComposeAssetsOptions } from './artifactStore';
 import { LineCompositionCache } from './lineComposer';
-import { buildInvocationBindings, buildIsolateName, computeRuntimeIdentity, parseRecomposeRefs } from './recomposeCodec';
+import { buildInvocationBindings, computeRuntimeIdentity, extraModulesSuffix, parseRecomposeRefs } from './recomposeCodec';
 import {
   ARTIFACT_LRU,
   RECOMPOSE_REFS_MAX_BYTES,
-  engineOf,
   isLiveSite,
   isSiteIsolate,
   msg,
   readCapped,
   siteOf,
-  sriOf,
   text,
 } from './shared';
 import type { IGrants, ILocated, IPrivateDescriptor, StoreResolver } from './shared';
 import type { SiteKnowledge } from './siteKnowledge';
+import { instructionSourceIdentity } from './sourceIdentity';
 
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
-
-// These immutable Cabinet renderers retain the first request's store capability in module state.
-const REQUEST_LOCAL_CABINET_RENDERERS = new Set(['@mosetta/cabinet@0.0.34/main/ssr', '@mosetta/cabinet@0.0.41/main/ssr']);
 
 /** Options for running a line with recomposition-by-reference learning support. */
 export interface IRunLearningOptions {
   readonly iso: ILineInstruction;
+  readonly actionBundle?: IActionBundle | null;
   readonly replay: (flags: { recomposed?: boolean; engine?: string | null }) => Request;
   readonly flags: { readonly engine?: string | null };
   readonly resolver: StoreResolver;
@@ -49,6 +49,7 @@ export interface IRunLearningOptions {
 
 interface IRunLineInput {
   readonly iso: ILineInstruction;
+  readonly actionBundle: IActionBundle | null;
   readonly request: Request;
   readonly resolver: StoreResolver;
   readonly selector: string;
@@ -91,6 +92,21 @@ export class LineRunner {
     return this.runtimeKey;
   }
 
+  private async compositionKeyOf(input: IRunLineInput): Promise<string> {
+    const { iso, actionBundle, resolver, selector, epoch, grants, extraModules, extraKey } = input;
+    const out = iso.cacheId.startsWith('sa:') && grants.outbound ? '1' : '0';
+    if (actionBundle && Object.keys(actionBundle.tiles).length > 1) {
+      const src = await actionBundleSourceIdentity(actionBundle, resolver);
+      return `sa-bundle:${actionBundle.trustedSystem ? 'sys' : this.scope}:${actionBundle.release}:${src}:${epoch}:out=${out}`;
+    }
+    if (iso.cacheId.startsWith('sa:')) {
+      const src = await instructionSourceIdentity(iso, resolver);
+      return `sa-single:${actionBundle?.trustedSystem ? 'sys' : this.scope}:${iso.cacheId}:${src}:${epoch}:out=${out}`;
+    }
+    const suffix = await extraModulesSuffix(extraModules, extraKey);
+    return `site:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}`;
+  }
+
   /** Runs a line and handles at most one recomposition-by-reference hop for site isolates. */
   async runLearning(options: IRunLearningOptions): Promise<Response> {
     // A site normally preloads the union of every page's siblings. With slot switches the
@@ -105,12 +121,12 @@ export class LineRunner {
   }
 
   private async runSelectedLine(options: IRunLearningOptions): Promise<Response> {
-    const { iso, replay, flags, resolver, selector, epoch, registry, grants, timing, look = null } = options;
+    const { iso, actionBundle = null, replay, flags, resolver, selector, epoch, registry, grants, timing, look = null } = options;
     const catalogAt = look ? `${selector}|${look}` : selector;
     const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${catalogAt}:${epoch}:${siteOf(iso.cacheId)}${options.variantKey ?? ''}` : null;
     const learnedNow = learnedKey ? await this.learnedModules({ key: learnedKey, resolver, epoch, catalogAt }) : null;
     const first = await this.executeLine({
-      iso, request: replay(flags), resolver, selector, epoch, registry, grants,
+      iso, actionBundle, request: replay(flags), resolver, selector, epoch, registry, grants,
       extraModules: learnedNow?.modules ?? null, timing, extraKey: learnedNow?.key ?? null,
     });
     if (learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)) {
@@ -137,8 +153,8 @@ export class LineRunner {
     const grown = await this.learnedModules({ key: ctx.learnedKey, resolver: options.resolver, epoch: options.epoch, catalogAt: ctx.catalogAt });
     options.timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
     const second = await this.executeLine({
-      iso: options.iso, request: options.replay({ ...options.flags, recomposed: true }), resolver: options.resolver,
-      selector: options.selector, epoch: options.epoch, registry: options.registry, grants: options.grants,
+      iso: options.iso, actionBundle: options.actionBundle ?? null, request: options.replay({ ...options.flags, recomposed: true }),
+      resolver: options.resolver, selector: options.selector, epoch: options.epoch, registry: options.registry, grants: options.grants,
       extraModules: grown?.modules ?? null, timing: options.timing, extraKey: grown?.key ?? null,
     });
     if (second.headers.has(RECOMPOSE_REFS_HEADER)) {
@@ -192,34 +208,37 @@ export class LineRunner {
       extraModules?: Record<string, TWorkerModule> | null,
       timing?: ServerTiming | null,
       extraKey?: string | null,
+      actionBundle?: IActionBundle | null,
     ]
   ): Promise<Response> {
-    const [iso, request, resolver, selector, epoch, registry, grants, extraModules = null, timing = null, extraKey = null] = args;
-    return this.executeLine({ iso, request, resolver, selector, epoch, registry, grants, extraModules, timing, extraKey });
+    const [iso, request, resolver, selector, epoch, registry, grants, extraModules = null, timing = null, extraKey = null, actionBundle = null] = args;
+    return this.executeLine({ iso, actionBundle, request, resolver, selector, epoch, registry, grants, extraModules, timing, extraKey });
   }
 
   private async executeLine(input: IRunLineInput): Promise<Response> {
-    const { iso, request, resolver, selector, epoch, registry, grants, extraModules, timing, extraKey } = input;
+    const { iso, actionBundle, request, resolver, epoch, registry, grants, extraModules, timing, extraKey } = input;
     if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js') || Object.prototype.hasOwnProperty.call(iso.sources ?? {}, 'index.js')) {
       return text(502, 'mosetta factory gate: "index.js" is reserved for the glue');
     }
-    const name = await buildIsolateName({
-      scope: this.scope, selector, epoch, iso, request, resolver, grants, extraModules, extraKey, runtimeId: await this.runtimeIdentity(),
+    const compositionKey = await this.compositionKeyOf(input);
+    const runtimeId = await this.runtimeIdentity();
+    const prepared = await this.compositions.prepare(compositionKey, {
+      scope: this.scope, iso, actionBundle, resolver, epoch, extraModules, extraKey, outbound: grants.outbound, runtimeId, timing,
     });
-    const prepared = await this.compositions.prepare(name, { iso, resolver, epoch, extraModules, timing });
     if (prepared instanceof Response) return prepared;
-    const assets = this.compositions.assetsFor(name);
-    const workerCode = this.compositions.createWorkerCodeFactory(name, {
-      iso, resolver, epoch, extraModules, ready: prepared, assets, outbound: grants.outbound,
+    const workerCode = this.compositions.createWorkerCodeFactory(compositionKey, {
+      iso, actionBundle, resolver, epoch, extraModules, ready: prepared.ready, assets: prepared.assets, outbound: grants.outbound,
     });
-    const loader = this.loader!;
-    const loadOnce = isLiveSite(iso) && REQUEST_LOCAL_CABINET_RENDERERS.has(engineOf(iso.cacheId));
-    const workerName = `${name}+assets:${await sriOf(JSON.stringify(assets))}`;
-    const isolate = loadOnce && loader.load
-      ? loader.load(await workerCode())
-      : loader.get(loadOnce ? `${workerName}+request:${crypto.randomUUID()}` : workerName, workerCode);
+    const isolate = this.loader!.get(prepared.workerName, workerCode);
     try {
-      const bindings = buildInvocationBindings({ iso, request, registry, grants, assets });
+      const bindings = buildInvocationBindings({
+        iso,
+        request,
+        registry,
+        grants,
+        assets: prepared.assets,
+        actionTarget: prepared.isBundled ? actionBundle?.targetId : null,
+      });
       const run = () => isolate.getEntrypoint(undefined, { props: { bindings } }).fetch(request);
       return await (timing ? timing.measure('render', run) : run());
     } catch (caught) {

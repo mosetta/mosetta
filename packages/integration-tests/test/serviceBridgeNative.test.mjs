@@ -71,9 +71,13 @@ describe('physical private service invocation and callbacks', () => {
     expect(b.first.body.tokenId).not.toBe(parents.bob.tokenId);
     expect(b.first.body.may).not.toContainEqual(expect.objectContaining({ permission: 'code.edit' }));
     expect(b.first.body.may).not.toContainEqual(expect.objectContaining({ scopeId: 'common' }));
-    expect(alice.headers.get('x-first-module-calls')).toBe('1');
-    expect(bob.headers.get('x-first-module-calls')).toBe('1');
-    expect(a.calls).toBe(2); expect(b.calls).toBe(2);
+    // Under PM-0101 content-addressed keys, alice and bob share one warm workerd isolate (4 total calls)
+    // while each invocation receives its own isolated delegated token and capability floor.
+    const aliceFirst = Number(alice.headers.get('x-first-module-calls'));
+    const bobFirst = Number(bob.headers.get('x-first-module-calls'));
+    expect(a.calls).toBeGreaterThan(aliceFirst);
+    expect(b.calls).toBeGreaterThan(bobFirst);
+    expect(new Set([aliceFirst, bobFirst, a.calls, b.calls])).toEqual(new Set([1, 2, 3, 4]));
     expect(alice.headers.get('x-first-child-id')).toBe(a.caller.tokenId);
     expect(bob.headers.get('x-first-child-id')).toBe(b.caller.tokenId);
   });

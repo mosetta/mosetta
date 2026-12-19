@@ -17,6 +17,8 @@ import { disabledExtensionsOf } from '../ssr/extensions';
 import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf, servicesOffered } from '../siteEndpoints';
 import type { IMatchedEndpoint } from '../siteEndpoints';
 import type { IResponseCache } from '../types';
+import { actionBundleFor } from './actionBundle';
+import type { IActionBundle } from './actionBundle';
 import { serviceHandOver } from './gateTelemetry';
 import {
   checkActionVersionAllowed, isRetiredActionVersion, neededVersionsFromRoots,
@@ -61,6 +63,7 @@ export interface ILineChosen {
   readonly actionCapabilities?: readonly TActionCapability[];
   readonly actionOptionalCapabilities?: readonly TActionCapability[];
   readonly actionCache?: IServerActionCacheConfig | null;
+  readonly actionBundle?: IActionBundle | null;
 }
 
 /** Shared collaborators passed from `FactoryGate` into pipeline stage helpers. */
@@ -178,11 +181,12 @@ async function resolveEndpointLine(
   const path = serverActionRoute(module, actionName);
   const iso = actionLineInstruction(path, site.registry, chosen.disabled, grants.actions, snap);
   if (iso instanceof Response) return iso;
+  const actionBundle = actionBundleFor(module, snap);
   if (kind !== 'action') {
-    return { ...chosen, iso, block: null, endpointWord: HostContextCodec.encodeEndpoint(endpointCallOf(endpoint)) };
+    return { ...chosen, iso, actionBundle, block: null, endpointWord: HostContextCodec.encodeEndpoint(endpointCallOf(endpoint)) };
   }
   const described = describedActionOf(snap, module, actionName);
-  return { ...chosen, iso, block: null, endpointWord: null, call: actionCallOf(request, chosen.url, path), ...actionMetaOf(actionName, described) };
+  return { ...chosen, iso, actionBundle, block: null, endpointWord: null, call: actionCallOf(request, chosen.url, path), ...actionMetaOf(actionName, described) };
 }
 
 async function readActionBlock(
@@ -241,7 +245,7 @@ async function resolveActionLine(
   });
   if (!versionCheck.allowed) return versionCheck.response;
   const described = describedActionOf(snap, fullId, actionName);
-  const meta = actionMetaOf(actionName, described);
+  const meta = { ...actionMetaOf(actionName, described), actionBundle: actionBundleFor(fullId, snap) };
   if (!actionNeedsBlockSettings(described)) return { ...chosen, iso, block: null, endpointWord: null, ...meta };
   if (versionCheck.block !== undefined) return { ...chosen, iso, block: versionCheck.block, endpointWord: null, ...meta };
   const given = request.headers.get(BLOCK_GIVEN_HEADER);

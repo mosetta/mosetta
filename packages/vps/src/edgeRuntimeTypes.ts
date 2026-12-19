@@ -178,6 +178,11 @@ export function extractSiteKey(isolateName: string): string {
     const bar = rest.indexOf('|');
     if (bar > 0) return rest.slice(0, bar);
   }
+  if (isolateName.startsWith('prj:')) {
+    const rest = isolateName.slice(4);
+    const colon = rest.indexOf(':');
+    if (colon > 0) return rest.slice(0, colon);
+  }
   return isolateName;
 }
 

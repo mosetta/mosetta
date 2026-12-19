@@ -1,10 +1,13 @@
 import { COMPOSED_ENV, ISOLATE_ENTRY_MODULE, SITE_ENGINE_ENV, UNIVERSAL_GLUE_SOURCE } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
-import { CALLER_OUTBOUND_BINDING, CODE_IO_BINDING, IDENTITY_HEADER, PERSONAL_MEMORY_BINDING, PLATFORM_BINDING } from '@mosetta/server-action/core';
+import { CALLER_OUTBOUND_BINDING, CODE_IO_BINDING, PERSONAL_MEMORY_BINDING, PLATFORM_BINDING } from '@mosetta/server-action/core';
 import type { IStoreConnector } from '@mosetta/stores';
 import { ServerProtocolError } from '../errors';
+import { SITE_PREFIX, SITE_PREVIEW_PREFIX } from '../siteComposition';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
 import type { IWorkerCode, TWorkerModule } from '../types';
+import { ACTION_TARGET_BINDING } from './actionBundle';
+import type { IActionBundle } from './actionBundle';
 import {
   COMPAT_DATE,
   COMPAT_FLAGS,
@@ -19,11 +22,34 @@ import {
   telemetryEnv,
   toBase64,
 } from './shared';
-import type { IGrants, StoreResolver, TStoreView } from './shared';
-import { instructionSourceIdentity } from './sourceIdentity';
+import type { IGrants, TStoreView } from './shared';
 
 function protocolError(message: string): ServerProtocolError {
   return new ServerProtocolError({ appErrorType: 'INVALID_RECOMPOSE_PAYLOAD', message, status: 502 });
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  return toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`);
+  return `{${entries.join(',')}}`;
+}
+
+function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
+  const total = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    total.set(part, offset);
+    offset += part.length;
+  }
+  return total;
 }
 
 /** Parses and validates a recomposition-by-reference JSON payload (`{ ids }`). */
@@ -47,65 +73,95 @@ export async function extraModulesSuffix(extraModules: Record<string, TWorkerMod
   for (const [name, mod] of Object.entries(extraModules).sort(([a], [b]) => a.localeCompare(b))) {
     parts.push(encoder.encode(`${name}\0`), typeof mod === 'string' ? encoder.encode(mod) : new Uint8Array(mod.wasm));
   }
-  const total = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    total.set(part, offset);
-    offset += part.length;
-  }
-  const digest = await crypto.subtle.digest('SHA-256', total.slice().buffer);
-  return `+rc:${toBase64(new Uint8Array(digest)).slice(0, 16)}`;
+  const digest = await crypto.subtle.digest('SHA-256', concatBytes(parts).slice().buffer);
+  return `+rc:${toBase64Url(new Uint8Array(digest)).slice(0, 16)}`;
 }
 
 /** Computes the SHA-256 identity of the universal glue + compatibility flags. */
 export async function computeRuntimeIdentity(): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify([UNIVERSAL_GLUE_SOURCE, COMPAT_DATE, COMPAT_FLAGS]));
-  return toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).slice(0, 22);
+  return toBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).slice(0, 22);
 }
 
-/** Builds the Worker Loader isolate cache name incorporating code, identity, source, and runtime. */
+/**
+ * Computes the content-addressed SHA-256 digest of a materialized `IWorkerCode`:
+ * all module bytes (JS + WASM), static worker env, globalOutbound presence, and runtime identity.
+ */
+export async function computeWorkerCodeHash(workerCode: IWorkerCode, runtimeId: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const hasOutbound = Boolean(workerCode.globalOutbound);
+  const parts: Uint8Array[] = [
+    encoder.encode(`rt:${runtimeId}\0out:${hasOutbound ? '1' : '0'}\0env:${canonicalJson(workerCode.env ?? {})}\0`),
+  ];
+  const entries = Object.entries(workerCode.modules).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const [name, mod] of entries) {
+    if (name === 'index.js') continue;
+    const payload = typeof mod === 'string' ? encoder.encode(mod) : new Uint8Array(mod.wasm);
+    const kind = typeof mod === 'string' ? 'js' : 'wasm';
+    parts.push(encoder.encode(`${kind}:${name}:${payload.byteLength}\0`), payload, encoder.encode('\0'));
+  }
+  const digest = await crypto.subtle.digest('SHA-256', concatBytes(parts).slice().buffer);
+  return toBase64Url(new Uint8Array(digest)).slice(0, 22);
+}
+
+/**
+ * Builds the content-addressed Worker Loader isolate name (Variant 1a):
+ * - Excludes per-request/per-session/metadata multipliers (`+who:`, `epoch`, `+assets:`, `+g:`, `+view:`).
+ * - Trusted `@mosetta/*` system catalog ServerActions share `sys:<pkg>@<ver>:<codeHash>` across projects.
+ * - Custom/project ServerActions and stateful SSR site lines stay project-isolated (`prj:<scope>:...:<codeHash>`).
+ */
 export async function buildIsolateName(options: {
   readonly scope: string;
-  readonly selector: string;
-  readonly epoch: string;
   readonly iso: ILineInstruction;
-  readonly request: Request;
-  readonly resolver: StoreResolver;
-  readonly grants: IGrants;
-  readonly extraModules: Record<string, TWorkerModule> | null;
-  readonly extraKey: string | null;
+  readonly actionBundle?: IActionBundle | null;
+  readonly workerCode: IWorkerCode;
   readonly runtimeId: string;
+  readonly extraKey?: string | null;
 }): Promise<string> {
-  const { scope, selector, epoch, iso, request, resolver, grants, extraModules, extraKey, runtimeId } = options;
-  const suffix = await extraModulesSuffix(extraModules, extraKey);
-  const word = request.headers.get(IDENTITY_HEADER);
-  const authority = word
-    ? `+who:${toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(word)))).slice(0, 22)}`
-    : '';
-  const sourceIdentity = iso.cacheId.startsWith('sa:') ? `+src:${await instructionSourceIdentity(iso, resolver)}` : '';
-  const grantPart = grants.actionsKey !== null ? `+g:${grants.actionsKey}` : '';
-  const viewPart = grants.viewKey ? `+view:${grants.viewKey}` : '';
-  return `iso:${scope}|${selector}:${epoch}:${iso.cacheId}${sourceIdentity}${suffix}${grantPart}${authority}${viewPart}+rt:${runtimeId}`;
+  const { scope, iso, actionBundle = null, workerCode, runtimeId, extraKey = null } = options;
+  const codeHash = await computeWorkerCodeHash(workerCode, runtimeId);
+  if (iso.cacheId.startsWith('sa:')) {
+    if (actionBundle?.trustedSystem) {
+      return `sys:${actionBundle.release}:${codeHash}`;
+    }
+    const target = actionBundle ? actionBundle.release : iso.cacheId.slice(3);
+    return `prj:${scope}:sa:${target}:${codeHash}`;
+  }
+  if (isSiteIsolate(iso)) {
+    const prefix = isLiveSite(iso) ? SITE_PREFIX : SITE_PREVIEW_PREFIX;
+    const overrideAt = iso.cacheId.indexOf('+o:');
+    const overrideSuffix = overrideAt >= 0 ? iso.cacheId.slice(overrideAt) : '';
+    const rl = extraKey !== null ? `+rl:${extraKey}` : '';
+    return `prj:${scope}:${prefix}${engineOf(iso.cacheId)}:${codeHash}${overrideSuffix}${rl}`;
+  }
+  return `prj:${scope}:${iso.cacheId}:${codeHash}`;
 }
 
-/** Builds the static `IWorkerCode` handed to the Worker Loader (no per-request RPC capabilities). */
+/**
+ * Builds the static `IWorkerCode` handed to the Worker Loader.
+ * ServerAction isolates receive an empty static `env` so project-specific metadata and RPC bindings
+ * arrive exclusively per invocation via `getEntrypoint(undefined, { props: { bindings } })`.
+ */
 export function buildWorkerCode(iso: ILineInstruction, composedModules: Record<string, TWorkerModule>, outbound: unknown): IWorkerCode {
   const site = isSiteIsolate(iso);
+  const action = iso.cacheId.startsWith('sa:');
   return {
     compatibilityDate: COMPAT_DATE,
     compatibilityFlags: COMPAT_FLAGS,
     mainModule: 'index.js',
     modules: composedModules,
-    ...(iso.cacheId.startsWith('sa:') && outbound ? { globalOutbound: outbound } : {}),
-    env: {
-      ...(iso.data ?? {}),
-      ...(site ? {
+    ...(action && outbound ? { globalOutbound: outbound } : {}),
+    env: site
+      ? {
+        ...(iso.data ?? {}),
         [COMPOSED_ENV]: Object.keys(composedModules)
           .filter((n) => n.endsWith('.js') && n !== 'index.js' && n !== ISOLATE_ENTRY_MODULE && !Object.prototype.hasOwnProperty.call(iso.sources ?? {}, n))
           .map((n) => n.slice(0, -'.js'.length)),
         [SITE_ENGINE_ENV]: engineOf(iso.cacheId),
-      } : {}),
-    },
+      }
+      : action
+        ? {}
+        : { ...(iso.data ?? {}) },
   };
 }
 
@@ -116,8 +172,9 @@ export function buildInvocationBindings(options: {
   readonly registry: readonly IStoreConnector[];
   readonly grants: IGrants;
   readonly assets: readonly IMaterializedStoreAsset[];
+  readonly actionTarget?: string | null;
 }): Record<string, unknown> {
-  const { iso, request, registry, grants, assets } = options;
+  const { iso, request, registry, grants, assets, actionTarget = null } = options;
   const view: TStoreView = iso.cacheId.startsWith('sa:') ? 'action' : isLiveSite(iso) ? 'public' : 'preview';
   return {
     ...grantedEnv({ iso, registry, grant: (grant) => grants.store(grant, request, view, assets), actionGrants: grants.actions }),
@@ -128,5 +185,6 @@ export function buildInvocationBindings(options: {
     [PERSONAL_MEMORY_BINDING]: view === 'action' ? grants.personal ?? null : null,
     [PLATFORM_BINDING]: view === 'action' ? grants.platform ?? null : null,
     [CODE_IO_BINDING]: view === 'action' ? grants.code ?? null : null,
+    ...(actionTarget ? { [ACTION_TARGET_BINDING]: actionTarget } : {}),
   };
 }

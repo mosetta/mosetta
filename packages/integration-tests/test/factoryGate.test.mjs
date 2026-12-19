@@ -431,7 +431,7 @@ describe('the factory gate', () => {
     }
   });
 
-  it('refreshes capabilities on a warm action and keeps different people and allowances out of shared globals', async () => {
+  it('refreshes capabilities on a warm action across users while keeping different projects out of shared globals', async () => {
     const seen = fakeLoader();
     const staticEnvs = [];
     const isolated = { get: (name, factory) => seen.get(name, async () => {
@@ -439,29 +439,33 @@ describe('the factory gate', () => {
       staticEnvs.push(code.env);
       return code;
     }) };
-    const granted = new FactoryGate(isolated, origin);
+    const projectA = new FactoryGate(isolated, origin, undefined, null, null, 'project-a');
+    const projectB = new FactoryGate(isolated, origin, undefined, null, null, 'project-b');
     const probe = state.probe;
     state.probe = `let first = null; export default {
       async fetch(request, env) {
         const value = await env.SECRETS.get('KEY');
+        const who = JSON.parse(request.headers.get('x-mosetta-identity') || 'null')?.id ?? null;
         first ??= value;
-        return Response.json({ value, first });
+        return Response.json({ value, who, first });
       }
     };`;
     const word = (id, permission = '*') => JSON.stringify({ id, may: [{ projectId: 'project', permission, scopeId: '*' }] });
-    const invoke = async (identity, value) => {
-      const response = await granted.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, {
+    const invoke = async (gate, identity, value) => {
+      const response = await gate.fetch(new Request(`http://render:3000/api/server-action/${ACTION}/save`, {
         method: 'POST', headers: { 'x-mosetta-identity': identity },
       }), undefined, undefined, undefined, () => ({ get: () => Promise.resolve(value) }));
       expect(response.status).toBe(200);
       return response.json();
     };
     try {
-      expect(await invoke(word('alice'), 'first')).toEqual({ value: 'first', first: 'first' });
-      expect(await invoke(word('alice'), 'fresh')).toEqual({ value: 'fresh', first: 'first' });
-      expect(await invoke(word('bob'), 'bob')).toEqual({ value: 'bob', first: 'bob' });
-      expect(await invoke(word('alice', 'content.read'), 'limited')).toEqual({ value: 'limited', first: 'limited' });
-      expect(seen.log).toHaveLength(3);
+      expect(await invoke(projectA, word('alice'), 'first')).toEqual({ value: 'first', who: 'alice', first: 'first' });
+      expect(await invoke(projectA, word('alice'), 'fresh')).toEqual({ value: 'fresh', who: 'alice', first: 'first' });
+      expect(await invoke(projectA, word('bob'), 'bob')).toEqual({ value: 'bob', who: 'bob', first: 'first' });
+      expect(await invoke(projectA, word('alice', 'content.read'), 'limited')).toEqual({ value: 'limited', who: 'alice', first: 'first' });
+      expect(seen.log, 'different users and allowances in one project share one warm action worker').toHaveLength(1);
+      expect(await invoke(projectB, word('carol'), 'proj-b-secret')).toEqual({ value: 'proj-b-secret', who: 'carol', first: 'proj-b-secret' });
+      expect(seen.log, 'a second project gets its own isolated custom-palette worker').toHaveLength(2);
       expect(staticEnvs.every((env) => !('SECRETS' in env) && !('DATABASE' in env) && !Object.keys(env).some((key) => /^STORE_|^GRANT_/.test(key)))).toBe(true);
     } finally {
       state.probe = probe;

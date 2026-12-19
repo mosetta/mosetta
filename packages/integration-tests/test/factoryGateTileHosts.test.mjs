@@ -71,12 +71,15 @@ describe('a site of two tile hosts', () => {
     const json = (res, value, etag) => res.writeHead(200, { 'content-type': 'application/json', ...(etag ? { ETag: etag } : {}) }).end(JSON.stringify(value));
     const hostPub = [{ id: MAIN, dependencies: [DAYJS] }, { id: DAYJS, dependencies: [], integrity: sri(DAYJS_CODE) }];
     const hostPriv = [{ id: ENGINE, dependencies: [] }, { id: HOST_ACTION, dependencies: [] }];
-    const shopPub = [
+    const shopPubBase = [
       { id: CARD, dependencies: [DAYJS], integrity: sri(CARD_CODE) },
       { id: DAYJS, dependencies: [], integrity: 'sha256-other-bytes' },
       { id: CLAIM, dependencies: [], integrity: 'sha256-claim' },
       { id: BARE, dependencies: [] },
     ];
+    const shopPub = () => (state.shopRelease
+      ? [...shopPubBase, { id: 'acme@1.0.1/card/component', dependencies: [DAYJS], integrity: sri(CARD_CODE) }]
+      : shopPubBase);
     const shopPriv = [{ id: SHOP_ACTION, dependencies: [], integrity: sri(SHOP_ACTION_CODE) }];
     server = http.createServer((req, res) => {
       const p = new URL(req.url, 'http://x').pathname;
@@ -87,7 +90,7 @@ describe('a site of two tile hosts', () => {
       // the host
       if (p.startsWith('/private/') && serveThreeTierCatalog(req, res, p.slice('/private/'.length), 'host-priv-1', hostPriv, { includeDeps: false })) return undefined;
       if (p.startsWith('/shop/private/') && serveThreeTierCatalog(req, res, p.slice('/shop/private/'.length), 'shop-priv-1', shopPriv, { includeDeps: false })) return undefined;
-      if (p.startsWith('/shop/') && serveThreeTierCatalog(req, res, p.slice('/shop/'.length), `shop-pub-${state.shopCatalog}`, shopPub)) return undefined;
+      if (p.startsWith('/shop/') && serveThreeTierCatalog(req, res, p.slice('/shop/'.length), `shop-pub-${state.shopCatalog}`, shopPub())) return undefined;
       if (serveThreeTierCatalog(req, res, p.slice(1), 'host-pub-1', hostPub)) return undefined;
       if (p === '/private/x@1.0.0/main/main.ssr.mjs') return res.writeHead(200).end(engine);
       if (p === '/private/x@1.0.0/probe/probe.server.mjs') return res.writeHead(200).end("export default { fetch: () => new Response('host-action') };");
@@ -149,12 +152,16 @@ describe('a site of two tile hosts', () => {
     expect((await stray.json()).error.code).toBe('ARTIFACT_NOT_FOUND');
   });
 
-  it('a release into the other source is a new code epoch: the site is composed anew', async () => {
+  it('a release into the other source is a new code epoch: unchanged code reuses the isolate, new release composes anew', async () => {
     const sites = () => loader.log.filter((n) => n.includes(':site:'));
     await call('/');
     const before = sites().length;
     state.shopCatalog += 1;
     await call('/');
-    expect(sites().length).toBe(before + 1);
+    expect(sites().length, 'ETag-only epoch bump with identical code reuses warm isolate').toBe(before);
+    state.shopRelease = true;
+    state.shopCatalog += 1;
+    await call('/');
+    expect(sites().length, 'actual new release in the other source composes a new isolate').toBe(before + 1);
   });
 });

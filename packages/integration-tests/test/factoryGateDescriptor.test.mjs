@@ -93,7 +93,7 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
   it('matches the descriptor: integrity ok, wasm as a declared module, map filtered out', async () => {
     const res = await call(`/api/server-action/${ID}/run`);
     expect(await res.text()).toBe('ok-with-assets');
-    const set = composed.find((c) => c.name.includes(`:sa:${ID}`));
+    const set = composed.find((c) => c.name.includes(':sa:x@1.0.0:'));
     expect(set, 'composition of the target isolate intercepted').toBeTruthy();
     expect(
       set.modules['add.wasm'] && !(typeof set.modules['add.wasm'] === 'string'),
@@ -104,10 +104,11 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
   });
 
   it('rejects a tampered monolith: SRI mismatch → 502, no isolate composed', async () => {
+    const before = composed.length;
     const res = await call(`/api/server-action/${BAD}/run`);
     expect(res.status).toBe(502);
     expect((await res.json()).error.code).toBe('INTEGRITY_MISMATCH');
-    expect(composed.some((c) => c.name.includes(`:sa:${BAD}`)), 'the corrupted monolith was not composed').toBe(false);
+    expect(composed.length, 'the corrupted monolith was not composed').toBe(before);
   });
 
   it('runs only what the catalog names: a module merely lying in the store is not found', async () => {

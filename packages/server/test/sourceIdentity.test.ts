@@ -108,7 +108,7 @@ describe('source identity and pinned artifact materialization', () => {
     expect(f.resolver.reads).toHaveBeenCalledTimes(2);
   });
 
-  it('partitions warm action code by actual resolved provider URL and SRI, independently of a stable epoch/module id', async () => {
+  it('partitions warm action code by actual resolved provider bytes and SRI, independently of a stable epoch/module id', async () => {
     const f = world();
     expect((await (await f.run(f.instruction())).json()).source).toBe(CODE_A);
     f.resolver.url = URL_B;
@@ -116,8 +116,9 @@ describe('source identity and pinned artifact materialization', () => {
     expect((await (await f.run(f.instruction())).json()).source).toBe(CODE_B);
     f.resolver.code = CODE_A;
     expect((await (await f.run(f.instruction(await sriOf(CODE_A)))).json()).source).toBe(CODE_A);
-    expect(f.created).toHaveLength(3);
-    expect(new Set(f.created).size).toBe(3);
+    // Content-addressed keys deduplicate identical verified bytes (CODE_A vs CODE_B -> 2 workers).
+    expect(f.created).toHaveLength(2);
+    expect(new Set(f.created).size).toBe(2);
   });
 
   it('does not deliver an invocation port when actual monolith bytes fail the selected SRI', async () => {
@@ -156,17 +157,17 @@ describe('source identity and pinned artifact materialization', () => {
     expect(f.deliveries.at(-1)?.[PLATFORM_BINDING]).toBeNull();
   });
 
-  it('uses a new isolate for each live request to both Cabinet renderers that retain store capabilities', async () => {
+  it('reuses content-addressed isolates for Cabinet renderers without per-request loadOnce', async () => {
     const f = world();
     const site = (version: number): ILineInstruction => ({ cacheId: `site:@mosetta/cabinet@0.0.${version}/main/ssr:set`,
       modules: {}, sources: { [ISOLATE_ENTRY_MODULE]: CODE_A } });
-    for (const version of [34, 41, 46]) {
+    for (const version of [46, 77]) {
       expect((await f.run(site(version))).status).toBe(200);
       expect((await f.run(site(version))).status).toBe(200);
     }
-    expect(f.loaded).toHaveLength(4);
-    expect(new Set(f.loaded)).toHaveProperty('size', 4);
-    expect(f.created).toHaveLength(1);
+    expect(f.loaded).toHaveLength(0);
+    expect(f.created).toHaveLength(2);
     expect(f.created[0]).toContain('@mosetta/cabinet@0.0.46/main/ssr');
+    expect(f.created[1]).toContain('@mosetta/cabinet@0.0.77/main/ssr');
   });
 });

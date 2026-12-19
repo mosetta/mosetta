@@ -21,8 +21,8 @@ const TRUSTED_CODE_PUBLISH_TIMEOUT_MS = 300_000;
 const TRUSTED_ASSISTANT_TIMEOUT_MS = 600_000;
 const TRUSTED_CPU_SOFT_LIMIT_MS = 15_000;
 const TRUSTED_CPU_HARD_LIMIT_MS = 30_000;
-const TRUSTED_CODE_PUBLISH_ISOLATE_RE = /^(?:iso:\|.+:)?sa:@mosetta\/api@[^/+:]+\/code\/server(?:\+|$)/;
-const TRUSTED_ASSISTANT_ISOLATE_RE = /^(?:iso:[^|]*\|.+:)?sa:@mosetta\/assistant@[^/+:]+\/assistant\/server(?:\+|$)/;
+const TRUSTED_CODE_PUBLISH_ISOLATE_RE = /^(?:(?:iso:\|.+:)?sa:@mosetta\/api@[^/+:]+\/code\/server(?:\+|$)|(?:sys:|prj::sa:)@mosetta\/api@[^/+:]+:[A-Za-z0-9_-]+$)/;
+const TRUSTED_ASSISTANT_ISOLATE_RE = /^(?:(?:iso:[^|]*\|.+:)?sa:@mosetta\/assistant@[^/+:]+\/assistant\/server(?:\+|$)|(?:sys:|prj:[^:]*:sa:)@mosetta\/assistant@[^/+:]+:[A-Za-z0-9_-]+$)/;
 const WARM_REFRESH_MARGIN_MS = 5_000;
 
 export interface IIsolateExecutionLimits {

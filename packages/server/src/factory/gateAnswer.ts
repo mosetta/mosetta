@@ -195,7 +195,7 @@ async function runWithEngineHandOver(
   const { site, grants, timing, waitUntil } = ctx;
   const { state, keysOf, replay, ifNoneMatch } = options;
   const invoke = (flags: { readonly engine?: string | null }) => deps.lines.runLearning({
-    iso: state.iso, replay, flags, resolver: site.resolver, selector: site.selector,
+    iso: state.iso, actionBundle: ctx.line.actionBundle ?? null, replay, flags, resolver: site.resolver, selector: site.selector,
     variantKey: ctx.line.variantIds?.length ? JSON.stringify([site.generation, ctx.line.url.pathname, ctx.line.variants]) : undefined,
     epoch: site.epoch, registry: site.registry, grants, timing, look: site.override?.key ?? null,
   });

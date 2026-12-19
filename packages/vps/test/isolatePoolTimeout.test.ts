@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { IWorkerCode } from '@mosetta/server/types';
 import { EdgeRuntimeWorkerLoader } from '../src/edgeRuntimeLoader';
-import { isStaleWorkerError, isSupervisorKillError } from '../src/edgeRuntimeTypes';
+import { extractSiteKey, isStaleWorkerError, isSupervisorKillError } from '../src/edgeRuntimeTypes';
 import type { IEdgeRuntimeHost } from '../src/edgeRuntimeTypes';
 import { IsolateMaterializer } from '../src/isolateMaterializer';
 import { WarmIsolatePool, isolateLimitsFor, isolateTimeoutFor, shouldIsolateStream } from '../src/isolatePool';
@@ -46,6 +46,21 @@ describe('VPS isolate wall-clock and CPU limit policy (PM-0023)', () => {
       cpuTimeSoftLimitMs: 15_000,
       cpuTimeHardLimitMs: 30_000,
     });
+    expect(isolateLimitsFor('sys:@mosetta/api@0.0.60:AbCdEfGhIjKlMnOpQrStUv', 60_000)).toEqual({
+      workerTimeoutMs: 300_000,
+      cpuTimeSoftLimitMs: 15_000,
+      cpuTimeHardLimitMs: 30_000,
+    });
+    expect(isolateLimitsFor('prj::sa:@mosetta/api@0.0.60:AbCdEfGhIjKlMnOpQrStUv', 60_000)).toEqual({
+      workerTimeoutMs: 300_000,
+      cpuTimeSoftLimitMs: 15_000,
+      cpuTimeHardLimitMs: 30_000,
+    });
+    expect(isolateLimitsFor('prj:tenant-id:sa:@mosetta/api@0.0.60:AbCdEfGhIjKlMnOpQrStUv', 60_000)).toEqual({
+      workerTimeoutMs: 60_000,
+    });
+    expect(extractSiteKey('prj:tenant-123:site:engine:hash123')).toBe('tenant-123');
+    expect(extractSiteKey('sys:@mosetta/editor@0.0.166:hash123')).toBe('sys:@mosetta/editor@0.0.166:hash123');
   });
 
   it('keeps the strict default limits for all tenant sites and non-publish actions', () => {
@@ -60,8 +75,18 @@ describe('VPS isolate wall-clock and CPU limit policy (PM-0023)', () => {
   });
 
   it('extends wall-clock and CPU limits for the trusted assistant isolate and isolates SSE turns into ephemeral workers', async () => {
-    const assistantIso = 'iso:assistant-proj|https://code.mosetta.link/:epoch1:sa:@mosetta/assistant@0.0.38/assistant/server+src:abc+rt:1';
+    const assistantIso = 'prj:assistant-proj:sa:@mosetta/assistant@0.0.38:AbCdEfGhIjKlMnOpQrStUv';
     expect(isolateLimitsFor(assistantIso, 60_000)).toEqual({
+      workerTimeoutMs: 600_000,
+      cpuTimeSoftLimitMs: 15_000,
+      cpuTimeHardLimitMs: 30_000,
+    });
+    expect(isolateLimitsFor('sys:@mosetta/assistant@0.0.38:AbCdEfGhIjKlMnOpQrStUv', 60_000)).toEqual({
+      workerTimeoutMs: 600_000,
+      cpuTimeSoftLimitMs: 15_000,
+      cpuTimeHardLimitMs: 30_000,
+    });
+    expect(isolateLimitsFor('iso:assistant-proj|https://code.mosetta.link/:epoch1:sa:@mosetta/assistant@0.0.38/assistant/server+src:abc+rt:1', 60_000)).toEqual({
       workerTimeoutMs: 600_000,
       cpuTimeSoftLimitMs: 15_000,
       cpuTimeHardLimitMs: 30_000,
