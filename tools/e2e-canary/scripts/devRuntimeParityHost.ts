@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Pure-Node dev-runtime HTTP Parity Host for PM-0032.
+ * Node dev-runtime HTTP parity host for PM-0032.
  *
- * Boots a zero-Docker, zero-workerd local HTTP server on 127.0.0.1:0 backed by:
- *   - `@mosetta/dev-runtime` (`NodeWorkerLoader` node:vm isolate engine)
+ * Starts a loopback server on an OS-assigned port with the following dependencies.
+ *   - NodeWorkerLoader or the native Mosetta workerd loader
  *   - `node:sqlite` + `@mosetta/tenancy` (`REGISTRY_MIGRATIONS`, `GcMetadataReader`)
  *   - `@mosetta/host-platform` (`runOperatorGc`, `objectStoreFetch`)
  *   - `@mosetta/telemetry-core` (signed first-party beacons) and the local dev log buffer
@@ -135,7 +135,10 @@ const contentStore = new MemoryStore();
 const mediaStore = new MemoryStore();
 const logs = new DevLogBuffer();
 const tokenSecret = crypto.randomBytes(32).toString('hex');
-const workerLoader = new NodeWorkerLoader({ limits: { maxCpuMs: 250 } });
+const nativeHost = process.env.MOSETTA_PARITY_NODE_HOST_URL;
+const workerLoader = nativeHost
+  ? (await import(nativeHost)).createMosettaLoader({ cpuMs: 750, maxSubrequests: 50 })
+  : new NodeWorkerLoader({ limits: { maxCpuMs: 250 } });
 
 const endpoint = 'https://s3.dev-parity/';
 const providers = (project: IProjectRecord): readonly IStoreConnector[] => [
@@ -576,7 +579,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     return;
   }
 
-  // 3. Cabinet ServerActions (backed by real NodeWorkerLoader + SQLite)
+  // 3. Cabinet ServerActions (backed by the selected loader and SQLite)
   if (url.pathname === '/api/server-action/' && method === 'GET') {
     return sendJson(res, 200, { modules: [{ id: CABINET_MODULE, actions: ['myAccount', 'createSite', 'removeSite'] }] });
   }
@@ -585,14 +588,19 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     if (!sess) return sendJson(res, 401, { error: { code: 'UNAUTHORIZED', traceId } });
     const action = url.pathname.slice(`/api/server-action/${CABINET_MODULE}/`.length);
     const input = JSON.parse((await readBody(req)).toString('utf8') || '{}') as Record<string, unknown>;
-    // Exercise real @mosetta/dev-runtime NodeWorkerLoader (worker_threads isolate) on action dispatch!
+    // Both loaders accept string ES modules named *.js. Check the reply before changing state.
     const isolate = workerLoader.get(`parity-action-${action}`, () => ({
       compatibilityDate: '2024-11-01',
-      mainModule: 'index.mjs',
-      modules: { 'index.mjs': 'export default { fetch() { return Response.json({ isolate: "dev-runtime", ok: true }); } };' },
+      mainModule: 'index.js',
+      modules: { 'index.js': 'export default { fetch() { return Response.json({ isolate: "dev-runtime", ok: true }); } };' },
     }));
     const isoRes = await isolate.getEntrypoint().fetch(new Request('https://isolate.local/ping'));
-    await isoRes.text();
+    if (!isoRes.ok) {
+      await isoRes.body?.cancel();
+      throw new Error(`Action isolate returned HTTP ${isoRes.status}`);
+    }
+    const result = await isoRes.json() as { ok?: boolean; isolate?: string };
+    if (result.ok !== true || result.isolate !== 'dev-runtime') throw new Error('Invalid action isolate response');
 
     if (action === 'myAccount') {
       const list = [...sites.values()].filter((s) => !s.retired && s.ownerId === sess.userId)

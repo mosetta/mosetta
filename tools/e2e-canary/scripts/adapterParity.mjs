@@ -5,7 +5,7 @@
  * Runs the exact same 18 end-to-end contract scenarios against every adapter with
  * ZERO provider-specific skips (`if (isVps) skip` is forbidden — failures are reported honestly):
  *
- *   --adapter dev-runtime   Spawns pure-Node devRuntimeParityHost.ts on 127.0.0.1:0 (PR gate)
+ *   --adapter dev-runtime   Starts a loopback host with Node or MOSETTA_DEV_RUNTIME=workerd
  *   --adapter single-vps    Local Docker HTTP on 127.0.0.1:$E2E_VPS_HTTP_PORT with E2E_SIGN_IN_SECRET
  *   --adapter stage-vps     Runs against https://mosetta.link via POST /e2e/sign-in
  *   --adapter stage-cf      Runs against https://mosetta.dev via POST /e2e/sign-in
@@ -19,7 +19,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadCanaryEnv, SYNTHETIC_PNG, uniqueSubdomain } from '../lib/env.mjs';
 import { createMcpClient } from '../lib/mcp.mjs';
 import { singleVpsFetch } from '../lib/singleVpsFetch.mjs';
@@ -264,6 +264,9 @@ async function startDevRuntimeHost() {
   const hostScript = path.join(HERE, 'devRuntimeParityHost.ts');
   const cliRequire = createRequire(path.join(REPO_ROOT, 'packages/cli/package.json'));
   const esbuild = cliRequire('esbuild');
+  // Resolve the host outside the temporary bundle so workerd can find its module graph.
+  const nativeHost = process.env.MOSETTA_DEV_RUNTIME === 'workerd'
+    ? pathToFileURL(cliRequire.resolve('@mosetta/node-host')).href : '';
   const bundledPath = path.join(os.tmpdir(), `mosetta-parity-host-${process.pid}-${Date.now()}.mjs`);
   await esbuild.build({
     entryPoints: [hostScript],
@@ -280,7 +283,7 @@ async function startDevRuntimeHost() {
   const child = spawn(process.execPath, [bundledPath], {
     cwd: REPO_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
+    env: { ...process.env, MOSETTA_PARITY_NODE_HOST_URL: nativeHost },
   });
   const cleanupBundle = () => { try { fs.unlinkSync(bundledPath); } catch { /* ignore */ } };
   let stderrBuf = '';
