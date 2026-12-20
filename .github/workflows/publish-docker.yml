@@ -19,7 +19,10 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  isolate:
+    uses: ./.github/workflows/build-isolate.yml
   publish:
+    needs: isolate
     name: Publish ${{ matrix.image }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -28,7 +31,8 @@ jobs:
       matrix:
         include:
           - image: runtime
-            dockerfile: deploy/vps/runtime/Dockerfile
+            dockerfile: deploy/vps/single/Dockerfile
+            target: runtime
             context: .
           - image: init
             dockerfile: deploy/vps/init/Dockerfile
@@ -87,11 +91,20 @@ jobs:
             type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag == '' }}
             type=sha,prefix=sha-
 
+      - name: Download verified executables
+        if: matrix.image == 'runtime'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: workerd-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/native
       - name: Build and push multi-arch image
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          build-contexts: ${{ matrix.image == 'runtime' && format('workerd-native={0}/native', runner.temp) || '' }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}

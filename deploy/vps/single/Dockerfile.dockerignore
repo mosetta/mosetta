@@ -11,3 +11,7 @@
 **/.mosetta/cache
 **/.git
 **/coverage
+# Local native builds are only accepted via the dedicated BuildKit context.
+packages/isolate/**/workerd
+packages/isolate/**/workerd.guard
+packages/isolate/**/workerd.sha256

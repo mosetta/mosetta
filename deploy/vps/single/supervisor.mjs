@@ -45,7 +45,7 @@ async function shutdown(code) {
   shuttingDown = true;
   setTimeout(() => process.exit(1), 40000).unref();
   try {
-    await Promise.all([stopChild('caddy'), stopChild('edge-runtime')]);
+    await Promise.all([stopChild('caddy'), stopChild('workerd-host')]);
     await objects?.outbox.stop();
     await stopChild('sqld');
     await remote?.release();
@@ -97,7 +97,6 @@ async function passive(input) {
 }
 
 async function boot(input, previous, owner) {
-  const worker = workerCommand(process.env);
   const state = configuration(input, previous);
   const { config, secrets } = state;
   const env = { ...input, ...config, ...secrets };
@@ -108,6 +107,7 @@ async function boot(input, previous, owner) {
   const external = Boolean(env.SQLD_URL);
   const runtime = runtimeEnv(env, secrets, secret);
   runtime.PALETTE_FRAMEWORK_VERSION ||= readFileSync('/opt/mosetta-seed/author-sdk', 'utf8').trim();
+  const worker = workerCommand(runtime);
   const local = next => {
     writeJson('secrets', { ...next.secrets, MOSETTA_MASTER_KEY: input.MOSETTA_MASTER_KEY, pending: next.pending && { owner: next.pending, config: next.config } });
     writeJson('config', next.config);
@@ -161,11 +161,11 @@ async function boot(input, previous, owner) {
   const status = () => ({
     mode: external ? 'external' : replica ? 'replica' : 'primary',
     bottomless: Boolean(remote && !replica && !external), sqld: children.has('sqld'),
-    edge: children.has('edge-runtime'), caddy: children.has('caddy'), limits: external ? null : limits(env),
+    edge: children.has('workerd-host'), caddy: children.has('caddy'), limits: external ? null : limits(env),
   });
   await listen(control({ secret, accounts, status, store: objects.store, state, persist }), 9002);
-  start('edge-runtime', worker.args, runtime, '/app', worker.executable);
-  await ready('Edge', 'http://127.0.0.1:9000/__mosetta_vps_health__', async r => r.ok && (await r.json()).ok);
+  start('workerd-host', worker.args, worker.env, '/app', worker.executable);
+  await ready('Workerd host', 'http://127.0.0.1:9000/__mosetta_vps_health__', async r => r.ok && (await r.json()).ok);
   const tls = env.MOSETTA_TLS !== 'off';
   start('caddy', ['run', '--config', '/app/Caddyfile'], {
     PATH: process.env.PATH, HOME: '/data/caddy', XDG_DATA_HOME: '/data', XDG_CONFIG_HOME: '/data/caddy',

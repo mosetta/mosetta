@@ -1,9 +1,34 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { configuration, runtimeEnv } from './config.mjs';
 import { databaseEnv, limits, resources } from './sqld.mjs';
 import { open, PassiveState, seal } from './passive.mjs';
+import { workerCommand, workerdOptions } from './worker-command.mjs';
+
+test('single VPS starts the bundled Node host on loopback with the image digest', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'workerd-image-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const binary = join(dir, 'workerd');
+  const sha256 = 'ab'.repeat(32);
+  await writeFile(binary + '.sha256', sha256 + '  workerd\n');
+  const command = workerCommand({}, binary);
+  assert.equal(command.executable, process.execPath);
+  assert.deepEqual(command.args, ['/app/deploy/vps/single/workerd-entry.mjs']);
+  assert.equal(command.env.MOSETTA_WORKER_BIND, '127.0.0.1');
+  assert.deepEqual(workerdOptions(command.env), { binary, sha256 });
+  const settings = { MOSETTA_WORKER_BIND: '0.0.0.0', MOSETTA_WORKERD_CPU_MS: '100' };
+  const child = workerCommand(settings, binary);
+  assert.equal(child.env.MOSETTA_WORKER_BIND, '127.0.0.1');
+  assert.equal(workerdOptions(child.env).cpuMs, 100);
+  assert.throws(() => workerCommand({ MOSETTA_VPS_RUNTIME: 'edge-runtime' }, binary), /MOSETTA_VPS_RUNTIME/);
+  assert.throws(() => workerCommand({ MOSETTA_WORKERD_BINARY: binary }, binary), /MOSETTA_WORKERD_SHA256/);
+  await writeFile(binary + '.sha256', sha256 + '  other\n');
+  assert.throws(() => workerCommand({}, binary), /MOSETTA_WORKERD_SHA256/);
+});
 
 test('cgroup v1 and v2 quotas bound embedded SQL and honor explicit operator overrides', () => {
   const fixtures = [

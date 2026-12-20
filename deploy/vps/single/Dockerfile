@@ -1,5 +1,23 @@
-# Build from the repository root. Native bundling even for cross-platform builds.
-FROM --platform=$BUILDPLATFORM node:24-slim AS build
+# syntax=docker/dockerfile:1
+# Build from the repository root. Native compiles require a builder for the target CPU.
+# For a trusted local build, pass --build-context workerd-native=/path/to/directory containing amd64/ or arm64/.
+FROM node:24-slim AS native-build
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential ca-certificates curl git patch pkg-config python3 unzip xz-utils zip \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY packages/isolate ./packages/isolate
+ARG JOBS=4
+RUN mkdir /build \
+ && TMPDIR=/build OUTPUT_DIR=/out JOBS="$JOBS" bash packages/isolate/native/build.sh fastbuild \
+ && rm -rf /build
+
+FROM scratch AS workerd-native
+ARG TARGETARCH
+COPY --from=native-build /out/ /$TARGETARCH/
+
+# JS bundling always runs on the build host.
+FROM --platform=$BUILDPLATFORM node:24-slim AS dependencies
 WORKDIR /app
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
@@ -8,28 +26,41 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm fetch --ignore-
 COPY packages ./packages
 COPY apps ./apps
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --offline --frozen-lockfile --ignore-scripts
+
+FROM dependencies AS host-build
+COPY deploy/vps/single/workerd-entry.mjs deploy/vps/single/worker-command.mjs ./deploy/vps/single/
+RUN packages/vps/node_modules/.bin/esbuild deploy/vps/single/workerd-entry.mjs --platform=node --bundle --format=esm --minify \
+  --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);' \
+  --external:./workerd/loader.mjs --outfile=/opt/workerd-entry.mjs
+
+FROM dependencies AS build
 COPY deploy/vps/build-seeds.mjs ./deploy/vps/
-RUN node deploy/vps/build-seeds.mjs /opt/mosetta-seed
-RUN node packages/vps/scripts/bundle.mjs \
+RUN node deploy/vps/build-seeds.mjs /opt/mosetta-seed \
  && node -p "require('./node_modules/@mosetta/ui-kit-react/package.json').dependencies['@mosetta/react']" > /opt/mosetta-seed/author-sdk
 COPY deploy/vps ./deploy/vps
 RUN packages/vps/node_modules/.bin/esbuild deploy/vps/single/supervisor.mjs --platform=node --bundle --format=esm --minify \
   --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);' \
   --external:../init/entrypoint.mjs --external:../public-egress.mjs --outfile=/app/deploy/vps/single/run.mjs \
- && packages/vps/node_modules/.bin/esbuild deploy/vps/single/workerd-entry.mjs --platform=node --bundle --format=esm --minify \
-  --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);' \
-  --external:./workerd/loader.mjs --outfile=/opt/workerd-entry.mjs \
  && packages/vps/node_modules/.bin/esbuild deploy/vps/seed-release.mjs --bundle --platform=node --format=esm --outfile=/opt/seed-release.mjs
 
-FROM ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67 AS sql
 FROM caddy:2-alpine AS web
-FROM node:24-slim AS node
-FROM public.ecr.aws/supabase/edge-runtime:v1.79.5
+FROM node:24-slim AS runtime
 WORKDIR /app
+# workerd and Caddy use the system trust store. Keep cross-platform packaging
+# free of target-architecture RUN steps when using prebuilt executables.
+COPY --from=web /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ARG TARGETARCH
+COPY --from=workerd-native --chmod=755 /$TARGETARCH/workerd /$TARGETARCH/workerd.guard /opt/mosetta/
+COPY --from=workerd-native /$TARGETARCH/workerd.sha256 /opt/mosetta/
+COPY packages/isolate ./node_modules/@mosetta/isolate
+COPY deploy/vps/single/workerd/loader.mjs ./deploy/vps/single/workerd/
+COPY --from=host-build /opt/workerd-entry.mjs ./deploy/vps/single/
+ENTRYPOINT ["node", "/app/deploy/vps/single/workerd-entry.mjs"]
+
+FROM ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67 AS sql
+FROM runtime AS single
 COPY --from=sql /bin/sqld /usr/local/bin/
-COPY --from=node /usr/local/bin/node /usr/local/bin/
 COPY --from=web /usr/bin/caddy /usr/local/bin/
-COPY --from=build /app/packages/vps/dist/main ./main
 COPY --from=build /opt/mosetta-seed /opt/mosetta-seed
 COPY packages/tenancy/migrations ./migrations
 COPY deploy/vps/build-seeds.mjs deploy/vps/seed.mjs deploy/vps/seed-mutable-objects.mjs deploy/vps/garage-reader.mjs deploy/vps/template-theme.json deploy/vps/public-egress.mjs ./deploy/vps/
@@ -38,8 +69,6 @@ COPY packages/vps/src/garagePublicReader.mjs packages/vps/src/mutableObjectKeys.
 COPY packages/sqlite-http/src/mutableObjects.mjs ./packages/sqlite-http/src/
 COPY --from=build /opt/seed-release.mjs ./deploy/vps/seed-release.mjs
 COPY --from=build /app/deploy/vps/single/run.mjs ./deploy/vps/single/
-COPY --from=build /opt/workerd-entry.mjs ./deploy/vps/single/
-COPY deploy/vps/single/workerd ./deploy/vps/single/workerd
 COPY deploy/vps/single/Caddyfile deploy/vps/single/cli.mjs ./
 COPY --chmod=755 deploy/vps/single/mosetta-vps /usr/local/bin/
 EXPOSE 80 443

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
 const knobs = {
@@ -10,12 +11,19 @@ const knobs = {
   TIMEOUT_MS: ['timeoutMs', 10, 3_600_000],
 };
 
-// The loader owns the defaults and verifies the mounted binary before opening its pool.
-export function workerdOptions(env) {
-  if (env.MOSETTA_VPS_RUNTIME !== 'workerd') throw new Error('Workerd requires explicit opt-in');
-  const binary = env.MOSETTA_WORKERD_BINARY;
-  const sha256 = env.MOSETTA_WORKERD_SHA256;
+// Only the image's pinned executable can use its bundled checksum. An operator
+// replacing the executable must supply an independent digest.
+export function workerdOptions(env, bundled = '/opt/mosetta/workerd') {
+  if (env.MOSETTA_VPS_RUNTIME !== undefined && env.MOSETTA_VPS_RUNTIME !== 'workerd') {
+    throw new Error('Invalid MOSETTA_VPS_RUNTIME');
+  }
+  const binary = env.MOSETTA_WORKERD_BINARY ?? bundled;
   if (!binary || !isAbsolute(binary)) throw new Error('Expected an absolute MOSETTA_WORKERD_BINARY path');
+  let sha256 = env.MOSETTA_WORKERD_SHA256;
+  if (sha256 === undefined && env.MOSETTA_WORKERD_BINARY === undefined) {
+    const manifest = readFileSync(bundled + '.sha256', 'utf8').trim();
+    sha256 = /^([a-f0-9]{64})  workerd$/i.exec(manifest)?.[1];
+  }
   if (!/^[a-f0-9]{64}$/i.test(sha256 ?? '')) throw new Error('Expected MOSETTA_WORKERD_SHA256');
   const options = { binary, sha256: sha256.toLowerCase() };
   for (const [suffix, [property, min, max]] of Object.entries(knobs)) {
@@ -28,18 +36,12 @@ export function workerdOptions(env) {
   return options;
 }
 
-export function workerCommand(env) {
-  switch (env.MOSETTA_VPS_RUNTIME) {
-    case undefined:
-    case 'edge-runtime':
-      return {
-        executable: 'edge-runtime',
-        args: ['start', '--main-service', '/app/main', '--ip', '127.0.0.1', '--port', '9000', '--graceful-exit-timeout', '2'],
-      };
-    case 'workerd':
-      workerdOptions(env);
-      return { executable: process.execPath, args: ['/app/deploy/vps/single/workerd-entry.mjs'] };
-    default:
-      throw new Error('Invalid MOSETTA_VPS_RUNTIME');
-  }
+export function workerCommand(env, bundled) {
+  const { binary, sha256 } = workerdOptions(env, bundled);
+  return {
+    executable: process.execPath,
+    args: ['/app/deploy/vps/single/workerd-entry.mjs'],
+    // Only the standalone Compose service may listen outside the container's loopback.
+    env: { ...env, MOSETTA_WORKER_BIND: '127.0.0.1', MOSETTA_WORKERD_BINARY: binary, MOSETTA_WORKERD_SHA256: sha256 },
+  };
 }

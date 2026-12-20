@@ -3,7 +3,7 @@
   "version": "0.0.18",
   "private": true,
   "license": "MIT",
-  "description": "Layer 1 VPS runtime adapter for Mosetta on supabase/edge-runtime: dynamic isolate loader with HTTP capability bridge, unified multi-host main worker, in-memory rate limiter, and opt-in local OIDC dev identity provider.",
+  "description": "Layer 1 VPS runtime adapter for Mosetta with a Node.js host, bounded workerd pool, HTTP capability bridge, unified multi-host main worker, in-memory rate limiter, and opt-in local OIDC dev identity provider.",
   "type": "module",
   "files": [
     "src",

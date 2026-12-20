@@ -8,12 +8,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { workerCommand, workerdOptions } from './worker-command.mjs';
+import { workerdOptions } from './worker-command.mjs';
 
 const directory = fileURLToPath(new URL('.', import.meta.url));
 const env = { PLATFORM_DOMAIN: 'test.invalid', PROJECTS_DOMAIN: 'sites.invalid' };
 const selected = {
-  MOSETTA_VPS_RUNTIME: 'workerd',
   MOSETTA_WORKERD_BINARY: '/opt/workerd',
   MOSETTA_WORKERD_SHA256: 'AB'.repeat(32),
 };
@@ -32,21 +31,17 @@ before(async () => {
     banner: { js: 'import {createRequire} from "node:module";const require=createRequire(import.meta.url);' },
     external: ['./workerd/loader.mjs'], outfile: entry,
   });
-  await cp(join(directory, 'workerd'), join(dir, 'workerd'), { recursive: true });
+  const isolate = join(directory, '../../../packages/isolate');
+  const installed = join(dir, 'node_modules/@mosetta/isolate');
+  await cp(join(isolate, 'package.json'), join(installed, 'package.json'));
+  await cp(join(isolate, 'src'), join(installed, 'src'), { recursive: true });
+  await cp(join(directory, 'workerd/loader.mjs'), join(dir, 'workerd/loader.mjs'));
   ({ startWorkerdHost, workerPolicy } = await import(pathToFileURL(entry).href));
 });
 after(async () => { if (dir) await rm(dir, { recursive: true }); });
 
-test('default startup keeps Supabase and only an explicit operator opt-in selects Node', () => {
-  const original = {
-    executable: 'edge-runtime',
-    args: ['start', '--main-service', '/app/main', '--ip', '127.0.0.1', '--port', '9000', '--graceful-exit-timeout', '2'],
-  };
-  assert.deepEqual(workerCommand({}), original);
-  assert.deepEqual(workerCommand({ ...selected, MOSETTA_VPS_RUNTIME: 'edge-runtime' }), original);
-  assert.deepEqual(workerCommand(selected), {
-    executable: process.execPath, args: ['/app/deploy/vps/single/workerd-entry.mjs'],
-  });
+test('operator overrides validate resource budgets and the mounted executable', () => {
+  assert.deepEqual(workerdOptions({ ...selected, MOSETTA_VPS_RUNTIME: 'workerd' }), workerdOptions(selected));
   assert.deepEqual(workerdOptions({
     ...selected, MOSETTA_WORKERD_PROCESSES: '3', MOSETTA_WORKERD_CPU_MS: '100',
     MOSETTA_WORKERD_STARTUP_CPU_MS: '1000', MOSETTA_WORKERD_MEMORY_MB: '64',
@@ -60,10 +55,14 @@ test('default startup keeps Supabase and only an explicit operator opt-in select
     MOSETTA_WORKERD_SHA256: '0'.repeat(63), MOSETTA_WORKERD_MEMORY_MB: '0',
     MOSETTA_WORKERD_CPU_MS: '0', MOSETTA_WORKERD_STARTUP_CPU_MS: '-1', MOSETTA_WORKERD_PROCESSES: '1.5',
     MOSETTA_WORKERD_MAX_ACTIVE: '1e3', MOSETTA_WORKERD_TIMEOUT_MS: '0',
-  })) assert.throws(() => workerCommand({ ...selected, [k]: v }), new RegExp(k));
+  })) assert.throws(() => workerdOptions({ ...selected, [k]: v }), new RegExp(k));
 });
 
-test('the bundled executable rejects an unverified binary before listening without logging its path', () => {
+test('the installed loader and bundled executable reject an unverified binary without logging its path', async () => {
+  const { WorkerdLoader } = await import(pathToFileURL(join(dir, 'workerd/loader.mjs')).href);
+  const loader = new WorkerdLoader({ ...workerdOptions(selected), binary: entry });
+  try { await assert.rejects(loader.ready(), /pinned workerd binary/); }
+  finally { await loader.dispose(); }
   const child = spawnSync(process.execPath, [entry], {
     env: { ...selected, MOSETTA_WORKERD_BINARY: entry }, encoding: 'utf8', timeout: 5000,
   });
@@ -81,7 +80,7 @@ function fakeLoader() {
 }
 const origin = host => 'http://127.0.0.1:' + host.server.address().port;
 
-test('real VPS handler owns the loader, loopback and health, without a Deno capability endpoint', async () => {
+test('real VPS handler owns the loader, loopback and health with no HTTP capability endpoint', async () => {
   const loader = fakeLoader();
   const host = await startWorkerdHost(env, loader, { port: 0 });
   try {
@@ -97,6 +96,19 @@ test('real VPS handler owns the loader, loopback and health, without a Deno capa
   } finally { await Promise.all([host.close(), host.close()]); }
   assert.equal(loader.closed, 1);
   assert.equal(globalThis.fetch, rawFetch);
+});
+
+test('the Compose host listens on all interfaces only with an explicit bind setting', async () => {
+  for (const address of ['0.0.0.0', 'invalid']) {
+    const host = await startWorkerdHost({ MOSETTA_WORKER_BIND: address }, fakeLoader(), {
+      port: 0,
+      createHandler: (_, runtime) => Object.assign(() => new Response(null), {
+        internalFetch: runtime.fetchImpl, dispose: () => runtime.loader.dispose(),
+      }),
+    });
+    try { assert.equal(host.server.address().address, address === '0.0.0.0' ? address : '127.0.0.1'); }
+    finally { await host.close(); }
+  }
 });
 
 test('failed readiness releases the loader and leaves global fetch alone', async () => {
@@ -228,7 +240,7 @@ test('dynamic worker can only reach the public gateway through the VPS host', {
   skip: !process.env.MOSETTA_WORKERD_BINARY,
 }, async () => {
   const { WorkerdLoader } = await import('./workerd/loader.mjs');
-  const pool = new WorkerdLoader(workerdOptions({ ...process.env, MOSETTA_VPS_RUNTIME: 'workerd' }));
+  const pool = new WorkerdLoader(workerdOptions(process.env));
   const requests = [];
   // The trusted host captures a fake network. No external connection is made.
   globalThis.fetch = async (target, init) => {

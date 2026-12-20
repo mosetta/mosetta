@@ -4,7 +4,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { WorkerdLoader } from './workerd/loader.mjs';
-import { decode, encode } from './workerd/wire.mjs';
 
 const binary = process.env.MOSETTA_WORKERD_BINARY;
 const sha256 = process.env.MOSETTA_WORKERD_SHA256;
@@ -73,17 +72,6 @@ async function withPool(options, run) {
     assert.equal(pool.snapshot().active, 0);
   }
 }
-test('transport preserves binary data, missing values and literal tagged objects', () => {
-  const data = {
-    bytes: new Uint8Array([0, 255]),
-    other: new ArrayBuffer(7),
-    missing: undefined,
-    number: 8n,
-    plain: ['i', '7'],
-  };
-  assert.deepEqual(decode(JSON.parse(JSON.stringify(encode(data)))), data);
-  assert.throws(() => encode({ fetch() {} }));
-});
 test('refuse unknown runtime and invalid settings before spawning', async () => {
   assert.throws(() => new WorkerdLoader({ binary: 'missing', sha256: '0'.repeat(64), cpuMs: 0 }));
   const file = import.meta.filename;
@@ -266,5 +254,19 @@ native('declared WASM assets stay binary across the host transport', async () =>
     main.modules['add.wasm'] = { wasm: Uint8Array.from(Buffer.from(hex, 'hex')).buffer };
     const res = await hit(pool.load(main));
     assert.equal(await res.text(), '42');
+  });
+});
+
+native('small and large metadata preserve Unicode and keep control headers private', async () => {
+  await withPool({}, async (pool) => {
+    const guest = pool.get('metadata', () => code(`
+      export default { fetch(req, env, ctx) {
+        return Response.json([req.headers.get('x-mosetta-runner-meta'), ctx.props.bindings.text]);
+      } }
+    `));
+    for (const text of ['Проверка', '🕊'.repeat(4096)]) {
+      const result = await hit(guest, 'data', { text }, { headers: { 'x-mosetta-runner-meta': 'bad' } });
+      assert.deepEqual(await result.json(), [null, text]);
+    }
   });
 });

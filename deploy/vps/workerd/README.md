@@ -1,26 +1,31 @@
-# Experimental workerd executor for single VPS
+# VPS workerd executor
 
-The default single VPS image runs Supabase Edge Runtime. The alternative runs the existing VPS handler in Node 24 and starts a bounded pool of patched workerd processes. Use a disposable installation with trusted fixtures. A shared process provides no security boundary between mutually untrusted tenants. Keep the executable on a trusted read-only mount and apply external process, filesystem and network isolation.
+The single image and the source Compose stack run the existing VPS handler on Node 24 with [@mosetta/isolate](../../../packages/isolate/README.md). The single supervisor binds the Node host to loopback. Compose uses MOSETTA_WORKER_BIND=0.0.0.0 on the private network. The Docker service name `edge-runtime` is unchanged.
 
-## Building the executor
+## Build and test
 
-Run `bash deploy/vps/workerd/build.sh check` to validate the pinned Cloudflare tag, revision and patch. The patch targets [workerd 1.20261217.1](https://github.com/cloudflare/workerd/tree/v1.20261217.1) and uses the upstream [Apache 2.0 licensed code](https://github.com/cloudflare/workerd/blob/v1.20261217.1/LICENSE).
-
-Run `bash deploy/vps/workerd/build.sh` on the target architecture with Node 24, Git, curl, a SHA-256 utility and the upstream build prerequisites. The script downloads the specified Bazel release, checks its digest, builds a diagnostic executable and exercises it with the Node loader. Set `JOBS` to limit parallel compiles. The script prints the temporary build directory. Keep the executable and its `workerd.sha256` file together. Remove the temporary build directory after saving both. The optional `release` mode selects upstream optimization flags and requires its own qualification.
-
-The standalone binary supports `MOSETTA_CPU_MS` for stateless calls and `MOSETTA_STARTUP_CPU_MS` for module evaluation. If absent, the second inherits the first. An absent request limit or an explicit zero disables the corresponding budget. The Node host requires positive budgets and checks for both controls before startup.
-
-## Selecting the runtime
-
-Build the single VPS image from this checkout. Mount the matching Linux executable read-only at `/opt/mosetta/workerd`. Set the following variables on the container using your recorded digest.
+Build from the repository root with Docker BuildKit. Use the same Dockerfile for both images. Choose a native builder for the target CPU. With no external context the build compiles the pinned upstream workerd revision with the [CPU patch](../../../packages/isolate/native/cpu.patch) and tests the resulting binary. See the [build notes](../../../packages/isolate/native/README.md).
 
 ```sh
-MOSETTA_VPS_RUNTIME=workerd
-MOSETTA_WORKERD_BINARY=/opt/mosetta/workerd
-MOSETTA_WORKERD_SHA256=<64 lowercase hex characters>
+docker buildx build --load -f deploy/vps/single/Dockerfile --target runtime -t mosetta-runtime:local .
+docker buildx build --load -f deploy/vps/single/Dockerfile -t mosetta-single:local .
 ```
 
-With those variables set to the local path and digest, verify the mounted artifact from a checkout with `node --test deploy/vps/single/workerd-loader.test.mjs`. Without a binary only the transport and rejection checks run. Run `node --test deploy/vps/single/workerd-entry.test.mjs deploy/vps/single/supervisor.test.mjs` to check the HTTP entrypoint and supervisor.
+For a prebuilt Linux executable, prepare an architecture directory using a trusted builder. For example, on Linux arm64 run the following commands. Use `amd64` for x86-64. The context must contain a directory per target architecture with workerd, workerd.sha256 and workerd.guard.
+
+```sh
+export OUTPUT_DIR="$PWD/../native/arm64"
+bash packages/isolate/native/build.sh fastbuild
+docker buildx build --load -f deploy/vps/single/Dockerfile \
+  --build-context workerd-native="$PWD/../native" -t mosetta-single:local .
+export MOSETTA_WORKERD_BINARY="$OUTPUT_DIR/workerd"
+export MOSETTA_WORKERD_SHA256="$(cut -d' ' -f1 "$OUTPUT_DIR/workerd.sha256")"
+node --test --test-concurrency=1 packages/isolate/test/*.test.mjs deploy/vps/single/*.test.mjs
+```
+
+The packaged host reads the bundled digest. An override requires an absolute MOSETTA_WORKERD_BINARY path and a trusted MOSETTA_WORKERD_SHA256 digest. Supply the executable and sibling .guard on a read-only mount. Shared workerd processes are unsuitable as the sole security boundary for mutually untrusted tenants. Apply external resource, network and filesystem isolation.
+
+## Configuration
 
 | Optional variable | Default | Scope |
 | --- | ---: | --- |
@@ -34,7 +39,7 @@ With those variables set to the local path and digest, verify the mounted artifa
 
 Trusted code publishing and assistant operations inherit the existing VPS extended timeouts and CPU ceilings. Explicit CPU and time settings cap them as well. The host resolves these settings from trusted worker identities. Each resource profile needs a compatible process. When all slots are occupied, new work may receive 503 with Retry-After. A guest hitting a resource limit before response headers normally receives 546. A cutoff after headers can interrupt the stream. Requests with possible side effects are never retried automatically.
 
-To roll back, remove the three runtime variables and restart the container with its original configuration. Rollback requires no data migration. A failed runtime check blocks startup so an operator can diagnose it.
+To roll back, restore the previous image and matching Compose configuration. No runtime switch enables Deno in the new image. This change introduces no data migration. A failed runtime check blocks startup so an operator can diagnose it.
 
 ## Limits of this candidate
 

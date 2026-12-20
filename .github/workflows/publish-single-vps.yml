@@ -10,7 +10,11 @@ permissions:
 concurrency: single-vps-publish
 
 jobs:
+  isolate:
+    if: github.repository == 'mosetta/mosetta' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/build-isolate.yml
   publish:
+    needs: isolate
     if: github.repository == 'mosetta/mosetta' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -22,10 +26,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download verified executables
+        uses: actions/download-artifact@v7
+        with:
+          pattern: workerd-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/native
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: deploy/vps/single/Dockerfile
+          build-contexts: workerd-native=${{ runner.temp }}/native
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |

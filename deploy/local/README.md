@@ -1,6 +1,6 @@
 # Local Platform Quickstart
 
-Run the complete Mosetta platform locally (`supabase/edge-runtime` + `sqld` + `Garage v2` + `Caddy`
+Run the complete Mosetta platform locally (Node.js and workerd + `sqld` + `Garage v2` + `Caddy`
 + built-in `dev-idp`) with a single command — no `/etc/hosts` edits and no external OIDC accounts.
 
 > **Just editing tiles or a single site?** Use `pnpm dev` in https://github.com/mosetta/playground instead — it runs directly on
@@ -14,7 +14,7 @@ pnpm dev:platform
 
 On first run, `deploy/local/start.mjs`:
 1. Verifies Docker is running.
-2. Builds `packages/vps/dist/main/index.js` via `pnpm vps:bundle`.
+2. Builds the Compose runtime image with Node and workerd. The initial native build can take tens of minutes. See [prebuilt artifacts](../vps/workerd/README.md). Use `--skip-bundle` to reuse an existing build.
 3. Generates gitignored `deploy/local/.env.local` with random cryptographic keys.
 4. Starts `caddy`, `edge-runtime`, `sqld`, and `garage` via Docker Compose.
 5. Runs `deploy/vps/bootstrap.mjs` idempotently (Garage layout/buckets/keys, 44 `sqld` migrations,

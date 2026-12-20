@@ -3,7 +3,6 @@ import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createVpsMainHandler } from '../../../packages/vps/src/vpsMainWorker.ts';
-import { runWithRootRequest } from '../../../packages/vps/src/edgeRuntimeLoader.ts';
 import { isolateLimitsFor, shouldIsolateStream } from '../../../packages/vps/src/isolatePool.ts';
 import { workerdOptions } from './worker-command.mjs';
 
@@ -55,7 +54,7 @@ async function serveRequest(handler, req, res) {
   }
   let response;
   try {
-    response = await runWithRootRequest(request, () => handler(request));
+    response = await handler(request);
     if (controller.signal.aborted || res.destroyed) {
       await response.body?.cancel();
       return;
@@ -127,7 +126,7 @@ export async function startWorkerdHost(env, loader, {
     handler = createHandler(env, { loader, fetchImpl: previousFetch.bind(globalThis), waitUntil });
     // Install only after the trusted loopback has captured the original network transport.
     globalThis.fetch = handler.internalFetch;
-    server.listen(port, '127.0.0.1');
+    server.listen(port, env.MOSETTA_WORKER_BIND === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1');
     await once(server, 'listening');
     return { server, close };
   } catch (error) {
@@ -136,8 +135,7 @@ export async function startWorkerdHost(env, loader, {
   }
 }
 
-// Use the same trusted names as the default VPS adapter. An explicit operator
-// ceiling always wins, even for trusted publishers and long-running assistants.
+// Explicit operator ceilings also apply to trusted publishers and long-running assistants.
 export function workerPolicy(options) {
   return (_site, name, request) => {
     const limits = isolateLimitsFor(name, options.timeoutMs ?? 60_000);

@@ -1,7 +1,6 @@
-# Mosetta self-hosted VPS stack (Layer 1 — supabase/edge-runtime + sqld + Garage v2 + Caddy).
+# Mosetta self-hosted VPS stack (Layer 1 — Node + workerd + sqld + Garage v2 + Caddy).
 #
 # Quick start:
-#   node packages/vps/scripts/bundle.mjs
 #   node deploy/vps/bootstrap.mjs --init-env
 #   docker compose -f deploy/vps/docker-compose.yml up -d
 #   node deploy/vps/bootstrap.mjs
@@ -55,14 +54,11 @@ services:
       MAIN_PORT: "9000"
 
   edge-runtime:
-    image: public.ecr.aws/supabase/edge-runtime:v1.79.5
+    build:
+      context: ../..
+      dockerfile: deploy/vps/single/Dockerfile
+      target: runtime
     restart: unless-stopped
-    command:
-      - start
-      - --main-service
-      - /app/main
-      - --port
-      - "9000"
     env_file:
       - path: ${MOSETTA_ENV_FILE:-.env}
         required: false
@@ -112,17 +108,14 @@ services:
       DEV_IDP_ORIGIN: ""
       BUILDER_URL: ${BUILDER_URL:-http://builder:8080}
       BUILDER_VERSION: ${BUILDER_VERSION:-0.0.14}
-      EDGE_ISOLATES_DIR: ${EDGE_ISOLATES_DIR:-/var/lib/mosetta/isolates}
-      EDGE_MAX_WARM_ISOLATES: ${EDGE_MAX_WARM_ISOLATES:-64}
+      MOSETTA_WORKER_BIND: "0.0.0.0"
       EDGE_EGRESS_PORT: ${EDGE_EGRESS_PORT:-9001}
       CABINET_PROJECT: ${CABINET_PROJECT:-}
       TELEMETRY_INGEST_URL: ${TELEMETRY_INGEST_URL:-}
       TELEMETRY_INGEST_SECRET: ${TELEMETRY_INGEST_SECRET:-}
       SOURCE_MAP_TOKEN: ${SOURCE_MAP_TOKEN:-}
-    volumes:
-      - ../../packages/vps/dist/main:/app/main:ro
     tmpfs:
-      - /var/lib/mosetta/isolates:rw,nosuid,nodev,size=512m
+      - /tmp:rw,nosuid,nodev,size=128m,mode=1777
     depends_on:
       - public-egress
       - sqld

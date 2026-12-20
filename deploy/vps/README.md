@@ -1,7 +1,7 @@
 # Self-host mosetta on one VPS
 
 Point the domain and its wildcard DNS record at the server. Allow TCP ports 80 and 443.
-The default image includes the edge runtime, sqld, Caddy and one Node supervisor.
+The source image includes a Node supervisor, a [Node host with managed workerd processes](./workerd/README.md), sqld and Caddy. Published tags can use an earlier runtime.
 
 ```sh
 docker run -d --name mosetta --restart unless-stopped --stop-timeout 45 \
@@ -148,7 +148,7 @@ sh /opt/mosetta/install.sh add-worker
 |---|---|---|---|
 | `caddy` | `caddy:2-alpine` | Ports `80`, `443` | Automatic TLS (`on_demand_tls`), reverse proxy for apps + public S3 buckets |
 | `init` *(release)* | `ghcr.io/mosetta/init` | One-shot | Idempotent Garage setup, SQL migrations, and prebuilt system bundle upload |
-| `edge-runtime` | `ghcr.io/mosetta/runtime` *(or `supabase/edge-runtime`)* | Internal (`9000`) | Runs `vpsMainWorker` and isolated per-site worker lines |
+| `edge-runtime` | `ghcr.io/mosetta/runtime` or source build | Internal (`9000`) | Node host and managed workerd processes |
 | `sqld` | `ghcr.io/tursodatabase/libsql-server:latest` | Internal (`8080`, `8081`) | Multi-tenant SQLite over Hrana HTTP (`/v2/pipeline`) |
 | `garage` | `dxflrs/garage:v2.0.0` | Internal (`3900`, `3902`, `3903`) | Lightweight Rust S3 storage + static bucket web server |
 | `pocket-id` *(optional)* | `ghcr.io/pocket-id/pocket-id:v1` | Internal (`1411`) | Built-in OIDC identity provider with Passkeys (`--profile idp`) |
@@ -162,7 +162,7 @@ Leave the URL and secret empty to disable delivery.
 ## Prerequisites (Building from Source)
 
 - Docker 24+ and Docker Compose v2+
-- Node 22+ (to build the VPS bundle and run `bootstrap.mjs`)
+- Node 24 (to run `bootstrap.mjs`)
 - DNS records pointing to your VPS IP:
   - `A` / `AAAA`: `<PLATFORM_DOMAIN>`, `platform.<PLATFORM_DOMAIN>`, `auth.<PLATFORM_DOMAIN>`,
     `api.<PLATFORM_DOMAIN>`, `code.<PLATFORM_DOMAIN>`, `cdn.<PLATFORM_DOMAIN>`, `s3.<PLATFORM_DOMAIN>`
@@ -172,15 +172,9 @@ Leave the URL and secret empty to disable delivery.
 
 ## Step-by-Step Deployment
 
-### 1. Build the VPS main worker bundle
+### 1. Prepare the runtime build
 
-From the repository root:
-
-```sh
-pnpm run vps:bundle
-```
-
-This outputs `packages/vps/dist/main/index.js`, mounted read-only into `edge-runtime`.
+The source Compose stack builds the `runtime` target from [the VPS Dockerfile](./single/Dockerfile). It starts Node 24 and a bounded pool of patched workerd processes. The service DNS name remains `edge-runtime`. The first native build needs several gigabytes and can take tens of minutes. See [build, tuning and rollback](./workerd/README.md). Build the runtime image after completing the environment setup below. Release and worker stacks require a matching runtime image tag.
 
 ### 2. Create `.env` and generate cryptographic secrets
 

@@ -4,7 +4,7 @@
  *
  * Orchestrates:
  *   1. Docker daemon availability check
- *   2. Fresh VPS main worker bundle (`node packages/vps/scripts/bundle.mjs`)
+ *   2. Build the VPS runtime image unless --skip-bundle is set
  *   3. Auto-generation of gitignored `deploy/local/.env.local` on first run
  *   4. `docker compose up -d` using deploy/vps/docker-compose.yml + deploy/local/docker-compose.local.yml
  *   5. Idempotent `deploy/vps/bootstrap.mjs` (Garage layout/buckets/keys + sqld migrations + system projects + health check)
@@ -21,7 +21,6 @@ const REPO_ROOT = path.resolve(LOCAL_DIR, '..', '..');
 const VPS_COMPOSE = path.join(REPO_ROOT, 'deploy', 'vps', 'docker-compose.yml');
 const LOCAL_COMPOSE = path.join(LOCAL_DIR, 'docker-compose.local.yml');
 const ENV_LOCAL_PATH = path.join(LOCAL_DIR, '.env.local');
-const BUNDLE_SCRIPT = path.join(REPO_ROOT, 'packages', 'vps', 'scripts', 'bundle.mjs');
 const BOOTSTRAP_SCRIPT = path.join(REPO_ROOT, 'deploy', 'vps', 'bootstrap.mjs');
 const SEED_SCRIPT = path.join(REPO_ROOT, 'deploy', 'vps', 'seed.mjs');
 
@@ -142,8 +141,7 @@ function ensureLocalEnv() {
     '',
     'BUILDER_URL=http://builder:8080',
     'BUILDER_VERSION=0.0.14',
-    'EDGE_ISOLATES_DIR=/var/lib/mosetta/isolates',
-    'EDGE_MAX_WARM_ISOLATES=64',
+    'MOSETTA_WORKERD_MAX_WARM=8',
     'EDGE_EGRESS_PORT=9001',
     `CABINET_PROJECT=${crypto.randomUUID()}`,
     '',
@@ -159,14 +157,6 @@ function main() {
   console.log('dev:platform: checking Docker daemon...');
   ensureDockerRunning();
 
-  if (!skipBundle) {
-    if (!fs.existsSync(BUNDLE_SCRIPT)) {
-      fail(`missing ${path.relative(REPO_ROOT, BUNDLE_SCRIPT)} — ensure packages/vps is present`);
-    }
-    console.log('dev:platform: building VPS main worker bundle...');
-    run(process.execPath, [BUNDLE_SCRIPT]);
-  }
-
   const env = ensureLocalEnv();
   const edgePort = process.env.LOCAL_EDGE_PORT || env.get('LOCAL_EDGE_PORT') || '9090';
   const sqldPort = process.env.LOCAL_SQLD_PORT || env.get('LOCAL_SQLD_PORT') || '8088';
@@ -180,7 +170,7 @@ function main() {
     '-f', LOCAL_COMPOSE,
     '--env-file', ENV_LOCAL_PATH,
     ...(withBuilder ? ['--profile', 'builder'] : []),
-    'up', '-d',
+    'up', '-d', ...(skipBundle ? [] : ['--build']),
   ];
 
   console.log('dev:platform: starting local platform containers...');

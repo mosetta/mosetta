@@ -1,0 +1,42 @@
+name: Build and verify workerd for VPS
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - name: Compile on the target architecture
+        run: |
+          docker buildx build --target workerd-native --output type=local,dest=native \
+            -f deploy/vps/single/Dockerfile .
+      - name: Check CPU, memory, process lifetime and VPS bindings
+        run: |
+          docker buildx build --load --target runtime --build-context workerd-native="$PWD/native" \
+            -f deploy/vps/single/Dockerfile -t mosetta-isolate:runtime .
+          docker run --rm --init --network none --read-only --tmpfs /tmp:rw,size=128m \
+            -v "$PWD/packages/isolate:/app/packages/isolate:ro" \
+            -v "$PWD/deploy/vps/single/workerd-loader.test.mjs:/app/deploy/vps/single/workerd-loader.test.mjs:ro" \
+            -e MOSETTA_WORKERD_BINARY=/opt/mosetta/workerd \
+            -e MOSETTA_WORKERD_SHA256="$(cut -d' ' -f1 native/${{ matrix.arch }}/workerd.sha256)" \
+            --entrypoint node mosetta-isolate:runtime --test --test-concurrency=1 \
+            'packages/isolate/test/*.test.mjs' deploy/vps/single/workerd-loader.test.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workerd-${{ matrix.arch }}
+          path: native/
+          retention-days: 1
+          if-no-files-found: error

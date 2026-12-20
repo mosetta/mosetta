@@ -90,14 +90,8 @@ services:
       MAIN_PORT: "9000"
 
   edge-runtime:
-    image: public.ecr.aws/supabase/edge-runtime:v1.79.5
+    image: ghcr.io/mosetta/runtime:${MOSETTA_VERSION:-latest}
     restart: unless-stopped
-    command:
-      - start
-      - --main-service
-      - /app/main
-      - --port
-      - "9000"
     ports:
       - "${WORKER_BIND_IP:?Set WORKER_BIND_IP (Worker WireGuard/VPC IP)}:9000:9000"
     extra_hosts:
@@ -154,17 +148,14 @@ services:
       DEV_IDP_ORIGIN: ${DEV_IDP_ORIGIN:-}
       BUILDER_URL: ${BUILDER_URL:-http://builder:8080}
       BUILDER_VERSION: ${BUILDER_VERSION:-0.0.14}
-      EDGE_ISOLATES_DIR: ${EDGE_ISOLATES_DIR:-/var/lib/mosetta/isolates}
-      EDGE_MAX_WARM_ISOLATES: ${EDGE_MAX_WARM_ISOLATES:-64}
+      MOSETTA_WORKER_BIND: "0.0.0.0"
       EDGE_EGRESS_PORT: ${EDGE_EGRESS_PORT:-9001}
       CABINET_PROJECT: ${CABINET_PROJECT:-}
       TELEMETRY_INGEST_URL: ${TELEMETRY_INGEST_URL:-}
       TELEMETRY_INGEST_SECRET: ${TELEMETRY_INGEST_SECRET:-}
       SOURCE_MAP_TOKEN: ${SOURCE_MAP_TOKEN:-}
-    volumes:
-      - ../../packages/vps/dist/main:/app/main:ro
     tmpfs:
-      - /var/lib/mosetta/isolates:rw,nosuid,nodev,size=512m
+      - /tmp:rw,nosuid,nodev,size=128m,mode=1777
     depends_on:
       - public-egress
       - sqld-replica
