@@ -4,15 +4,9 @@ import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
 import { pack, unpack, PacketLimitError, headersOf } from './wire.mjs';
 import { collect } from './rpc.mjs';
+import { methodsFor } from './capability.mjs';
 
 export const uid = () => crypto.randomUUID();
-const methods = {
-  Store: ['get', 'list', 'put', 'conditionalGet', 'delete'],
-  Database: ['query', 'batch', 'migrate'],
-  Secrets: ['get'],
-  Outbound: ['fetch'],
-  Telemetry: ['emit'],
-};
 function bounded(value, mib, label) {
   try {
     return pack(value, mib * 1024 * 1024);
@@ -42,8 +36,9 @@ async function respond(res, value) {
   await pipeline(Readable.fromWeb(value.body), res);
 }
 export class Broker {
-  constructor(bindingType = () => null) {
-    this.bindingType = bindingType;
+  constructor(bindingMethods = () => null, flushBindings = []) {
+    this.flushBindings = new Set(flushBindings);
+    this.bindingMethods = bindingMethods;
   }
   grants = new Map();
   codes = new Map();
@@ -61,8 +56,8 @@ export class Broker {
     this.server.closeAllConnections();
     await done;
   }
-  grant(type, target, scope, id = uid()) {
-    this.grants.set(id, { type, target });
+  grant(target, scope, id = uid()) {
+    this.grants.set(id, target);
     scope.add(id);
     return id;
   }
@@ -76,8 +71,11 @@ export class Broker {
     const { id, source, scope } = record;
     // A null outbound is an explicit denial, including migrations and validation workers.
     const { globalOutbound = defaultOutbound, ...code } = source;
+    code.compatibilityDate ??= '2026-09-01';
     if (globalOutbound != null && typeof globalOutbound.fetch !== 'function') throw Error('Invalid outbound service');
-    const outbound = globalOutbound ? this.grant('Outbound', globalOutbound, scope, id) : null;
+    const outbound = globalOutbound
+      ? this.grant(new Map([['fetch', globalOutbound.fetch.bind(globalOutbound)]]), scope, id)
+      : null;
     record.bytes ??= bounded({ code, outbound }, 16, 'Module graph');
     this.codes.set(id, record.bytes);
   }
@@ -85,10 +83,10 @@ export class Broker {
     const caps = [],
       data = [];
     for (const [key, value] of Object.entries(props.bindings ?? {})) {
-      const type = this.bindingType(key);
-      if (type != null && !Object.hasOwn(methods, type)) throw TypeError('Unknown capability type');
-      if (type && value && methods[type].some((m) => typeof value[m] === 'function')) {
-        caps.push([key, type, this.grant(type, value, scope)]);
+      const methods = methodsFor(value, this.bindingMethods(key));
+      if (methods) {
+        if (key === '__proto__') throw TypeError('Invalid capability binding');
+        caps.push([key, [...methods.keys()], this.grant(methods, scope), this.flushBindings.has(key)]);
       } else data.push([key, value]);
     }
     const meta = {
@@ -111,7 +109,7 @@ export class Broker {
     }
     if (req.method !== 'POST' || path !== 'rpc') return reject(res);
     const grant = this.grants.get(id);
-    if (!grant || !methods[grant.type].includes(op)) return reject(res);
+    if (!grant?.has(op)) return reject(res);
     const maxBytes = 8 * 1024 * 1024;
     const args = unpack(await collect(req, maxBytes, 'Capability argument limit'), maxBytes);
     if (!Array.isArray(args) || grant !== this.grants.get(id)) return reject(res);
@@ -123,9 +121,9 @@ export class Broker {
       });
       return respond(
         res,
-        await grant.target.fetch(new Request(url, { ...init, signal: signal.signal, redirect: 'manual' }))
+        await grant.get('fetch')(new Request(url, { ...init, signal: signal.signal, redirect: 'manual' }))
       );
     }
-    return respond(res, await grant.target[op](...args));
+    return respond(res, await grant.get(op)(...args));
   }
 }

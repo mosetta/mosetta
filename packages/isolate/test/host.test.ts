@@ -40,3 +40,41 @@ describe('isolate host without native dependencies', () => {
     await loader.dispose();
   });
 });
+
+describe('explicit capability policies', () => {
+  it('snapshots method references, allows narrower grants and rejects copied tokens', async () => {
+    const { capability, bindingsFor, methodsFor } = await import('../src/capability.mjs');
+    const methods = { lookup: () => 'original', mutate: () => 'write' };
+    const grant = capability(methods);
+    methods.lookup = () => 'replaced';
+    expect(methodsFor(grant, null).get('lookup')()).toBe('original');
+    expect(methodsFor(grant, ['lookup']).has('mutate')).toBe(false);
+    expect(() => methodsFor(grant, ['unlisted'])).toThrow('permitted');
+    expect(methodsFor(structuredClone(grant), null)).toBeNull();
+    expect(methodsFor(methods, ['lookup']).get('lookup')()).toBe('replaced');
+    expect(methodsFor(methods, ['missing'])).toBeNull();
+    expect(bindingsFor({ grant }).grant).toBe(grant);
+    expect(methodsFor(bindingsFor({ methods }).methods, null).get('mutate')()).toBe('write');
+    expect(() => bindingsFor([])).toThrow(TypeError);
+    expect(() => bindingsFor({ ['__proto__']: grant })).toThrow(TypeError);
+    expect(() => capability({})).toThrow(TypeError);
+    expect(() => capability({ then: () => null })).toThrow(TypeError);
+    const accessor = Object.defineProperty({}, 'value', {
+      get() {
+        throw new Error('unexpected getter');
+      },
+    });
+    expect(() => capability(accessor)).toThrow(TypeError);
+  });
+
+  it('keeps compatibility names opt-in and rejects conflicting policies', async () => {
+    const { legacyBindingMethods } = await import('../src/legacy.mjs');
+    expect(legacyBindingMethods(() => 'Secrets')('id')).toEqual(['get']);
+    expect(legacyBindingMethods(() => null)('id')).toBeNull();
+    expect(() => legacyBindingMethods(() => 'unknown')('id')).toThrow('Unknown');
+    expect(() => new WorkerdLoader({
+      ...settings, bindingType: () => 'Store', bindingMethods: () => ['get'],
+    })).toThrow('single binding policy');
+    expect(() => new WorkerdLoader({ ...settings, flushBindings: [''] })).toThrow('notification');
+  });
+});

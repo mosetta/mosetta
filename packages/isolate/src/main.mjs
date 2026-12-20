@@ -10,7 +10,20 @@ async function read(env, path) {
   return unpack(new Uint8Array(await res.arrayBuffer()));
 }
 
-async function rpc(entry, method, args) {
+// Only explicitly selected, short notifications participate. Awaiting all
+// host work here could delay headers or deadlock a streaming fetch.
+const notifications = new Map();
+function rpc(entry, method, args) {
+  const started = invoke(entry, method, args);
+  const scope = notifications.get(entry.ctx.props.id);
+  if (scope) {
+    scope.add(started);
+    const done = () => scope.delete(started);
+    started.then(done, done);
+  }
+  return started;
+}
+async function invoke(entry, method, args) {
   const { id } = entry.ctx.props;
   const res = await entry.env.BROKER.fetch(origin + '/rpc/' + id + '/' + method, {
     method: 'POST',
@@ -24,42 +37,23 @@ async function rpc(entry, method, args) {
   return new Response(res.body, { headers, status: res.status });
 }
 
-export class Store extends WorkerEntrypoint {
-  get(...a) {
-    return rpc(this, 'get', a);
-  }
-  list(...a) {
-    return rpc(this, 'list', a);
-  }
-  conditionalGet(...a) {
-    return rpc(this, 'conditionalGet', a);
-  }
-  put(...a) {
-    return rpc(this, 'put', a);
-  }
-  delete(...a) {
-    return rpc(this, 'delete', a);
-  }
-}
-export class Secrets extends WorkerEntrypoint {
-  get(...a) {
-    return rpc(this, 'get', a);
-  }
-}
-export class Database extends WorkerEntrypoint {
-  query(...a) {
-    return rpc(this, 'query', a);
-  }
-  batch(...a) {
-    return rpc(this, 'batch', a);
-  }
-  migrate(...a) {
-    return rpc(this, 'migrate', a);
-  }
-}
-export class Telemetry extends WorkerEntrypoint {
-  emit(...a) {
-    return rpc(this, 'emit', a);
+// Workerd RPC only exposes prototype methods. Build a private prototype
+// for this grant, without eval, generated source or a shared mutable registry.
+export class Capability extends WorkerEntrypoint {
+  constructor(ctx, env) {
+    super(ctx, env);
+    const prototype = Object.create(Capability.prototype);
+    for (const method of ctx.props.methods) {
+      Object.defineProperty(prototype, method, {
+        value:
+          method === 'fetch'
+            ? Outbound.prototype.fetch
+            : function (...args) {
+                return rpc(this, method, args);
+              },
+      });
+    }
+    Object.setPrototypeOf(this, prototype);
   }
 }
 export class Outbound extends WorkerEntrypoint {
@@ -87,6 +81,29 @@ export class Outbound extends WorkerEntrypoint {
     return rpc(this, 'fetch', [req.url, init]);
   }
 }
+// A guest may submit an RPC to waitUntil immediately before returning.
+// Cross the same local RPC queue before sampling pending notifications.
+// This entrypoint stays private to the dispatcher. It grants no host access.
+export class Barrier extends WorkerEntrypoint {
+  flush() {}
+}
+
+async function dispatch(ctx, stub, entry, props, request, caps) {
+  const tracked = caps.filter((cap) => cap[3]);
+  const handle = stub.getEntrypoint(entry, { props });
+  if (!tracked.length) return handle.fetch(request);
+  const pending = new Set();
+  for (const [, , id] of tracked) notifications.set(id, pending);
+  try {
+    const response = await handle.fetch(request);
+    await ctx.exports.Barrier({ props: {} }).flush();
+    if (pending.size) await Promise.allSettled([...pending]);
+    return response;
+  } finally {
+    for (const [, , id] of tracked) notifications.delete(id);
+  }
+}
+
 function failure(status, outcome) {
   return new Response('Worker ' + outcome, {
     status,
@@ -107,7 +124,8 @@ export default {
         return code;
       };
       const stub = fresh ? env.LOADER.load(await make()) : env.LOADER.get(id, make);
-      for (const [name, type, cap] of caps) props.bindings[name] = ctx.exports[type]({ props: { id: cap } });
+      for (const [name, methods, cap] of caps)
+        props.bindings[name] = ctx.exports.Capability({ props: { id: cap, methods } });
       const request = new Request(url, {
         method,
         headers,
@@ -115,7 +133,7 @@ export default {
         signal: req.signal,
         redirect: 'manual',
       });
-      const res = await stub.getEntrypoint(entry, { props }).fetch(request);
+      const res = await dispatch(ctx, stub, entry, props, request, caps);
       return new Response(res.body, {
         headers: headersOf(res.headers),
         status: res.status,

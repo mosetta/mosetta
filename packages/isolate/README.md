@@ -46,8 +46,65 @@ try {
 - `create({ source, name?, limits?, fresh? })` loads a self-contained JavaScript ES module and probes it before resolving. Repeated labels have independent state. A warm instance can be lost on process rotation or an error. With `fresh: true`, initialization runs at the probe and again on each operation. Keep initialization free of side effects.
 - `call(name, ...args)` and `batch([[name, ...args], ...])` copy values across a process boundary. Supported values include finite numbers, booleans, strings, null, undefined, bigint, plain records, dense arrays, ArrayBuffer and Uint8Array. The runtime chooses the encoding per value. Callers pass ordinary JavaScript values and retain ownership of their buffers. A batch shares a CPU budget and executes in order, stopping at the first error. Earlier side effects remain. Each direction has a 1 MiB budget for the entire batch, with up to 1024 calls. The budget counts tagged JSON bytes including the base64 equivalent for binary values, even when their actual transfer is smaller. Use streaming HTTP for larger bodies.
 - `fetch(request)` uses the named fetch export or default.fetch. HTTP bodies stream through private Unix sockets. Headers and status are reconstructed. Consume or cancel every response body to release its slot. Use the request signal for cancellation. Large payloads belong here. An HTTP POST cannot select function dispatch.
-- The high-level API grants no outbound network by default. Hosts that provide services can import `WorkerdLoader` from `@mosetta/isolate/loader`. It accepts a module graph, a host policy and explicit binding types. Key each immutable version and its static authority separately. Request bindings expire on completion, cancellation or deadline.
+- The high-level API grants no outbound network by default. Explicit host capabilities are described below. Hosts that provide services can import `WorkerdLoader` from `@mosetta/isolate/loader`. It accepts a module graph, a host policy and explicit binding types. Key each immutable version and its static authority separately. Request bindings expire on completion, cancellation or deadline.
 - `pool.snapshot()` reports processes, active calls, grants and failures. Both handles and pool support `await using` on compatible hosts. Dispose the pool to close all sockets, remove temporary directories and reap children. Linux installs a parent death signal before exec. A hard crash can leave temporary directories. On macOS supervise the process tree externally for abrupt termination.
+
+## Host capabilities
+
+Pass a record of functions to `capability()`. Implementations stay in Node. Each invocation gets a fresh reference to the allowed methods. The guest cannot select a different project by passing an identifier to the host. Bind the intended resource in your host functions and validate arguments there.
+
+```js
+import { capability, IsolatePool } from '@mosetta/isolate';
+
+await using pool = new IsolatePool({ binary, sha256 });
+const notes = new Map([['welcome', 'Hello']]);
+const reader = capability({
+  read(key) { return notes.get(key); },
+});
+
+const worker = await pool.create({
+  capabilities: { notes: reader },
+  source: `
+    export function lookup(key) {
+      return this.bindings.notes.read(key);
+    }
+    export async function fetch(request, env, ctx) {
+      const text = await ctx.props.bindings.notes.read('welcome');
+      return new Response(text);
+    }
+  `,
+});
+console.log(await worker.call('lookup', 'welcome')); // Hello
+```
+
+Use ordinary function exports for `this.bindings`. Arrow functions have lexical `this`. Arguments to `call` and `batch` are unchanged. A batch shares one set of grants. The `capabilities` option also accepts a record of methods per binding directly. Configuration at creation applies to every invocation on this handle. Use the loader below when grants depend on the caller.
+
+### Per-request grants
+
+```js
+import { WorkerdLoader, capability } from '@mosetta/isolate/loader';
+
+await using loader = new WorkerdLoader({ binary, sha256 });
+const stub = loader.get('notes:v1', () => ({
+  mainModule: 'main.js',
+  modules: {
+    'main.js': `export default {
+      async fetch(req, env, ctx) {
+        return Response.json(await ctx.props.bindings.reader.list());
+      }
+    }`,
+  },
+}));
+const reader = capability({ list: () => ['welcome'] });
+const entry = stub.getEntrypoint(undefined, { props: { bindings: { reader } } });
+const response = await entry.fetch(new Request('https://notes.invalid/'));
+console.log(await response.json());
+```
+
+- A token is local to the package instance. It cannot be reconstructed by copying its fields. Only own, enumerable functions in a plain record can be exposed. Use ASCII JavaScript identifiers for method names. Object prototype names, `then`, `ctx`, `env` and reserved worker handlers are rejected. The special `fetch` method accepts a Request and returns a Response. Other methods exchange data values and may also return a Response.
+- Lower-level hosts with existing service objects can specify `bindingMethods(name)` returning an explicit list of permitted methods. For an explicit token, a list narrows the available methods. A null result leaves explicit tokens intact and grants no methods on plain data. The older `bindingType` option remains available for compatibility.
+- The broker checks the method and the live grant again after reading arguments. Access ends on response completion, cancellation, timeout or disposal. Already started side effects are not rolled back. Consume or cancel every response body. Only keep immutable authority in static outbound bindings.
+- Await operations needed for correctness. For short notifications submitted just before returning, a loader can opt in to `flushBindings: ['audit']`. It waits for already submitted calls on those bindings before returning headers. This adds latency and does not guarantee completion of arbitrary future work scheduled via waitUntil. Leave streaming services out of this list.
 
 ## Limits
 

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { bindingsFor } from './capability.mjs';
+export { capability } from './capability.mjs';
 import { RpcRequest, collect } from './rpc.mjs';
 import { WorkerdLoader } from './loader.mjs';
 import { PacketWriter, PacketLimitError, unpack } from './wire.mjs';
@@ -52,9 +54,11 @@ async function readReply(response) {
 class Isolate {
   #stub;
   #forget;
+  #bindings;
   #controller = new AbortController();
 
-  constructor(stub, forget) {
+  constructor(stub, bindings, forget) {
+    this.#bindings = bindings;
     this.#stub = stub;
     this.#forget = forget;
   }
@@ -76,7 +80,9 @@ class Isolate {
     if (!(request instanceof Request)) throw TypeError('Expected a Request');
     const signal = AbortSignal.any([request.signal, this.#controller.signal]);
     signal.throwIfAborted();
-    return this.#stub.getEntrypoint().fetch(new Request(request, { signal }));
+    return this.#stub
+      .getEntrypoint(undefined, { props: { bindings: this.#bindings } })
+      .fetch(new Request(request, { signal }));
   }
 
   async call(name, ...args) {
@@ -90,6 +96,7 @@ class Isolate {
     const count = calls.length;
     if (count === 0) return [];
     const request = new RpcRequest(payload, this.#controller.signal, maxBytes);
+    if (this.#bindings) request.props.bindings = this.#bindings;
     const response = await this.#stub.getEntrypoint(undefined, { props: request.props }).fetch(request);
     const values = unpack(await readReply(response), maxBytes, true);
     if (!Array.isArray(values) || values.length !== count) throw Error('Invalid RPC reply');
@@ -99,6 +106,7 @@ class Isolate {
   async dispose() {
     if (!this.#stub) return;
     this.#stub = undefined;
+    this.#bindings = undefined;
     this.#controller.abort();
     this.#forget();
     this.#forget = undefined;
@@ -130,7 +138,7 @@ export class IsolatePool {
     return this.#loader.snapshot();
   }
 
-  async create({ source, name, limits = {}, fresh = false }) {
+  async create({ source, name, limits = {}, fresh = false, capabilities }) {
     if (this.#closing) throw Error('Pool disposed');
     if (typeof source !== 'string' || !source.trim()) throw TypeError('Expected non-empty module source');
     if (name !== undefined && (typeof name !== 'string' || !name.trim())) throw TypeError('Invalid isolate name');
@@ -141,7 +149,7 @@ export class IsolatePool {
     // The label is not a cache key: two independently created handles never share a module instance.
     const key = randomUUID() + (name ? ':' + name : '');
     const stub = this.#loader.get(key, () => guestCode(source));
-    const isolate = new Isolate(stub, () => {
+    const isolate = new Isolate(stub, bindingsFor(capabilities), () => {
       this.#handles.delete(key);
       this.#loader.forget(key);
     });

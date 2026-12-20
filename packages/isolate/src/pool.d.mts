@@ -22,11 +22,27 @@ export interface IIsolatePoolOptions extends IIsolateLimits {
   readonly debug?: boolean;
 }
 
+declare const hostCapability: unique symbol;
+
+/** Host-issued reference. The loader grants a new, revocable handle for each invocation. */
+export interface ICapability {
+  readonly [hostCapability]: true;
+}
+
+export type TCapabilityMethods = Readonly<Record<string, (...args: never[]) => unknown>> & {
+  fetch?: (request: Request) => Response | Promise<Response>;
+};
+
+/** Expose only the own methods in this record. The original implementation stays in Node. */
+export declare function capability(methods: TCapabilityMethods): ICapability;
+
 export interface IIsolateOptions {
   /** A self-contained JavaScript ES module. */
   readonly source: string;
   /** A label for diagnostics. Repeated names do not share module state. */
   readonly name?: string;
+  /** Available in ctx.props.bindings for HTTP and this.bindings for ordinary named functions. */
+  readonly capabilities?: Readonly<Record<string, ICapability | TCapabilityMethods>>;
   readonly limits?: IIsolateLimits;
   /** Create a new guest instance for every fetch, call or entire batch. */
   readonly fresh?: boolean;

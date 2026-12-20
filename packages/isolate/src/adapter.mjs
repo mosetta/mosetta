@@ -7,7 +7,8 @@ function failure(message, status) {
   return new Response(message, { status });
 }
 
-async function invoke(request, { maxBytes, input }) {
+async function invoke(request, { maxBytes, input, bindings }) {
+  const receiver = Object.keys(bindings).length ? { bindings } : undefined;
   const calls =
     input === null
       ? unpack(new Uint8Array(await request.arrayBuffer()), maxBytes, true)
@@ -19,7 +20,7 @@ async function invoke(request, { maxBytes, input }) {
     }
     try {
       const fn = guest[name];
-      results.push(await fn(...args));
+      results.push(await Reflect.apply(fn, receiver, args));
     } catch (error) {
       if (error instanceof PacketLimitError) return failure('RPC response exceeds 1 MiB', 413);
       return failure('Call at index ' + index + ' failed: ' + String(error).slice(0, 512), 422);

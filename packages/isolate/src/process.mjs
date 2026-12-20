@@ -31,7 +31,7 @@ export class RuntimeProcess {
   dead = false;
   constructor(options) {
     this.options = options;
-    this.broker = new Broker(this.options.bindingType);
+    this.broker = new Broker(this.options.bindingMethods, this.options.flushBindings);
   }
   async open() {
     if (this.closed || this.dead) throw Error('Runtime process closed');

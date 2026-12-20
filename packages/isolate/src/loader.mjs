@@ -4,6 +4,8 @@ import { stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { RuntimeProcess } from './process.mjs';
 import { uid } from './broker.mjs';
+import { legacyBindingMethods } from './legacy.mjs';
+export { capability } from './capability.mjs';
 
 // A digest pins the operator-supplied executable. Reject unmodified workerd
 // even when its own digest was accidentally configured as an approved build.
@@ -108,6 +110,8 @@ export class WorkerdLoader {
     timeoutMs = 60000,
     policy = () => ({}),
     siteOf = (name) => name,
+    bindingMethods,
+    flushBindings = [],
     bindingType,
     cooldownMs = 30000,
     debug = false,
@@ -129,7 +133,11 @@ export class WorkerdLoader {
     this.threshold = integer(threshold, 1, 1000);
     this.policy = policy;
     this.siteOf = siteOf;
-    this.bindingType = bindingType;
+    if (bindingMethods && bindingType) throw TypeError('Choose a single binding policy');
+    this.bindingMethods = bindingType ? legacyBindingMethods(bindingType) : bindingMethods;
+    if (!Array.isArray(flushBindings) || flushBindings.some((key) => typeof key !== 'string' || !key))
+      throw TypeError('Expected notification binding names');
+    this.flushBindings = [...flushBindings];
   }
   async ready() {
     if (this.closed) throw Error('Loader disposed');
@@ -214,7 +222,8 @@ export class WorkerdLoader {
       memoryMb,
       binary: this.binary,
       debug: this.debug,
-      bindingType: this.bindingType,
+      bindingMethods: this.bindingMethods,
+      flushBindings: this.flushBindings,
     });
     const slot = { runtime, group, cpuMs, memoryMb, cache: new Map(), retired: 0, active: 0, used: Date.now() };
     this.slots.push(slot);

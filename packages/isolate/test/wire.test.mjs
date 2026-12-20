@@ -22,3 +22,17 @@ test('rejects lossy values and cycles, accepts repeated references by value', ()
     assert.throws(() => encode(value), TypeError);
   }
 });
+
+test('only discards a non-enumerable RPC disposal hook, never symbol data', () => {
+  const value = { name: 'result' };
+  let called = false;
+  Object.defineProperty(value, Symbol.dispose, {
+    value() {
+      called = true;
+    },
+  });
+  assert.deepEqual(decode(encode(value)), { name: 'result' });
+  assert.equal(called, false);
+  assert.throws(() => encode({ [Symbol.dispose]() {} }), TypeError);
+  assert.throws(() => encode(Object.defineProperty({}, Symbol.dispose, { value: 42 })), TypeError);
+});

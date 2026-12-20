@@ -30,7 +30,13 @@ function visit(v, stack, writer) {
   if (typeof v !== 'object' || (!Array.isArray(v) && ![null, Object.prototype].includes(Object.getPrototypeOf(v))))
     throw TypeError('Unsupported value in worker transport');
   if (stack.has(v) || stack.size >= 128) throw TypeError('Cyclic or deeply nested worker value');
-  if (Object.getOwnPropertySymbols(v).length) throw TypeError('Symbol keys are unsupported');
+  // Workerd adds a non-enumerable disposal hook to the outer RPC result.
+  // Never invoke or transfer it. User-defined symbol data remains unsupported.
+  for (const key of Object.getOwnPropertySymbols(v)) {
+    const descriptor = Object.getOwnPropertyDescriptor(v, key);
+    if (key !== Symbol.dispose || descriptor.enumerable || typeof descriptor.value !== 'function')
+      throw TypeError('Symbol keys are unsupported');
+  }
   stack.add(v);
   try {
     if (Array.isArray(v)) {
