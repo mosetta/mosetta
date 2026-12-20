@@ -89,15 +89,18 @@ export class ArtifactStore {
     const fetched = await Promise.all(entries.map(([id, ref]) => this.fetchModule(id, ref, { resolver, epoch })));
     const targetItem = fetched.find((item) => item.name === bundle.targetId);
     if (!targetItem) return errorJson(404, { code: 'ARTIFACT_NOT_FOUND', name: bundle.targetId });
-
     const modules: Record<string, TWorkerModule> = { 'index.js': UNIVERSAL_GLUE_SOURCE };
     const assets: IMaterializedStoreAsset[] = [];
     const admitted: { readonly id: string; readonly code: string }[] = [];
-    const targetFailure = await this.admitBundleTile(targetItem, { modules, assets, admitted, resolver, epoch });
+    // Validate the target first but pin assets in sibling order so any tile can reload this worker after eviction.
+    const targetAssets: IMaterializedStoreAsset[] = [];
+    const targetFailure = await this.admitBundleTile(targetItem, { modules, assets: targetAssets, admitted, resolver, epoch });
     if (targetFailure) return targetFailure;
-
     for (const item of fetched) {
-      if (item.name === bundle.targetId) continue;
+      if (item === targetItem) {
+        assets.push(...targetAssets);
+        continue;
+      }
       const failure = await this.admitBundleTile(item, { modules, assets, admitted, resolver, epoch });
       if (failure) {
         console.warn(`[mosetta factory gate] ${bundle.release}: sibling ${item.name} skipped from action bundle (${failure.status})`);
