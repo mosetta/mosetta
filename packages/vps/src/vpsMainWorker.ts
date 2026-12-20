@@ -1,4 +1,4 @@
-import { egressPort } from './publicFetch';
+import { createVpsLoader } from './vpsLoaderFactory';
 import { scheduleMediaMaintenance } from '@mosetta/media';
 // Layer 1 VPS host entrypoint invariants:
 // - Zero Durable Objects: all host state is mediated through stateless portable ports
@@ -11,7 +11,8 @@ import type { IIdentityConsumerEnv } from '@mosetta/auth-service';
 import type { IHttpFetcher } from '@mosetta/host-platform/internal';
 import { createDevIdp } from './devIdp';
 import type { IDevIdp } from './devIdp';
-import { EdgeRuntimeWorkerLoader, VPS_CAPABILITY_PATH } from './edgeRuntimeLoader';
+import { VPS_CAPABILITY_PATH } from './edgeRuntimeLoader';
+import type { EdgeRuntimeWorkerLoader } from './edgeRuntimeLoader';
 import { createVpsResponseCache } from './fsResponseCache';
 import { VpsApiGateway } from './vpsApiGateway';
 import { VpsAuthRouter } from './vpsAuthService';
@@ -29,6 +30,7 @@ import type {
   IVpsNamespaceDatabasePool,
   IVpsResolvedConfig,
   IVpsRuntime,
+  IVpsWorkerLoader,
   TVpsMainHandler,
 } from './vpsEnvConfig';
 import { VpsInternalLoopback } from './vpsInternalLoopback';
@@ -39,7 +41,7 @@ import { resolveVpsProviders } from './vpsProviders';
 import { VPS_TLS_ASK_PATH, handleVpsTlsAsk } from './vpsTlsAsk';
 
 export { VPS_HEALTH_PATH, VPS_TLS_ASK_PATH };
-export type { IVpsEnv, IVpsNamespaceDatabasePool, IVpsRuntime, TVpsMainHandler };
+export type { IVpsEnv, IVpsNamespaceDatabasePool, IVpsRuntime, IVpsWorkerLoader, TVpsMainHandler };
 
 function normalizeExternalProto(request: Request, scheme: 'http' | 'https'): Request {
   const url = new URL(request.url);
@@ -54,6 +56,7 @@ function normalizeExternalProto(request: Request, scheme: 'http' | 'https'): Req
   const init: RequestInit & { duplex?: 'half' } = {
     method: request.method,
     headers: request.headers,
+    signal: request.signal,
     ...(hasBody ? { body: request.body, duplex: 'half' as const } : {}),
   };
   return new Request(url.toString(), init);
@@ -73,7 +76,7 @@ function createOptionalDevIdp(cfg: IVpsResolvedConfig, now?: () => number): IDev
 interface IHostDispatcherDeps {
   readonly cfg: IVpsResolvedConfig;
   readonly db: VpsDatabaseRegistry;
-  readonly loader: EdgeRuntimeWorkerLoader;
+  readonly loader: IVpsWorkerLoader;
   readonly cluster: VpsClusterCoordinator;
   readonly devIdp: IDevIdp | null;
   readonly authRouter: VpsAuthRouter;
@@ -133,6 +136,7 @@ function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) 
       );
     }
     if (url.pathname === VPS_CAPABILITY_PATH) {
+      if (!loader.handleCapabilityRequest) return notFoundResponse();
       if (!isLoopbackCapabilityRequest(request, url)) {
         return Response.json(
           { error: 'Capability endpoint is restricted to loopback' },
@@ -146,24 +150,6 @@ function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) 
     }
     return loopback.publicCodeIndex(request) ?? routeHostRequest(deps, request, url.hostname.toLowerCase());
   };
-}
-
-function createVpsLoader(options: {
-  readonly env: IVpsEnv;
-  readonly cfg: IVpsResolvedConfig;
-  readonly runtime: IVpsRuntime;
-  readonly publicReadFetch: (req: Request) => Promise<Response>;
-}): EdgeRuntimeWorkerLoader {
-  const { env, cfg, runtime, publicReadFetch } = options;
-  return runtime.loader ?? new EdgeRuntimeWorkerLoader(runtime.edgeHost, {
-    isolatesDir: env.EDGE_ISOLATES_DIR?.trim() || '/var/lib/mosetta/isolates',
-    maxWarmIsolates: parsePositiveInt(env.EDGE_MAX_WARM_ISOLATES, 64),
-    capHost: env.EGRESS_HOST,
-    capPort: egressPort(env.EGRESS_PORT ?? env.EDGE_EGRESS_PORT, parsePositiveInt(env.PORT, 9000)),
-    now: runtime.now,
-    publicReadOrigins: [cfg.codeOrigin, cfg.cdnOrigin].filter(Boolean),
-    publicReadFetch,
-  });
 }
 
 function createIdentityConsumerEnv(
@@ -181,7 +167,7 @@ function createIdentityConsumerEnv(
 }
 
 /**
- * Creates the unified multi-host VPS request handler for `supabase/edge-runtime`.
+ * Creates the unified multi-host VPS request handler. Defaults to `supabase/edge-runtime`.
  *
  * Routes:
  * - `GET /__mosetta_vps_health__`: liveness + mode probe
@@ -193,6 +179,13 @@ function createIdentityConsumerEnv(
  * - `platform.<PLATFORM_DOMAIN>` / `<PLATFORM_DOMAIN>`: cabinet & front-door host
  * - `*.<PROJECTS_DOMAIN>`, `<PROJECTS_DOMAIN>`, and verified custom domains: shared multi-tenant platform host
  */
+export function createVpsMainHandler(
+  env: IVpsEnv, runtime?: IVpsRuntime & { readonly loader?: undefined },
+): TVpsMainHandler<EdgeRuntimeWorkerLoader>;
+export function createVpsMainHandler<TLoader extends IVpsWorkerLoader>(
+  env: IVpsEnv, runtime: IVpsRuntime & { readonly loader: TLoader },
+): TVpsMainHandler<TLoader>;
+export function createVpsMainHandler(env: IVpsEnv, runtime?: IVpsRuntime): TVpsMainHandler;
 export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): TVpsMainHandler {
   const cfg = resolveVpsConfig(env);
   const providers = resolveVpsProviders(cfg);
@@ -202,7 +195,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   const db = new VpsDatabaseRegistry({ config: cfg, runtime, mediaProfile: providers.mediaProfile, baseFetch, now: nowFn });
   const mutableObjects = VpsMutableObjects.configured(cfg, db.strongRegistryDb, { fetch: baseFetch, now: nowFn });
   const loopback = new VpsInternalLoopback({ config: cfg, baseFetch, now: nowFn, devIdp, mutableObjects });
-  const loader = createVpsLoader({ env, cfg, runtime, publicReadFetch: loopback.publicReadFetch });
+  const loader = createVpsLoader({ env, cfg, runtime, baseFetch, publicReadFetch: loopback.publicReadFetch });
 
   const cluster = new VpsClusterCoordinator({
     env,
@@ -282,7 +275,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     dispose: () => {
       stopMediaMaintenance?.();
       cluster.dispose();
-      loader.dispose();
+      return loader.dispose();
     },
   });
 }

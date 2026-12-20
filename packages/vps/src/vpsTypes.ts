@@ -1,12 +1,12 @@
 import type { INatsWebSocketLike } from '@mosetta/cluster-nats';
 import type { IRateLimiter } from '@mosetta/host-platform/host';
 import type { IRootProjectTemplateData } from '@mosetta/host-platform/wiring';
-import type { IResponseCache } from '@mosetta/server/types';
+import type { IResponseCache, IWorkerLoader } from '@mosetta/server/types';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { IS3Credentials } from '@mosetta/stores';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import type { IDevIdp } from './devIdp';
-import type { EdgeRuntimeWorkerLoader, IEdgeRuntimeHost } from './edgeRuntimeLoader';
+import type { IEdgeRuntimeHost } from './edgeRuntimeLoader';
 
 export const VPS_HEALTH_PATH = '/__mosetta_vps_health__';
 
@@ -111,9 +111,17 @@ export interface IVpsNamespaceDatabasePool {
   deleteNamespace?(projectId: string): Promise<void>;
 }
 
+/** The VPS host owns the loader lifetime. Only HTTP-based bridges need the loopback endpoint. */
+export interface IVpsWorkerLoader extends IWorkerLoader {
+  /** Set once by the trusted host. Serves public assets and routes other traffic via the egress gateway. */
+  setPublicFetch?(transport: (request: Request) => Promise<Response>): void;
+  handleCapabilityRequest?(request: Request): Promise<Response>;
+  dispose(): void | Promise<void>;
+}
+
 /** Injectable runtime overrides for testing or custom embeddings of `createVpsMainHandler`. */
 export interface IVpsRuntime {
-  readonly loader?: EdgeRuntimeWorkerLoader;
+  readonly loader?: IVpsWorkerLoader;
   readonly edgeHost?: IEdgeRuntimeHost;
   readonly registryDb?: ISqlDatabase;
   readonly registryRpc?: IDatabaseRpc;
@@ -127,11 +135,11 @@ export interface IVpsRuntime {
   readonly now?: () => number;
 }
 
-export type TVpsMainHandler = ((request: Request) => Promise<Response>) & {
-  readonly loader: EdgeRuntimeWorkerLoader;
+export type TVpsMainHandler<TLoader extends IVpsWorkerLoader = IVpsWorkerLoader> = ((request: Request) => Promise<Response>) & {
+  readonly loader: TLoader;
   readonly devIdp: IDevIdp | null;
   readonly internalFetch: typeof fetch;
-  dispose(): void;
+  dispose(): ReturnType<TLoader['dispose']>;
 };
 
 /** Pre-resolved VPS configuration parsed once from `IVpsEnv`. */

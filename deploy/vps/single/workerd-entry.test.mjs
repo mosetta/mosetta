@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { request } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { workerCommand, workerdOptions } from './worker-command.mjs';
+
+const directory = fileURLToPath(new URL('.', import.meta.url));
+const env = { PLATFORM_DOMAIN: 'test.invalid', PROJECTS_DOMAIN: 'sites.invalid' };
+const selected = {
+  MOSETTA_VPS_RUNTIME: 'workerd',
+  MOSETTA_WORKERD_BINARY: '/opt/workerd',
+  MOSETTA_WORKERD_SHA256: 'AB'.repeat(32),
+};
+const rawFetch = globalThis.fetch;
+let dir;
+let entry;
+let startWorkerdHost, workerPolicy;
+
+before(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'workerd-main-'));
+  entry = join(dir, 'workerd-entry.mjs');
+  const { build } = createRequire(new URL('../../../packages/vps/package.json', import.meta.url))('esbuild');
+  await build({
+    entryPoints: [join(directory, 'workerd-entry.mjs')],
+    bundle: true, minify: true, format: 'esm', platform: 'node',
+    banner: { js: 'import {createRequire} from "node:module";const require=createRequire(import.meta.url);' },
+    external: ['./workerd/loader.mjs'], outfile: entry,
+  });
+  await cp(join(directory, 'workerd'), join(dir, 'workerd'), { recursive: true });
+  ({ startWorkerdHost, workerPolicy } = await import(pathToFileURL(entry).href));
+});
+after(async () => { if (dir) await rm(dir, { recursive: true }); });
+
+test('default startup keeps Supabase and only an explicit operator opt-in selects Node', () => {
+  const original = {
+    executable: 'edge-runtime',
+    args: ['start', '--main-service', '/app/main', '--ip', '127.0.0.1', '--port', '9000', '--graceful-exit-timeout', '2'],
+  };
+  assert.deepEqual(workerCommand({}), original);
+  assert.deepEqual(workerCommand({ ...selected, MOSETTA_VPS_RUNTIME: 'edge-runtime' }), original);
+  assert.deepEqual(workerCommand(selected), {
+    executable: process.execPath, args: ['/app/deploy/vps/single/workerd-entry.mjs'],
+  });
+  assert.deepEqual(workerdOptions({
+    ...selected, MOSETTA_WORKERD_PROCESSES: '3', MOSETTA_WORKERD_CPU_MS: '100',
+    MOSETTA_WORKERD_STARTUP_CPU_MS: '1000', MOSETTA_WORKERD_MEMORY_MB: '64',
+    MOSETTA_WORKERD_MAX_WARM: '4', MOSETTA_WORKERD_MAX_ACTIVE: '5', MOSETTA_WORKERD_TIMEOUT_MS: '2500',
+  }), {
+    binary: selected.MOSETTA_WORKERD_BINARY, sha256: selected.MOSETTA_WORKERD_SHA256.toLowerCase(),
+    processes: 3, cpuMs: 100, startupCpuMs: 1000, memoryMb: 64, maxWarm: 4, maxActive: 5, timeoutMs: 2500,
+  });
+  for (const [k, v] of Object.entries({
+    MOSETTA_VPS_RUNTIME: 'unexpected', MOSETTA_WORKERD_BINARY: 'relative/path',
+    MOSETTA_WORKERD_SHA256: '0'.repeat(63), MOSETTA_WORKERD_MEMORY_MB: '0',
+    MOSETTA_WORKERD_CPU_MS: '0', MOSETTA_WORKERD_STARTUP_CPU_MS: '-1', MOSETTA_WORKERD_PROCESSES: '1.5',
+    MOSETTA_WORKERD_MAX_ACTIVE: '1e3', MOSETTA_WORKERD_TIMEOUT_MS: '0',
+  })) assert.throws(() => workerCommand({ ...selected, [k]: v }), new RegExp(k));
+});
+
+test('the bundled executable rejects an unverified binary before listening without logging its path', () => {
+  const child = spawnSync(process.execPath, [entry], {
+    env: { ...selected, MOSETTA_WORKERD_BINARY: entry }, encoding: 'utf8', timeout: 5000,
+  });
+  assert.equal(child.status, 1);
+  assert.equal(child.stdout, '');
+  assert.equal(child.stderr.trim(), 'Workerd host startup failed');
+});
+
+function fakeLoader() {
+  return {
+    opened: 0, closed: 0,
+    async ready() { this.opened++; },
+    async dispose() { this.closed++; },
+  };
+}
+const origin = host => 'http://127.0.0.1:' + host.server.address().port;
+
+test('real VPS handler owns the loader, loopback and health, without a Deno capability endpoint', async () => {
+  const loader = fakeLoader();
+  const host = await startWorkerdHost(env, loader, { port: 0 });
+  try {
+    assert.equal(loader.opened, 1);
+    assert.equal(host.server.address().address, '127.0.0.1');
+    const r = await rawFetch(origin(host) + '/__mosetta_vps_health__');
+    assert.equal((await r.json()).ok, true);
+    const internal = await fetch('https://api.test.invalid/__mosetta_vps_health__');
+    assert.equal((await internal.json()).mode, 'vps');
+    const cap = await rawFetch(origin(host) + '/__mosetta_vps_cap__', { method: 'POST' });
+    assert.equal(cap.status, 404);
+    await cap.text();
+  } finally { await Promise.all([host.close(), host.close()]); }
+  assert.equal(loader.closed, 1);
+  assert.equal(globalThis.fetch, rawFetch);
+});
+
+test('failed readiness releases the loader and leaves global fetch alone', async () => {
+  const loader = fakeLoader();
+  loader.ready = async () => { throw new Error('Rejected'); };
+  await assert.rejects(startWorkerdHost(env, loader, { port: 0 }), /Rejected/);
+  assert.equal(loader.closed, 1);
+  assert.equal(globalThis.fetch, rawFetch);
+});
+
+async function fixture(t, handle, options = {}) {
+  const loader = fakeLoader();
+  const host = await startWorkerdHost(env, loader, {
+    port: 0, ...options,
+    createHandler: (_, runtime) => Object.assign(req => handle(req, runtime), {
+      internalFetch: runtime.fetchImpl, dispose: () => runtime.loader.dispose(),
+    }),
+  });
+  t.after(() => host.close());
+  return { ...host, loader, url: origin(host) };
+}
+
+test('streams the inbound body, preserves host, cookies and status and filters hop headers', { timeout: 5000 }, async t => {
+  const first = Promise.withResolvers();
+  const { url } = await fixture(t, async req => {
+    const reader = req.body.getReader();
+    const chunk = await reader.read();
+    first.resolve(Buffer.from(chunk.value).toString());
+    const rest = await reader.read();
+    const headers = new Headers({ connection: 'x-remove', 'x-remove': 'unused' });
+    headers.append('set-cookie', 'a=1; Path=/');
+    headers.append('set-cookie', 'b=2; Path=/');
+    return Response.json({
+      url: req.url, rest: Buffer.from(rest.value).toString(), type: req.headers.get('content-type'),
+      trailer: req.headers.has('transfer-encoding'), connection: req.headers.has('connection'),
+    }, { headers, status: 201 });
+  });
+  const client = request(url + '/echo?test=yes', {
+    method: 'POST', headers: { host: 'tenant.sites.invalid', 'content-type': 'text/plain' },
+  });
+  t.after(() => client.destroy());
+  const response = once(client, 'response');
+  client.write('one');
+  assert.equal(await first.promise, 'one');
+  client.end('two');
+  const [res] = await response;
+  assert.equal(res.statusCode, 201);
+  assert.deepEqual(res.headers['set-cookie'], ['a=1; Path=/', 'b=2; Path=/']);
+  assert.equal(res.headers['x-remove'], undefined);
+  let text = '';
+  for await (const chunk of res) text += chunk;
+  assert.deepEqual(JSON.parse(text), {
+    url: 'http://tenant.sites.invalid/echo?test=yes', rest: 'two', type: 'text/plain',
+    trailer: false, connection: false,
+  });
+});
+
+test('outgoing SSE is incremental and a disconnect aborts the request and cancels the stream', { timeout: 5000 }, async t => {
+  const aborted = Promise.withResolvers();
+  const cancelled = Promise.withResolvers();
+  const { url } = await fixture(t, req => {
+    req.signal.addEventListener('abort', aborted.resolve);
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('data: one\n\n')); },
+      cancel() { cancelled.resolve(); },
+    }), { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const r = await rawFetch(url);
+  const reader = r.body.getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value), 'data: one\n\n');
+  await reader.cancel();
+  await Promise.all([aborted.promise, cancelled.promise]);
+});
+
+test('HEAD discards the body and uncaught exceptions are redacted', async t => {
+  let cancellations = 0;
+  const { url } = await fixture(t, req => {
+    if (req.method !== 'HEAD') throw new Error('must stay private');
+    return new Response(new ReadableStream({ cancel() { cancellations++; } }), { headers: { 'content-length': '10' } });
+  });
+  const head = await rawFetch(url, { method: 'HEAD' });
+  assert.equal(head.headers.get('content-length'), '10');
+  assert.equal(await head.text(), '');
+  assert.equal(cancellations, 1);
+  const failed = await rawFetch(url);
+  assert.equal(failed.status, 500);
+  assert.equal(await failed.text(), 'Internal Server Error');
+});
+
+test('shutdown allows waitUntil to drain before disposing the loader', { timeout: 5000 }, async t => {
+  const gate = Promise.withResolvers();
+  const { url, close, loader } = await fixture(t, (_, rt) => {
+    rt.waitUntil(gate.promise);
+    return new Response('ok');
+  });
+  assert.equal(await (await rawFetch(url)).text(), 'ok');
+  const shuttingDown = close();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(loader.closed, 0);
+  gate.resolve();
+  await shuttingDown;
+  assert.equal(loader.closed, 1);
+});
+
+test('shutdown deadline cuts a stalled response and releases workers', { timeout: 5000 }, async t => {
+  const { url, close, loader } = await fixture(t, () => new Response(new ReadableStream(), {
+    headers: { 'content-type': 'text/event-stream' },
+  }), { drainMs: 100 });
+  const stream = await rawFetch(url);
+  const body = assert.rejects(stream.text());
+  await close();
+  await body;
+  assert.equal(loader.closed, 1);
+});
+
+test('retains the platform budgets and isolates trusted assistant streams within operator ceilings', () => {
+  const request = new Request('https://test.invalid/', { headers: { accept: 'text/event-stream' } });
+  const name = 'sys:@mosetta/assistant@0.0.40:abcd';
+  assert.deepEqual(workerPolicy({})('', name, request), {
+    group: 'trusted', cpuMs: 30000, timeoutMs: 600000, fresh: true,
+  });
+  assert.deepEqual(workerPolicy({ cpuMs: 100, timeoutMs: 2000 })('', name, request), {
+    group: 'trusted', cpuMs: 100, timeoutMs: 2000, fresh: true,
+  });
+  assert.deepEqual(workerPolicy({})('site', 'prj:site:app:abcd', request), {});
+});

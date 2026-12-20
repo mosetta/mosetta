@@ -58,5 +58,6 @@ export type {
   IVpsEnv,
   IVpsNamespaceDatabasePool,
   IVpsRuntime,
+  IVpsWorkerLoader,
   TVpsMainHandler,
 } from './vpsMainWorker';

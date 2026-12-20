@@ -13,9 +13,8 @@ import {
 import type { IPortableProjectEnv } from '@mosetta/host-platform/wiring';
 import { HostMediaBridge } from '@mosetta/media';
 import type { IHostContext } from '@mosetta/server/storeCapability';
-import type { IResponseCache } from '@mosetta/server/types';
+import type { IResponseCache, IWorkerLoader } from '@mosetta/server/types';
 import { VPS_CLIENT_IP_HEADER, caddyClientIp } from './clientIp';
-import type { EdgeRuntimeWorkerLoader } from './edgeRuntimeLoader';
 import { createVpsHostContext, createVpsHostExports } from './exportsBridge';
 import type { IVpsHostExportsOptions } from './exportsBridge';
 import { vpsDatabaseGrant } from './vpsDatabaseRegistry';
@@ -29,7 +28,7 @@ export interface IVpsCabinetHostOptions {
   readonly config: IVpsResolvedConfig;
   readonly providers: IVpsProviderStrings;
   readonly db: VpsDatabaseRegistry;
-  readonly loader: EdgeRuntimeWorkerLoader;
+  readonly loader: IWorkerLoader;
   readonly authorities: VpsPlatformAuthorities;
   readonly platformFetcher: IHttpFetcher;
   readonly identityConsumerEnv: IIdentityConsumerEnv;

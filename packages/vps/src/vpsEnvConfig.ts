@@ -8,6 +8,7 @@ import type {
   IVpsNamespaceDatabasePool,
   IVpsResolvedConfig,
   IVpsRuntime,
+  IVpsWorkerLoader,
   TVpsMainHandler,
 } from './vpsTypes';
 
@@ -17,6 +18,7 @@ export type {
   IVpsNamespaceDatabasePool,
   IVpsResolvedConfig,
   IVpsRuntime,
+  IVpsWorkerLoader,
   TVpsMainHandler,
 };
 

@@ -1,0 +1,344 @@
+diff --git a/src/workerd/io/BUILD.bazel b/src/workerd/io/BUILD.bazel
+index 042a371..ed38e5b 100644
+--- a/src/workerd/io/BUILD.bazel
++++ b/src/workerd/io/BUILD.bazel
+@@ -96,6 +96,7 @@ wd_cc_library(
+         "hibernation-manager.c++",
+         "io-channels.c++",
+         "io-context.c++",
++        "mosetta-cpu.h",
+         "io-own.c++",
+         "io-util.c++",
+         "legacy-hibernation-manager.c++",
+diff --git a/src/workerd/io/io-context.c++ b/src/workerd/io/io-context.c++
+index 94c67fa..e89b20b 100644
+--- a/src/workerd/io/io-context.c++
++++ b/src/workerd/io/io-context.c++
+@@ -3,6 +3,7 @@
+ //     https://opensource.org/licenses/Apache-2.0
+
+ #include "io-context.h"
++#include "mosetta-cpu.h"
+
+ #include <workerd/io/access-info.h>
+ #include <workerd/io/async-trace-perfetto.h>
+@@ -238,7 +239,7 @@ IoContext::IoContext(ThreadContext& thread,
+     : thread(thread),
+       worker(kj::mv(workerParam)),
+       actor(actorParam),
+-      limitEnforcer(kj::mv(limitEnforcerParam)),
++      limitEnforcer(mosetta::withCpuLimit(kj::mv(limitEnforcerParam), actorParam != kj::none)),
+       asyncTracker(makeAsyncTracker(*worker, actor)),
+       id(nextId()),
+       threadId(getThreadId()),
+diff --git a/src/workerd/io/mosetta-cpu.h b/src/workerd/io/mosetta-cpu.h
+new file mode 100644
+index 0000000..3a37394
+--- /dev/null
++++ b/src/workerd/io/mosetta-cpu.h
+@@ -0,0 +1,257 @@
++// Local Mosetta experiment for stateless JS requests on Darwin and Linux.
++#pragma once
++
++#include <workerd/io/limit-enforcer.h>
++#include <workerd/jsg/jsg.h>
++#include <workerd/util/exception.h>
++#include <kj/debug.h>
++
++#include <algorithm>
++#include <charconv>
++#include <chrono>
++#include <condition_variable>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <thread>
++
++#include <pthread.h>
++#if defined(__APPLE__)
++#include <mach/mach.h>
++#else
++#include <time.h>
++#endif
++
++namespace workerd::mosetta {
++
++inline int64_t readBudgetNs(const char* key, int64_t fallback) {
++  const char* text = std::getenv(key);
++  if (text == nullptr) return fallback;
++  const char* end = text + std::strlen(text);
++  int64_t ms = 0;
++  auto parsed = std::from_chars(text, end, ms);
++  KJ_REQUIRE(parsed.ec == std::errc() && parsed.ptr == end && ms >= 0 && ms <= 3600000,
++      "Expected CPU budget in [0,3600000]", key);
++  return ms * 1000000;
++}
++
++inline int64_t budgetNs() {
++  static const int64_t value = readBudgetNs("MOSETTA_CPU_MS", 0);
++  return value;
++}
++
++inline int64_t startupNs() {
++  static const int64_t value = readBudgetNs("MOSETTA_STARTUP_CPU_MS", budgetNs());
++  return value;
++}
++
++inline kj::Exception cpuError() {
++  auto e = JSG_KJ_EXCEPTION(OVERLOADED, Error, "Worker exceeded CPU time limit");
++  e.setDetail(CPU_LIMIT_DETAIL_ID, kj::heapArray<kj::byte>(0));
++  return e;
++}
++
++// Capture the JS thread's clock on the JS thread. Sampling CLOCK_THREAD_CPUTIME_ID
++// from the monitor itself would measure the monitor's CPU usage.
++class ThreadClock {
++ public:
++#if defined(__APPLE__)
++  int64_t read() const {
++    thread_basic_info_data_t info{};
++    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
++    if (thread_info(port, THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info), &count)
++        != KERN_SUCCESS) return -1;
++    return (int64_t(info.user_time.seconds) + info.system_time.seconds) * 1000000000 +
++        (int64_t(info.user_time.microseconds) + info.system_time.microseconds) * 1000;
++  }
++ private:
++  const mach_port_t port = pthread_mach_thread_np(pthread_self());
++#else
++  ThreadClock() {
++    KJ_REQUIRE(pthread_getcpuclockid(pthread_self(), &clock) == 0, "No JS thread clock");
++  }
++  int64_t read() const {
++    timespec t{};
++    if (clock_gettime(clock, &t) != 0) return -1;
++    return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
++  }
++ private:
++  clockid_t clock;
++#endif
++};
++
++// A thread parks one monitor whenever no JS is active. Scope removal and V8 termination
++// use the same mutex, so no delayed termination can target a later invocation.
++class CpuMonitor {
++ public:
++  struct Turn {
++    int64_t& remaining;
++    v8::Isolate* isolate;
++    int64_t started = 0;
++    Turn* parent = nullptr;
++    bool interrupted = false;
++  };
++  static CpuMonitor& current() {
++    static thread_local CpuMonitor instance;
++    return instance;
++  }
++  CpuMonitor(): monitor([this]() { watch(); }) {}
++  ~CpuMonitor() {
++    {
++      std::lock_guard guard(mutex);
++      stopping = true;
++    }
++    changed.notify_one();
++    monitor.join();
++  }
++
++  void start(Turn& turn) {
++    std::lock_guard guard(mutex);
++    turn.started = clock.read();
++    KJ_REQUIRE(turn.started >= 0, "Cannot sample CPU time");
++    turn.parent = active;
++    active = &turn;
++    changed.notify_one();
++  }
++  bool finish(Turn& turn) {
++    std::lock_guard guard(mutex);
++    KJ_ASSERT(active == &turn);
++    int64_t now = clock.read();
++    if (turn.interrupted) turn.isolate->CancelTerminateExecution();
++    if (now < turn.started) {
++      turn.remaining = 0;
++    } else {
++      turn.remaining -= now - turn.started;
++      if (turn.interrupted && turn.remaining > 0) turn.remaining = 0;
++    }
++    active = turn.parent;
++    if (active && now >= turn.started) active->started += now - turn.started;
++    changed.notify_one();
++    return turn.remaining <= 0;
++  }
++
++ private:
++  ThreadClock clock;
++  std::mutex mutex;
++  std::condition_variable changed;
++  bool stopping = false;
++  Turn* active = nullptr;
++  std::thread monitor;
++
++  void watch() {
++    std::unique_lock lock(mutex);
++    for (;;) {
++      changed.wait(lock, [this] { return stopping || (active && !active->interrupted); });
++      if (stopping) return;
++      int64_t now = clock.read();
++      int64_t left = active->remaining - (now - active->started);
++      if (now < active->started || left <= 0) {
++        active->interrupted = true;
++        active->isolate->TerminateExecution();
++      } else {
++        changed.wait_for(lock, std::chrono::nanoseconds(std::max<int64_t>(100000, left)));
++      }
++    }
++  }
++};
++
++class RequestLimit final: public LimitEnforcer {
++ public:
++  explicit RequestLimit(kj::Own<LimitEnforcer> inner): inner(kj::mv(inner)) {}
++
++  kj::Own<void> enterJs(jsg::Lock& js, IoContext& context) override {
++    requireLimitsNotExceeded();
++    return kj::heap<RequestScope>(*this, js.v8Isolate, inner->enterJs(js, context));
++  }
++  void topUpActor() override { inner->topUpActor(); }
++  void newSubrequest(bool local) override { inner->newSubrequest(local); }
++  void newKvRequest(KvOpType op) override { inner->newKvRequest(op); }
++  void newAnalyticsEngineRequest() override { inner->newAnalyticsEngineRequest(); }
++  kj::Promise<void> limitDrain() override { return inner->limitDrain(); }
++  kj::Promise<void> limitScheduled() override { return inner->limitScheduled(); }
++  kj::Duration getAlarmLimit() override { return inner->getAlarmLimit(); }
++  kj::Duration getOnHibernateLimit() override { return inner->getOnHibernateLimit(); }
++  void limitOnHibernateCpu() override { inner->limitOnHibernateCpu(); }
++  size_t getBufferingLimit() override { return inner->getBufferingLimit(); }
++  kj::Maybe<kj::Own<void>> tryReserveActorCallReplayMemory(size_t n) override {
++    return inner->tryReserveActorCallReplayMemory(n);
++  }
++  kj::Maybe<EventOutcome> getLimitsExceeded() override {
++    if (remaining <= 0) return EventOutcome::EXCEEDED_CPU;
++    return inner->getLimitsExceeded();
++  }
++  kj::Promise<void> onLimitsExceeded() override {
++    auto pair = kj::newPromiseAndFulfiller<void>();
++    notify = kj::mv(pair.fulfiller);
++    return inner->onLimitsExceeded().exclusiveJoin(kj::mv(pair.promise));
++  }
++  void setCpuLimitNearlyExceededCallback(kj::Function<void()> cb) override {
++    inner->setCpuLimitNearlyExceededCallback(kj::mv(cb));
++  }
++  void requireLimitsNotExceeded() override {
++    if (remaining <= 0) kj::throwException(cpuError());
++    inner->requireLimitsNotExceeded();
++  }
++  void reportMetrics(RequestObserver& observer) override { inner->reportMetrics(observer); }
++  kj::Duration consumeTimeElapsedForPeriodicLogging() override {
++    return inner->consumeTimeElapsedForPeriodicLogging();
++  }
++  size_t getSqliteMemoryUsage() const override { return inner->getSqliteMemoryUsage(); }
++
++ private:
++  kj::Own<LimitEnforcer> inner;
++  int64_t remaining = budgetNs();
++  kj::Own<kj::PromiseFulfiller<void>> notify;
++
++  struct RequestScope {
++    RequestLimit& owner;
++    kj::Own<void> upstream;
++    CpuMonitor::Turn turn;
++    RequestScope(RequestLimit& owner, v8::Isolate* isolate, kj::Own<void> upstream)
++        : owner(owner), upstream(kj::mv(upstream)), turn{owner.remaining, isolate} {
++      CpuMonitor::current().start(turn);
++    }
++    ~RequestScope() noexcept(false) {
++      if (CpuMonitor::current().finish(turn)) {
++        std::fprintf(stderr, "MOSETTA_CPU_LIMIT request used_us=%lld budget_ms=%lld\n",
++            static_cast<long long>((budgetNs() - owner.remaining) / 1000),
++            static_cast<long long>(budgetNs() / 1000000));
++        if (owner.notify.get() != nullptr && owner.notify->isWaiting()) {
++          owner.notify->reject(cpuError());
++        }
++      }
++    }
++  };
++};
++
++inline kj::Own<LimitEnforcer> withCpuLimit(kj::Own<LimitEnforcer> inner, bool actor) {
++  if (actor || budgetNs() == 0) return inner;
++  return kj::heap<RequestLimit>(kj::mv(inner));
++}
++
++// Keep module startup separate from request accounting. The outer workerd scope
++// still handles memory and any concurrent cancellation of lazy compilation.
++class ModuleScope {
++ public:
++  ModuleScope(jsg::Lock& js, kj::OneOf<kj::Exception, kj::Duration>& result)
++      : result(result), turn{remaining, js.v8Isolate} {
++    if (remaining > 0) CpuMonitor::current().start(turn);
++  }
++  ModuleScope(const ModuleScope&) = delete;
++  ~ModuleScope() noexcept(false) {
++    if (remaining > 0 && CpuMonitor::current().finish(turn)) {
++      std::fprintf(stderr, "MOSETTA_CPU_LIMIT startup used_us=%lld budget_ms=%lld\n",
++          static_cast<long long>((startupNs() - remaining) / 1000),
++          static_cast<long long>(startupNs() / 1000000));
++      if (!result.is<kj::Exception>()) result = cpuError();
++    }
++  }
++ private:
++  int64_t remaining = startupNs();
++  kj::OneOf<kj::Exception, kj::Duration>& result;
++  CpuMonitor::Turn turn;
++};
++
++}  // namespace workerd::mosetta
+diff --git a/src/workerd/io/worker.c++ b/src/workerd/io/worker.c++
+index 8ff568f..f11d587 100644
+--- a/src/workerd/io/worker.c++
++++ b/src/workerd/io/worker.c++
+@@ -3,6 +3,7 @@
+ //     https://opensource.org/licenses/Apache-2.0
+
+ #include "actor-cache.h"
++#include "mosetta-cpu.h"
+ #include "stored-value.h"
+
+ #include <workerd/api/actor-state.h>
+@@ -992,6 +993,7 @@ struct Worker::Script::Impl {
+           try {
+             auto limitScope = worker->getIsolate().getLimitEnforcer().enterDynamicImportJs(
+                 lock, limitErrorOrTime);
++            mosetta::ModuleScope cpuScope(js, limitErrorOrTime);
+             return DynamicImportResult(handler());
+           } catch (jsg::JsExceptionThrown&) {
+             // Handled below...
+@@ -2326,13 +2328,18 @@ kj::Maybe<jsg::JsObject> tryResolveMainModule(jsg::Lock& js,
+     limitScope = script.getIsolate().getLimitEnforcer().enterStartupJs(js, limitErrorOrTime);
+   }
+
++  // A synchronous termination already unwinds with JsExceptionThrown.
++  // Never throw a second exception from a scope guard during that unwind.
++  auto exceptionsBeforeStartup = std::uncaught_exceptions();
+   KJ_DEFER({
+-    if (limitErrorOrTime.is<kj::Exception>()) {
++    if (limitErrorOrTime.is<kj::Exception>() &&
++        std::uncaught_exceptions() == exceptionsBeforeStartup) {
+       // If we hit the limit in PerformMicrotaskCheckpoint() we may not have actually
+       // thrown an exception.
+       throw jsg::JsExceptionThrown();
+     }
+   });
++  mosetta::ModuleScope cpuScope(js, limitErrorOrTime);
+
+   auto featureFlags = FeatureFlags::get(js);
+
+@@ -2531,6 +2538,7 @@ Worker::Worker(kj::Own<const Script> scriptParam,
+               KJ_CASE_ONEOF(unboundScript, jsg::NonModuleScript) {
+                 auto limitScope =
+                     script->isolate->getLimitEnforcer().enterStartupJs(lock, limitErrorOrTime);
++                mosetta::ModuleScope cpuScope(lock, limitErrorOrTime);
+                 unboundScript.run(lock);
+                 // Flush microtasks enqueued during top-level script evaluation.
+                 // Without this flush, microtasks (e.g. promise continuations from async

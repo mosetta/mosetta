@@ -28,7 +28,7 @@ import {
   createVpsMainHandler,
   isBlockedInternalUrl,
 } from '../src/vps';
-import type { IEdgeRuntimeCreateOptions, IEdgeRuntimeHost, IEdgeRuntimeWorker } from '../src/vps';
+import type { IEdgeRuntimeCreateOptions, IEdgeRuntimeHost, IEdgeRuntimeWorker, IVpsWorkerLoader } from '../src/vps';
 
 function createMemoryEdgeHost(
   workerFactory: (options: IEdgeRuntimeCreateOptions, files: Map<string, string | Uint8Array>) => IEdgeRuntimeWorker,
@@ -980,6 +980,53 @@ describe('createVpsMainHandler host routing', () => {
     expect(idpDiscovery.status).toBe(200);
     expect((await idpDiscovery.json()).issuer).toBe('https://idp.mosetta.localhost');
     localHandler.dispose();
+  });
+
+  it('gives a custom loader the public gateway without exposing the internal host transport', async () => {
+    const setPublicFetch = vi.fn<NonNullable<IVpsWorkerLoader['setPublicFetch']>>();
+    const loader = { setPublicFetch, get: vi.fn<IVpsWorkerLoader['get']>(), dispose: vi.fn() };
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response('ok', {
+      headers: { 'x-mosetta-egress-url': 'https://example.org/' },
+    })));
+    const handler = createVpsMainHandler(baseEnv, { loader, fetchImpl });
+    const transport = setPublicFetch.mock.calls[0][0];
+    const before = fetchImpl.mock.calls.length;
+    expect((await transport(new Request('http://127.0.0.1:9000/private'))).status).toBe(403);
+    expect(fetchImpl.mock.calls).toHaveLength(before);
+    expect(await (await transport(new Request('https://example.org/'))).text()).toBe('ok');
+    expect(fetchImpl.mock.calls.at(-1)?.[0]).toBe('http://public-egress:9001/fetch');
+    handler.dispose();
+  });
+
+  it('reserves the capability path without a bridge and returns the injected loader shutdown promise', async () => {
+    const closed = Promise.resolve();
+    const loader = { get: vi.fn<IVpsWorkerLoader['get']>(), dispose: vi.fn(() => closed) };
+    const handler = createVpsMainHandler(baseEnv, { loader });
+    expect(handler.loader).toBe(loader);
+    for (const origin of ['http://127.0.0.1:9000', 'https://api.mosetta.localhost', 'https://site.apps.mosetta.localhost']) {
+      const response = await handler(new Request(origin + VPS_CAPABILITY_PATH, { method: 'POST' }));
+      expect(response.status).toBe(404);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    }
+    expect(loader.get).not.toHaveBeenCalled();
+    expect(handler.dispose()).toBe(closed);
+    expect(loader.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('forwards only loopback capability requests to a custom bridge', async () => {
+    const loader = {
+      get: vi.fn<IVpsWorkerLoader['get']>(),
+      handleCapabilityRequest: vi.fn((_request: Request) => Promise.resolve(new Response(null, { status: 204 }))),
+      dispose: vi.fn(() => undefined),
+    };
+    const handler = createVpsMainHandler(baseEnv, { loader });
+    const external = new Request(`https://api.mosetta.localhost${VPS_CAPABILITY_PATH}`, { method: 'POST' });
+    const local = new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, { method: 'POST' });
+    expect((await handler(external)).status).toBe(403);
+    expect((await handler(local)).status).toBe(204);
+    expect(loader.handleCapabilityRequest).toHaveBeenCalledExactlyOnceWith(local);
+    expect(handler.dispose()).toBeUndefined();
+    expect(loader.dispose).toHaveBeenCalledOnce();
   });
 
   it('routes auth.*, api.*, platform.*, and unknown hosts accurately', async () => {

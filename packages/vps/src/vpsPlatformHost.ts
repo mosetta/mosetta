@@ -30,7 +30,7 @@ import type { IPrivateServiceAdmission } from '@mosetta/host-platform/wiring';
 import { IdentityError } from '@mosetta/identity';
 import { HostMediaBridge, MediaAuthorityServer } from '@mosetta/media';
 import type { IHostContext } from '@mosetta/server/storeCapability';
-import type { IResponseCache } from '@mosetta/server/types';
+import type { IResponseCache, IWorkerLoader } from '@mosetta/server/types';
 import {
   SERVICE_IO_INTERNAL_MIGRATIONS,
   SERVICE_TECHNICAL_INTERNAL_MIGRATIONS,
@@ -40,7 +40,6 @@ import {
 } from '@mosetta/services';
 import type { IServiceHostRuntime } from '@mosetta/services';
 import { VPS_CLIENT_IP_HEADER, caddyClientIp } from './clientIp';
-import type { EdgeRuntimeWorkerLoader } from './edgeRuntimeLoader';
 import { createVpsHostContext, createVpsHostExports } from './exportsBridge';
 import type { IVpsHostExportsOptions } from './exportsBridge';
 import type { VpsApiGateway } from './vpsApiGateway';
@@ -58,7 +57,7 @@ export interface IVpsPlatformHostOptions {
   readonly config: IVpsResolvedConfig;
   readonly providers: IVpsProviderStrings;
   readonly db: VpsDatabaseRegistry;
-  readonly loader: EdgeRuntimeWorkerLoader;
+  readonly loader: IWorkerLoader;
   readonly authorities: VpsPlatformAuthorities;
   readonly apiGateway: VpsApiGateway;
   readonly platformFetcher: IHttpFetcher;

@@ -1,0 +1,182 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createVpsMainHandler } from '../../../packages/vps/src/vpsMainWorker.ts';
+import { runWithRootRequest } from '../../../packages/vps/src/edgeRuntimeLoader.ts';
+import { isolateLimitsFor, shouldIsolateStream } from '../../../packages/vps/src/isolatePool.ts';
+import { workerdOptions } from './worker-command.mjs';
+
+const hopByHop = [
+  'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+  'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade',
+];
+
+function endToEnd(input) {
+  const headers = new Headers(input);
+  const connection = headers.get('connection');
+  for (const name of hopByHop) headers.delete(name);
+  for (const name of connection?.split(',') ?? []) {
+    if (name.trim()) headers.delete(name.trim());
+  }
+  return headers;
+}
+
+function webRequest(req, signal) {
+  const host = req.headers.host;
+  if (!host || /[\s\\/?#@]/.test(host) || !req.url.startsWith('/')) throw new Error('Invalid request target');
+  const headers = endToEnd(req.headers);
+  const hasBody = req.method !== 'HEAD' && req.method !== 'GET'
+    && (req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length']) > 0);
+  return new Request('http://' + host + req.url, {
+    method: req.method, headers, signal,
+    ...(hasBody ? { body: Readable.toWeb(req, { strategy: { highWaterMark: 1 } }), duplex: 'half' } : {}),
+  });
+}
+
+function fail(res, status) {
+  if (res.destroyed || res.writableEnded) return;
+  if (res.headersSent) return res.destroy();
+  for (const name of res.getHeaderNames()) res.removeHeader(name);
+  res.writeHead(status, { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' });
+  res.end(status === 400 ? 'Bad Request' : 'Internal Server Error');
+}
+
+async function serveRequest(handler, req, res) {
+  const controller = new AbortController();
+  const disconnect = () => controller.abort();
+  req.once('error', disconnect);
+  res.once('close', () => { if (!res.writableFinished) disconnect(); });
+  let request;
+  try {
+    request = webRequest(req, controller.signal);
+  } catch {
+    return fail(res, 400);
+  }
+  let response;
+  try {
+    response = await runWithRootRequest(request, () => handler(request));
+    if (controller.signal.aborted || res.destroyed) {
+      await response.body?.cancel();
+      return;
+    }
+    const headers = endToEnd(response.headers);
+    for (const [name, value] of headers) {
+      if (name !== 'set-cookie') res.setHeader(name, value);
+    }
+    const cookies = headers.getSetCookie();
+    if (cookies.length) res.setHeader('set-cookie', cookies);
+    res.statusCode = response.status;
+    if (req.method === 'HEAD' || !response.body) {
+      res.end();
+      await response.body?.cancel();
+      return;
+    }
+    if (headers.get('content-type')?.startsWith('text/event-stream')) res.flushHeaders();
+    // A pending async iterator read can outlive a disconnected SSE client. Destroying
+    // the Node adapter cancels the Web reader even while no new chunks are arriving.
+    await pipeline(Readable.fromWeb(response.body), res, { signal: controller.signal });
+  } catch {
+    fail(res, 500);
+    if (response?.body && !response.body.locked) await response.body.cancel().catch(() => {});
+  }
+}
+
+export async function startWorkerdHost(env, loader, {
+  port = 9000, createHandler = createVpsMainHandler, drainMs = 10_000,
+} = {}) {
+  const previousFetch = globalThis.fetch;
+  const pending = new Set();
+  const waitUntil = work => {
+    const task = Promise.resolve(work);
+    pending.add(task);
+    task.then(() => pending.delete(task), () => {
+      pending.delete(task);
+      console.error('Background work failed');
+    });
+  };
+  let handler;
+  const server = createServer((req, res) => {
+    waitUntil(serveRequest(handler, req, res));
+  });
+  let stopping;
+  function close() {
+    return stopping ??= (async () => {
+      const drained = async () => {
+        if (server.listening) await new Promise(resolve => server.close(resolve));
+        while (pending.size) await Promise.allSettled([...pending]);
+      };
+      let timer;
+      try {
+        await Promise.race([drained(), new Promise(resolve => {
+          timer = setTimeout(() => { server.closeAllConnections(); resolve(); }, drainMs);
+        })]);
+      } finally {
+        clearTimeout(timer);
+        if (handler) {
+          globalThis.fetch = previousFetch;
+          await handler.dispose();
+        } else {
+          await loader.dispose();
+        }
+      }
+    })();
+  }
+  try {
+    await loader.ready();
+    handler = createHandler(env, { loader, fetchImpl: previousFetch.bind(globalThis), waitUntil });
+    // Install only after the trusted loopback has captured the original network transport.
+    globalThis.fetch = handler.internalFetch;
+    server.listen(port, '127.0.0.1');
+    await once(server, 'listening');
+    return { server, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+// Use the same trusted names as the default VPS adapter. An explicit operator
+// ceiling always wins, even for trusted publishers and long-running assistants.
+export function workerPolicy(options) {
+  return (_site, name, request) => {
+    const limits = isolateLimitsFor(name, options.timeoutMs ?? 60_000);
+    if (!limits.cpuTimeHardLimitMs) return {};
+    return {
+      group: 'trusted',
+      cpuMs: Math.min(options.cpuMs ?? Infinity, limits.cpuTimeHardLimitMs),
+      timeoutMs: Math.min(options.timeoutMs ?? Infinity, limits.workerTimeoutMs),
+      fresh: shouldIsolateStream(name, request),
+    };
+  };
+}
+
+async function main() {
+  const options = workerdOptions(process.env);
+  const { WorkerdLoader } = await import('./workerd/loader.mjs');
+  const starting = startWorkerdHost(process.env, new WorkerdLoader({ ...options, policy: workerPolicy(options) }));
+  let stopping = false;
+  async function stop() {
+    if (stopping) return;
+    stopping = true;
+    setTimeout(() => process.exit(1), 30_000).unref();
+    try {
+      const host = await starting;
+      await host.close();
+      process.exit(0);
+    } catch {
+      console.error('Workerd host shutdown failed');
+      process.exit(1);
+    }
+  }
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  await starting;
+}
+
+if (import.meta.main) {
+  main().catch(() => {
+    console.error('Workerd host startup failed');
+    process.exit(1);
+  });
+}

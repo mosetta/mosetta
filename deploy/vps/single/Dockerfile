@@ -16,6 +16,9 @@ COPY deploy/vps ./deploy/vps
 RUN packages/vps/node_modules/.bin/esbuild deploy/vps/single/supervisor.mjs --platform=node --bundle --format=esm --minify \
   --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);' \
   --external:../init/entrypoint.mjs --external:../public-egress.mjs --outfile=/app/deploy/vps/single/run.mjs \
+ && packages/vps/node_modules/.bin/esbuild deploy/vps/single/workerd-entry.mjs --platform=node --bundle --format=esm --minify \
+  --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);' \
+  --external:./workerd/loader.mjs --outfile=/opt/workerd-entry.mjs \
  && packages/vps/node_modules/.bin/esbuild deploy/vps/seed-release.mjs --bundle --platform=node --format=esm --outfile=/opt/seed-release.mjs
 
 FROM ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67 AS sql
@@ -35,6 +38,8 @@ COPY packages/vps/src/garagePublicReader.mjs packages/vps/src/mutableObjectKeys.
 COPY packages/sqlite-http/src/mutableObjects.mjs ./packages/sqlite-http/src/
 COPY --from=build /opt/seed-release.mjs ./deploy/vps/seed-release.mjs
 COPY --from=build /app/deploy/vps/single/run.mjs ./deploy/vps/single/
+COPY --from=build /opt/workerd-entry.mjs ./deploy/vps/single/
+COPY deploy/vps/single/workerd ./deploy/vps/single/workerd
 COPY deploy/vps/single/Caddyfile deploy/vps/single/cli.mjs ./
 COPY --chmod=755 deploy/vps/single/mosetta-vps /usr/local/bin/
 EXPOSE 80 443

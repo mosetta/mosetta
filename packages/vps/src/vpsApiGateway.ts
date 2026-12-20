@@ -35,8 +35,8 @@ import {
   SERVER_INSTRUCTIONS,
 } from '@mosetta/mcp';
 import type { IHostContext } from '@mosetta/server/storeCapability';
+import type { IWorkerLoader } from '@mosetta/server/types';
 import { VPS_CLIENT_IP_HEADER, caddyClientIp } from './clientIp';
-import type { EdgeRuntimeWorkerLoader } from './edgeRuntimeLoader';
 import { vpsDatabaseGrant } from './vpsDatabaseRegistry';
 import type { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
 import { optStr, strOr } from './vpsEnvConfig';
@@ -48,7 +48,7 @@ export interface IVpsApiGatewayOptions {
   readonly config: IVpsResolvedConfig;
   readonly providers: IVpsProviderStrings;
   readonly db: VpsDatabaseRegistry;
-  readonly loader: EdgeRuntimeWorkerLoader;
+  readonly loader: IWorkerLoader;
   readonly platformFetcher: IHttpFetcher;
   readonly identityConsumerEnv: IIdentityConsumerEnv;
   readonly baseFetch: typeof fetch;

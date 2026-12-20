@@ -13,6 +13,7 @@ import { control, wizard } from './control.mjs';
 import { databaseEnv, limits, namespaceRouter } from './sqld.mjs';
 import { PassiveState } from './passive.mjs';
 import { storage } from './storage.mjs';
+import { workerCommand } from './worker-command.mjs';
 
 process.umask(0o077);
 const children = new Map();
@@ -20,9 +21,9 @@ let shuttingDown = false;
 let remote;
 let objects;
 
-function start(name, args, env, cwd = '/app') {
+function start(name, args, env, cwd = '/app', executable = name) {
   if (shuttingDown) throw new Error('Shutdown in progress');
-  const child = spawn(name, args, { stdio: 'inherit', env, cwd });
+  const child = spawn(executable, args, { stdio: 'inherit', env, cwd });
   children.set(name, child);
   child.on('error', fail);
   child.on('exit', (code, signal) => {
@@ -96,6 +97,7 @@ async function passive(input) {
 }
 
 async function boot(input, previous, owner) {
+  const worker = workerCommand(process.env);
   const state = configuration(input, previous);
   const { config, secrets } = state;
   const env = { ...input, ...config, ...secrets };
@@ -162,7 +164,7 @@ async function boot(input, previous, owner) {
     edge: children.has('edge-runtime'), caddy: children.has('caddy'), limits: external ? null : limits(env),
   });
   await listen(control({ secret, accounts, status, store: objects.store, state, persist }), 9002);
-  start('edge-runtime', ['start', '--main-service', '/app/main', '--ip', '127.0.0.1', '--port', '9000', '--graceful-exit-timeout', '2'], runtime);
+  start('edge-runtime', worker.args, runtime, '/app', worker.executable);
   await ready('Edge', 'http://127.0.0.1:9000/__mosetta_vps_health__', async r => r.ok && (await r.json()).ok);
   const tls = env.MOSETTA_TLS !== 'off';
   start('caddy', ['run', '--config', '/app/Caddyfile'], {

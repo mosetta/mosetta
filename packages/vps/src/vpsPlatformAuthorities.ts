@@ -41,11 +41,11 @@ import {
   PortableMediaRuntime,
 } from '@mosetta/media';
 import type { IPortableMediaRuntime } from '@mosetta/media';
+import type { IWorkerLoader } from '@mosetta/server/types';
 import {
   SERVICE_IO_INTERNAL_MIGRATIONS,
   SERVICE_TECHNICAL_INTERNAL_MIGRATIONS,
 } from '@mosetta/services';
-import type { EdgeRuntimeWorkerLoader } from './edgeRuntimeLoader';
 import type { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
 import { optStr, strOr } from './vpsEnvConfig';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
@@ -57,7 +57,7 @@ export interface IVpsPlatformAuthoritiesOptions {
   readonly config: IVpsResolvedConfig;
   readonly providers: IVpsProviderStrings;
   readonly db: VpsDatabaseRegistry;
-  readonly loader: EdgeRuntimeWorkerLoader;
+  readonly loader: IWorkerLoader;
   readonly rateLimiter: IRateLimiter;
   readonly onPublicProjectInvalidated?: (subdomain: string) => void;
   readonly apiFetcher: IHttpFetcher;
