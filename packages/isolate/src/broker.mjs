@@ -67,14 +67,14 @@ export class Broker {
   }
   // Only immutable code and its static outbound service can outlive a call.
   // Request capabilities are freshly generated even on a warm cache hit.
-  register(record, defaultOutbound) {
+  register(record, defaultOutbound, charge) {
     const { id, source, scope } = record;
     // A null outbound is an explicit denial, including migrations and validation workers.
     const { globalOutbound = defaultOutbound, ...code } = source;
     code.compatibilityDate ??= '2026-09-01';
     if (globalOutbound != null && typeof globalOutbound.fetch !== 'function') throw Error('Invalid outbound service');
     const outbound = globalOutbound
-      ? this.grant(new Map([['fetch', globalOutbound.fetch.bind(globalOutbound)]]), scope, id)
+      ? this.grant(new Map([['fetch', (request) => { charge?.(); return globalOutbound.fetch(request); }]]), scope, id)
       : null;
     record.bytes ??= bounded({ code, outbound }, 16, 'Module graph');
     this.codes.set(id, record.bytes);

@@ -108,6 +108,8 @@ export class WorkerdLoader {
     startupCpuMs = 2500,
     memoryMb = 128,
     timeoutMs = 60000,
+    maxSubrequests,
+    onLimit,
     policy = () => ({}),
     siteOf = (name) => name,
     bindingMethods,
@@ -131,6 +133,9 @@ export class WorkerdLoader {
     this.timeoutMs = integer(timeoutMs, 10, 3600000);
     this.cooldownMs = integer(cooldownMs, 10, 3600000);
     this.threshold = integer(threshold, 1, 1000);
+    this.maxSubrequests = maxSubrequests == null ? undefined : integer(maxSubrequests, 0, 1000000);
+    if (onLimit != null && typeof onLimit !== 'function') throw TypeError('Expected a limit callback');
+    this.onLimit = onLimit;
     this.policy = policy;
     this.siteOf = siteOf;
     if (bindingMethods && bindingType) throw TypeError('Choose a single binding policy');
@@ -285,7 +290,16 @@ export class WorkerdLoader {
     const ticket = uid(),
       caps = new Set();
     const signal = AbortSignal.any([req.signal, call.abort.signal]);
-    const timer = setTimeout(() => call.abort.abort(new DOMException('Worker deadline', 'TimeoutError')), timeoutMs);
+    const notify = (kind) => {
+      // A diagnostic callback must never prevent revocation or interrupt a timer.
+      try { this.onLimit?.(kind, name); } catch {}
+    };
+    const timer = setTimeout(() => {
+      if (signal.aborted) return;
+      call.abort.abort(new DOMException('Worker deadline', 'TimeoutError'));
+      this.record(site, 'timeout');
+      notify('timeout');
+    }, timeoutMs);
     let code,
       finished = false;
     const finish = () => {
@@ -317,12 +331,31 @@ export class WorkerdLoader {
       }
       const [, loaded] = await timed(Promise.all([slot.ready, pending]), signal);
       signal.throwIfAborted();
+      // A named worker's global outbound service is fixed at creation. Keep
+      // the hot key for sequential calls and give overlapping metered calls
+      // private, uncached instances so they never share a request budget.
+      const limit = this.maxSubrequests;
       code = loaded;
-      if (code.users++ === 0) broker.register(code, this.publicFetch);
+      if (limit != null && loaded.users && loaded.source.globalOutbound !== null &&
+          (loaded.source.globalOutbound || this.publicFetch)) {
+        fresh = true;
+        code = { source: loaded.source, id: uid(), users: 0, scope: new Set() };
+      }
+      if (code.users++ === 0) {
+        let count = 0;
+        broker.register(code, this.publicFetch, limit == null ? undefined : () => {
+          if (++count <= limit) return;
+          if (count === limit + 1) notify('subrequests');
+          throw Error('Outbound request limit exceeded');
+        });
+      }
       broker.prepare(ticket, caps, { id: code.id, fresh, entry }, req, props);
       const result = await slot.runtime.request(ticket, req, signal);
       signal.throwIfAborted();
-      if (['cpu', 'memory'].includes(result.outcome)) this.record(site, result.outcome);
+      if (['cpu', 'memory'].includes(result.outcome)) {
+        this.record(site, result.outcome);
+        notify(result.outcome);
+      }
       if (!result.body) finish();
       if (result.payload !== undefined) return result;
       return new Response(result.body ? stream(result.body, signal, finish) : null, {
@@ -334,7 +367,6 @@ export class WorkerdLoader {
       if (req.signal.aborted) throw req.signal.reason;
       if (this.closed) throw error;
       if (signal.aborted) {
-        this.record(site, 'timeout');
         return new Response('Worker deadline', { status: 546, headers: { 'cache-control': 'no-store' } });
       }
       // Do not retry an interrupted request. An action may have already committed.

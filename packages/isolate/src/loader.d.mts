@@ -5,6 +5,9 @@ export { capability, type ICapability, type TCapabilityMethods } from './pool.mj
 /** @deprecated Use explicit capabilities or bindingMethods instead. */
 export type TBindingType = 'Store' | 'Database' | 'Secrets' | 'Outbound' | 'Telemetry';
 export interface ILoaderOptions extends IIsolatePoolOptions {
+  /** Global outbound requests per invocation. Scoped capabilities are accounted separately. */
+  readonly maxSubrequests?: number;
+  readonly onLimit?: (kind: 'cpu' | 'memory' | 'timeout' | 'subrequests', key: string) => void;
   /** Drain already submitted notifications on these bindings before returning headers. */
   readonly flushBindings?: readonly string[];
   readonly siteOf?: (key: string) => string;

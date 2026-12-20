@@ -557,6 +557,12 @@ importers:
 
   packages/isolate: {}
 
+  packages/node-host:
+    dependencies:
+      '@mosetta/isolate':
+        specifier: workspace:*
+        version: link:../isolate
+
   packages/mcp:
     dependencies:
       '@mosetta/auth-service':

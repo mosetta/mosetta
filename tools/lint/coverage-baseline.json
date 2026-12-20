@@ -63,6 +63,9 @@
     "packages/media": {
       "minLines": 87.5
     },
+    "packages/node-host": {
+      "minLines": 94
+    },
     "packages/models": {
       "minLines": 99.5
     },

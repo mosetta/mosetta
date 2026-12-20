@@ -1,0 +1,31 @@
+{
+  "name": "@mosetta/node-host",
+  "version": "0.0.1",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "description": "Node.js host for Mosetta development servers and self-hosted runtimes.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/node-host"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": { "mosetta-install-workerd": "./src/install.mjs" },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./network": "./src/publicFetch.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "@mosetta/isolate": "workspace:*"
+  }
+}
