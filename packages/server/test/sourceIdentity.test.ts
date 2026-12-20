@@ -171,3 +171,23 @@ describe('source identity and pinned artifact materialization', () => {
     expect(f.created[1]).toContain('@mosetta/cabinet@0.0.77/main/ssr');
   });
 });
+
+it('separates caller cancellation from independent failures on a disconnected request', async () => {
+  const { resolver, grants, instruction } = world();
+  for (const cancelled of [true, false]) {
+    const controller = new AbortController();
+    const req = new Request(request(), { signal: controller.signal });
+    const loader: IWorkerLoader = {
+      get: () => ({ getEntrypoint: () => ({
+        fetch: () => {
+          const reason = new DOMException('Client disconnected', 'AbortError');
+          controller.abort(reason);
+          return Promise.reject(cancelled ? reason : new Error('module startup failed'));
+        },
+      }) }),
+    };
+    const runner = new LineRunner(loader, 'abort-test', fetch, null, new SiteKnowledge(0));
+    const reply = await runner.runLine(instruction(), req, resolver, 'fixed', 'same-epoch', [], grants);
+    expect(reply.status).toBe(cancelled ? 499 : 502);
+  }
+});

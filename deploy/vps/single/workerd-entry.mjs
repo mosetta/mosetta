@@ -95,7 +95,9 @@ export async function startWorkerdHost(env, loader, {
     });
   };
   let handler;
-  const server = createServer((req, res) => {
+  // Let Caddy (2-minute idle pool) retire sockets first. A POST on a stale
+  // upstream connection can fail with EOF and cannot safely be replayed.
+  const server = createServer({ keepAliveTimeout: 135_000 }, (req, res) => {
     waitUntil(serveRequest(handler, req, res));
   });
   let stopping;

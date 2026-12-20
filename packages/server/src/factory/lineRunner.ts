@@ -242,6 +242,8 @@ export class LineRunner {
       const run = () => isolate.getEntrypoint(undefined, { props: { bindings } }).fetch(request);
       return await (timing ? timing.measure('render', run) : run());
     } catch (caught) {
+      // Preserve client cancellation in host telemetry. A concurrent loader failure still counts as a failure.
+      if (request.signal.aborted && caught === request.signal.reason) return text(499, 'Client closed request');
       // fallback: isolate startup/runtime crash becomes 502 rather than crashing the shared gate
       return text(502, `mosetta factory gate: line ${iso.cacheId} failed (${msg(caught)})`);
     }

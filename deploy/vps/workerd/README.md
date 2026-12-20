@@ -25,6 +25,15 @@ node --test --test-concurrency=1 packages/isolate/test/*.test.mjs deploy/vps/sin
 
 The packaged host reads the bundled digest. An override requires an absolute MOSETTA_WORKERD_BINARY path and a trusted MOSETTA_WORKERD_SHA256 digest. Supply the executable and sibling .guard on a read-only mount. Shared workerd processes are unsuitable as the sole security boundary for mutually untrusted tenants. Apply external resource, network and filesystem isolation.
 
+## Reverse proxy connections
+
+The Node host keeps idle HTTP connections for 135 seconds so Caddy can retire its
+upstream connections first. Keep a custom proxy's idle timeout below this value.
+See [Caddy HTTP transport](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#the-http-transport)
+and [Node HTTP server timeouts](https://nodejs.org/docs/latest-v24.x/api/http.html#serverkeepalivetimeout).
+A disconnected caller that aborts execution is recorded as 499. An unrelated
+loader failure remains a 502, including when the client has already disconnected.
+
 ## Configuration
 
 | Optional variable | Default | Scope |

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { cp, mkdtemp, rm } from 'node:fs/promises';
-import { request } from 'node:http';
+import { Agent, request } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -148,6 +148,33 @@ async function fixture(t, handle, options = {}) {
   t.after(() => host.close());
   return { ...host, loader, url: origin(host) };
 }
+
+test('the proxy can reuse a connection after the default Node idle deadline without replaying a POST', {
+  timeout: 15_000,
+}, async t => {
+  let posts = 0;
+  const { url, server } = await fixture(t, req => {
+    if (req.method === 'POST') posts++;
+    return new Response(null, { status: 204 });
+  });
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  async function send(method) {
+    const req = request(url, { agent, method });
+    const answer = once(req, 'response');
+    req.end();
+    const [res] = await answer;
+    res.resume();
+    await once(res, 'end');
+    assert.equal(res.statusCode, 204);
+    return req.reusedSocket;
+  }
+  assert.equal(await send('GET'), false);
+  await new Promise(resolve => setTimeout(resolve, 6500));
+  assert.equal(await send('POST'), true);
+  assert.equal(posts, 1);
+  assert.ok(server.keepAliveTimeout > 120_000);
+});
 
 test('streams the inbound body, preserves host, cookies and status and filters hop headers', { timeout: 5000 }, async t => {
   const first = Promise.withResolvers();
