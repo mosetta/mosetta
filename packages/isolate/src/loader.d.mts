@@ -1,0 +1,39 @@
+import type { IIsolateLimits, IIsolatePoolOptions, IIsolateSnapshot } from './pool.mjs';
+
+export type TBindingType = 'Store' | 'Database' | 'Secrets' | 'Outbound' | 'Telemetry';
+export interface ILoaderOptions extends IIsolatePoolOptions {
+  readonly siteOf?: (key: string) => string;
+  readonly bindingType?: (key: string) => TBindingType | null;
+  readonly policy?: (site: string, key: string, request: Request) =>
+    IIsolateLimits & { readonly fresh?: boolean; readonly group?: string };
+}
+
+export interface IWorkerSource {
+  readonly mainModule: string;
+  readonly compatibilityDate: string;
+  readonly compatibilityFlags?: readonly string[];
+  readonly modules: Readonly<Record<string, unknown>>;
+  readonly env?: Readonly<Record<string, unknown>>;
+  readonly globalOutbound?: { fetch(request: Request): Promise<Response> | Response } | null;
+}
+export interface IWorkerHandle {
+  getEntrypoint(name?: string, options?: { props?: Record<string, unknown> }): {
+    fetch(request: Request): Promise<Response>;
+  };
+}
+
+/** Host-level loader. A key must identify immutable code, environment and static authority. */
+export declare class WorkerdLoader {
+  constructor(options: ILoaderOptions);
+  ready(): Promise<void>;
+  setPublicFetch(transport: (request: Request) => Promise<Response>): void;
+  get(key: string, factory: () => IWorkerSource | Promise<IWorkerSource>): IWorkerHandle;
+  load(source: IWorkerSource): IWorkerHandle;
+  forget(key: string): void;
+  readonly activeCapabilityCount: number;
+  readonly warmIsolateCount: number;
+  warmIsolateKeys(): string[];
+  snapshot(): IIsolateSnapshot;
+  dispose(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}

@@ -54,6 +54,9 @@
     "packages/identity": {
       "minLines": 96
     },
+    "packages/isolate": {
+      "minLines": 33
+    },
     "packages/mcp": {
       "minLines": 97
     },

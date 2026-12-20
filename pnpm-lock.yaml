@@ -43,6 +43,9 @@ importers:
       '@mosetta/identity':
         specifier: workspace:*
         version: link:packages/identity
+      '@mosetta/isolate':
+        specifier: workspace:*
+        version: link:packages/isolate
       '@mosetta/react':
         specifier: workspace:*
         version: link:packages/react
@@ -551,6 +554,8 @@ importers:
       workerd:
         specifier: ^1.20261125.1
         version: 1.20261125.1
+
+  packages/isolate: {}
 
   packages/mcp:
     dependencies:

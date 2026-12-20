@@ -1,0 +1,23 @@
+{
+  "name": "@mosetta/isolate",
+  "version": "0.0.1",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "description": "Managed workerd isolates for Node.js with CPU budgets, named function calls and streaming HTTP.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/isolate"
+  },
+  "engines": { "node": ">=22.18" },
+  "exports": {
+    ".": "./src/pool.mjs",
+    "./loader": "./src/loader.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "publishConfig": { "access": "public" },
+  "files": ["src", "native", "README.md"]
+}
