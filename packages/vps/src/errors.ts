@@ -4,7 +4,6 @@ import type { IAppErrorOptions, TAppErrorExposure } from '@mosetta/core';
 /** Stable `AppError` type tags emitted by `@mosetta/vps`. */
 export type TVpsAppErrorType
   = | 'VPS_CONFIG_ERROR'
-    | 'VPS_RUNTIME_ERROR'
     | 'VPS_IDP_ERROR'
     | 'VPS_STORAGE_ERROR';
 
@@ -39,22 +38,6 @@ export class VpsConfigError extends VpsError {
       status: options.status ?? 500,
       exposure: options.exposure ?? 'internal',
       publicMessage: options.publicMessage ?? 'VPS host configuration is invalid',
-      retryable: options.retryable ?? false,
-      details: options.details,
-      parentError: options.parentError,
-    });
-  }
-}
-
-/** Raised when Deno edge-runtime host APIs, isolate materialization, or capability bridge calls fail. */
-export class VpsRuntimeError extends VpsError {
-  constructor(message: string, options: IVpsErrorMetadata = {}) {
-    super({
-      appErrorType: 'VPS_RUNTIME_ERROR',
-      message,
-      status: options.status ?? 500,
-      exposure: options.exposure ?? 'internal',
-      publicMessage: options.publicMessage,
       retryable: options.retryable ?? false,
       details: options.details,
       parentError: options.parentError,

@@ -1,0 +1,11 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages
+**/node_modules
+**/.env*
+**/dist
+**/.mosetta
+**/.git
+**/coverage

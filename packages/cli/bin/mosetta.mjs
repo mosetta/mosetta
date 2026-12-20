@@ -214,7 +214,13 @@ switch (cmd) {
     // in-memory build by default; --write (or --emit) mirrors the raw build to <root>/dist for inspection.
     const write = flag('--write') || flag('--emit');
     const port = Number(opt('--port', 3000));
-    await startDev({ root, port, write, open: flag('--open'), typecheck: !flag('--no-typecheck'), fileSystem, engine, frameworkDir });
+    const runtime = flag('--runtime') ? opt('--runtime') ?? '' : undefined;
+    try {
+      await startDev({ root, port, runtime, write, open: flag('--open'), typecheck: !flag('--no-typecheck'), fileSystem, engine, frameworkDir });
+    } catch (error) {
+      sectionLog('cli')(`dev: ${error.message}`);
+      process.exitCode = 1;
+    }
     break;
   }
   case 'deploy': {
@@ -522,8 +528,8 @@ switch (cmd) {
       '      Scaffold a new Mosetta project.',
       '  ci init <github|gitlab> [--branch <name>] [--pm pnpm|npm] [--overwrite]',
       '      Generate GitHub Actions or GitLab CI/CD templates for drafts, version checks, and releases.',
-      '  dev [--root <dir>] [--port <n>] [--open] [--write] [--no-typecheck]',
-      '      Start the local dev server with SSR, SQLite, and /workbench.',
+      '  dev [--root <dir>] [--port <n>] [--runtime workerd|node] [--open] [--write] [--no-typecheck]',
+      '      Start the local server with SSR, SQLite, and /workbench. Defaults to workerd.',
       '  add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles] [--no-test]',
       '      Generate a new portable tile under tiles/<name>/ with a starter test and register it in package.json#exports.',
       '  eject workbench [--overwrite]',

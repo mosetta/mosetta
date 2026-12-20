@@ -1,8 +1,6 @@
 name: Build and verify workerd for VPS
 on:
-  push:
-    branches: [feature/workerd-vps-loader]
-    paths: ['.github/workflows/build-isolate.yml', 'packages/isolate/native/**']
+  workflow_dispatch:
   workflow_call:
     inputs:
       ref:
@@ -14,7 +12,7 @@ permissions:
 
 jobs:
   mac:
-    if: github.event_name == 'push'
+    if: github.workflow == 'Build and verify workerd for VPS' && github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -24,7 +22,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - run: OUTPUT_DIR="$PWD/native/darwin-arm64" bash packages/isolate/native/build.sh
+      - run: |
+          OUTPUT_DIR="$PWD/native/darwin-arm64" bash packages/isolate/native/build.sh
+          shasum -a 256 native/darwin-arm64/workerd
       - uses: actions/upload-artifact@v7
         with:
           name: workerd-darwin-arm64
@@ -52,7 +52,7 @@ jobs:
         id: executor
         with:
           path: native/
-          key: executor-v1-${{ matrix.arch }}-${{ hashFiles('packages/isolate/native/**') }}
+          key: executor-v1-${{ matrix.arch }}-${{ hashFiles('packages/isolate/native/**', '!packages/isolate/native/Dockerfile', '!packages/isolate/native/node.sh') }}
       - name: Compile on the target architecture
         if: steps.executor.outputs.cache-hit != 'true'
         run: |
@@ -62,7 +62,11 @@ jobs:
             -f deploy/vps/single/Dockerfile .
       - name: Check CPU, memory, process lifetime and VPS bindings
         run: |
-          (cd native/${{ matrix.arch }} && sha256sum --check workerd.sha256)
+          cd native/${{ matrix.arch }}
+          sha256sum --check workerd.sha256
+          sha256sum workerd workerd.guard
+          chmod +x workerd workerd.guard
+          cd "$GITHUB_WORKSPACE"
           docker buildx build --load --target runtime --build-context workerd-native="$PWD/native" \
             -f deploy/vps/single/Dockerfile -t mosetta-isolate:runtime .
           docker run --rm --init --network none --read-only --tmpfs /tmp:rw,size=128m \
@@ -72,6 +76,16 @@ jobs:
             -e MOSETTA_WORKERD_SHA256="$(cut -d' ' -f1 native/${{ matrix.arch }}/workerd.sha256)" \
             --entrypoint node mosetta-isolate:runtime --test --test-concurrency=1 \
             'packages/isolate/test/*.test.mjs' deploy/vps/single/workerd-loader.test.mjs
+      - uses: ./.github/actions/setup-tests
+      - name: Exercise the packaged host, dev server, reload and SQLite
+        run: |
+          export MOSETTA_TEST_RUNTIME_IMAGE=mosetta-isolate:runtime
+          export MOSETTA_WORKERD_BINARY="$PWD/native/${{ matrix.arch }}/workerd"
+          export MOSETTA_WORKERD_SHA256="$(cut -d' ' -f1 "$MOSETTA_WORKERD_BINARY.sha256")"
+          export MOSETTA_DEV_RUNTIME=workerd
+          node --test deploy/vps/single/workerd-entry.test.mjs
+          pnpm exec vitest run --project integration --no-file-parallelism publicEgress memoryAppE2E packageNativePalettes.pairwiseAndScenarios
+          pnpm exec vitest run --project integration-exclusive devSinglePort
       - uses: actions/upload-artifact@v7
         with:
           name: workerd-${{ matrix.arch }}

@@ -38,21 +38,6 @@ services:
     networks:
       - mosetta
 
-  public-egress:
-    image: node:24-alpine
-    restart: unless-stopped
-    networks: [egress-link, egress-internet]
-    user: "1000:1000"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    command: ["node", "/app/public-egress.mjs"]
-    volumes:
-      - ./public-egress.mjs:/app/public-egress.mjs:ro
-    environment:
-      EGRESS_PORT: ${EDGE_EGRESS_PORT:-9001}
-      MAIN_PORT: "9000"
-
   edge-runtime:
     build:
       context: ../..
@@ -109,7 +94,6 @@ services:
       BUILDER_URL: ${BUILDER_URL:-http://builder:8080}
       BUILDER_VERSION: ${BUILDER_VERSION:-0.0.14}
       MOSETTA_WORKER_BIND: "0.0.0.0"
-      EDGE_EGRESS_PORT: ${EDGE_EGRESS_PORT:-9001}
       CABINET_PROJECT: ${CABINET_PROJECT:-}
       TELEMETRY_INGEST_URL: ${TELEMETRY_INGEST_URL:-}
       TELEMETRY_INGEST_SECRET: ${TELEMETRY_INGEST_SECRET:-}
@@ -117,7 +101,6 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=128m,mode=1777
     depends_on:
-      - public-egress
       - sqld
       - garage
     healthcheck:
@@ -130,7 +113,6 @@ services:
       start_period: 10s
     networks:
       - mosetta
-      - egress-link
 
   sqld:
     image: ghcr.io/tursodatabase/libsql-server:latest
@@ -285,8 +267,5 @@ volumes:
   pocket_id_data:
 
 networks:
-  egress-link:
-    internal: true
-  egress-internet: {}
   mosetta:
     driver: bridge

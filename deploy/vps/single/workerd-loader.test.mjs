@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { WorkerdLoader } from './workerd/loader.mjs';
+import { WorkerdLoader } from '@mosetta/node-host';
 
 const binary = process.env.MOSETTA_WORKERD_BINARY;
 const sha256 = process.env.MOSETTA_WORKERD_SHA256;
@@ -269,4 +269,38 @@ native('small and large metadata preserve Unicode and keep control headers priva
       assert.deepEqual(await result.json(), [null, text]);
     }
   });
+});
+
+native('overlapping global fetch quotas are independent and reset on warm use', async () => {
+  const events = [], visits = [];
+  const pool = new WorkerdLoader({
+    binary, sha256, processes: 1, maxSubrequests: 1, onLimit: (...event) => events.push(event),
+  });
+  pool.setPublicFetch(async request => {
+    visits.push(request.url);
+    await sleep(20);
+    return new Response('ok');
+  });
+  try {
+    const worker = pool.get('quota', () => code(`
+      export default { async fetch(req) {
+        const results = [];
+        for (let i = 0; i < 3; i++) {
+          try { results.push(await (await fetch(req.url)).text()); }
+          catch { results.push('denied'); }
+        }
+        return Response.json(results);
+      }}
+    `)).getEntrypoint();
+    const run = async path => {
+      const result = await worker.fetch(request(path));
+      assert.deepEqual(await result.json(), ['ok', 'denied', 'denied']);
+    };
+    await Promise.all(['a', 'b'].map(run));
+    await run('c');
+    assert.deepEqual(visits.sort(), ['a', 'b', 'c'].map(path => request(path).url));
+    assert.deepEqual(events, Array(3).fill(['subrequests', 'quota']));
+    assert.equal(pool.warmIsolateCount, 1);
+    assert.equal(pool.activeCapabilityCount, 0);
+  } finally { await pool.dispose(); }
 });

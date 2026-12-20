@@ -10,6 +10,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   esbuild: { tsconfigRaw: { compilerOptions: { experimentalDecorators: true } } },
   test: {
+    env: { MOSETTA_DEV_RUNTIME: process.env.MOSETTA_DEV_RUNTIME ?? 'node' },
     bail: 1,
     server: { deps: { inline: [/@mosetta\//] } },
     name: 'integration-exclusive',

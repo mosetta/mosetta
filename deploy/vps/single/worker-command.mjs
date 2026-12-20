@@ -7,6 +7,7 @@ const knobs = {
   STARTUP_CPU_MS: ['startupCpuMs', 1, 3_600_000],
   MEMORY_MB: ['memoryMb', 8, 3584],
   MAX_WARM: ['maxWarm', 1, 1024],
+  MAX_SUBREQUESTS: ['maxSubrequests', 1, 1000000],
   MAX_ACTIVE: ['maxActive', 1, 1024],
   TIMEOUT_MS: ['timeoutMs', 10, 3_600_000],
 };
@@ -14,6 +15,7 @@ const knobs = {
 // Only the image's pinned executable can use its bundled checksum. An operator
 // replacing the executable must supply an independent digest.
 export function workerdOptions(env, bundled = '/opt/mosetta/workerd') {
+  if (env.EGRESS_URL || env.EGRESS_HOST) throw new Error('Legacy public proxy settings are unsupported');
   if (env.MOSETTA_VPS_RUNTIME !== undefined && env.MOSETTA_VPS_RUNTIME !== 'workerd') {
     throw new Error('Invalid MOSETTA_VPS_RUNTIME');
   }

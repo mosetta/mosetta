@@ -4,7 +4,7 @@
 //   -> SSR HTML render + Zod-validated server action + SQLite persistence + strict CF ∩ VPS limits.
 // ZERO fixture files on disk, ZERO temp directories, ZERO .sqlite files, ZERO TCP ports, ZERO workerd.
 import fs from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { createMemoryApp } from './harness/memoryApp.mjs';
 
@@ -213,20 +213,19 @@ describe('pure in-RAM build + runtime E2E (0 disk, 0 ports, 0 workerd)', () => {
 });
 
 // Keep the default, diskless test independent of workerd. Only this extra run
-// uses the Node-managed child, its temporary socket directory and VPS grants.
+// uses the Node-managed child and its temporary socket directory.
 it.runIf(process.env.MOSETTA_WORKERD_BINARY || process.env.MOSETTA_WORKERD_SHA256)(
-  'runs the same dev app through the VPS loader and the local DATABASE_TOKEN',
+  'runs the same dev app through the shared workerd loader and the local DATABASE_TOKEN',
   async () => {
-    const { WorkerdLoader } = await import('../../../deploy/vps/single/workerd/loader.mjs');
-    const loader = new WorkerdLoader({
-      binary: process.env.MOSETTA_WORKERD_BINARY,
-      sha256: process.env.MOSETTA_WORKERD_SHA256,
+    const { createMosettaLoader } = await import('@mosetta/node-host');
+    const loader = createMosettaLoader({
       processes: 1,
       cpuMs: 5000,
       debug: process.env.WORKERD_TEST_DEBUG === '1',
     });
     let runtime;
     try {
+      vi.stubEnv('SECRET_KEY', 'only-visible-in-the-host');
       runtime = await createMemoryApp(INLINE_APP_FILES, { brand: BRAND, version: VERSION, loader });
       const html = await runtime.fetch('/');
       expect(await html.text()).toContain('data-ram-hello="yes"');
@@ -242,8 +241,15 @@ it.runIf(process.env.MOSETTA_WORKERD_BINARY || process.env.MOSETTA_WORKERD_SHA25
       expect(await (await bump(4)).json()).toEqual({ total: 7 });
       const logs = await runtime.fetch('/__mosetta__/logs/recent?stage=action&name=action.ok');
       expect((await logs.json()).events).toHaveLength(2);
+      // Native nodejs_compat exposes an empty guest environment. Host keys never cross the boundary.
+      const env = await runtime.fetch(`/api/server-action/${COUNTER_SRV}/leakEnv`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      });
+      expect(env.status).toBe(200);
+      expect(await env.json()).toEqual({});
       expect(loader.snapshot()).toMatchObject({ starts: 1, active: 0, grants: 0 });
     } finally {
+      vi.unstubAllEnvs();
       try { await runtime?.close(); } finally { await loader.dispose(); }
     }
     expect(loader.snapshot().workers).toEqual([]);

@@ -392,7 +392,7 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
     expect(agentsMd).not.toContain('workerd');
     expect(agentsMd).not.toContain('mosetta.json');
     expect(agentsMd).toContain('.mosetta/publish.json');
-    expect(agentsMd).toContain('supabase/edge-runtime');
+    expect(agentsMd).toContain('@mosetta/isolate');
     expect(agentsMd).toContain('mosetta login');
     expect(agentsMd).toContain('--cabinet');
     expect(agentsMd).toContain('mosetta site create');

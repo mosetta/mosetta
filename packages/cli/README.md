@@ -3,7 +3,7 @@
 The `mosetta` command: a development server and the build of a deployable tile palette.
 
 ```
-mosetta dev   [--root <dir>] [--port <n>] [--write] [--no-typecheck]
+mosetta dev   [--root <dir>] [--port <n>] [--runtime workerd|node] [--write] [--no-typecheck]
 mosetta build [--root <dir>] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>]
 mosetta add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles] [--no-test]
 mosetta push  [--root <dir>] [--target <name>] [--dry-run] [--draft]
@@ -15,8 +15,15 @@ mosetta secret remove <NAME> [--site <address>] [--tile <name> | --scope <path>]
 mosetta version <patch|minor|major> [--package <brand|name>]
 ```
 
-- `dev` builds in memory and serves everything on one port — the factory in workerd, static
-  assets, the content write channel and live reload — while node only builds and watches files.
+- `dev` uses Node to serve static assets, local SQLite, content and live reload on one port.
+  Application code runs in workerd. [Install a verified build](../node-host/README.md) or set `MOSETTA_WORKERD_BINARY` and
+  `MOSETTA_WORKERD_SHA256` together. Linux also requires the matching `.guard` executable
+  beside the binary. Startup fails if workerd cannot be verified or started.
+  Use `--runtime node` to select Node worker threads explicitly. The flag overrides
+  `MOSETTA_DEV_RUNTIME`, which accepts `workerd` or `node`.
+  The workerd profile checks literal imports in private modules and warns on direct reads
+  such as `process.env.API_KEY`. Host environment variables are unavailable in the guest.
+  Supply application secrets through `SECRETS_TOKEN`.
 - `build` writes `dist/public/` (what browsers may load: tile side artifacts, package tiles,
   stylesheets, the tile host descriptor) and `dist/private/` (server sides, root renderers), gated
   on a clean type check. `--released` leaves out what a platform already holds. A project with no

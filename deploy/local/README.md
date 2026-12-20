@@ -70,3 +70,20 @@ LOCAL_HTTP_PORT=8080 LOCAL_HTTPS_PORT=8443 pnpm dev:platform
 pnpm dev:platform:down   # stop containers, keep data volumes and .env.local
 pnpm dev:platform:reset  # remove containers, volumes, and deploy/local/.env.local
 ```
+
+## CLI container
+
+The separate development image runs a single project through the same workerd host.
+Use a trusted [Linux executor directory](../../packages/node-host/README.md) and build from the repository root.
+
+```sh
+docker buildx build --load --build-context workerd-native=/trusted/linux \
+  -f deploy/local/Dockerfile -t mosetta-dev:local .
+docker run --rm --init --network host -v "$PWD:/project" mosetta-dev:local dev --port 0 --no-typecheck
+```
+
+Run the second command in the project directory on Linux. Install the project's dependencies
+for the target OS and architecture before starting. The container runs as the node user and needs
+write access to the project metadata directory. The server reports the assigned loopback port
+after startup. Keep its one-time login URL private. For desktop systems without host networking,
+use the local CLI directly or access the loopback server inside the container.

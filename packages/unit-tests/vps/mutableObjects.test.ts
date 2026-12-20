@@ -7,6 +7,7 @@ import { signRequest, StoreCapabilityCore } from '../../stores/src/stores';
 import { RELEASE_STORE_CONTRACT_HEADER, RELEASE_STORE_CONTRACT_KEY, RELEASE_STORE_CONTRACT_VERSION } from '../../stores/src/releaseContract.mjs';
 import { REGISTRY_MIGRATIONS, SqlContentManifest } from '../../tenancy/src/tenancy';
 import { createVpsMainHandler } from '../../vps/src/vpsMainWorker';
+import { hostOnlyLoader } from '../../vps/test/hostOnlyLoader';
 import { readSnapshot, writeSnapshot } from '../../host-platform/src/palettes';
 import { DraftPoolManager } from '../../../apps/api/tiles/code/drafts';
 import type { IDraftStore } from '../../../apps/api/tiles/code/drafts';
@@ -66,7 +67,7 @@ function fixture() {
       S3_MUTABLE_OBJECTS_SQL: '1', S3_ACCESS_KEY_ID: credentials.accessKeyId,
       S3_SECRET_ACCESS_KEY: credentials.secretAccessKey,
       S3_PUBLIC_READ_ACCESS_KEY_ID: 'reader', S3_PUBLIC_READ_SECRET_ACCESS_KEY: 'fixture-reader',
-    }, { registryDb: d1Like(raw), fetchImpl });
+    }, { loader: hostOnlyLoader(), registryDb: d1Like(raw), fetchImpl });
     const close = () => {
       handler.dispose?.();
       raw.close();

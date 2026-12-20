@@ -21,6 +21,11 @@ on:
         required: false
         default: ''
         type: string
+      stage_vps_cloud_ref:
+        description: 'Optional mosetta-cloud revision for the stage-vps overlays'
+        required: false
+        default: ''
+        type: string
       package_source:
         description: 'How stage-cf resolves @mosetta/* packages (source = directly from mosetta git, stage = npm @stage dist-tag)'
         required: true
@@ -34,19 +39,40 @@ permissions:
   contents: read
 
 jobs:
-  deploy-stage-vps:
-    name: Deploy stage-vps
+  stage-vps-source:
+    name: Pin stage-vps source
     if: >-
       github.repository == 'mosetta/mosetta' && (
         (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'stage-vps'))
-        || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+        || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
       )
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref || github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - id: source
+        run: echo "revision=$(git rev-parse --verify HEAD)" >> "$GITHUB_OUTPUT"
+
+  stage-vps-isolate:
+    needs: stage-vps-source
+    uses: ./.github/workflows/build-isolate.yml
+    with:
+      ref: ${{ needs.stage-vps-source.outputs.revision }}
+
+  deploy-stage-vps:
+    name: Deploy stage-vps
+    needs: [stage-vps-source, stage-vps-isolate]
     environment: stage-vps
     concurrency:
       group: deploy-stage-vps
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
@@ -91,18 +117,36 @@ jobs:
       - if: steps.check_secrets.outputs.ready == 'true'
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref || github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.stage-vps-source.outputs.revision }}
+          persist-credentials: false
+
+      - if: steps.check_secrets.outputs.ready == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Download the tested Linux executables
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: workerd-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/native
 
       - name: Checkout private stage-vps overlays
         if: steps.check_secrets.outputs.ready == 'true'
         uses: actions/checkout@v7
         with:
           repository: mosetta/mosetta-cloud
+          ref: ${{ inputs.stage_vps_cloud_ref || 'main' }}
           path: .stage-vps-cloud
           token: ${{ secrets.MOSETTA_CLOUD_READ_TOKEN }}
           persist-credentials: false
           sparse-checkout: deploy/stage-vps
           sparse-checkout-cone-mode: false
+
+      - name: Package the pinned runtime for both stage architectures
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          bash .stage-vps-cloud/deploy/stage-vps/build-stage-runtime.sh "$RUNNER_TEMP/native" "$RUNNER_TEMP/stage-runtime"
 
       - if: steps.check_secrets.outputs.ready == 'true'
         uses: ./.github/actions/setup-tests
@@ -118,14 +162,19 @@ jobs:
           git -C "$dir" checkout --detach "$revision"
           echo "STAGE_TELEMETRY_DIR=$dir" >> "$GITHUB_ENV"
 
-      - name: Build VPS runtime and builder bundles
+      - name: Build stage data helpers and isolated builder
         if: steps.check_secrets.outputs.ready == 'true'
         run: |
-          pnpm run vps:bundle
           node .stage-vps-cloud/deploy/stage-vps/bundleStageData.mjs --mosetta "$PWD"
           node packages/cli/bin/mosetta.mjs build --root apps/api --out packages/vps/dist/stage-api --standalone --no-showcase
           pnpm --filter @mosetta/builder deploy --prod "$RUNNER_TEMP/mosetta-stage-builder"
           COPYFILE_DISABLE=1 tar --no-xattrs -czf "$RUNNER_TEMP/mosetta-stage-builder.tgz" -C "$RUNNER_TEMP/mosetta-stage-builder" .
+
+      - name: Refuse a superseded automatic rollout
+        if: steps.check_secrets.outputs.ready == 'true' && github.event_name == 'workflow_run'
+        run: |
+          head=$(git ls-remote --exit-code https://github.com/mosetta/mosetta.git refs/heads/main | cut -f1)
+          [[ $(git rev-parse HEAD) == "$head" ]] || { echo '::error::A newer main commit superseded this deployment'; exit 1; }
 
       - name: Configure SSH for VPS cluster
         if: steps.check_secrets.outputs.ready == 'true'
@@ -150,12 +199,13 @@ jobs:
         if: steps.check_secrets.outputs.ready == 'true'
         run: node tools/system-pages/stage.mjs stage-vps check
 
-      - name: Deploy stage runtime, egress and isolated builder on both nodes
+      - name: Deploy stage runtime and isolated builder on both nodes
         if: steps.check_secrets.outputs.ready == 'true'
         env:
           VPS_PRIMARY: ${{ secrets.VPS_PRIMARY_HOST }}
           VPS_WORKER: ${{ secrets.VPS_WORKER_HOST }}
           VPS_USER: ${{ secrets.VPS_SSH_USER || 'root' }}
+          STAGE_RUNTIME_DIR: ${{ runner.temp }}/stage-runtime
           STAGE_BUILDER_ARCHIVE: ${{ runner.temp }}/mosetta-stage-builder.tgz
           STAGE_MUTABLE_OBJECTS_SQL: ${{ vars.STAGE_MUTABLE_OBJECTS_SQL || '0' }}
         run: bash .stage-vps-cloud/deploy/stage-vps/deployStageVps.sh cluster

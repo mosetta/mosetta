@@ -2156,7 +2156,15 @@ describe('Tier 4: Real-world application scenarios across full package-native li
     const child = spawn(
       process.execPath,
       [MOSETTA_BIN, 'dev', '--root', appDir, '--port', String(port), '--no-typecheck'],
-      { cwd: appDir, env: isolatedCliEnv(), stdio: ['ignore', 'pipe', 'pipe'] },
+      {
+        cwd: appDir,
+        env: isolatedCliEnv({
+          MOSETTA_DEV_RUNTIME: process.env.MOSETTA_DEV_RUNTIME,
+          MOSETTA_WORKERD_BINARY: process.env.MOSETTA_WORKERD_BINARY,
+          MOSETTA_WORKERD_SHA256: process.env.MOSETTA_WORKERD_SHA256,
+        }),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
     );
     let logs = '';
     child.stdout.on('data', (d) => {

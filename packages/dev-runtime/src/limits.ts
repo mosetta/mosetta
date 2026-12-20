@@ -1,4 +1,4 @@
-// Layer 1 dev-parity invariant (Cloudflare Workers ∩ VPS edge-runtime intersection):
+// The Node worker_threads profile enforces portable application limits:
 // - Memory: 128 MB V8 old-generation heap cap (`maxMemoryMb: 128`).
 // - CPU & wall time: 50 ms active CPU per request (measured via `eventLoopUtilization`)
 //   and 30 s wall-clock timeout (`maxWallMs: 30_000`).
@@ -14,7 +14,7 @@ import {
   DEFAULT_ALLOWED_NODE_BUILTINS,
   DEFAULT_INTERSECTION_LIMITS,
   DISALLOWED_BARE_NODE_BUILTINS,
-  LIMIT_GUIDANCE,
+  limitGuidance,
 } from './limitConstants';
 
 export {
@@ -49,7 +49,7 @@ export function formatLimitDiagnostic(
   isolateName?: string,
 ): string {
   const header = `CF ∩ VPS runtime limit violation [${error.code}]${isolateName ? ` (${isolateName})` : ''}`;
-  const guidance = LIMIT_GUIDANCE[error.code];
+  const guidance = limitGuidance(error.code, error.details);
   return `${header}\n${error.message}\nHow to fix: ${guidance}`;
 }
 
@@ -77,8 +77,9 @@ function envMaxCpuMs(): number | undefined {
 
 export function resolveIntersectionLimits(
   overrides?: Partial<IIntersectionLimits>,
+  defaultCpuMs = DEFAULT_INTERSECTION_LIMITS.maxCpuMs,
 ): IIntersectionLimits {
-  const defaultCpu = overrides?.maxCpuMs === undefined ? (envMaxCpuMs() ?? DEFAULT_INTERSECTION_LIMITS.maxCpuMs) : overrides.maxCpuMs;
+  const defaultCpu = overrides?.maxCpuMs ?? envMaxCpuMs() ?? defaultCpuMs;
   const merged = { ...DEFAULT_INTERSECTION_LIMITS, ...overrides, maxCpuMs: defaultCpu };
   const origins = new Set<string>();
   for (const raw of merged.allowedFetchOrigins) {

@@ -17,7 +17,6 @@ import { VpsClusterCoordinator } from './vpsClusterCoordinator';
 import { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
 import {
   VPS_HEALTH_PATH,
-  isLoopbackCapabilityRequest,
   isLoopbackHost,
   parsePositiveInt,
   resolveVpsConfig,
@@ -31,13 +30,11 @@ import type {
 } from './vpsEnvConfig';
 import { VpsInternalLoopback } from './vpsInternalLoopback';
 import { createVpsLoader } from './vpsLoaderFactory';
-import type { TVpsLoaderFactory } from './vpsLoaderFactory';
 import { VpsMutableObjects } from './vpsMutableObjects';
 import { VpsPlatformAuthorities } from './vpsPlatformAuthorities';
 import { VpsPlatformHost } from './vpsPlatformHost';
 import { resolveVpsProviders } from './vpsProviders';
 import { VPS_TLS_ASK_PATH, handleVpsTlsAsk } from './vpsTlsAsk';
-import { VPS_CAPABILITY_PATH } from './vpsTypes';
 
 export { VPS_HEALTH_PATH, VPS_TLS_ASK_PATH };
 
@@ -74,7 +71,6 @@ function createOptionalDevIdp(cfg: IVpsResolvedConfig, now?: () => number): IDev
 interface IHostDispatcherDeps {
   readonly cfg: IVpsResolvedConfig;
   readonly db: VpsDatabaseRegistry;
-  readonly loader: IVpsWorkerLoader;
   readonly cluster: VpsClusterCoordinator;
   readonly devIdp: IDevIdp | null;
   readonly authRouter: VpsAuthRouter;
@@ -111,7 +107,7 @@ function routeHostRequest(deps: IHostDispatcherDeps, request: Request, host: str
 }
 
 function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) => Promise<Response> {
-  const { cfg, db, loader, cluster, loopback, mutableObjects } = deps;
+  const { cfg, db, cluster, loopback, mutableObjects } = deps;
   return async (rawRequest: Request): Promise<Response> => {
     const request = normalizeExternalProto(rawRequest, cfg.scheme);
     const url = new URL(request.url);
@@ -133,16 +129,8 @@ function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) 
         { status: ready ? 200 : 503, headers: { 'cache-control': 'no-store' } },
       );
     }
-    if (url.pathname === VPS_CAPABILITY_PATH) {
-      if (!loader.handleCapabilityRequest) return notFoundResponse();
-      if (!isLoopbackCapabilityRequest(request, url)) {
-        return Response.json(
-          { error: 'Capability endpoint is restricted to loopback' },
-          { status: 403, headers: { 'cache-control': 'no-store' } },
-        );
-      }
-      return loader.handleCapabilityRequest(request);
-    }
+    // Never dispatch requests for the retired internal endpoint to an application.
+    if (url.pathname === '/__mosetta_vps_cap__') return notFoundResponse();
     if (url.pathname === VPS_TLS_ASK_PATH) {
       return handleVpsTlsAsk(request, { config: cfg, registryDb: db.registryDb });
     }
@@ -164,12 +152,11 @@ function createIdentityConsumerEnv(
   };
 }
 
-/** The Node host supplies its loader directly. Only the legacy entry supplies a fallback. */
-export function createVpsHostHandler(
-  env: IVpsEnv, runtime: IVpsRuntime & { readonly loader: IVpsWorkerLoader },
-): TVpsMainHandler;
-export function createVpsHostHandler(env: IVpsEnv, runtime: IVpsRuntime, fallback: TVpsLoaderFactory): TVpsMainHandler;
-export function createVpsHostHandler(env: IVpsEnv, runtime: IVpsRuntime, fallback?: TVpsLoaderFactory): TVpsMainHandler {
+/** Each host provides its own worker loader and a separate public network transport. */
+export function createVpsHostHandler<TLoader extends IVpsWorkerLoader>(
+  env: IVpsEnv, runtime: IVpsRuntime<TLoader>,
+): TVpsMainHandler<TLoader>;
+export function createVpsHostHandler(env: IVpsEnv, runtime: IVpsRuntime): TVpsMainHandler {
   const cfg = resolveVpsConfig(env);
   const providers = resolveVpsProviders(cfg);
   const baseFetch = runtime.fetchImpl ?? fetch.bind(globalThis);
@@ -178,7 +165,9 @@ export function createVpsHostHandler(env: IVpsEnv, runtime: IVpsRuntime, fallbac
   const db = new VpsDatabaseRegistry({ config: cfg, runtime, mediaProfile: providers.mediaProfile, baseFetch, now: nowFn });
   const mutableObjects = VpsMutableObjects.configured(cfg, db.strongRegistryDb, { fetch: baseFetch, now: nowFn });
   const loopback = new VpsInternalLoopback({ config: cfg, baseFetch, now: nowFn, devIdp, mutableObjects });
-  const loader = createVpsLoader({ cfg, baseFetch, publicReadFetch: loopback.publicReadFetch }, runtime.loader, fallback);
+  const loader = createVpsLoader({
+    cfg, publicReadFetch: loopback.publicReadFetch, publicFetch: runtime.publicFetch,
+  }, runtime.loader);
 
   const cluster = new VpsClusterCoordinator({
     env,
@@ -227,6 +216,7 @@ export function createVpsHostHandler(env: IVpsEnv, runtime: IVpsRuntime, fallbac
   const apiGateway = new VpsApiGateway({
     ...shared,
     publicReadFetch: loopback.publicReadFetch,
+    publicFetch: runtime.publicFetch,
     platformFetcher,
     baseFetch,
     storeFetch: loopback.fetch,
@@ -247,7 +237,7 @@ export function createVpsHostHandler(env: IVpsEnv, runtime: IVpsRuntime, fallbac
   });
   platformHostRef = platformHost;
 
-  const handler = createHostDispatcher({ cfg, db, loader, cluster, devIdp, authRouter, apiGateway, platformHost, loopback, mutableObjects });
+  const handler = createHostDispatcher({ cfg, db, cluster, devIdp, authRouter, apiGateway, platformHost, loopback, mutableObjects });
   loopback.setDispatch(handler);
   const stopMediaMaintenance = db.s3MediaBackend ? scheduleMediaMaintenance(authorities.mediaRuntimeOf) : undefined;
 

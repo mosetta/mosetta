@@ -127,7 +127,7 @@ describe('create-mosetta', () => {
 
     const agentsMd = fs.readFileSync(agentsPath, 'utf8');
     expect(agentsMd).toContain('# demo-app — Mosetta Project Guide');
-    expect(agentsMd).toContain('supabase/edge-runtime');
+    expect(agentsMd).toContain('@mosetta/isolate');
     expect(agentsMd).toContain('.mosetta/publish.json');
     expect(agentsMd).not.toContain('mosetta.json');
     expect(agentsMd).not.toContain('workerd');

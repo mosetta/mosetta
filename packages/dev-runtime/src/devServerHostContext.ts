@@ -22,6 +22,7 @@ import { NodeProjectDatabase } from './nodeSqlStorage';
 
 export interface ILocalOutboundOptions {
   readonly localOrigins: ReadonlySet<string>;
+  readonly publicFetch?: (request: Request) => Promise<Response>;
   readonly resolvedLimits: IIntersectionLimits;
   readonly getState: () => IDevRuntimeState | null;
   readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
@@ -55,7 +56,9 @@ export function wrapLoaderWithLocalOutbound(
         options.onLimitViolation?.(err, isolateName);
         throw err;
       }
-      return realFetch(req);
+      if (!options.publicFetch) return realFetch(req);
+      if (reqOrigin && allowedOriginsSet.has(reqOrigin)) return realFetch(req, { redirect: 'manual' });
+      return options.publicFetch(req);
     },
   });
 

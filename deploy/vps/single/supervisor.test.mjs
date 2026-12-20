@@ -30,6 +30,10 @@ test('single VPS starts the bundled Node host on loopback with the image digest'
   assert.throws(() => workerCommand({}, binary), /MOSETTA_WORKERD_SHA256/);
 });
 
+test('a configured legacy proxy cannot silently switch to direct public traffic', () => {
+  assert.throws(() => configuration({ PLATFORM_DOMAIN: 'test.invalid', EGRESS_URL: 'http://proxy' }), /EGRESS_URL/);
+});
+
 test('cgroup v1 and v2 quotas bound embedded SQL and honor explicit operator overrides', () => {
   const fixtures = [
     { 'cpu.max': '250000 100000', 'memory.max': '1073741824' },
@@ -59,8 +63,6 @@ test('public origins and bridge credentials are independent of passive storage',
   const state = configuration(settings);
   const runtime = runtimeEnv({ ...settings, ...state.config, ...state.secrets }, state.secrets, 'internal');
   assert.equal(runtime.S3_INTERNAL_ENDPOINT, 'http://127.0.0.1:9003');
-  assert.equal(runtime.EGRESS_HOST, '127.0.0.1');
-  assert.equal(runtime.EGRESS_PORT, '9001');
   assert.equal(runtime.CODE_PUBLIC_ORIGIN, 'https://code.example.com');
   assert.equal(runtime.S3_ENDPOINT, undefined);
   assert.equal(runtime.MOSETTA_MASTER_KEY, undefined);

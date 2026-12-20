@@ -15,6 +15,8 @@ import type {
   IMemoryDevRuntimeOptions,
 } from './devServer';
 import { addOriginSafely } from './devUtils';
+import { devLoaderSettings } from './devServerLoader';
+import type { IDevLoaderSettings, IManagedDevLoader } from './devServerLoader';
 import type { IIntersectionLimits, IntersectionLimitError } from './errors';
 import { NodeWorkerLoader } from './isolateLoader';
 import type { INodeWorkerLoaderOptions } from './isolateLoader';
@@ -54,6 +56,7 @@ export {
 export type { IIntersectionLimits, TIntersectionLimitCode } from './limits';
 export { NodeWorkerLoader } from './isolateLoader';
 export type { INodeWorkerLoaderOptions } from './isolateLoader';
+export type { IDevLoaderSettings, IManagedDevLoader } from './devServerLoader';
 export { renderIsolateWorkerSource } from './isolateWorkerSource';
 export { NodeProjectDatabase, openNodeSqlStorage, splitSqlStatements } from './nodeSqlStorage';
 export { NodeProjectDatabaseRegistry } from './nodeProjectDatabaseRegistry';
@@ -93,6 +96,8 @@ export interface ICreateDevRuntimeOptions extends Omit<IDevRuntimeOptions, 'load
 
 export interface IStartDevServerOptions extends Omit<IDevServerOptions, 'loader'> {
   readonly loader?: IWorkerLoader;
+  /** The server owns a loader returned by this factory. A supplied loader remains caller-owned. */
+  readonly createLoader?: (settings: IDevLoaderSettings) => IManagedDevLoader;
   readonly limits?: Partial<IIntersectionLimits>;
   readonly loaderOptions?: Omit<INodeWorkerLoaderOptions, 'limits'>;
 }
@@ -241,10 +246,7 @@ export function probePort(port: number, host = '127.0.0.1'): Promise<boolean> {
   });
 }
 
-/**
- * Starts the pure-JS Node dev server with a `NodeWorkerLoader` enforcing strict
- * Cloudflare Workers ∩ VPS intersection limits.
- */
+/** Starts the Node HTTP host. The CLI supplies the native loader factory from its own installation. */
 export async function startDevServer(options: IStartDevServerOptions): Promise<IDevServerHandle> {
   const host = options.host ?? '127.0.0.1';
   const portOrigins = options.port > 0
@@ -254,28 +256,27 @@ export async function startDevServer(options: IStartDevServerOptions): Promise<I
   const handleLimitViolation = createLimitViolationHandler({
     buildStore: options.buildStore,
     loaderOnLimitViolation: options.loaderOptions?.onLimitViolation,
+    onLimitViolation: options.onLimitViolation,
     log: options.log,
   });
-
-  const ownsLoader = !options.loader;
-  const loader = options.loader ?? new NodeWorkerLoader({
-    ...options.loaderOptions,
-    limits: effectiveLimits,
-    onLimitViolation: handleLimitViolation,
-  });
-
+  const settings = { ...options, limits: effectiveLimits, onLimitViolation: handleLimitViolation };
+  if (options.loader) return startNodeDevServer({ ...settings, loader: options.loader });
+  const loader: IManagedDevLoader = options.createLoader
+    ? options.createLoader(devLoaderSettings(effectiveLimits, options.loaderOptions?.maxWarmIsolates, handleLimitViolation))
+    : new NodeWorkerLoader({ ...options.loaderOptions, limits: effectiveLimits, onLimitViolation: handleLimitViolation });
   try {
-    const handle = await startNodeDevServer({ ...options, loader });
+    await loader.ready?.();
+    const handle = await startNodeDevServer({ ...settings, loader });
+    let closing: Promise<void> | undefined;
     return {
       port: handle.port,
       origin: handle.origin,
-      async close(): Promise<void> {
-        await handle.close();
-        await disposeOwnedLoader(ownsLoader, loader);
+      close(): Promise<void> {
+        return closing ??= handle.close().finally(() => loader.dispose());
       },
     };
   } catch (error) {
-    await disposeOwnedLoader(ownsLoader, loader);
+    await loader.dispose();
     throw error;
   }
 }

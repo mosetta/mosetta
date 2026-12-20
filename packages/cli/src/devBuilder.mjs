@@ -14,9 +14,7 @@ import { evaluateModule } from './evaluate.mjs';
 /**
  * Dev build loop: build → watch files → rebuild.
  *
- * It used to live inside the dev provider (`staticServer.mjs`), but serving is now workerd's
- * job and node remains the builder-watcher. So the loop is a thing of its own: `dev.mjs` takes
- * it with no server at all, the test provider — together with its own server.
+ * The CLI publishes each finished build to the Node server's in-memory store.
  *
  * Hooks: `onRebuildStart` — before the build (whoever serves the code takes the lock),
  * `onRebuild(state, { codeChange })` — after a successful one, `onRebuildEnd({ ok, error })` —
@@ -28,7 +26,7 @@ import { evaluateModule } from './evaluate.mjs';
  */
 export async function startDevBuilder({
   root, write = false, quiet = false, fileSystem, engine, frameworkDir,
-  onRebuildStart, onRebuild, onRebuildEnd,
+  onRebuildStart, onRebuild, onRebuildEnd, preflight,
 }) {
   // quiet mutes summaries ([tiles] chatter); build errors go via [esbuild] and stay loud
   const plog = quiet ? silentLog : sectionLog('tiles');
@@ -55,6 +53,7 @@ export async function startDevBuilder({
       catalog: { ...scanCatalog({ fileSystem, root: realRoot, frameworkDir, includeDev: true, log: plog }), framework: frameworkResolutions() },
     });
     const s = await build(realRoot, { mode: 'development', fileSystem, resolver, engine, frameworkDir, buildConfig, log: plog, cache, evaluate: evaluateModule });
+    if (preflight) s.preflight.warnings.push(...preflight(s.fs.files));
     addBuiltPalettePages(s, { fileSystem, root: realRoot });
     if (!hasSomethingToBuild(s)) plog('no tile, prefab or page found: every route answers 404 until there is one — npx mosetta add tile <name>');
     const { hits, misses } = cache.take();

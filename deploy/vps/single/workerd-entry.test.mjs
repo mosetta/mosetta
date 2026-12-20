@@ -30,7 +30,7 @@ before(async () => {
     entryPoints: [join(directory, 'workerd-entry.mjs')],
     bundle: true, minify: true, format: 'esm', platform: 'node', metafile: true,
     banner: { js: 'import {createRequire} from "node:module";const require=createRequire(import.meta.url);' },
-    external: ['./workerd/loader.mjs'], outfile: entry,
+    external: ['@mosetta/node-host'], outfile: entry,
   });
   vpsInputs = Object.keys(metafile.inputs)
     .map(path => path.replaceAll('\\', '/'))
@@ -40,7 +40,10 @@ before(async () => {
   const installed = join(dir, 'node_modules/@mosetta/isolate');
   await cp(join(isolate, 'package.json'), join(installed, 'package.json'));
   await cp(join(isolate, 'src'), join(installed, 'src'), { recursive: true });
-  await cp(join(directory, 'workerd/loader.mjs'), join(dir, 'workerd/loader.mjs'));
+  const host = join(directory, '../../../packages/node-host');
+  const target = join(dir, 'node_modules/@mosetta/node-host');
+  await cp(join(host, 'package.json'), join(target, 'package.json'));
+  await cp(join(host, 'src'), join(target, 'src'), { recursive: true });
   ({ startWorkerdHost, workerPolicy } = await import(pathToFileURL(entry).href));
 });
 after(async () => { if (dir) await rm(dir, { recursive: true }); });
@@ -58,23 +61,23 @@ test('the Node bundle imports the host and shared policy without the legacy work
 test('operator overrides validate resource budgets and the mounted executable', () => {
   assert.deepEqual(workerdOptions({ ...selected, MOSETTA_VPS_RUNTIME: 'workerd' }), workerdOptions(selected));
   assert.deepEqual(workerdOptions({
-    ...selected, MOSETTA_WORKERD_PROCESSES: '3', MOSETTA_WORKERD_CPU_MS: '100',
+    ...selected, MOSETTA_WORKERD_PROCESSES: '3', MOSETTA_WORKERD_MAX_SUBREQUESTS: '80', MOSETTA_WORKERD_CPU_MS: '100',
     MOSETTA_WORKERD_STARTUP_CPU_MS: '1000', MOSETTA_WORKERD_MEMORY_MB: '64',
     MOSETTA_WORKERD_MAX_WARM: '4', MOSETTA_WORKERD_MAX_ACTIVE: '5', MOSETTA_WORKERD_TIMEOUT_MS: '2500',
   }), {
     binary: selected.MOSETTA_WORKERD_BINARY, sha256: selected.MOSETTA_WORKERD_SHA256.toLowerCase(),
-    processes: 3, cpuMs: 100, startupCpuMs: 1000, memoryMb: 64, maxWarm: 4, maxActive: 5, timeoutMs: 2500,
+    processes: 3, maxSubrequests: 80, cpuMs: 100, startupCpuMs: 1000, memoryMb: 64, maxWarm: 4, maxActive: 5, timeoutMs: 2500,
   });
   for (const [k, v] of Object.entries({
     MOSETTA_VPS_RUNTIME: 'unexpected', MOSETTA_WORKERD_BINARY: 'relative/path',
     MOSETTA_WORKERD_SHA256: '0'.repeat(63), MOSETTA_WORKERD_MEMORY_MB: '0',
     MOSETTA_WORKERD_CPU_MS: '0', MOSETTA_WORKERD_STARTUP_CPU_MS: '-1', MOSETTA_WORKERD_PROCESSES: '1.5',
-    MOSETTA_WORKERD_MAX_ACTIVE: '1e3', MOSETTA_WORKERD_TIMEOUT_MS: '0',
+    MOSETTA_WORKERD_MAX_SUBREQUESTS: '-1', MOSETTA_WORKERD_MAX_ACTIVE: '1e3', MOSETTA_WORKERD_TIMEOUT_MS: '0',
   })) assert.throws(() => workerdOptions({ ...selected, [k]: v }), new RegExp(k));
 });
 
 test('the installed loader and bundled executable reject an unverified binary without logging its path', async () => {
-  const { WorkerdLoader } = await import(pathToFileURL(join(dir, 'workerd/loader.mjs')).href);
+  const { WorkerdLoader } = await import(pathToFileURL(join(dir, 'node_modules/@mosetta/node-host/src/index.mjs')).href);
   const loader = new WorkerdLoader({ ...workerdOptions(selected), binary: entry });
   try { await assert.rejects(loader.ready(), /pinned workerd binary/); }
   finally { await loader.dispose(); }
@@ -251,20 +254,20 @@ test('retains the platform budgets and isolates trusted assistant streams within
   assert.deepEqual(workerPolicy({})('site', 'prj:site:app:abcd', request), {});
 });
 
-test('dynamic worker can only reach the public gateway through the VPS host', {
+test('dynamic worker can only reach the public network through the VPS host', {
   skip: !process.env.MOSETTA_WORKERD_BINARY,
 }, async () => {
-  const { WorkerdLoader } = await import('./workerd/loader.mjs');
+  const { WorkerdLoader } = await import('@mosetta/node-host');
   const pool = new WorkerdLoader(workerdOptions(process.env));
   const requests = [];
   // The trusted host captures a fake network. No external connection is made.
-  globalThis.fetch = async (target, init) => {
-    requests.push(String(target));
-    return new Response('fixture', { headers: { 'x-mosetta-egress-url': init.headers.get('x-mosetta-egress-url') } });
+  const publicFetch = async request => {
+    requests.push(request.url);
+    return new Response('fixture');
   };
   let host;
   try {
-    host = await startWorkerdHost(env, pool, { port: 0 });
+    host = await startWorkerdHost(env, pool, { port: 0, publicFetch });
     const stub = pool.load({
       compatibilityDate: '2024-11-01',
       mainModule: 'probe.js',
@@ -282,7 +285,7 @@ test('dynamic worker can only reach the public gateway through the VPS host', {
     const result = await entrypoint.fetch(new Request('https://test.invalid/'));
     assert.equal(result.status, 200);
     assert.deepEqual(await result.json(), [...targets.map(() => 403), 200]);
-    assert.deepEqual(requests, ['http://public-egress:9001/fetch']);
+    assert.deepEqual(requests, ['https://example.org/']);
   } finally {
     try { if (host) await host.close(); else await pool.dispose(); }
     finally { globalThis.fetch = rawFetch; }

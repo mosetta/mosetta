@@ -36,10 +36,7 @@ export abstract class DevRuntimeError extends AppError {
   }
 }
 
-/**
- * Error raised when a dev-runtime isolate violates a strict Cloudflare Workers ∩ VPS
- * (`supabase/edge-runtime`) intersection limit.
- */
+/** Error raised when an application exceeds a dev runtime limit. */
 export class IntersectionLimitError extends DevRuntimeError {
   override readonly code: TIntersectionLimitCode;
 

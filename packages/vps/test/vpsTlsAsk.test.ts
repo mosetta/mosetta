@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { IProjectRecord, ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 import { createVpsMainHandler } from '../src/vpsMainWorker';
+import { hostOnlyLoader } from './hostOnlyLoader';
 import { VPS_TLS_ASK_PATH, handleVpsTlsAsk } from '../src/vpsTlsAsk';
 
 const BASE_CONFIG = {
@@ -243,7 +244,7 @@ describe('createVpsMainHandler TLS ask & custom domain routing', () => {
         'paused.acme.com': 'p-3',
       },
     });
-    const handler = createVpsMainHandler(baseEnv, { registryDb: db });
+    const handler = createVpsMainHandler(baseEnv, { loader: hostOnlyLoader(), registryDb: db });
 
     expect((await handler(new Request(`http://edge-runtime:9000${VPS_TLS_ASK_PATH}?domain=mosetta.localhost`))).status).toBe(200);
     expect((await handler(new Request(`http://edge-runtime:9000${VPS_TLS_ASK_PATH}?domain=demo.apps.mosetta.localhost`))).status).toBe(200);
@@ -271,7 +272,7 @@ describe('createVpsMainHandler TLS ask & custom domain routing', () => {
         'shop.acme.com': 'p-2',
       },
     });
-    const handler = createVpsMainHandler(baseEnv, { registryDb: db });
+    const handler = createVpsMainHandler(baseEnv, { loader: hostOnlyLoader(), registryDb: db });
 
     // Custom domain reaches platformHost.handlePlatformRequest -> servePlatformProject (proven by host OAuth discovery).
     const discovery = await handler(new Request('https://shop.acme.com/.well-known/oauth-protected-resource'));

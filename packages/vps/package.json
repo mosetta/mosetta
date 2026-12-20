@@ -3,7 +3,7 @@
   "version": "0.0.18",
   "private": true,
   "license": "MIT",
-  "description": "Layer 1 VPS runtime adapter for Mosetta with a Node.js host, bounded workerd pool, HTTP capability bridge, unified multi-host main worker, in-memory rate limiter, and opt-in local OIDC dev identity provider.",
+  "description": "Layer 1 VPS runtime adapter for Mosetta with a Node.js host, injected workerd pool, unified multi-host main worker, in-memory rate limiter, and opt-in local OIDC dev identity provider.",
   "type": "module",
   "files": [
     "src",
@@ -13,6 +13,7 @@
     ".": "./src/vps.ts"
   },
   "dependencies": {
+    "@mosetta/node-host": "workspace:*",
     "@mosetta/auth-service": "workspace:*",
     "@mosetta/backup": "workspace:*",
     "@mosetta/cluster-nats": "workspace:*",
@@ -36,7 +37,6 @@
     "esbuild": "^0.24"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "bundle": "node scripts/bundle.mjs"
+    "typecheck": "tsc --noEmit"
   }
 }

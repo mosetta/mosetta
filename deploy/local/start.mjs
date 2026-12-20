@@ -142,7 +142,6 @@ function ensureLocalEnv() {
     'BUILDER_URL=http://builder:8080',
     'BUILDER_VERSION=0.0.14',
     'MOSETTA_WORKERD_MAX_WARM=8',
-    'EDGE_EGRESS_PORT=9001',
     `CABINET_PROJECT=${crypto.randomUUID()}`,
     '',
   ].join('\n');

@@ -64,21 +64,6 @@ export function isLoopbackHost(hostname: string): boolean {
   return LOOPBACK_HOSTS.has(hostname.toLowerCase());
 }
 
-function isLoopbackAddress(address: string | null | undefined): boolean {
-  if (!address) return true;
-  const trimmed = address.trim().toLowerCase();
-  return trimmed === '127.0.0.1' || trimmed === '::1' || trimmed === '::ffff:127.0.0.1';
-}
-
-export function isLoopbackCapabilityRequest(request: Request, url: URL): boolean {
-  if (!isLoopbackHost(url.hostname)) return false;
-  const realIp = request.headers.get('x-real-ip');
-  if (realIp && !isLoopbackAddress(realIp)) return false;
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded && !isLoopbackAddress(forwarded.split(',')[0])) return false;
-  return true;
-}
-
 export function hostIdentityDiscoveryFor(
   request: Request,
   issuerRaw: string | undefined,

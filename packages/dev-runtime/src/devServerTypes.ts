@@ -109,6 +109,7 @@ export interface IDevRuntimeOptions {
   readonly providersJson?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
   readonly loader?: IWorkerLoader;
+  readonly publicFetch?: (request: Request) => Promise<Response>;
   readonly limits?: Partial<IIntersectionLimits>;
   readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
   readonly log?: (line: string) => void;
@@ -145,6 +146,8 @@ export interface IMemoryDevRuntimeHandle extends IDevRuntimeHandle {
 
 export interface IDevServerOptions extends Omit<IDevRuntimeOptions, 'origin' | 'loader'> {
   readonly port: number;
+  /** Build the registry after listen(0) has assigned the public loopback origin. */
+  readonly providersForOrigin?: (origin: string) => string;
   readonly host?: string;
   readonly loader: IWorkerLoader;
 }

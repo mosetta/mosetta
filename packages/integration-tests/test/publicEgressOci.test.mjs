@@ -1,69 +1,112 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { setTimeout as pause } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
-import { renderDenoGuardSource } from '../../vps/src/denoGuardTemplate.ts';
-import { WarmIsolatePool } from '../../vps/src/isolatePool.ts';
 
-const docker = promisify(execFile);
-const edgeImage = process.env.MOSETTA_TEST_EDGE_IMAGE;
-const proxy = fileURLToPath(new URL('../../../deploy/vps/public-egress.mjs', import.meta.url));
+const run = promisify(execFile);
+const image = process.env.MOSETTA_TEST_RUNTIME_IMAGE;
 
-it.skipIf(!edgeImage)('enforces the real native worker network allowlist while the scoped RPC works', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'mosetta-egress-'));
-  const name = 'mosetta-egress-test-' + randomUUID();
-  const compose = (...args) => docker('docker', ['compose', '-p', name, '-f', join(dir, 'compose.json'), ...args]);
+const guest = `
+  import { connect } from 'cloudflare:sockets';
+
+  export default {
+    async fetch(_request, _env, ctx) {
+      const { port, bindings } = ctx.props;
+      const response = await fetch('http://127.0.0.1:' + port + '/guest');
+      await response.body?.cancel();
+
+      let tcpOpened = false;
+      try {
+        const socket = connect({ hostname: '127.0.0.1', port });
+        socket.closed.catch(() => {});
+        await socket.opened;
+        tcpOpened = true;
+        await socket.close();
+      } catch {
+        // A denied socket may throw during connect or reject the opened promise.
+      }
+
+      const result = await bindings.DATABASE.query('SELECT ?', [42]);
+      const secret = await bindings.SECRETS.get('DEMO');
+      return Response.json({ status: response.status, tcpOpened, value: result.rows[0][0], secret });
+    },
+  };
+`;
+
+const probe = `
+  import assert from 'node:assert/strict';
+  import { once } from 'node:events';
+  import { readFileSync } from 'node:fs';
+  import { createServer } from 'node:http';
+  import { WorkerdLoader } from '@mosetta/node-host';
+  import { startWorkerdHost } from './deploy/vps/single/workerd-entry.mjs';
+
+  setTimeout(() => process.exit(1), 35_000).unref();
+  const binary = '/opt/mosetta/workerd';
+  const sha256 = readFileSync(binary + '.sha256', 'utf8').trim().split(' ')[0];
+  const loader = new WorkerdLoader({ binary, sha256, processes: 1, timeoutMs: 10_000 });
+  const calls = [];
+  let connections = 0;
+  let host;
+  const server = createServer((_req, res) => res.end('reachable'));
+  server.on('connection', () => { connections++; });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   try {
-    mkdirSync(join(dir, 'main'));
-    mkdirSync(join(dir, 'user'));
-    let opts;
-    const pool = new WarmIsolatePool({ host: { createUserWorker: async (created) => { opts = created; return {}; } },
-      materializer: { materialize: async () => undefined }, capPort: 9001, isolatesDir: '/fixture', maxWarmIsolates: 1, memoryLimitMb: 128, workerTimeoutMs: 15_000 });
-    await pool.getOrCreate('normal-worker', () => ({}), false);
-    writeFileSync(join(dir, 'main/index.ts'), `
-      Deno.serve(async (req) => {
-        const path = new URL(req.url).pathname;
-        if (path === '/ready') return new Response('ok');
-        if (path === '/__mosetta_vps_cap__' && req.method === 'POST') return new Response('fixture capsule');
-        const worker = await EdgeRuntime.userWorkers.create(${JSON.stringify({ ...opts, servicePath: '/fixture/user' })});
-        return worker.fetch(req);
-      });`);
-    writeFileSync(join(dir, 'user/__mosetta_guard.ts'), renderDenoGuardSource({ capPort: 9001, publicReadOrigins: [], publicReadToken: 'fixture' }));
-    // This address belongs only to the fixture's static responder. Check the actual operation:
-    // Deno.permissions.query() in the pinned Supabase build reports granted for both hosts.
-    writeFileSync(join(dir, 'user/index.ts'), `
-      import { capFetch } from './__mosetta_guard.ts';
-      Deno.serve(async () => {
-        const cap = await capFetch({method:'POST'});
-        let decision;
-        try { const conn = await Deno.connect({hostname:'127.0.0.1',port:9000}); conn.close(); decision = 'allowed'; }
-        catch (error) { decision = error.name; }
-        return Response.json({ cap: await cap.text(), decision });
-      });`);
-    writeFileSync(join(dir, 'compose.json'), JSON.stringify({
-      services: {
-        'public-egress': { image: process.env.MOSETTA_TEST_NODE_IMAGE ?? 'node:24-alpine', command: ['node', '/app/public-egress.mjs'],
-          networks: ['egress-link', 'egress-internet'], user: '1000:1000', read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], volumes: [proxy + ':/app/public-egress.mjs:ro'] },
-        'edge-runtime': { image: edgeImage, command: ['start', '--main-service', '/fixture/main', '--port', '9000'], depends_on: ['public-egress'],
-          volumes: [dir + ':/fixture:ro'], networks: ['test-edge', 'egress-link'], ports: ['127.0.0.1::9000'] },
+    // Loopback remains accessible with --network none. Count TCP connections too,
+    // including attempts that never send an HTTP request.
+    const { port } = server.address();
+    const control = await fetch('http://127.0.0.1:' + port + '/host', { headers: { connection: 'close' } });
+    assert.equal(await control.text(), 'reachable');
+    assert.equal(connections, 1);
+    host = await startWorkerdHost({ PLATFORM_DOMAIN: 'test.invalid' }, loader, { port: 0 });
+    const worker = loader.load({
+      compatibilityDate: '2026-09-01',
+      mainModule: 'probe.js',
+      modules: { 'probe.js': ${JSON.stringify(guest)} },
+    });
+    const bindings = {
+      DATABASE: {
+        query(sql, params) {
+          calls.push([sql, params]);
+          return { rows: [[params[0]]] };
+        },
       },
-      networks: { 'egress-link': { internal: true }, 'egress-internet': {}, 'test-edge': {} },
-    }));
-    await compose('up', '--detach', '--pull', 'never');
-    const address = 'http://' + (await compose('port', 'edge-runtime', '9000')).stdout.trim();
-    for (let attempt = 0; attempt < 80; attempt++) {
-      if (await fetch(address + '/ready').then((r) => r.ok, () => false)) break;
-      await pause(125);
-    }
-    const result = await fetch(address + '/check', { signal: AbortSignal.timeout(20_000) });
-    expect(await result.json()).toEqual({ cap: 'fixture capsule', decision: 'NotCapable' });
+      SECRETS: {
+        get(key) {
+          calls.push(key);
+          return 'fixture';
+        },
+      },
+    };
+    const handler = worker.getEntrypoint(undefined, { props: { port, bindings } });
+    const result = await handler.fetch(new Request('https://test.invalid/check'));
+    assert.equal(result.status, 200);
+    const reply = await result.json();
+    console.log(JSON.stringify({ reply, calls, connections }));
   } finally {
-    await compose('down', '--volumes').catch(() => undefined);
-    rmSync(dir, { recursive: true, force: true });
+    if (host) await host.close();
+    else await loader.dispose();
+    server.close();
+    server.closeAllConnections();
+  }
+`;
+
+it.skipIf(!image)('blocks guest loopback HTTP and TCP while allowing scoped database and secret calls', async () => {
+  const name = 'mosetta-egress-test-' + randomUUID();
+  const args = [
+    'run', '--rm', '--pull=never', '--name', name, '--network', 'none', '--read-only',
+    '--tmpfs', '/tmp:rw,size=128m', '--entrypoint', 'node', image, '--input-type=module', '--eval', probe,
+  ];
+  try {
+    const { stdout } = await run('docker', args, { timeout: 45_000 });
+    expect(JSON.parse(stdout)).toEqual({
+      reply: { status: 403, tcpOpened: false, value: 42, secret: 'fixture' },
+      calls: [['SELECT ?', [42]], 'DEMO'],
+      connections: 1,
+    });
+  } catch (error) {
+    if (error.killed) await run('docker', ['kill', name], { timeout: 5000 }).catch(() => undefined);
+    throw error;
   }
 }, 60_000);

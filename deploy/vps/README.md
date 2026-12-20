@@ -47,10 +47,10 @@ docker restart -t 45 mosetta
 
 The CLI talks to a token-protected API on 127.0.0.1:9002. GET /status reports processes,
 limits, sqldBytes, cacheBytes and diskFreeBytes. GET /config reads infrastructure settings.
-POST /config accepts a JSON patch for OIDC, TLS, cache size, public origins, egress,
+POST /config accepts a JSON patch for OIDC, TLS, cache size, public origins,
 builder and telemetry URLs. Changes take effect on restart. Environment variables take
-precedence. Keep ports 8080–8082 and 9000–9004 private. User workers have only the
-egress destination on 127.0.0.1:9001. Use `EGRESS_URL` for an external compatible HTTP proxy.
+precedence. Keep ports 8080–8082 and 9000–9004 private.
+Remove any legacy `EGRESS_URL` override before upgrading. The supervisor rejects it to prevent silent policy changes.
 `MOSETTA_TLS=off` serves HTTP behind a TLS-terminating ingress that preserves Host.
 Browser origins still use HTTPS.
 
@@ -362,11 +362,12 @@ docker compose -f deploy/vps/docker-compose.yml --profile backup run --rm \
 > and `deploy/vps/.env` (`SECRETS_KEY` decrypts sealed project secrets). For second-level RPO on `sqld`,
 > you can additionally enable `LIBSQL_BOTTOMLESS_*` S3 WAL replication in `docker-compose.yml`.
 
-Public HTTP requests from MCP tools and server tiles use the `public-egress` sidecar.
-Its dedicated Docker network listener defaults to port 9001 (`EDGE_EGRESS_PORT`). Native user-worker
-network permissions allow only the sidecar hostname and port. It has a separate network namespace and shares no project service network. The listener forwards the capability RPC to its
-fixed host path and resolves every external redirect separately. The outbound socket
-uses the checked public IP and verifies TLS against the original hostname.
+Public HTTP requests from MCP tools and server tiles share a [Node transport](../../packages/node-host/README.md).
+It checks every DNS answer, pins the connection to an approved IP and retains the original hostname for TLS.
+A redirect to a new origin drops credentials. Internal database, file and secret operations use scoped RPC.
+There is no public network proxy listener. After a successful upgrade remove the retired public-egress
+container using the previous Compose configuration. Keep the previous image and matching configuration
+for [rollback](workerd/README.md).
 
 ## Storage Garbage Collection
 

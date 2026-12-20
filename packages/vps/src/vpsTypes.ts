@@ -6,9 +6,7 @@ import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { IS3Credentials } from '@mosetta/stores';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import type { IDevIdp } from './devIdp';
-import type { IEdgeRuntimeHost } from './edgeRuntimeLoader';
 
-export const VPS_CAPABILITY_PATH = '/__mosetta_vps_cap__';
 export const VPS_HEALTH_PATH = '/__mosetta_vps_health__';
 
 /** Standard VPS / local-docker environment contract shared with `deploy/vps` and `deploy/local`. */
@@ -71,14 +69,9 @@ export interface IVpsEnv {
   readonly BUILDER_URL?: string;
   readonly PALETTE_FRAMEWORK_VERSION?: string;
   readonly BUILDER_VERSION?: string;
-  readonly EDGE_ISOLATES_DIR?: string;
-  readonly EDGE_MAX_WARM_ISOLATES?: string;
   readonly EDGE_HTML_CACHE_DIR?: string;
   readonly EDGE_HTML_CACHE_MAX_MB?: string;
-  readonly EGRESS_HOST?: string;
-  readonly EGRESS_PORT?: string;
   readonly VPS_SUPERVISOR_TOKEN?: string;
-  readonly EDGE_EGRESS_PORT?: string;
   readonly CABINET_PROJECT?: string;
   readonly CABINET_SITE?: string;
   readonly LANDING_SITE?: string;
@@ -103,7 +96,6 @@ export interface IVpsEnv {
   readonly CLOUDFLARE_ACCOUNT_ID?: string;
   readonly PUBLIC_SCHEME?: 'http' | 'https';
   readonly ALLOW_INSECURE_ENDPOINTS?: string;
-  readonly PORT?: string;
 }
 
 export interface IVpsNamespaceDatabasePool {
@@ -112,18 +104,18 @@ export interface IVpsNamespaceDatabasePool {
   deleteNamespace?(projectId: string): Promise<void>;
 }
 
-/** The VPS host owns the loader lifetime. Only HTTP-based bridges need the loopback endpoint. */
+/** The VPS host owns the injected loader and releases it on shutdown. */
 export interface IVpsWorkerLoader extends IWorkerLoader {
-  /** Set once by the trusted host. Serves public assets and routes other traffic via the egress gateway. */
+  /** Set once by the trusted host. Serves public assets and applies the outbound network policy. */
   setPublicFetch?(transport: (request: Request) => Promise<Response>): void;
-  handleCapabilityRequest?(request: Request): Promise<Response>;
   dispose(): void | Promise<void>;
 }
 
-/** Injectable runtime overrides for testing or custom embeddings of `createVpsMainHandler`. */
-export interface IVpsRuntime {
-  readonly loader?: IVpsWorkerLoader;
-  readonly edgeHost?: IEdgeRuntimeHost;
+/** Host-owned loader and optional overrides for a VPS installation. */
+export interface IVpsRuntime<TLoader extends IVpsWorkerLoader = IVpsWorkerLoader> {
+  readonly loader: TLoader;
+  /** Public network transport for guests, distinct from the host's internal fetch implementation. */
+  readonly publicFetch?: (request: Request) => Promise<Response>;
   readonly registryDb?: ISqlDatabase;
   readonly registryRpc?: IDatabaseRpc;
   readonly appDbPool?: IVpsNamespaceDatabasePool;

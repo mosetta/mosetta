@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fetchExternal, publicAddress, resolvePublic } from '../../../deploy/vps/public-egress.mjs';
+import { fetchExternal, publicAddress, resolvePublic } from '@mosetta/node-host/network';
 
 const publicIp = { address: '93.184.216.34', family: 4 };
 const result = (statusCode, location) => ({ statusCode, headers: location ? { location } : {}, destroy: vi.fn() });

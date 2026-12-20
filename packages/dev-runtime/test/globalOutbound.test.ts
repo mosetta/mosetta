@@ -50,8 +50,12 @@ describe('dev worker globalOutbound', () => {
   it('only supplies the local fetcher when outbound is omitted, for both get and load', async () => {
     const loader = new NodeWorkerLoader();
     const localFetch = vi.fn(() => Promise.resolve(new Response('local')));
+    const publicFetch = vi.fn(() => Promise.resolve(new Response('public')));
+    const onLimitViolation = vi.fn();
     const wrapped = wrapLoaderWithLocalOutbound(loader, {
       localOrigins: new Set([origin]),
+      publicFetch,
+      onLimitViolation,
       resolvedLimits: resolveIntersectionLimits(),
       getState: () => ({ worker: null, registry: null, localFetch }),
     });
@@ -66,6 +70,12 @@ describe('dev worker globalOutbound', () => {
       const custom = { fetch: () => Promise.resolve(new Response('custom')) };
       expect(await invoke(wrapped.load!({ ...source, globalOutbound: custom }))).toEqual(['custom', 'custom']);
       expect(localFetch).toHaveBeenCalledTimes(4);
+      expect(publicFetch).not.toHaveBeenCalled();
+      await expect(invoke(wrapped.load!(code('http://127.0.0.1/')))).rejects.toThrow(/Blocked internal/);
+      expect(onLimitViolation).toHaveBeenCalledOnce();
+      expect(publicFetch).not.toHaveBeenCalled();
+      expect(await invoke(wrapped.load!(code('https://outside.test/')))).toEqual(['public', 'public']);
+      expect(publicFetch).toHaveBeenCalledTimes(2);
     } finally {
       await loader.dispose();
     }

@@ -5,7 +5,7 @@ const fields = [
   'PLATFORM_DOMAIN', 'PROJECTS_DOMAIN', 'MOSETTA_TLS', 'PUBLIC_SCHEME', 'OIDC_ISSUER', 'OIDC_CLIENT_ID',
   'S3_ENDPOINT', 'S3_REGION', 'S3_BUCKET_STATE', 'S3_BUCKET_PROJECTS', 'S3_BUCKET_CODE', 'S3_BUCKET_CODE_PRIVATE',
   'S3_BUCKET_CDN', 'FS_CACHE_MAX_MB', 'SQLD_URL', 'SQLD_ADMIN_URL', 'SQLD_NAMESPACE_URL',
-  'CODE_PUBLIC_ORIGIN', 'CDN_PUBLIC_ORIGIN', 'EGRESS_URL', 'BUILDER_URL', 'TELEMETRY_INGEST_URL',
+  'CODE_PUBLIC_ORIGIN', 'CDN_PUBLIC_ORIGIN', 'BUILDER_URL', 'TELEMETRY_INGEST_URL',
 ];
 const secretFields = [
   'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'SQLD_AUTH_TOKEN', 'SQLD_ADMIN_AUTH_TOKEN', 'OIDC_CLIENT_SECRET',
@@ -49,6 +49,7 @@ function select(env, keys) {
 
 export function configuration(input, state) {
   const env = { ...state?.config, ...state?.secrets, ...input };
+  if (env.EGRESS_URL) throw new Error('Remove EGRESS_URL before using host-managed public fetch');
   const secrets = { ...(state?.secrets ?? generateSecrets()), ...select(env, secretFields) };
   const config = {
     S3_BUCKET_PROJECTS: 'mosetta-projects', S3_BUCKET_CODE: 'mosetta-code',
@@ -70,7 +71,7 @@ export function configuration(input, state) {
   if (config.OIDC_ISSUER && (!config.OIDC_CLIENT_ID || !secrets.OIDC_CLIENT_SECRET)) throw new Error('Incomplete OIDC configuration');
   if (env.SQLD_URL && env.SQLD_PRIMARY_GRPC_URL) throw new Error('Select one database mode');
   if (!/^\d+$/.test(config.FS_CACHE_MAX_MB)) throw new Error('Invalid cache limit');
-  for (const k of ['SQLD_URL', 'SQLD_ADMIN_URL', 'S3_ENDPOINT', 'EGRESS_URL', 'OIDC_ISSUER']) {
+  for (const k of ['SQLD_URL', 'SQLD_ADMIN_URL', 'S3_ENDPOINT', 'OIDC_ISSUER']) {
     if (!config[k]) continue;
     const url = new URL(config[k]);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Invalid ' + k);
@@ -91,11 +92,8 @@ export function storageConfig(env) {
 export function runtimeEnv(env, secrets, supervisorToken) {
   const domain = env.PLATFORM_DOMAIN;
   const scheme = env.PUBLIC_SCHEME || 'https';
-  const egress = new URL(env.EGRESS_URL || 'http://127.0.0.1:9001');
-  if (egress.protocol !== 'http:' || egress.pathname !== '/') throw new Error('EGRESS_URL must be an HTTP origin');
   const runtime = {
     ...env, PORT: '9000', PUBLIC_SCHEME: scheme, VPS_SUPERVISOR_TOKEN: supervisorToken,
-    EGRESS_HOST: egress.hostname, EGRESS_PORT: egress.port || '80',
     OPERATOR_PERMISSION: env.OPERATOR_PERMISSION || '@mosetta/platform.operate',
     IDENTITY_AUDIENCE: env.IDENTITY_AUDIENCE || 'mosetta:vps',
     S3_INTERNAL_ENDPOINT: 'http://127.0.0.1:9003', S3_MUTABLE_OBJECTS_SQL: '1',

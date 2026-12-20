@@ -19,7 +19,6 @@
     "test": "pnpm run check && pnpm run test:integration && pnpm run test:integration:exclusive",
     "release:version": "changeset version && pnpm install --lockfile-only",
     "release:publish": "pnpm -r publish",
-    "vps:bundle": "node packages/vps/scripts/bundle.mjs",
     "vps:backup:bundle": "node packages/backup/scripts/bundleCli.mjs",
     "dev:platform": "node deploy/local/start.mjs",
     "dev:platform:down": "docker compose -f deploy/vps/docker-compose.yml -f deploy/local/docker-compose.local.yml down",
@@ -47,6 +46,7 @@
   },
   "packageManager": "pnpm@9.15.9",
   "devDependencies": {
+    "@mosetta/node-host": "workspace:*",
     "@anthropic-ai/sdk": "0.137.0",
     "@changesets/cli": "^2.31.1",
     "@stylistic/eslint-plugin": "^5.5.0",

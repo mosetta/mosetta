@@ -44,7 +44,7 @@ export function writeWorkerdConfig({
   staticDir = null, appRoot = null, contentRoot = null, providersJson = null,
   contentProfile = null,
 }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-workerd-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `mosetta-workerd-${process.env.MOSETTA_TEST_WORKERD_RUN ?? 'fixture'}-`));
   fs.writeFileSync(path.join(dir, 'worker.js'), workerCode);
   // where the project's database lives between runs (workerd wants the folder there already)
   const databaseDir = appRoot ? path.join(appRoot, '.mosetta', 'database') : null;

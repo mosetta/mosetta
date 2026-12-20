@@ -31,7 +31,7 @@ FROM dependencies AS host-build
 COPY deploy/vps/single/workerd-entry.mjs deploy/vps/single/worker-command.mjs ./deploy/vps/single/
 RUN packages/vps/node_modules/.bin/esbuild deploy/vps/single/workerd-entry.mjs --platform=node --bundle --format=esm --minify \
   --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);' \
-  --external:./workerd/loader.mjs --outfile=/opt/workerd-entry.mjs
+  --external:@mosetta/node-host --outfile=/opt/workerd-entry.mjs
 
 FROM dependencies AS build
 COPY deploy/vps/build-seeds.mjs ./deploy/vps/
@@ -40,7 +40,7 @@ RUN node deploy/vps/build-seeds.mjs /opt/mosetta-seed \
 COPY deploy/vps ./deploy/vps
 RUN packages/vps/node_modules/.bin/esbuild deploy/vps/single/supervisor.mjs --platform=node --bundle --format=esm --minify \
   --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);' \
-  --external:../init/entrypoint.mjs --external:../public-egress.mjs --outfile=/app/deploy/vps/single/run.mjs \
+  --external:../init/entrypoint.mjs --outfile=/app/deploy/vps/single/run.mjs \
  && packages/vps/node_modules/.bin/esbuild deploy/vps/seed-release.mjs --bundle --platform=node --format=esm --outfile=/opt/seed-release.mjs
 
 FROM caddy:2-alpine AS web
@@ -52,8 +52,10 @@ COPY --from=web /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificate
 ARG TARGETARCH
 COPY --from=workerd-native --chmod=755 /$TARGETARCH/workerd /$TARGETARCH/workerd.guard /opt/mosetta/
 COPY --from=workerd-native /$TARGETARCH/workerd.sha256 /opt/mosetta/
-COPY packages/isolate ./node_modules/@mosetta/isolate
-COPY deploy/vps/single/workerd/loader.mjs ./deploy/vps/single/workerd/
+COPY packages/isolate/package.json ./node_modules/@mosetta/isolate/
+COPY packages/isolate/src ./node_modules/@mosetta/isolate/src/
+COPY packages/node-host/package.json ./node_modules/@mosetta/node-host/
+COPY packages/node-host/src ./node_modules/@mosetta/node-host/src/
 COPY --from=host-build /opt/workerd-entry.mjs ./deploy/vps/single/
 ENTRYPOINT ["node", "/app/deploy/vps/single/workerd-entry.mjs"]
 
@@ -63,7 +65,7 @@ COPY --from=sql /bin/sqld /usr/local/bin/
 COPY --from=web /usr/bin/caddy /usr/local/bin/
 COPY --from=build /opt/mosetta-seed /opt/mosetta-seed
 COPY packages/tenancy/migrations ./migrations
-COPY deploy/vps/build-seeds.mjs deploy/vps/seed.mjs deploy/vps/seed-mutable-objects.mjs deploy/vps/garage-reader.mjs deploy/vps/template-theme.json deploy/vps/public-egress.mjs ./deploy/vps/
+COPY deploy/vps/build-seeds.mjs deploy/vps/seed.mjs deploy/vps/seed-mutable-objects.mjs deploy/vps/garage-reader.mjs deploy/vps/template-theme.json ./deploy/vps/
 COPY deploy/vps/init/entrypoint.mjs ./deploy/vps/init/
 COPY packages/vps/src/garagePublicReader.mjs packages/vps/src/mutableObjectKeys.mjs ./packages/vps/src/
 COPY packages/sqlite-http/src/mutableObjects.mjs ./packages/sqlite-http/src/

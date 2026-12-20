@@ -13,6 +13,9 @@ importers:
 
   .:
     devDependencies:
+      '@mosetta/node-host':
+        specifier: workspace:*
+        version: link:packages/node-host
       '@anthropic-ai/sdk':
         specifier: 0.137.0
         version: 0.137.0(zod@3.25.76)
@@ -263,6 +266,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@mosetta/node-host':
+        specifier: workspace:*
+        version: link:../node-host
       '@mosetta/build':
         specifier: workspace:*
         version: link:../build
@@ -284,6 +290,9 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
+      acorn:
+        specifier: ^8.19.0
+        version: 8.19.0
       chokidar:
         specifier: ^4.0.3
         version: 4.0.3
@@ -466,6 +475,9 @@ importers:
 
   packages/integration-tests:
     dependencies:
+      '@mosetta/node-host':
+        specifier: workspace:*
+        version: link:../node-host
       '@mosetta/build':
         specifier: workspace:*
         version: link:../build
@@ -995,6 +1007,9 @@ importers:
 
   packages/vps:
     dependencies:
+      '@mosetta/node-host':
+        specifier: workspace:*
+        version: link:../node-host
       '@mosetta/auth-service':
         specifier: workspace:*
         version: link:../auth-service

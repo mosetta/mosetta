@@ -39,7 +39,7 @@ interface IInternalDevRuntimeOptions {
   readonly archiveBindings?: Pick<IDevEnv, 'DEV_ARCHIVE' | 'DEV_ARCHIVE_MEDIA'>;
   readonly loader?: IWorkerLoader;
   readonly ownsLoader?: boolean;
-  readonly localOutbound?: boolean;
+  readonly publicFetch?: (request: Request) => Promise<Response>;
   readonly limits?: Partial<IIntersectionLimits>;
   readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
   readonly databaseDir: string;
@@ -136,14 +136,13 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
   addOriginSafely(localOrigins, providerOrigin);
 
   let stateRef: IDevRuntimeState | null = null;
-  const effectiveLoader = options.localOutbound
-    ? wrapLoaderWithLocalOutbound(loader, {
-      localOrigins,
-      resolvedLimits: resolveIntersectionLimits(options.limits),
-      getState: () => stateRef,
-      onLimitViolation: options.onLimitViolation,
-    })
-    : loader;
+  const effectiveLoader = wrapLoaderWithLocalOutbound(loader, {
+    localOrigins,
+    publicFetch: options.publicFetch,
+    resolvedLimits: resolveIntersectionLimits(options.limits),
+    getState: () => stateRef,
+    onLimitViolation: options.onLimitViolation,
+  });
 
   const shutdownController = new AbortController();
   let projectDatabase: NodeProjectDatabase | null = null;
@@ -197,10 +196,8 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
   }
 }
 
-export async function createNodeDevRuntimeWithOutbound(
-  options: IDevRuntimeOptions,
-  localOutbound: boolean,
-): Promise<IDevRuntimeHandle> {
+/** Creates the shared request handler for the HTTP and portless development hosts. */
+export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise<IDevRuntimeHandle> {
   if (!options.buildStore && !options.staticDir) {
     throw new DevServerConfigError('MISSING_STATIC_SOURCE', 'createNodeDevRuntime requires either buildStore or staticDir');
   }
@@ -216,7 +213,7 @@ export async function createNodeDevRuntimeWithOutbound(
     providersJson: options.providersJson,
     appRoot: options.appRoot,
     loader: options.loader,
-    localOutbound,
+    publicFetch: options.publicFetch,
     limits: options.limits,
     onLimitViolation: options.onLimitViolation,
     buildStore: options.buildStore,
@@ -230,13 +227,6 @@ export async function createNodeDevRuntimeWithOutbound(
       secrets: createDiskFetcher(path.join(options.appRoot, '.mosetta'), { writable: false }),
     },
   });
-}
-
-/**
- * Creates a completely portless pure-JS Node dev runtime (`Request -> Response`, zero bound TCP ports).
- */
-export function createNodeDevRuntime(options: IDevRuntimeOptions): Promise<IDevRuntimeHandle> {
-  return createNodeDevRuntimeWithOutbound(options, true);
 }
 
 /**
@@ -267,7 +257,6 @@ export async function createMemoryDevRuntime(
     contentProfile,
     loader,
     ownsLoader,
-    localOutbound: true,
     limits: options.limits,
     onLimitViolation: options.onLimitViolation ?? options.loaderOptions?.onLimitViolation,
     databaseDir: ':memory:',

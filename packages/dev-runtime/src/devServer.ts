@@ -1,5 +1,4 @@
-// Pure-JS Node 22+/24 single-port dev server request pipeline and public runtime exports.
-// Zero `cloudflare:workers`, zero `DurableObject`, zero `WorkerEntrypoint`, zero `workerd`.
+// Node owns the single-port dev server. The selected IWorkerLoader executes application code.
 import { disabledAtPath } from '@mosetta/host-platform/dev-palettes';
 import { databaseThrough } from '@mosetta/server/database';
 import { devPathOf } from '@mosetta/server/devContent';

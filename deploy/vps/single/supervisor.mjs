@@ -7,7 +7,6 @@ import { HranaSqlDatabase } from '../../../packages/sqlite-http/src/hranaDatabas
 import { LocalCredentials } from '../../../packages/auth-service/src/local/localCredentials.ts';
 import { deriveLocalPassword } from '../../../packages/auth-service/src/local/nodeScrypt.ts';
 import { runInit } from '../init/entrypoint.mjs';
-import { egressServer } from '../public-egress.mjs';
 import { configuration, readJson, runtimeEnv, storageConfig, token, writeJson } from './config.mjs';
 import { control, wizard } from './control.mjs';
 import { databaseEnv, limits, namespaceRouter } from './sqld.mjs';
@@ -156,7 +155,6 @@ async function boot(input, previous, owner) {
     if (remote?.active && JSON.stringify(previous) !== JSON.stringify(state)) await persist(state);
     else local(state);
   }
-  if (!env.EGRESS_URL) await listen(egressServer('127.0.0.1'), 9001);
   writeFileSync('/run/mosetta.token', secret, { mode: 0o600 });
   const status = () => ({
     mode: external ? 'external' : replica ? 'replica' : 'primary',

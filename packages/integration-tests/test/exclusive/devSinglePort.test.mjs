@@ -20,12 +20,11 @@ import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
 import { artifactKeyOf, entityDirOf } from '../../../build/src/moduleName.mjs';
 import { probePort } from '../harness/workerd.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
-import { freePort } from '../harness/freePort.mjs';
 import { signedFetch } from '../harness/sign.mjs';
 import { devEditorSession } from '../harness/devEditorSession.mjs';
 import { readThreeTierCatalogFromMemFs } from '../helpers/threeTierFixture.mjs';
@@ -35,6 +34,8 @@ const root = path.join(here, '..', 'fixtures', 'renderapp');
 const cssFile = path.join(root, 'tiles', 'hello', 'hello.styles.css');
 const componentFile = path.join(root, 'tiles', 'hello', 'hello.component.tsx');
 const PROBE = 'tmpprobe'; // temporary content entity: created and removed through the channel itself
+const runtime = process.env.MOSETTA_WORKERD_BINARY || process.env.MOSETTA_WORKERD_SHA256
+  ? 'workerd' : process.env.MOSETTA_DEV_RUNTIME ?? 'node';
 
 function cssUrlOf(name) {
   return `/${artifactKeyOf(`@fixture/renderapp@0.0.1/${name}/component`, 'css')}`;
@@ -68,7 +69,7 @@ async function waitFor(what, cond, timeoutMs = 15000) {
   }
 }
 
-describe('dev single port', () => {
+describe(`dev single port (${runtime})`, () => {
   let cssOriginal = null;
   let componentOriginal = null;
   let port = 0;
@@ -112,10 +113,13 @@ describe('dev single port', () => {
   beforeAll(async () => {
     cssOriginal = fs.readFileSync(cssFile, 'utf8');
     componentOriginal = fs.readFileSync(componentFile, 'utf8');
-    port = await freePort();
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-devsingle-content-'));
     for (const name of ['pages', 'prefabs']) if (fs.existsSync(path.join(root, name))) fs.cpSync(path.join(root, name), path.join(contentRoot, name), { recursive: true });
-    dev = await startDev({ root, contentRoot, port, typecheck: false, ...nodeBinding });
+    dev = await startDev({ root, contentRoot, port, runtime, typecheck: false, ...nodeBinding });
+    port = dev.server.port;
+    expect(port).toBeGreaterThan(0);
+    expect(dev.origin).toBe(`http://127.0.0.1:${port}`);
+    expect(dev.runtime).toBe(runtime);
     session = await devEditorSession(dev);
     state = dev.builder.getState();
     entities = readThreeTierCatalogFromMemFs(state.fs, 'public');
@@ -169,8 +173,8 @@ describe('dev single port', () => {
   it('renders on the same port (artifacts from disk, no network self-requests)', async () => {
     // the runner takes the router from the content-private zone through disk
     const page = await get('/');
-    expect(page.status, 'page renders').toBe(200);
     const html = await page.text();
+    expect(page.status, html.slice(0, 512)).toBe(200);
     expect(html.includes('<html') && html.includes('pageContent'), 'this is the render shell HTML').toBe(true);
   });
 
@@ -314,7 +318,26 @@ describe('dev single port', () => {
 
   it('shutdown frees the port cleanly', async () => {
     // shutdown must free the port — otherwise the next `mosetta dev` will not start
-    await dev.shutdown();
+    await Promise.all([dev.shutdown(), dev.shutdown()]);
     expect(await probePort(port), 'the port is free right after shutdown').toBe(false);
+  });
+
+  it('defaults to workerd and rejects incomplete artifact settings without falling back to Node', async () => {
+    await dev.shutdown();
+    const before = process.listenerCount('SIGTERM');
+    vi.stubEnv('MOSETTA_DEV_RUNTIME', undefined);
+    vi.stubEnv('MOSETTA_WORKERD_BINARY', path.join(contentRoot, 'missing-executor'));
+    vi.stubEnv('MOSETTA_WORKERD_SHA256', undefined);
+    let unexpected;
+    try {
+      const start = startDev({ root, contentRoot, port, typecheck: false, ...nodeBinding });
+      await expect(start.then(handle => { unexpected = handle; })).rejects.toThrow('MOSETTA_WORKERD_SHA256');
+      expect(await probePort(port)).toBe(false);
+      expect(process.listenerCount('SIGTERM')).toBe(before);
+      expect(fs.existsSync(dev.browserLinkPath)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      await unexpected?.shutdown();
+    }
   });
 });

@@ -24,7 +24,7 @@ const DEFAULT_MAX_WARM_ISOLATES = 32;
 
 /**
  * Pure-JS in-RAM `IWorkerLoader` over `node:worker_threads` + `module.registerHooks` enforcing
- * strict Cloudflare Workers ∩ VPS (`supabase/edge-runtime`) intersection limits with zero temp
+ * strict Cloudflare Workers ∩ VPS intersection limits with zero temp
  * files on disk.
  */
 export class NodeWorkerLoader implements IWorkerLoader {

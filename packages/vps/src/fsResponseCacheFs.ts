@@ -1,3 +1,5 @@
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+
 // Filesystem adapter, Cache-Control TTL parser, and RFC 9110 weak ETag matcher for FsResponseCache.
 export interface IFsResponseCacheFs {
   mkdir(dirPath: string, options?: { readonly recursive?: boolean }): Promise<void>;
@@ -7,79 +9,26 @@ export interface IFsResponseCacheFs {
   remove(targetPath: string, options?: { readonly recursive?: boolean; readonly force?: boolean }): Promise<void>;
 }
 
-interface IDenoFsLike {
-  mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
-  writeFile(path: string, data: Uint8Array): Promise<void>;
-  rename(oldPath: string, newPath: string): Promise<void>;
-  readFile(path: string): Promise<Uint8Array>;
-  remove(path: string, options?: { recursive?: boolean }): Promise<void>;
-}
-
 const encoder = new TextEncoder();
 
-function isNotFoundError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const record = error as { code?: unknown; name?: unknown };
-  return record.code === 'ENOENT' || record.name === 'NotFound';
-}
-
-function createDenoCacheFs(deno: IDenoFsLike): IFsResponseCacheFs {
-  return {
-    mkdir: (dirPath, options) => deno.mkdir(dirPath, options),
-    writeFile: (filePath, data) => deno.writeFile(filePath, data),
-    rename: (oldPath, newPath) => deno.rename(oldPath, newPath),
-    readFile: async (filePath) => {
-      try {
-        return await deno.readFile(filePath);
-      } catch (error) {
-        if (isNotFoundError(error)) return null;
-        throw error;
-      }
-    },
-    remove: async (targetPath, options) => {
-      try {
-        await deno.remove(targetPath, { recursive: options?.recursive });
-      } catch (error) {
-        if (!options?.force && !isNotFoundError(error)) throw error;
-      }
-    },
-  };
-}
-
-function createNodeCacheFs(): IFsResponseCacheFs {
-  let nodeFsPromise: Promise<typeof import('node:fs/promises')> | null = null;
-  const nodeFs = (): Promise<typeof import('node:fs/promises')> => {
-    nodeFsPromise ??= import('node:fs/promises');
-    return nodeFsPromise;
-  };
-  return {
-    mkdir: async (dirPath, options) => {
-      await (await nodeFs()).mkdir(dirPath, options);
-    },
-    writeFile: async (filePath, data) => {
-      await (await nodeFs()).writeFile(filePath, data);
-    },
-    rename: async (oldPath, newPath) => {
-      await (await nodeFs()).rename(oldPath, newPath);
-    },
-    readFile: async (filePath) => {
-      try {
-        return new Uint8Array(await (await nodeFs()).readFile(filePath));
-      } catch (error) {
-        if (isNotFoundError(error)) return null;
-        throw error;
-      }
-    },
-    remove: async (targetPath, options) => {
-      await (await nodeFs()).rm(targetPath, { recursive: options?.recursive, force: options?.force ?? true });
-    },
-  };
-}
-
-/** Creates the runtime-native filesystem adapter (`Deno` in supabase/edge-runtime, `node:fs/promises` in Node). */
+/** Filesystem used by the Node VPS host. */
 export function createDefaultCacheFs(): IFsResponseCacheFs {
-  const deno = (globalThis as { readonly Deno?: IDenoFsLike }).Deno;
-  return deno ? createDenoCacheFs(deno) : createNodeCacheFs();
+  return {
+    mkdir: async (path, options) => {
+      await mkdir(path, options);
+    },
+    writeFile,
+    rename,
+    readFile: async (path) => {
+      try {
+        return await readFile(path);
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return null;
+        throw error;
+      }
+    },
+    remove: (path, options) => rm(path, { recursive: options?.recursive, force: options?.force ?? true }),
+  };
 }
 
 /** Parses positive cache freshness seconds from `s-maxage` or `max-age`; returns 0 if uncacheable. */

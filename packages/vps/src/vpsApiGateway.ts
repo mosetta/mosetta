@@ -1,6 +1,6 @@
 import { purgeRetiredCode } from '@mosetta/host-platform';
 import type { IGcBindingInventory } from '@mosetta/host-platform';
-import { EGRESS_HOST, egressPort, fetchThroughGateway } from './publicFetch';
+import { vpsPublicFetch } from './publicFetch';
 import {
   IdentityApiAccess,
   apiIdentityDiscovery,
@@ -54,6 +54,7 @@ export interface IVpsApiGatewayOptions {
   readonly baseFetch: typeof fetch;
   readonly storeFetch?: typeof fetch;
   readonly bindingInventory?: () => Promise<IGcBindingInventory>;
+  readonly publicFetch?: (request: Request) => Promise<Response>;
   readonly publicReadFetch?: (request: Request) => Promise<Response>;
   readonly getPlatformCtx: () => IHostContext;
 }
@@ -184,16 +185,8 @@ export class VpsApiGateway {
       authenticate: () => identity.person(),
       tools: (caller, toolReq) => {
         const reachOpts = { clientIp: caddyClientIp, clientIpHeader: VPS_CLIENT_IP_HEADER, scheme };
-        const { env } = this.opts.config;
-        const port = egressPort(env.EGRESS_PORT ?? env.EDGE_EGRESS_PORT, Number(env.PORT ?? 9000));
-        const gateway = `http://${env.EGRESS_HOST ?? EGRESS_HOST}:${port}/fetch`;
-        const publicFetch: typeof fetch = (input, init) => {
-          const request = new Request(input, init);
-          const origin = new URL(request.url).origin;
-          if (['GET', 'HEAD'].includes(request.method) && [this.opts.config.codeOrigin, this.opts.config.cdnOrigin].includes(origin)
-            && this.opts.publicReadFetch) return this.opts.publicReadFetch(request);
-          return fetchThroughGateway(this.opts.baseFetch, gateway, request);
-        };
+        const outbound = vpsPublicFetch(this.opts.config, this.opts.publicReadFetch, this.opts.publicFetch);
+        const publicFetch: typeof fetch = (input, init) => outbound(new Request(input, init));
         const site = { ...createApiSiteReach(sites, editorContent, toolReq, identity, reachOpts), publicFetch };
         const codeReach = createApiCodeReach(
           ready,

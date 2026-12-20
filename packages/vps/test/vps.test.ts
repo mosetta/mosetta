@@ -1,26 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OidcProvider } from '@mosetta/identity';
 import type { IOidcAttempt, IOidcAttemptStore } from '@mosetta/identity';
-import { UNIVERSAL_GLUE_SOURCE } from '@mosetta/router/core';
-import type { IDatabaseRpc } from '@mosetta/server-action/server';
-import type { IWorkerCode } from '@mosetta/server/types';
-import type { IStoreCapability } from '@mosetta/stores';
 import {
   DEV_IDP_PERSONAS,
-  EdgeRuntimeWorkerLoader,
   InMemoryRateLimiter,
-  VPS_CAPABILITY_PATH,
-  VPS_CAP_BINDING_HEADER,
-  VPS_CAP_BODY_TYPE_HEADER,
-  VPS_CAP_ERROR_HEADER,
-  VPS_CAP_ETAG_HEADER,
-  VPS_CAP_FETCH_HEADERS_HEADER,
-  VPS_CAP_FETCH_METHOD_HEADER,
-  VPS_CAP_FETCH_URL_HEADER,
-  VPS_CAP_KEY_HEADER,
-  VPS_CAP_OP_HEADER,
-  VPS_CAP_PUT_META_HEADER,
-  VPS_CAP_TOKEN_HEADER,
   VPS_HEALTH_PATH,
   caddyClientIp,
   createDevIdp,
@@ -28,42 +11,9 @@ import {
   createVpsMainHandler,
   isBlockedInternalUrl,
 } from '../src/vps';
-import type { IEdgeRuntimeCreateOptions, IEdgeRuntimeHost, IEdgeRuntimeWorker, IVpsWorkerLoader } from '../src/vps';
+import type { IVpsWorkerLoader } from '../src/vps';
 import { createVpsHostHandler } from '../src/vpsHostHandler';
-
-function createMemoryEdgeHost(
-  workerFactory: (options: IEdgeRuntimeCreateOptions, files: Map<string, string | Uint8Array>) => IEdgeRuntimeWorker,
-) {
-  const files = new Map<string, string | Uint8Array>();
-  const createdDirs: string[] = [];
-  const removedPaths: string[] = [];
-  const createCalls: IEdgeRuntimeCreateOptions[] = [];
-  const taggedPairs: Array<{ readonly origReq: Request; readonly innerReq: Request }> = [];
-
-  const host: IEdgeRuntimeHost = {
-    createUserWorker(options) {
-      createCalls.push(options);
-      return Promise.resolve(workerFactory(options, files));
-    },
-    applySupabaseTag(origReq, innerReq) {
-      taggedPairs.push({ origReq, innerReq });
-    },
-    mkdir(dirPath) {
-      createdDirs.push(dirPath);
-      return Promise.resolve();
-    },
-    writeFile(filePath, data) {
-      files.set(filePath, data);
-      return Promise.resolve();
-    },
-    rm(targetPath) {
-      removedPaths.push(targetPath);
-      return Promise.resolve();
-    },
-  };
-
-  return { host, files, createdDirs, removedPaths, createCalls, taggedPairs };
-}
+import { hostOnlyLoader } from './hostOnlyLoader';
 
 function createMemoryAttemptStore(): IOidcAttemptStore {
   const map = new Map<string, IOidcAttempt>();
@@ -114,9 +64,7 @@ describe('InMemoryRateLimiter', () => {
     await limiter.limit({ key: 'k4' });
     expect(limiter.size).toBeLessThanOrEqual(3);
   });
-});
 
-describe('EdgeRuntimeWorkerLoader', () => {
   it('admits new keys at capacity without scanning all 10,000 buckets', async () => {
     const limiter = new InMemoryRateLimiter({ limit: 1, maxKeys: 10_000, pruneInterval: 1, now: () => 10_000 });
     const fullSweep = vi.spyOn(limiter, 'prune');
@@ -125,488 +73,9 @@ describe('EdgeRuntimeWorkerLoader', () => {
     expect((await limiter.limit({ key: 'key-10099' })).success).toBe(false);
     expect(fullSweep).not.toHaveBeenCalled();
   });
+});
 
-  it('materializes mosetta_glue.js untouched, wasm wrappers + import map, and applies Supabase tag', async () => {
-    const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
-    const harness = createMemoryEdgeHost(() => ({
-      fetch: () => Promise.resolve(new Response('ok', { status: 200 })),
-    }));
-    const loader = new EdgeRuntimeWorkerLoader(harness.host, {
-      isolatesDir: '/tmp/test-isolates',
-      capPort: 9123,
-    });
-
-    const code: IWorkerCode = {
-      mainModule: 'index.js',
-      modules: {
-        'index.js': UNIVERSAL_GLUE_SOURCE,
-        'module.js': 'import wasm from "./engine.wasm"; export default { fetch() { return new Response(String(Boolean(wasm))); } };',
-        'engine.wasm': { wasm: wasmBytes.buffer },
-      },
-      env: { SITE_ENGINE: 'ssr-v1' },
-    };
-
-    const origReq = new Request('https://site.apps.mosetta.localhost/', {
-      headers: { 'accept-encoding': 'gzip, deflate, br' },
-    });
-    const res = await loader.get('iso:proj-1|site:main', () => code).getEntrypoint(undefined, { props: { bindings: {} } }).fetch(origReq);
-    expect(res.status).toBe(200);
-    expect(await res.text()).toBe('ok');
-
-    expect(harness.createCalls).toHaveLength(1);
-    expect(harness.createCalls[0].permissions).toEqual({ allow_net: ['public-egress:9123'], allow_env: [] });
-    expect(harness.createCalls[0].envVars).toEqual([]);
-    expect(harness.createCalls[0].allowRemoteModules).toBe(false);
-    const servicePath = harness.createCalls[0].servicePath;
-    expect(servicePath.startsWith('/tmp/test-isolates/')).toBe(true);
-    expect(harness.createCalls[0].importMapPath).toBe(`${servicePath}/import_map.json`);
-
-    // Universal glue preserved untouched.
-    expect(harness.files.get(`${servicePath}/mosetta_glue.js`)).toBe(UNIVERSAL_GLUE_SOURCE);
-    expect(harness.files.get(`${servicePath}/module.js`)).toBe(code.modules['module.js']);
-
-    // Wasm binary + wrapper + import map.
-    expect(harness.files.get(`${servicePath}/engine.wasm`)).toEqual(wasmBytes);
-    const wrapper = harness.files.get(`${servicePath}/engine.wasm.mjs`) as string;
-    expect(wrapper).toContain('new WebAssembly.Module');
-    expect(wrapper).toContain('./engine.wasm');
-    const importMap = JSON.parse(harness.files.get(`${servicePath}/import_map.json`) as string);
-    expect(importMap.imports['./engine.wasm']).toBe('./engine.wasm.mjs');
-
-    // Guard module locks globalThis.fetch before glue/user code runs and owns CAP_URL.
-    const guardSource = harness.files.get(`${servicePath}/__mosetta_guard.ts`) as string;
-    expect(guardSource).toContain('http://public-egress:9123/__mosetta_vps_cap__');
-    expect(guardSource).toContain('Object.defineProperty(globalThis, \'fetch\'');
-    expect(guardSource).toContain('writable: false');
-    expect(guardSource).toContain('configurable: false');
-    expect(guardSource).toContain('isBlockedInternalUrl');
-
-    // Deno entrypoint imports ./__mosetta_guard.ts FIRST (before static ESM hoisting of glue/user modules).
-    const denoEntry = harness.files.get(`${servicePath}/index.ts`) as string;
-    const guardImportIdx = denoEntry.indexOf('import { capFetch } from \'./__mosetta_guard.ts\'');
-    const glueImportIdx = denoEntry.indexOf('import glue from \'./mosetta_glue.js\'');
-    expect(guardImportIdx).toBe(0);
-    expect(glueImportIdx).toBeGreaterThan(guardImportIdx);
-    expect(denoEntry).toContain('SITE_ENGINE');
-
-    // applySupabaseTag called with original + inner Request, and internal hop forces identity encoding
-    // so main-worker callers (e.g. withLook / MCP / serviceCall) can parse response.json() directly.
-    expect(harness.taggedPairs).toHaveLength(1);
-    expect(harness.taggedPairs[0].origReq).toBe(origReq);
-    expect(harness.taggedPairs[0].innerReq.headers.get(VPS_CAP_TOKEN_HEADER)).toBeTruthy();
-    expect(harness.taggedPairs[0].innerReq.headers.get('accept-encoding')).toBe('identity');
-
-    loader.dispose();
-  });
-
-  it('bridges STORE_0, SECRETS, DATABASE (including binary), and CALLER_OUTBOUND capabilities over HTTP', async () => {
-    const storeCalls: string[] = [];
-    const store: IStoreCapability = {
-      get: (key) => {
-        storeCalls.push(`get:${key}`);
-        return Promise.resolve(new Response(`value:${key}`, { status: 200, headers: { etag: '"v1"' } }));
-      },
-      conditionalGet: (key, etag) => {
-        storeCalls.push(`cond:${key}:${etag ?? 'none'}`);
-        return Promise.resolve(etag === '"v1"' ? new Response(null, { status: 304 }) : new Response('fresh', { status: 200 }));
-      },
-      list: (prefix) => {
-        storeCalls.push(`list:${prefix}`);
-        return Promise.resolve([{ key: `${prefix}a.json`, size: 4, etag: '"e1"' }]);
-      },
-      put: (key, body, meta) => {
-        storeCalls.push(`put:${key}:${typeof body === 'string' ? body : `bin:${body.byteLength}`}:${meta?.contentType ?? ''}`);
-        return Promise.resolve(new Response(null, { status: 201 }));
-      },
-      delete: (key) => {
-        storeCalls.push(`delete:${key}`);
-        return Promise.resolve(new Response(null, { status: 204 }));
-      },
-    };
-
-    const secrets = {
-      get: (name: string) => Promise.resolve(name === 'OPENAI_API_KEY' ? 'sk-test-123' : null),
-    };
-
-    const db: IDatabaseRpc = {
-      query: (sql, params) => Promise.resolve({
-        columns: ['sql', 'blob'],
-        rows: [[sql, params[0]]],
-        changes: 0,
-        lastRowId: 0,
-        rowsRead: 1,
-        rowsWritten: 0,
-      }),
-      batch: (statements) => Promise.resolve(statements.map((stmt) => ({
-        columns: ['sql'],
-        rows: [[stmt.sql]],
-        changes: 1,
-        lastRowId: 2,
-        rowsRead: 0,
-        rowsWritten: 1,
-      }))),
-      migrate: (migrations) => Promise.resolve(migrations.map((m) => m.name)),
-    };
-
-    const outboundCalls: Array<{ method: string; url: string; auth: string | null; body: string }> = [];
-    const callerOutbound = {
-      fetch: async (req: Request) => {
-        outboundCalls.push({
-          method: req.method,
-          url: req.url,
-          auth: req.headers.get('x-custom'),
-          body: await req.text(),
-        });
-        return Response.json({ echoed: true }, { status: 202 });
-      },
-    };
-
-    let capturedToken = '';
-    let loaderRef!: EdgeRuntimeWorkerLoader;
-
-    const harness = createMemoryEdgeHost(() => ({
-      fetch: async (innerReq) => {
-        capturedToken = innerReq.headers.get(VPS_CAP_TOKEN_HEADER) ?? '';
-
-        // STORE_0 get
-        const getRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-          method: 'POST',
-          headers: {
-            [VPS_CAP_TOKEN_HEADER]: capturedToken,
-            [VPS_CAP_BINDING_HEADER]: 'STORE_0',
-            [VPS_CAP_OP_HEADER]: 'get',
-            [VPS_CAP_KEY_HEADER]: 'pages/home.json',
-          },
-        }));
-        expect(getRes.status).toBe(200);
-        expect(await getRes.text()).toBe('value:pages/home.json');
-
-        // STORE_0 conditionalGet (304)
-        const condRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-          method: 'POST',
-          headers: {
-            [VPS_CAP_TOKEN_HEADER]: capturedToken,
-            [VPS_CAP_BINDING_HEADER]: 'STORE_0',
-            [VPS_CAP_OP_HEADER]: 'conditionalGet',
-            [VPS_CAP_KEY_HEADER]: 'pages/home.json',
-            [VPS_CAP_ETAG_HEADER]: '"v1"',
-          },
-        }));
-        expect(condRes.status).toBe(304);
-
-        // STORE_0 list, put, delete
-        const listRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-          method: 'POST',
-          headers: {
-            [VPS_CAP_TOKEN_HEADER]: capturedToken,
-            [VPS_CAP_BINDING_HEADER]: 'STORE_0',
-            [VPS_CAP_OP_HEADER]: 'list',
-            [VPS_CAP_KEY_HEADER]: 'pages/',
-          },
-        }));
-        expect(await listRes.json()).toEqual([{ key: 'pages/a.json', size: 4, etag: '"e1"' }]);
-
-        const putRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-          method: 'POST',
-          headers: {
-            [VPS_CAP_TOKEN_HEADER]: capturedToken,
-            [VPS_CAP_BINDING_HEADER]: 'STORE_0',
-            [VPS_CAP_OP_HEADER]: 'put',
-            [VPS_CAP_KEY_HEADER]: 'pages/new.json',
-            [VPS_CAP_BODY_TYPE_HEADER]: 'text',
-            [VPS_CAP_PUT_META_HEADER]: JSON.stringify({ contentType: 'application/json' }),
-          },
-          body: '{"hello":true}',
-        }));
-        expect(putRes.status).toBe(201);
-
-        const delRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-          method: 'POST',
-          headers: {
-            [VPS_CAP_TOKEN_HEADER]: capturedToken,
-            [VPS_CAP_BINDING_HEADER]: 'STORE_0',
-            [VPS_CAP_OP_HEADER]: 'delete',
-            [VPS_CAP_KEY_HEADER]: 'pages/old.json',
-          },
-        }));
-        expect(delRes.status).toBe(204);
-
-        // SECRETS get
-        const secRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-          method: 'POST',
-          headers: {
-            [VPS_CAP_TOKEN_HEADER]: capturedToken,
-            [VPS_CAP_BINDING_HEADER]: 'SECRETS',
-            [VPS_CAP_OP_HEADER]: 'get',
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ name: 'OPENAI_API_KEY' }),
-        }));
-        expect(await secRes.json()).toEqual({ value: 'sk-test-123' });
-
-        // DATABASE query (with binary), batch, migrate
-        const qRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-          method: 'POST',
-          headers: {
-            [VPS_CAP_TOKEN_HEADER]: capturedToken,
-            [VPS_CAP_BINDING_HEADER]: 'DATABASE',
-            [VPS_CAP_OP_HEADER]: 'query',
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ sql: 'SELECT ?', params: [{ __mosetta_vps_b64__: btoa('hi') }] }),
-        }));
-        const qJson = await qRes.json();
-        expect(qJson.columns).toEqual(['sql', 'blob']);
-        expect(qJson.rows[0][1]).toEqual({ __mosetta_vps_b64__: btoa('hi') });
-
-        const batchRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-          method: 'POST',
-          headers: {
-            [VPS_CAP_TOKEN_HEADER]: capturedToken,
-            [VPS_CAP_BINDING_HEADER]: 'DATABASE',
-            [VPS_CAP_OP_HEADER]: 'batch',
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ statements: [{ sql: 'INSERT INTO t VALUES (1)', params: [] }] }),
-        }));
-        expect((await batchRes.json())[0].changes).toBe(1);
-
-        const migRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-          method: 'POST',
-          headers: {
-            [VPS_CAP_TOKEN_HEADER]: capturedToken,
-            [VPS_CAP_BINDING_HEADER]: 'DATABASE',
-            [VPS_CAP_OP_HEADER]: 'migrate',
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ migrations: [{ name: '001_init', sql: 'CREATE TABLE t (id INT)' }] }),
-        }));
-        expect(await migRes.json()).toEqual(['001_init']);
-
-        // CALLER_OUTBOUND fetch
-        const outRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-          method: 'POST',
-          headers: {
-            [VPS_CAP_TOKEN_HEADER]: capturedToken,
-            [VPS_CAP_BINDING_HEADER]: 'CALLER_OUTBOUND',
-            [VPS_CAP_OP_HEADER]: 'fetch',
-            [VPS_CAP_FETCH_METHOD_HEADER]: 'POST',
-            [VPS_CAP_FETCH_URL_HEADER]: 'https://site.apps.mosetta.localhost/__mosetta__/project',
-            [VPS_CAP_FETCH_HEADERS_HEADER]: JSON.stringify([['x-custom', 'abc']]),
-          },
-          body: '{"ping":1}',
-        }));
-        expect(outRes.status).toBe(202);
-        expect(await outRes.json()).toEqual({ echoed: true });
-
-        return new Response(null, { status: 204 });
-      },
-    }));
-
-    loaderRef = new EdgeRuntimeWorkerLoader(harness.host);
-    const stub = loaderRef.get('iso:proj-cap|sa:test', () => ({
-      mainModule: 'index.js',
-      modules: { 'index.js': UNIVERSAL_GLUE_SOURCE },
-    }));
-    const res = await stub.getEntrypoint(undefined, {
-      props: {
-        bindings: {
-          STORE_0: store,
-          SECRETS: secrets,
-          DATABASE: db,
-          CALLER_OUTBOUND: callerOutbound,
-        },
-      },
-    }).fetch(new Request('https://site.apps.mosetta.localhost/api/server-action/x/y', { method: 'POST' }));
-
-    expect(res.status).toBe(204);
-    expect(storeCalls).toEqual([
-      'get:pages/home.json',
-      'cond:pages/home.json:"v1"',
-      'list:pages/',
-      'put:pages/new.json:{"hello":true}:application/json',
-      'delete:pages/old.json',
-    ]);
-    expect(outboundCalls).toEqual([{
-      method: 'POST',
-      url: 'https://site.apps.mosetta.localhost/__mosetta__/project',
-      auth: 'abc',
-      body: '{"ping":1}',
-    }]);
-
-    // After null-body response completes, token is immediately revoked (403).
-    expect(loaderRef.activeCapabilityCount).toBe(0);
-    const afterRes = await loaderRef.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-      method: 'POST',
-      headers: {
-        [VPS_CAP_TOKEN_HEADER]: capturedToken,
-        [VPS_CAP_BINDING_HEADER]: 'SECRETS',
-        [VPS_CAP_OP_HEADER]: 'get',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ name: 'OPENAI_API_KEY' }),
-    }));
-    expect(afterRes.status).toBe(403);
-    expect(afterRes.headers.get(VPS_CAP_ERROR_HEADER)).toBe('1');
-  });
-
-  it('keeps capability tokens alive across SSE streaming responses and revokes them on close or cancel', async () => {
-    let streamController!: ReadableStreamDefaultController<Uint8Array>;
-    let token = '';
-
-    const harness = createMemoryEdgeHost(() => ({
-      fetch: (innerReq) => {
-        token = innerReq.headers.get(VPS_CAP_TOKEN_HEADER) ?? '';
-        const sseStream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            streamController = controller;
-            controller.enqueue(new TextEncoder().encode('data: chunk-1\n\n'));
-          },
-        });
-        return Promise.resolve(new Response(sseStream, {
-          status: 200,
-          headers: { 'content-type': 'text/event-stream' },
-        }));
-      },
-    }));
-
-    const loader = new EdgeRuntimeWorkerLoader(harness.host);
-    const callSecret = () => loader.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-      method: 'POST',
-      headers: {
-        [VPS_CAP_TOKEN_HEADER]: token,
-        [VPS_CAP_BINDING_HEADER]: 'SECRETS',
-        [VPS_CAP_OP_HEADER]: 'get',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ name: 'STREAM_KEY' }),
-    }));
-
-    const res = await loader.get('iso:sse-proj|sa:stream', () => ({
-      mainModule: 'index.js',
-      modules: { 'index.js': UNIVERSAL_GLUE_SOURCE },
-    })).getEntrypoint(undefined, {
-      props: { bindings: { SECRETS: { get: (name: string) => Promise.resolve(`val:${name}`) } } },
-    }).fetch(new Request('https://site.apps.mosetta.localhost/api/server-action/a/stream', { method: 'POST' }));
-
-    expect(res.status).toBe(200);
-    expect(loader.activeCapabilityCount).toBe(1);
-
-    // Response headers have already arrived, stream is still open -> capability call MUST succeed!
-    const midStreamRes = await callSecret();
-    expect(midStreamRes.status).toBe(200);
-    expect(await midStreamRes.json()).toEqual({ value: 'val:STREAM_KEY' });
-
-    const reader = res.body!.getReader();
-    const firstChunk = await reader.read();
-    expect(new TextDecoder().decode(firstChunk.value)).toBe('data: chunk-1\n\n');
-
-    // Still open -> capability call STILL succeeds!
-    expect((await callSecret()).status).toBe(200);
-
-    // Finish the stream and drain EOF -> capability token MUST now be revoked (403)!
-    streamController.enqueue(new TextEncoder().encode('data: chunk-2\n\n'));
-    streamController.close();
-    const secondChunk = await reader.read();
-    expect(new TextDecoder().decode(secondChunk.value)).toBe('data: chunk-2\n\n');
-    const eof = await reader.read();
-    expect(eof.done).toBe(true);
-
-    expect(loader.activeCapabilityCount).toBe(0);
-    const postCloseRes = await callSecret();
-    expect(postCloseRes.status).toBe(403);
-
-    // Also verify early consumer cancellation revokes immediately.
-    const res2 = await loader.get('iso:sse-proj|sa:stream', () => ({
-      mainModule: 'index.js',
-      modules: { 'index.js': UNIVERSAL_GLUE_SOURCE },
-    })).getEntrypoint(undefined, {
-      props: { bindings: { SECRETS: { get: (name: string) => Promise.resolve(`val:${name}`) } } },
-    }).fetch(new Request('https://site.apps.mosetta.localhost/api/server-action/a/stream', { method: 'POST' }));
-    expect(loader.activeCapabilityCount).toBe(1);
-    await res2.body!.cancel('client disconnected');
-    expect(loader.activeCapabilityCount).toBe(0);
-    expect((await callSecret()).status).toBe(403);
-
-    loader.dispose();
-  });
-
-  it('evicts oldest warm isolates via LRU when maxWarmIsolates is exceeded', async () => {
-    const harness = createMemoryEdgeHost(() => ({
-      fetch: () => Promise.resolve(new Response(null, { status: 204 })),
-    }));
-    const loader = new EdgeRuntimeWorkerLoader(harness.host, { maxWarmIsolates: 2 });
-    const code: IWorkerCode = { mainModule: 'index.js', modules: { 'index.js': UNIVERSAL_GLUE_SOURCE } };
-
-    const run = (name: string) => loader.get(name, () => code)
-      .getEntrypoint(undefined, { props: { bindings: {} } })
-      .fetch(new Request('https://site.apps.mosetta.localhost/'));
-
-    await run('iso:a|site:1');
-    await run('iso:b|site:1');
-    expect(loader.warmIsolateKeys()).toEqual(['iso:a|site:1', 'iso:b|site:1']);
-
-    // Touch A so B becomes least-recently-used.
-    await run('iso:a|site:1');
-    expect(loader.warmIsolateKeys()).toEqual(['iso:b|site:1', 'iso:a|site:1']);
-
-    // Adding C must evict B and remove B's materialized directory.
-    await run('iso:c|site:1');
-    expect(loader.warmIsolateCount).toBe(2);
-    expect(loader.warmIsolateKeys()).toEqual(['iso:a|site:1', 'iso:c|site:1']);
-    expect(harness.removedPaths).toHaveLength(1);
-  });
-
-  it('trips per-site circuit breaker after 2 supervisor kills (546) within 60s and isolates honest neighbors', async () => {
-    let clock = 100_000;
-    let badCalls = 0;
-    let badStatus = 546;
-    const harness = createMemoryEdgeHost((opts) => ({
-      fetch: () => {
-        if (opts.servicePath === harness.createCalls[0]?.servicePath) {
-          badCalls += 1;
-          return Promise.resolve(new Response('cancelled by supervisor', { status: badStatus }));
-        }
-        return Promise.resolve(new Response('healthy', { status: 200 }));
-      },
-    }));
-
-    const loader = new EdgeRuntimeWorkerLoader(harness.host, {
-      circuitThreshold: 2,
-      circuitWindowMs: 60_000,
-      circuitCooldownMs: 30_000,
-      now: () => clock,
-    });
-    const code: IWorkerCode = { mainModule: 'index.js', modules: { 'index.js': UNIVERSAL_GLUE_SOURCE } };
-    const invoke = (name: string) => loader.get(name, () => code)
-      .getEntrypoint(undefined, { props: { bindings: {} } })
-      .fetch(new Request('https://site.apps.mosetta.localhost/'));
-
-    // First two 546 kills trip the breaker for bad-site.
-    expect((await invoke('iso:bad-site|site:1')).status).toBe(546);
-    clock += 5_000;
-    expect((await invoke('iso:bad-site|site:1')).status).toBe(546);
-    expect(badCalls).toBe(2);
-
-    // Third request during 30s cooldown returns 503 immediately without touching the worker.
-    const blocked = await invoke('iso:bad-site|site:1');
-    expect(blocked.status).toBe(503);
-    expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
-    expect(badCalls).toBe(2);
-
-    // Honest neighbor is completely unaffected.
-    const neighbor = await invoke('iso:good-site|site:1');
-    expect(neighbor.status).toBe(200);
-    expect(await neighbor.text()).toBe('healthy');
-
-    // After cooldown expires, bad-site can run again.
-    clock += 30_001;
-    badStatus = 200;
-    const recovered = await invoke('iso:bad-site|site:1');
-    expect(recovered.status).toBe(200);
-    expect(badCalls).toBe(3);
-  });
-
+describe('VPS network policy', () => {
   it('blocks internal network, loopback, RFC 1918, metadata, IPv6 private, Docker service, and non-HTTP URLs via isBlockedInternalUrl', () => {
     const blocked = [
       'http://sqld:8080',
@@ -655,143 +124,6 @@ describe('EdgeRuntimeWorkerLoader', () => {
     for (const url of allowed) {
       expect(isBlockedInternalUrl(url), `expected allowed: ${url}`).toBe(false);
     }
-  });
-
-  it('keeps a write off a worker retired at half its wall clock without replaying the body', async () => {
-    let now = 100_000;
-    const sends: string[] = [];
-    const harness = createMemoryEdgeHost(() => {
-      const born = now;
-      return {
-        fetch: async (req) => {
-          if (req.method === 'POST') sends.push(await req.text());
-          // A retired worker can cancel the outer connection and leave the caller an empty 503.
-          return now - born >= 30_000 ? new Response(null, { status: 503 }) : Response.json({ born });
-        },
-      };
-    });
-    const loader = new EdgeRuntimeWorkerLoader(harness.host, { now: () => now, workerTimeoutMs: 60_000 });
-    const code: IWorkerCode = { mainModule: 'index.js', modules: { 'index.js': UNIVERSAL_GLUE_SOURCE } };
-    const invoke = (init?: RequestInit) => loader.get('iso:|site:write', () => code)
-      .getEntrypoint(undefined, { props: { bindings: {} } })
-      .fetch(new Request('https://site.mosetta.localhost/mcp', init));
-    try {
-      expect(await (await invoke()).json()).toEqual({ born: now });
-      now += 30_000;
-      const reply = await invoke({ method: 'POST', body: 'edit_draft' });
-      expect(reply.status).toBe(200);
-      expect(await reply.json()).toEqual({ born: now });
-      expect(sends).toEqual(['edit_draft']);
-      expect(harness.createCalls).toHaveLength(2);
-    } finally {
-      loader.dispose();
-    }
-  });
-
-  it('auto-respawns idle-evicted warm isolates on stale worker errors and preserves POST bodies', async () => {
-    let instanceCount = 0;
-    const harness = createMemoryEdgeHost(() => {
-      const id = ++instanceCount;
-      let calls = 0;
-      return {
-        fetch: async (req) => {
-          calls += 1;
-          if (id === 1 && calls === 2) {
-            throw new Error('user worker not available');
-          }
-          const body = req.method === 'POST' ? await req.text() : '';
-          return Response.json({ instance: id, method: req.method, body });
-        },
-      };
-    });
-
-    const loader = new EdgeRuntimeWorkerLoader(harness.host);
-    const code: IWorkerCode = { mainModule: 'index.js', modules: { 'index.js': UNIVERSAL_GLUE_SOURCE } };
-    const invoke = (req: Request) => loader.get('iso:respawn|site:1', () => code)
-      .getEntrypoint(undefined, { props: { bindings: {} } })
-      .fetch(req);
-
-    // First call warms instance 1.
-    const r1 = await invoke(new Request('https://site.mosetta.localhost/'));
-    expect(await r1.json()).toEqual({ instance: 1, method: 'GET', body: '' });
-    expect(harness.createCalls).toHaveLength(1);
-
-    // Second call (POST with JSON body) hits stale instance 1 -> auto-respawns instance 2 with forceCreate:true and preserves body.
-    const r2 = await invoke(new Request('https://site.mosetta.localhost/api/server-action/a/b', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ hello: 'world' }),
-    }));
-    expect(await r2.json()).toEqual({ instance: 2, method: 'POST', body: '{"hello":"world"}' });
-    expect(harness.createCalls).toHaveLength(2);
-    expect(harness.createCalls[1].forceCreate).toBe(true);
-    expect(loader.warmIsolateCount).toBe(1);
-    loader.dispose();
-  });
-
-  it('routes GET/HEAD for configured publicReadOrigins via public-read capability and rejects POST or unlisted origins', async () => {
-    const harness = createMemoryEdgeHost(() => ({
-      fetch: () => Promise.resolve(new Response('ok')),
-    }));
-    const seen: Array<{ method: string; url: string }> = [];
-    const loader = new EdgeRuntimeWorkerLoader(harness.host, {
-      publicReadOrigins: ['https://code.mosetta.localhost'],
-      publicReadFetch: (req) => {
-        seen.push({ method: req.method, url: req.url });
-        return Promise.resolve(Response.json([{ id: 'block-1' }]));
-      },
-    });
-    await loader.get('iso:pubread|site:1', () => ({
-      mainModule: 'index.js',
-      modules: { 'index.js': UNIVERSAL_GLUE_SOURCE },
-    })).getEntrypoint(undefined, { props: { bindings: {} } }).fetch(new Request('https://site.mosetta.localhost/'));
-
-    const guardEntry = [...harness.files.entries()].find(([k]) => k.endsWith('/__mosetta_guard.ts'));
-    expect(guardEntry).toBeDefined();
-    const guardSource = String(guardEntry![1]);
-    expect(guardSource).toContain('https://code.mosetta.localhost');
-    const tokenMatch = /const PUBLIC_READ_TOKEN = "([^"]+)";/.exec(guardSource);
-    expect(tokenMatch?.[1]).toBeTruthy();
-    const pubToken = tokenMatch![1];
-
-    // Allowed GET on publicReadOrigins succeeds.
-    const okRes = await loader.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-      method: 'POST',
-      headers: {
-        [VPS_CAP_TOKEN_HEADER]: pubToken,
-        [VPS_CAP_OP_HEADER]: 'public-read',
-        [VPS_CAP_FETCH_METHOD_HEADER]: 'GET',
-        [VPS_CAP_FETCH_URL_HEADER]: 'https://code.mosetta.localhost/platform/modules.json',
-      },
-    }));
-    expect(okRes.status).toBe(200);
-    expect(await okRes.json()).toEqual([{ id: 'block-1' }]);
-    expect(seen).toEqual([{ method: 'GET', url: 'https://code.mosetta.localhost/platform/modules.json' }]);
-
-    // POST method is rejected (403).
-    const postRes = await loader.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-      method: 'POST',
-      headers: {
-        [VPS_CAP_TOKEN_HEADER]: pubToken,
-        [VPS_CAP_OP_HEADER]: 'public-read',
-        [VPS_CAP_FETCH_METHOD_HEADER]: 'POST',
-        [VPS_CAP_FETCH_URL_HEADER]: 'https://code.mosetta.localhost/platform/modules.json',
-      },
-    }));
-    expect(postRes.status).toBe(403);
-
-    // Unlisted internal origin is rejected (403).
-    const internalRes = await loader.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
-      method: 'POST',
-      headers: {
-        [VPS_CAP_TOKEN_HEADER]: pubToken,
-        [VPS_CAP_OP_HEADER]: 'public-read',
-        [VPS_CAP_FETCH_METHOD_HEADER]: 'GET',
-        [VPS_CAP_FETCH_URL_HEADER]: 'http://sqld:8080/v2/pipeline',
-      },
-    }));
-    expect(internalRes.status).toBe(403);
-    loader.dispose();
   });
 });
 
@@ -891,6 +223,50 @@ describe('createDevIdp with @mosetta/identity OidcProvider', () => {
 });
 
 describe('createVpsHostExports', () => {
+  it('isolates read-only store grants and never forwards unauthorized operations', async () => {
+    const requests: string[] = [];
+    const host = createVpsHostExports({
+      storeFetch: () => (input) => {
+        requests.push(input instanceof Request ? input.url : String(input));
+        return Promise.resolve(new Response('asset'));
+      },
+    });
+    const read = (project: string) => host.StoreCapability({ props: {
+      view: 'action', mode: 'read',
+      provider: { name: project, intent: 'read', store: 'media', connector: {
+        transport: 'web', url: 'https://storage.example/' + project + '/',
+      } },
+    } });
+    const first = read('first');
+    const second = read('second');
+    expect(await (await second.get('image')).text()).toBe('asset');
+    expect(await (await first.get('image')).text()).toBe('asset');
+    expect(() => first.get('../second/image')).toThrow('unsafe segment');
+    expect(() => first.put('image', 'overwrite')).toThrow('read-only');
+    expect(requests).toEqual(['https://storage.example/second/image', 'https://storage.example/first/image']);
+  });
+
+  it('routes binary values, batches and migrations through the granted project database only', async () => {
+    const bytes = new Uint8Array([0, 127, 255]);
+    const result = { columns: ['blob'], rows: [[bytes]], changes: 0, lastRowId: 0, rowsRead: 1, rowsWritten: 0 };
+    const db = {
+      query: vi.fn().mockResolvedValue(result),
+      batch: vi.fn().mockResolvedValue([result]),
+      migrate: vi.fn().mockResolvedValue(['init']),
+    };
+    const host = createVpsHostExports({ projectDatabase: project => project === 'first' ? db : null });
+    const granted = host.DatabaseCapability({ props: { project: 'first' } });
+    const sql = 'SELECT ? AS blob';
+    const params = [bytes];
+    expect((await granted.query(sql, params)).rows[0][0]).toEqual(bytes);
+    expect(await granted.batch([{ sql, params }])).toEqual([result]);
+    expect(await granted.migrate([{ name: 'init', sql: 'SELECT 1' }])).toEqual(['init']);
+    const denied = host.DatabaseCapability({ props: { project: 'second' } });
+    expect(() => denied.query(sql, params)).toThrow('No project database');
+    expect(db.query).toHaveBeenCalledExactlyOnceWith(sql, params);
+    expect(db.batch).toHaveBeenCalledExactlyOnceWith([{ sql, params }]);
+  });
+
   it('provides portable in-process factories for DatabaseCapability, SecretsCapability, and fetch bridges', async () => {
     const querySpy = vi.fn().mockResolvedValue({
       columns: ['x'],
@@ -943,14 +319,13 @@ describe('createVpsMainHandler host routing', () => {
     IDENTITY_INTERNAL_SECRET: 'internal-secret',
   };
 
-  it('requires an injected loader outside the legacy entry even for untyped callers', () => {
+  it('requires an injected loader even for untyped callers', () => {
     // @ts-expect-error The Node host cannot silently fall back to a different engine.
     expect(() => createVpsHostHandler(baseEnv, {})).toThrow('A VPS worker loader is required');
   });
 
-  it('serves health check, blocks external capability calls, and strictly gates devIdp on DEV_IDP_ENABLED=1', async () => {
-    const prodHandler = createVpsMainHandler({ ...baseEnv, DEV_IDP_ENABLED: '0' });
-    expect(prodHandler.loader).toBeInstanceOf(EdgeRuntimeWorkerLoader);
+  it('serves health checks and strictly gates devIdp on DEV_IDP_ENABLED=1', async () => {
+    const prodHandler = createVpsMainHandler({ ...baseEnv, DEV_IDP_ENABLED: '0' }, { loader: hostOnlyLoader() });
     const healthRes = await prodHandler(new Request(`https://mosetta.localhost${VPS_HEALTH_PATH}`));
     expect(healthRes.status).toBe(200);
     expect(await healthRes.json()).toMatchObject({
@@ -964,18 +339,10 @@ describe('createVpsMainHandler host routing', () => {
     const idpBlocked = await prodHandler(new Request('https://idp.mosetta.localhost/.well-known/openid-configuration'));
     expect(idpBlocked.status).toBe(404);
 
-    // Capability endpoint rejects non-loopback hosts.
-    const externalCap = await prodHandler(new Request(`https://api.mosetta.localhost${VPS_CAPABILITY_PATH}`, { method: 'POST' }));
-    expect(externalCap.status).toBe(403);
-
-    // Loopback capability endpoint reaches EdgeRuntimeWorkerLoader (403 missing token).
-    const loopbackCap = await prodHandler(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, { method: 'POST' }));
-    expect(loopbackCap.status).toBe(403);
-    expect(loopbackCap.headers.get(VPS_CAP_ERROR_HEADER)).toBe('1');
     prodHandler.dispose();
 
     // When DEV_IDP_ENABLED === '1', idp.<PLATFORM_DOMAIN> serves OIDC discovery.
-    const localHandler = createVpsMainHandler({ ...baseEnv, DEV_IDP_ENABLED: '1' });
+    const localHandler = createVpsMainHandler({ ...baseEnv, DEV_IDP_ENABLED: '1' }, { loader: hostOnlyLoader() });
     const localHealth = await localHandler(new Request(`https://mosetta.localhost${VPS_HEALTH_PATH}`));
     expect(await localHealth.json()).toMatchObject({
       ok: true,
@@ -989,20 +356,34 @@ describe('createVpsMainHandler host routing', () => {
     localHandler.dispose();
   });
 
-  it('gives a custom loader the public gateway without exposing the internal host transport', async () => {
+  it('gives workers a public transport separate from private storage and host routing', async () => {
     const setPublicFetch = vi.fn<NonNullable<IVpsWorkerLoader['setPublicFetch']>>();
-    const loader = { setPublicFetch, get: vi.fn<IVpsWorkerLoader['get']>(), dispose: vi.fn() };
-    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response('ok', {
-      headers: { 'x-mosetta-egress-url': 'https://example.org/' },
-    })));
-    const handler = createVpsMainHandler(baseEnv, { loader, fetchImpl });
-    const transport = setPublicFetch.mock.calls[0][0];
-    const before = fetchImpl.mock.calls.length;
-    expect((await transport(new Request('http://127.0.0.1:9000/private'))).status).toBe(403);
-    expect(fetchImpl.mock.calls).toHaveLength(before);
-    expect(await (await transport(new Request('https://example.org/'))).text()).toBe('ok');
-    expect(fetchImpl.mock.calls.at(-1)?.[0]).toBe('http://public-egress:9001/fetch');
-    handler.dispose();
+    const loader = { ...hostOnlyLoader(), setPublicFetch };
+    const publicFetch = vi.fn((_req: Request) => Promise.resolve(new Response('public')));
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response('stored')));
+    const handler = createVpsMainHandler({
+      ...baseEnv, CODE_PUBLIC_ORIGIN: 'https://code.mosetta.localhost', CDN_PUBLIC_ORIGIN: 'https://cdn.mosetta.localhost',
+    }, { loader, fetchImpl, publicFetch });
+    try {
+      expect(setPublicFetch).toHaveBeenCalledOnce();
+      const transport = setPublicFetch.mock.calls[0][0];
+      const request = new Request('https://example.org/');
+      expect(await (await transport(request)).text()).toBe('public');
+      expect(publicFetch).toHaveBeenCalledExactlyOnceWith(request);
+      for (const blocked of ['http://127.0.0.1:9000/private', 'http://sqld:8080', 'http://garage:3900/bucket']) {
+        expect((await transport(new Request(blocked))).status).toBe(403);
+      }
+      const code = 'https://code.mosetta.localhost/platform/modules.json';
+      expect((await transport(new Request(code, { method: 'POST' }))).status).toBe(403);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(await (await transport(new Request(code))).text()).toBe('stored');
+      const cdn = 'https://cdn.mosetta.localhost/projects/demo/file.txt';
+      expect((await transport(new Request(cdn, { method: 'HEAD' }))).status).toBe(200);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(publicFetch).toHaveBeenCalledOnce();
+    } finally {
+      handler.dispose();
+    }
   });
 
   it('reserves the capability path without a bridge and returns the injected loader shutdown promise', async () => {
@@ -1011,7 +392,7 @@ describe('createVpsMainHandler host routing', () => {
     const handler = createVpsMainHandler(baseEnv, { loader });
     expect(handler.loader).toBe(loader);
     for (const origin of ['http://127.0.0.1:9000', 'https://api.mosetta.localhost', 'https://site.apps.mosetta.localhost']) {
-      const response = await handler(new Request(origin + VPS_CAPABILITY_PATH, { method: 'POST' }));
+      const response = await handler(new Request(origin + '/__mosetta_vps_cap__', { method: 'POST' }));
       expect(response.status).toBe(404);
       expect(response.headers.get('cache-control')).toBe('no-store');
     }
@@ -1020,24 +401,8 @@ describe('createVpsMainHandler host routing', () => {
     expect(loader.dispose).toHaveBeenCalledOnce();
   });
 
-  it('forwards only loopback capability requests to a custom bridge', async () => {
-    const loader = {
-      get: vi.fn<IVpsWorkerLoader['get']>(),
-      handleCapabilityRequest: vi.fn((_request: Request) => Promise.resolve(new Response(null, { status: 204 }))),
-      dispose: vi.fn(() => undefined),
-    };
-    const handler = createVpsMainHandler(baseEnv, { loader });
-    const external = new Request(`https://api.mosetta.localhost${VPS_CAPABILITY_PATH}`, { method: 'POST' });
-    const local = new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, { method: 'POST' });
-    expect((await handler(external)).status).toBe(403);
-    expect((await handler(local)).status).toBe(204);
-    expect(loader.handleCapabilityRequest).toHaveBeenCalledExactlyOnceWith(local);
-    expect(handler.dispose()).toBeUndefined();
-    expect(loader.dispose).toHaveBeenCalledOnce();
-  });
-
   it('routes auth.*, api.*, platform.*, and unknown hosts accurately', async () => {
-    const handler = createVpsMainHandler({ ...baseEnv, VPS_NODE_ID: 'vps4gb' });
+    const handler = createVpsMainHandler({ ...baseEnv, VPS_NODE_ID: 'vps4gb' }, { loader: hostOnlyLoader() });
 
     // api.* serves OAuth protected resource metadata discovery without requiring SQL.
     const apiDiscovery = await handler(new Request('https://api.mosetta.localhost/.well-known/oauth-protected-resource'));
@@ -1084,7 +449,7 @@ describe('createVpsMainHandler host routing', () => {
         CDN_PUBLIC_ORIGIN: 'https://cdn.mosetta.localhost',
         DEV_IDP_ENABLED: '1',
       },
-      { fetchImpl: mockFetch },
+      { loader: hostOnlyLoader(), fetchImpl: mockFetch },
     );
 
     // 1. code.* GET -> signed S3 GET to http://garage:3900/mosetta-code/...
@@ -1131,7 +496,7 @@ describe('createVpsMainHandler host routing', () => {
     const handler = createVpsMainHandler({
       ...baseEnv,
       CABINET_PROJECT: '11111111-1111-4111-8111-111111111111',
-    });
+    }, { loader: hostOnlyLoader() });
 
     const redirectRes = await handler(new Request('https://mosetta.localhost/sites'));
     expect(redirectRes.status).toBe(308);

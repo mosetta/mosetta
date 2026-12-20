@@ -1,24 +1,19 @@
 # @mosetta/vps
 
-Layer 1 VPS runtime adapter for running the full Mosetta platform on Node.js and [@mosetta/isolate](../isolate/README.md) alongside `sqld`, S3-compatible object storage (such as Garage or MinIO), and a reverse proxy (such as Caddy).
+The VPS adapter runs Mosetta on Node.js alongside `sqld`, S3-compatible storage such as Garage or MinIO, and a reverse proxy such as Caddy.
 
-## Components
+## Worker execution
 
-- The VPS image starts a [Node host](../../deploy/vps/single/workerd-entry.mjs) that supplies the [workerd loader](../../deploy/vps/single/workerd/loader.mjs) through the existing worker port. It maps site identities and capability types to the pool. See [resource controls and build instructions](../../deploy/vps/workerd/README.md).
-- Legacy `EdgeRuntimeWorkerLoader` implements `IWorkerLoader` over `EdgeRuntime.userWorkers.create`, materializing composed modules (including WebAssembly modules via `.wasm.mjs` wrappers and an import map) and bridging per-request capabilities (`STORE_*`, `GRANT_*`, `SECRETS`, `DATABASE`, `CALLER_OUTBOUND`, `PERSONAL_MEMORY`, `PLATFORM`, `CODE_IO`) over loopback HTTP with streaming SSE lifetime tracking, LRU isolate eviction, and per-site supervisor-kill circuit breaking.
-- `createVpsHostExports`: In-process host context `exports` factories implementing all Mosetta capability entrypoints without Cloudflare Worker bindings.
-- `createVpsMainHandler`: Unified multi-host request router wiring `auth.<PLATFORM_DOMAIN>`, `api.<PLATFORM_DOMAIN>`, `platform.<PLATFORM_DOMAIN>`, `<PLATFORM_DOMAIN>`, `*.<PROJECTS_DOMAIN>`, internal loopback capability dispatch, and an opt-in local OIDC provider (`DEV_IDP_ENABLED=1`).
-- `InMemoryRateLimiter` and `caddyClientIp`: Portable rate limiting and reverse-proxy client IP extraction.
-- `createDevIdp`: Opt-in local RS256 OIDC + PKCE identity provider for local development and automated smoke testing.
+The [VPS entrypoint](../../deploy/vps/single/workerd-entry.mjs) starts a [workerd loader](../node-host/src/index.mjs) backed by [@mosetta/isolate](../isolate/README.md). See the [build instructions and resource controls](../../deploy/vps/workerd/README.md).
 
-## Executor boundary
+`createVpsMainHandler(env, runtime)` requires a loader in `runtime.loader`. The caller waits for the loader to become ready before accepting requests and awaits `handler.dispose()` on shutdown. The handler owns the loader once initialized.
 
-The Node image uses `createVpsHostHandler` with an injected loader. Its adapter selects the allowed methods of each Mosetta binding. Only telemetry opts into notification draining. The Node bundle excludes the Deno isolate pool, module materializer and loopback capability bridge. The compatibility entry `createVpsMainHandler` retains the Edge Runtime fallback for consumers of the legacy bundle.
+The Node host scopes worker identities by site and selects the methods exposed on each binding. Only telemetry can finish pending notifications after the response ends. The VPS adapter applies extended CPU and time limits to trusted publishing and assistant operations.
 
-## Legacy Deno bundling
+## Requests and storage
 
-```bash
-pnpm --filter @mosetta/vps run bundle
-```
-
-Produces `dist/main/index.js` for callers of the legacy Deno entry. The current images use the Node host and do not load this bundle.
+- The handler routes the platform, authentication, API, project and verified custom domains.
+- `createVpsHostExports` supplies the database, secret, object storage and request capabilities granted to a worker.
+- `runtime.publicFetch` overrides the guest's public network transport. Configured public code and CDN reads use the host's read-only object storage connection. The host keeps its private `runtime.fetchImpl` separate.
+- `FsResponseCache` stores cacheable responses on local disk. `InMemoryRateLimiter` and `caddyClientIp` provide rate limiting and reverse-proxy client address extraction.
+- Local development and smoke tests can enable the OIDC provider with `DEV_IDP_ENABLED=1`.

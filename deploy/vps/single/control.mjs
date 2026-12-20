@@ -112,7 +112,7 @@ export function control({ secret, accounts, status, store, state, persist }) {
       if (req.url === '/reset-password') await accounts.resetPassword(data.email, data.password);
       else if (req.url === '/link-oidc') await accounts.linkOidc(data.email, data.issuer, data.subject);
       else if (req.url === '/config') {
-        const allowed = ['FS_CACHE_MAX_MB', 'MOSETTA_TLS', 'EGRESS_URL', 'BUILDER_URL', 'TELEMETRY_INGEST_URL',
+        const allowed = ['FS_CACHE_MAX_MB', 'MOSETTA_TLS', 'BUILDER_URL', 'TELEMETRY_INGEST_URL',
           'OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'CDN_PUBLIC_ORIGIN', 'CODE_PUBLIC_ORIGIN'];
         if (!Object.entries(data).every(([k, v]) => allowed.includes(k) && typeof v === 'string')) return res.writeHead(400).end();
         if (saving) return res.writeHead(409).end();

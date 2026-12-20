@@ -667,7 +667,7 @@
       "usesJsdom": false,
       "testCount": 1,
       "prGate": false,
-      "stageParityNote": "Docker Compose + Supabase Edge Runtime Deno egress allowlist test gated on MOSETTA_TEST_EDGE_IMAGE (skipped in default PR-gate); run in stage-vps/OCI verification lane."
+      "stageParityNote": "Native workerd public network and scoped RPC test in an isolated runtime container. Set MOSETTA_TEST_RUNTIME_IMAGE in the OCI verification job."
     },
     {
       "file": "test/publicKeysCacheNative.test.mjs",

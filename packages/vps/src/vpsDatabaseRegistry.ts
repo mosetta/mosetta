@@ -11,7 +11,7 @@ import type { IVpsEnv, IVpsNamespaceDatabasePool, IVpsResolvedConfig, IVpsRuntim
 
 export interface IVpsDatabaseRegistryOptions {
   readonly config: IVpsResolvedConfig;
-  readonly runtime: IVpsRuntime;
+  readonly runtime: Pick<IVpsRuntime, 'registryDb' | 'registryRpc' | 'appDbPool' | 'internalDbPool' | 'now'>;
   readonly mediaProfile: IManagedMediaProfile | null;
   readonly baseFetch: typeof fetch;
   readonly now: () => number;

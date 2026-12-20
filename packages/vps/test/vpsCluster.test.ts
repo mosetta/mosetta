@@ -7,6 +7,7 @@ import { VpsClusterCoordinator } from '../src/vpsClusterCoordinator';
 import { VpsDatabaseRegistry } from '../src/vpsDatabaseRegistry';
 import { resolveVpsConfig } from '../src/vpsEnvConfig';
 import { VPS_HEALTH_PATH, createVpsMainHandler } from '../src/vpsMainWorker';
+import { hostOnlyLoader } from './hostOnlyLoader';
 
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
@@ -189,7 +190,7 @@ describe('VPS multi-node cluster coordination', () => {
         VPS_NODE_ID: 'vps4gb',
         NATS_URL: 'ws://10.10.0.1:8080',
       },
-      { natsWebSocketFactory: hub.factory },
+      { loader: hostOnlyLoader(), natsWebSocketFactory: hub.factory },
     );
 
     await new Promise((r) => setTimeout(r, 20));
@@ -282,6 +283,7 @@ describe('VPS multi-node cluster coordination', () => {
         OIDC_ISSUER: 'https://idp.mosetta.link',
       },
       {
+        loader: hostOnlyLoader(),
         fetchImpl: (input) => {
           const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
           externalFetches.push(url);

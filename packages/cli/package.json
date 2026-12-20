@@ -9,10 +9,12 @@
   },
   "description": "mosetta CLI: development server (single port, live reload, type-check companion), building a deployable tile palette and publishing it.",
   "type": "module",
+  "files": ["bin", "src", "docs.md", "README.md", "CHANGELOG.md"],
   "bin": {
     "mosetta": "./bin/mosetta.mjs"
   },
   "dependencies": {
+    "@mosetta/node-host": "workspace:*",
     "@mosetta/build": "workspace:*",
     "@mosetta/dev-runtime": "workspace:*",
     "@mosetta/scaffold": "workspace:*",
@@ -20,6 +22,7 @@
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/settings": "workspace:*",
+    "acorn": "^8.19.0",
     "chokidar": "^4.0.3",
     "esbuild": "0.24.2"
   },

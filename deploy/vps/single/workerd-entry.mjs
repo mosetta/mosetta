@@ -82,7 +82,7 @@ async function serveRequest(handler, req, res) {
 }
 
 export async function startWorkerdHost(env, loader, {
-  port = 9000, createHandler = createVpsHostHandler, drainMs = 10_000,
+  port = 9000, publicFetch, createHandler = createVpsHostHandler, drainMs = 10_000,
 } = {}) {
   const previousFetch = globalThis.fetch;
   const pending = new Set();
@@ -123,7 +123,7 @@ export async function startWorkerdHost(env, loader, {
   }
   try {
     await loader.ready();
-    handler = createHandler(env, { loader, fetchImpl: previousFetch.bind(globalThis), waitUntil });
+    handler = createHandler(env, { loader, publicFetch, fetchImpl: previousFetch.bind(globalThis), waitUntil });
     // Install only after the trusted loopback has captured the original network transport.
     globalThis.fetch = handler.internalFetch;
     server.listen(port, env.MOSETTA_WORKER_BIND === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1');
@@ -151,8 +151,8 @@ export function workerPolicy(options) {
 
 async function main() {
   const options = workerdOptions(process.env);
-  const { WorkerdLoader } = await import('./workerd/loader.mjs');
-  const starting = startWorkerdHost(process.env, new WorkerdLoader({ ...options, policy: workerPolicy(options) }));
+  const { WorkerdLoader } = await import('@mosetta/node-host');
+  const starting = startWorkerdHost(process.env, new WorkerdLoader({ maxSubrequests: 50, ...options, policy: workerPolicy(options) }));
   let stopping = false;
   async function stop() {
     if (stopping) return;

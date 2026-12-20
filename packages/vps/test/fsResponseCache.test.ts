@@ -19,6 +19,17 @@ afterEach(() => {
 });
 
 describe('FsResponseCache (VPS Layer 1 disk HTML cache behind IResponseCache)', () => {
+  it('evicts a missing body when a local cache directory is cleared independently', async () => {
+    const dir = makeTempDir();
+    const cache = new FsResponseCache({ dir });
+    const key = new Request('https://demo.mosetta.link/page');
+    await cache.put(key, new Response('body', { headers: { 'cache-control': 'public, max-age=60' } }));
+    expect(cache.stats().entries).toBe(1);
+    fs.rmSync(dir, { recursive: true });
+    expect(await cache.match(key)).toBeUndefined();
+    expect(cache.stats()).toMatchObject({ entries: 0, bytes: 0, diskReads: 1 });
+  });
+
   it('stores HTML bodies on disk, answers 304 from memory LRU with 0 disk reads, and serves 200 from disk', async () => {
     const dir = makeTempDir();
     let clock = 1_000_000;

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { NodeSqliteDatabase } from '@mosetta/sqlite-http/node';
 import { REGISTRY_MIGRATIONS } from '@mosetta/tenancy';
 import { createVpsMainHandler } from '../src/vpsMainWorker';
+import { hostOnlyLoader } from './hostOnlyLoader';
 
 function historicalRegistry() {
   const db = new NodeSqliteDatabase();
@@ -35,6 +36,7 @@ it('routes operator GC through the VPS platform, publishing API and sqld after a
     S3_ACCESS_KEY_ID: 'fixture', S3_SECRET_ACCESS_KEY: secret, SQLD_URL: 'http://sqld:8080', SQLD_ADMIN_URL: 'http://sqld:8081',
     S3_MUTABLE_OBJECTS_SQL: '1',
   }, {
+    loader: hostOnlyLoader(),
     registryDb: db,
     fetchImpl: (input, init) => {
       const req = new Request(input, init);

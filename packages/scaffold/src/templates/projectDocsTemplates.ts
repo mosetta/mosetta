@@ -27,7 +27,7 @@ export class ProjectDocsTemplates {
       '',
       '## Portable Runtime Rules',
       '',
-      '`mosetta dev` enforces the portable runtime intersection shared by Cloudflare Workers and self-hosted VPS (`supabase/edge-runtime`):',
+      '`mosetta dev` enforces the portable runtime intersection shared by Cloudflare Workers and self-hosted VPS (`@mosetta/isolate`):',
       '',
       '- Use standard Web APIs (`fetch`, `URL`, `Request`, `Response`, `crypto.subtle`, Web Streams).',
       '- Do not import `node:*`, `cloudflare:*`, or Durable Object APIs inside `tiles/`.',

@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Errors } from '@mosetta/core';
-import { createNodeDevRuntimeWithOutbound } from './devServerRuntime';
+import { createNodeDevRuntime } from './devServerRuntime';
 import type { IDevRuntimeHandle, IDevServerHandle, IDevServerOptions } from './devServerTypes';
 import { DevServerConfigError } from './errors';
 
@@ -197,18 +197,21 @@ export async function startNodeDevServer(options: IDevServerOptions): Promise<ID
     boundPort = address.port;
     const origin = `http://${host}:${boundPort}`;
 
-    runtime = await createNodeDevRuntimeWithOutbound({
+    runtime = await createNodeDevRuntime({
       origin,
       providerOrigin: options.providerOrigin,
       staticDir: options.staticDir,
       buildStore: options.buildStore,
       appRoot: options.appRoot,
       contentRoot: options.contentRoot,
-      providersJson: options.providersJson,
+      providersJson: options.providersForOrigin?.(origin) ?? options.providersJson,
       contentProfile: options.contentProfile,
       loader: options.loader,
+      publicFetch: options.publicFetch,
+      limits: options.limits,
+      onLimitViolation: options.onLimitViolation,
       log: options.log,
-    }, false);
+    });
     resolveRuntime(runtime);
 
     let closePromise: Promise<void> | null = null;
