@@ -126,3 +126,20 @@ Node starts workerd as a child process. A small trusted Worker inside workerd ha
 **Isolation boundary.** This uses experimental dynamic loading and a downstream CPU patch. CPU accounting covers time on the executing thread in JavaScript scopes. Native calls can delay interruption. V8 memory accounting allows transient overshoot and excludes other process memory. Use external CPU, memory, filesystem and network restrictions. Separate mutually untrusted tenants at the OS boundary. Do not rely on a shared process alone for hostile code.
 
 See the [build notes](./native/README.md) for reproducibility and upgrade checks.
+
+## Docker
+
+For a standalone Node application, use the package directory as the Docker context.
+Prepare a trusted native directory with amd64/ or arm64/ containing workerd, workerd.guard
+and workerd.sha256. Keep the executable and guard from the same trusted run.
+
+```sh
+docker buildx build --load --build-context workerd-native=/trusted/linux \
+  -f native/Dockerfile -t isolate-node:local .
+docker run --rm --init --read-only --tmpfs /tmp:rw,size=128m --network none \
+  -v "$PWD/example.mjs:/app/example.mjs:ro" isolate-node:local example.mjs
+```
+
+The entrypoint runs Node as the node user with MOSETTA_WORKERD_BINARY and
+MOSETTA_WORKERD_SHA256 set. The host script supplies these to IsolatePool.
+The package lives in /app/node_modules. Mount the script without masking this directory.
