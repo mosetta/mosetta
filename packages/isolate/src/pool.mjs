@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { RpcRequest, collect } from './rpc.mjs';
 import { WorkerdLoader } from './loader.mjs';
-import { decode, encode } from './wire.mjs';
+import { PacketWriter, PacketLimitError, unpack } from './wire.mjs';
 
 const adapter = readFileSync(new URL('./adapter.mjs', import.meta.url), 'utf8');
 const wire = readFileSync(new URL('./wire.mjs', import.meta.url), 'utf8');
@@ -22,33 +23,30 @@ function guestCode(source) {
 function requestPayload(calls) {
   if (!Array.isArray(calls)) throw TypeError('Expected an array of calls');
   if (calls.length > maxBatch) throw RangeError('RPC batch exceeds 1024 calls');
-  const items = [];
-  let size = 2;
+  const packet = new PacketWriter(maxBytes);
   for (const call of calls) {
     if (!Array.isArray(call) || typeof call[0] !== 'string' || call[0].length === 0)
       throw TypeError('Expected [functionName, ...arguments]');
-    const text = JSON.stringify(encode(call));
-    size += (items.length ? 1 : 0) + Buffer.byteLength(text);
-    if (size > maxBytes) throw RangeError('RPC request exceeds 1 MiB');
-    items.push(text);
-  }
-  return '[' + items.join(',') + ']';
-}
-
-// Never trust guest-side checks alone, including checks in the adapter itself.
-async function readReply(response) {
-  let total = 0;
-  const chunks = [];
-  if (response.body) {
-    for await (const chunk of response.body) {
-      total += chunk.byteLength;
-      if (total > maxBytes) throw RangeError('RPC response exceeds 1 MiB');
-      chunks.push(chunk);
+    try {
+      packet.push(call);
+    } catch (error) {
+      if (error instanceof PacketLimitError) throw RangeError('RPC request exceeds 1 MiB');
+      throw error;
     }
   }
-  const body = Buffer.concat(chunks).toString('utf8');
-  if (!response.ok) throw Error('Isolate returned HTTP ' + response.status + ': ' + body.slice(0, 640));
-  return body;
+  return packet.finish();
+}
+
+// The loader can also produce a local capacity or deadline response.
+async function readReply(response) {
+  const bytes =
+    response.payload ??
+    (response.body ? await collect(response.body, maxBytes, 'RPC response exceeds 1 MiB') : Buffer.alloc(0));
+  if (response.status < 200 || response.status >= 300) {
+    const message = new TextDecoder().decode(bytes.subarray(0, 2048)).slice(0, 640);
+    throw Error('Isolate returned HTTP ' + response.status + ': ' + message);
+  }
+  return bytes;
 }
 
 class Isolate {
@@ -91,12 +89,11 @@ class Isolate {
     const payload = requestPayload(calls);
     const count = calls.length;
     if (count === 0) return [];
-    const response = await this.#stub
-      .getEntrypoint(undefined, { props: { operation: 'batch', maxBytes } })
-      .fetch(new Request(rpcUrl, { method: 'POST', body: payload, signal: this.#controller.signal }));
-    const values = JSON.parse(await readReply(response));
+    const request = new RpcRequest(payload, this.#controller.signal, maxBytes);
+    const response = await this.#stub.getEntrypoint(undefined, { props: request.props }).fetch(request);
+    const values = unpack(await readReply(response), maxBytes, true);
     if (!Array.isArray(values) || values.length !== count) throw Error('Invalid RPC reply');
-    return values.map(decode);
+    return values;
   }
 
   async dispose() {

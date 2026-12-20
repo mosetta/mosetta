@@ -6,6 +6,7 @@ import readline from 'node:readline';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Broker } from './broker.mjs';
+import { RpcRequest, collect } from './rpc.mjs';
 
 function config(dir, memoryMb) {
   return `using Workerd = import "/workerd/workerd.capnp";
@@ -125,7 +126,7 @@ export class RuntimeProcess {
     // Inline small envelopes on the private socket. Large metadata uses a
     // broker read so it cannot collide with the HTTP parser's header limit.
     const metadata = this.broker.invocations.get(ticket);
-    const inline = Buffer.byteLength(metadata) <= 3072;
+    const inline = typeof metadata === 'string' && Buffer.byteLength(metadata) <= 3072;
     const send = http.request({
       socketPath: this.dir + '/w',
       agent: this.agent,
@@ -135,10 +136,16 @@ export class RuntimeProcess {
       signal,
     });
     const response = once(send, 'response');
-    if (req.body) pipeline(Readable.fromWeb(req.body), send, { signal }).catch((e) => send.destroy(e));
+    if (req instanceof RpcRequest) send.end(req.body);
+    else if (req.body) pipeline(Readable.fromWeb(req.body), send, { signal }).catch((e) => send.destroy(e));
     else send.end();
     const [incoming] = await response;
     const outcome = incoming.headers['x-mosetta-runner-outcome'];
+    if (req instanceof RpcRequest) {
+      // Keep the slot, deadline and cancellation live through the last byte.
+      const payload = await collect(incoming, req.limit, 'RPC response exceeds 1 MiB');
+      return { outcome, status: incoming.statusCode, payload };
+    }
     const headers = new Headers();
     for (let i = 0; i < incoming.rawHeaders.length; i += 2) {
       const name = incoming.rawHeaders[i];

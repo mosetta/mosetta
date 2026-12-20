@@ -1,23 +1,25 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { encode, decode, headersOf } from './wire.mjs';
+import { pack, unpack, decode, headersOf, unbase64 } from './wire.mjs';
 
 const origin = 'http://broker';
+const utf8 = new TextDecoder();
 async function read(env, path) {
   const res = await env.BROKER.fetch(origin + path);
   if (!res.ok) throw Error('Worker data unavailable');
-  return decode(await res.json());
+  if (res.headers.get('content-type') === 'application/json') return decode(await res.json());
+  return unpack(new Uint8Array(await res.arrayBuffer()));
 }
 
 async function rpc(entry, method, args) {
   const { id } = entry.ctx.props;
   const res = await entry.env.BROKER.fetch(origin + '/rpc/' + id + '/' + method, {
     method: 'POST',
-    body: JSON.stringify(encode(args)),
+    body: pack(args, 8 * 1024 * 1024),
     redirect: 'manual',
   });
   const result = res.headers.get('x-mosetta-runner-outcome');
   if (result === 'denied') throw Error('Capability unavailable');
-  if (result === 'data') return decode(await res.json());
+  if (result === 'data') return unpack(new Uint8Array(await res.arrayBuffer()));
   const headers = headersOf(res.headers);
   return new Response(res.body, { headers, status: res.status });
 }
@@ -71,7 +73,16 @@ export class Outbound extends WorkerEntrypoint {
         if (size > 4 * 1024 * 1024) return new Response('Outbound body limit', { status: 413 });
         chunks.push(chunk);
       }
-      init.body = await new Blob(chunks).arrayBuffer();
+      if (chunks.length === 1) init.body = chunks[0];
+      else {
+        const body = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+          body.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        init.body = body;
+      }
     }
     return rpc(this, 'fetch', [req.url, init]);
   }
@@ -88,9 +99,7 @@ export default {
     if (path === '/ready') return new Response('ready');
     try {
       const meta = req.headers.get('x-mosetta-runner-meta');
-      const input = meta
-        ? decode(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(meta), (s) => s.charCodeAt(0)))))
-        : await read(env, path);
+      const input = meta ? decode(JSON.parse(utf8.decode(unbase64(meta)))) : await read(env, path);
       const { id, fresh, entry, props, caps, method, url, headers, hasBody } = input;
       const make = async () => {
         const { code, outbound } = await read(env, '/code/' + id);

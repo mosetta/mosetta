@@ -37,7 +37,8 @@ async function startTime(pid) {
     // Field 22, counted from the state (field 3) after the parenthesized process name.
     return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
+    // procfs can lose the task between open (ENOENT) and read (ESRCH).
+    if (error.code === 'ENOENT' || error.code === 'ESRCH') return null;
     throw error;
   }
 }

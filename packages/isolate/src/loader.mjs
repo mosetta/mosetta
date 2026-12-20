@@ -315,6 +315,7 @@ export class WorkerdLoader {
       signal.throwIfAborted();
       if (['cpu', 'memory'].includes(result.outcome)) this.record(site, result.outcome);
       if (!result.body) finish();
+      if (result.payload !== undefined) return result;
       return new Response(result.body ? stream(result.body, signal, finish) : null, {
         status: result.status,
         headers: result.headers,

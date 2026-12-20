@@ -2,7 +2,8 @@ import http from 'node:http';
 import { Readable } from 'node:stream';
 import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
-import { encode, decode, headersOf } from './wire.mjs';
+import { pack, unpack, PacketLimitError, headersOf } from './wire.mjs';
+import { collect } from './rpc.mjs';
 
 export const uid = () => crypto.randomUUID();
 const methods = {
@@ -12,9 +13,19 @@ const methods = {
   Outbound: ['fetch'],
   Telemetry: ['emit'],
 };
-function writeData(res, value) {
-  const payload = JSON.stringify(encode(value));
-  res.writeHead(200, { 'content-type': 'application/json', 'x-mosetta-runner-outcome': 'data' });
+function bounded(value, mib, label) {
+  try {
+    return pack(value, mib * 1024 * 1024);
+  } catch (error) {
+    if (error instanceof PacketLimitError) throw Error(label + ' exceeds ' + mib + ' MiB');
+    throw error;
+  }
+}
+function writePacket(res, payload) {
+  res.writeHead(200, {
+    'content-type': typeof payload === 'string' ? 'application/json' : 'application/octet-stream',
+    'x-mosetta-runner-outcome': 'data',
+  });
   res.end(payload);
 }
 function reject(res) {
@@ -22,7 +33,7 @@ function reject(res) {
   res.writeHead(403, { 'x-mosetta-runner-outcome': 'denied' }).end();
 }
 async function respond(res, value) {
-  if (!(value instanceof Response)) return writeData(res, value);
+  if (!(value instanceof Response)) return writePacket(res, pack(value));
   if (res.destroyed) return value.body?.cancel();
   for (const [k, v] of headersOf(value.headers)) res.appendHeader(k, v);
   res.writeHead(value.status, { 'x-mosetta-runner-outcome': 'response' });
@@ -67,10 +78,8 @@ export class Broker {
     const { globalOutbound = defaultOutbound, ...code } = source;
     if (globalOutbound != null && typeof globalOutbound.fetch !== 'function') throw Error('Invalid outbound service');
     const outbound = globalOutbound ? this.grant('Outbound', globalOutbound, scope, id) : null;
-    const bytes = record.bytes ?? JSON.stringify(encode({ code, outbound }));
-    if (Buffer.byteLength(bytes) > 16 * 1024 * 1024) throw Error('Module graph exceeds 16 MiB');
-    record.bytes = bytes;
-    this.codes.set(id, bytes);
+    record.bytes ??= bounded({ code, outbound }, 16, 'Module graph');
+    this.codes.set(id, record.bytes);
   }
   prepare(ticket, scope, input, req, props) {
     const caps = [],
@@ -91,30 +100,20 @@ export class Broker {
       caps,
       props: { ...props, bindings: Object.fromEntries(data) },
     };
-    const payload = JSON.stringify(encode(meta));
-    if (Buffer.byteLength(payload) > 2 * 1024 * 1024) throw Error('Request metadata exceeds 2 MiB');
-    this.invocations.set(ticket, payload);
+    this.invocations.set(ticket, bounded(meta, 2, 'Request metadata'));
   }
   async route(req, res) {
     const [, path, id, op] = req.url.split('/');
     if (req.method === 'GET') {
       const data = (path === 'invoke' ? this.invocations : path === 'code' ? this.codes : null)?.get(id);
       if (!data) return reject(res);
-      res.setHeader('content-type', 'application/json');
-      res.end(data);
-      return;
+      return writePacket(res, data);
     }
     if (req.method !== 'POST' || path !== 'rpc') return reject(res);
     const grant = this.grants.get(id);
     if (!grant || !methods[grant.type].includes(op)) return reject(res);
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > 8 * 1024 * 1024) return reject(res);
-      chunks.push(chunk);
-    }
-    const args = decode(JSON.parse(Buffer.concat(chunks).toString()));
+    const maxBytes = 8 * 1024 * 1024;
+    const args = unpack(await collect(req, maxBytes, 'Capability argument limit'), maxBytes);
     if (!Array.isArray(args) || grant !== this.grants.get(id)) return reject(res);
     if (op === 'fetch') {
       const [url, init] = args;
