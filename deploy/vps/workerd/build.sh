@@ -42,7 +42,11 @@ if [ "$mode" = release ]; then
     linux-*) flags+=(--config=release_linux-without-pgo) ;;
   esac
 else
-  flags+=(--copt=-g0 --host_copt=-g0 --per_file_copt='external/.*@-O0,-g0' --host_per_file_copt='external/.*@-O0,-g0')
+  flags+=(--copt=-g0 --host_copt=-g0 --host_per_file_copt='external/.*@-O0,-g0')
+  case "$platform" in
+    darwin-*) flags+=(--per_file_copt='external/.*@-O0,-g0') ;;
+    linux-*) flags+=(--copt=-O1 --per_file_copt='external/.*@-O1,-g0') ;;
+  esac
 fi
 "../$name" --batch --output_user_root="$build/cache" --host_jvm_args=-Xmx2500m --nosystem_rc --nohome_rc \
   build //src/workerd/server:workerd --jobs="${JOBS:-4}" "${flags[@]}"

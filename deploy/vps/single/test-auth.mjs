@@ -13,6 +13,7 @@ assert.match(container, /^[A-Za-z0-9][A-Za-z0-9_.-]*$/);
 assert.match(domain, /^[a-z0-9.-]+$/);
 assert.ok(email && password, 'Missing owner credentials');
 const auth = 'https://auth.' + domain;
+const front = 'https://' + domain;
 const platform = 'https://platform.' + domain;
 const published = spawnSync('docker', ['port', container, '80/tcp'], { encoding: 'utf8' });
 const port = Number(/:(\d+)\s*$/m.exec(published.stdout)?.[1]);
@@ -22,7 +23,7 @@ function browser() {
   const cookies = new Map();
   return async function visit(address, options = {}) {
     const { origin, hostname, pathname, search, protocol } = new URL(address);
-    assert.ok(protocol === 'https:' && (origin === platform || origin === auth || hostname.startsWith('cabinet.')));
+    assert.ok(protocol === 'https:' && [front, platform, auth].includes(origin));
     const jar = cookies.get(origin) ?? new Map();
     const headers = { host: hostname, origin, 'sec-fetch-site': 'same-origin', accept: 'text/html' };
     if (jar.size) headers.cookie = [...jar.entries()].map(([key, value]) => key + '=' + value).join('; ');
@@ -62,7 +63,6 @@ function browser() {
     cookies.set(origin, jar);
     return {
       text,
-      target: new URL(response.headers.location || '/', origin).origin,
       json() {
         assert.ok(response.headers['content-type']?.includes('application/json'), route + ' expected JSON');
         try { return JSON.parse(text); } catch { assert.fail(route + ' returned malformed JSON'); }
@@ -139,10 +139,9 @@ console.log('Password reset, family revocation, old password rejection and fresh
 
 const cabinet = await owner(platform + '/');
 assert.ok(cabinet.text.includes('<html'), 'Cabinet HTML missing');
-const moved = await owner(platform + '/workbench', { status: 308 });
-const workbench = moved.redirect(moved.target, '/workbench');
-assert.ok(moved.target.startsWith('https://platform.'));
-await connect(owner, moved.target);
+// The apex redirects to the canonical platform host. The owner already has a session there.
+const moved = await owner(front + '/workbench', { status: 308 });
+const workbench = moved.redirect(platform, '/workbench');
 const rendered = await owner(workbench);
 assert.ok(rendered.text.includes('<html') && /workbench/i.test(rendered.text), 'Workbench HTML missing');
 console.log('Cabinet and Workbench HTML OK');

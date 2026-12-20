@@ -223,3 +223,41 @@ test('retains the platform budgets and isolates trusted assistant streams within
   });
   assert.deepEqual(workerPolicy({})('site', 'prj:site:app:abcd', request), {});
 });
+
+test('dynamic worker can only reach the public gateway through the VPS host', {
+  skip: !process.env.MOSETTA_WORKERD_BINARY,
+}, async () => {
+  const { WorkerdLoader } = await import('./workerd/loader.mjs');
+  const pool = new WorkerdLoader(workerdOptions({ ...process.env, MOSETTA_VPS_RUNTIME: 'workerd' }));
+  const requests = [];
+  // The trusted host captures a fake network. No external connection is made.
+  globalThis.fetch = async (target, init) => {
+    requests.push(String(target));
+    return new Response('fixture', { headers: { 'x-mosetta-egress-url': init.headers.get('x-mosetta-egress-url') } });
+  };
+  let host;
+  try {
+    host = await startWorkerdHost(env, pool, { port: 0 });
+    const stub = pool.load({
+      compatibilityDate: '2024-11-01',
+      mainModule: 'probe.js',
+      modules: { 'probe.js': `export default {async fetch(_req, _env, ctx) {
+        const statuses = [];
+        for (const url of ctx.props.targets) statuses.push((await fetch(url)).status);
+        return Response.json(statuses);
+      }}` },
+    });
+    const targets = [
+      'http://localhost/', 'http://127.0.0.1/', 'http://[::1]/', 'http://10.0.0.5/',
+      'http://192.168.1.1/', 'http://172.16.0.1/', 'http://[fc00::1]/', 'http://foo.internal/', 'http://foo.local/',
+    ];
+    const entrypoint = stub.getEntrypoint(undefined, { props: { targets: [...targets, 'https://example.org/'] } });
+    const result = await entrypoint.fetch(new Request('https://test.invalid/'));
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), [...targets.map(() => 403), 200]);
+    assert.deepEqual(requests, ['http://public-egress:9001/fetch']);
+  } finally {
+    try { if (host) await host.close(); else await pool.dispose(); }
+    finally { globalThis.fetch = rawFetch; }
+  }
+});
