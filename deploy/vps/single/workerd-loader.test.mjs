@@ -304,3 +304,20 @@ native('overlapping global fetch quotas are independent and reset on warm use', 
     assert.equal(pool.activeCapabilityCount, 0);
   } finally { await pool.dispose(); }
 });
+
+native('process retirement drains the final stream and admits the next call on a new process', async () => {
+  await withPool({ maxRequestsPerProcess: 2 }, async pool => {
+    const stub = pool.get('limited', () => code());
+    const id = await (await hit(stub)).text();
+    const before = pool.snapshot().workers[0].pid;
+    const final = await hit(stub, 'hold', { SECRETS: { get: async () => 'last' } });
+    assert.equal((await hit(stub)).status, 503);
+    assert.equal(await final.text(), id + 'last');
+    assert.equal(pool.activeCapabilityCount, 0);
+    const next = await hit(stub);
+    assert.equal(next.status, 200);
+    assert.notEqual(await next.text(), id);
+    assert.notEqual(pool.snapshot().workers[0].pid, before);
+    assert.equal(pool.snapshot().rotations, 1);
+  });
+});

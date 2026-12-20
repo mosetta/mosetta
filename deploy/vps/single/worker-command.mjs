@@ -7,6 +7,7 @@ const knobs = {
   STARTUP_CPU_MS: ['startupCpuMs', 1, 3_600_000],
   MEMORY_MB: ['memoryMb', 8, 3584],
   MAX_WARM: ['maxWarm', 1, 1024],
+  MAX_REQUESTS_PER_PROCESS: ['maxRequestsPerProcess', 1, 10000000],
   MAX_SUBREQUESTS: ['maxSubrequests', 1, 1000000],
   MAX_ACTIVE: ['maxActive', 1, 1024],
   TIMEOUT_MS: ['timeoutMs', 10, 3_600_000],

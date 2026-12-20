@@ -34,6 +34,7 @@ The packaged host reads the bundled digest. An override requires an absolute MOS
 | MOSETTA_WORKERD_STARTUP_CPU_MS | 2500 | Separate CPU time per module startup |
 | MOSETTA_WORKERD_MEMORY_MB | 128 | Per dynamic isolate, MiB |
 | MOSETTA_WORKERD_MAX_WARM | 8 | Named workers per process |
+| MOSETTA_WORKERD_MAX_REQUESTS_PER_PROCESS | 8192 | Stop assigning calls, then replace the idle process |
 | MOSETTA_WORKERD_MAX_SUBREQUESTS | 50 | Global fetch calls per invocation, separate from scoped RPC |
 | MOSETTA_WORKERD_MAX_ACTIVE | 16 | Active calls per process, including streams |
 | MOSETTA_WORKERD_TIMEOUT_MS | 60000 | Wall time through stream completion |

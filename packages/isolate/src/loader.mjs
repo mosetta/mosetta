@@ -1,39 +1,11 @@
 import { resolve } from 'node:path';
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { checkBinary, identity } from './executable.mjs';
+import { timed, stream } from './response.mjs';
 import { RuntimeProcess } from './process.mjs';
 import { uid } from './broker.mjs';
 import { legacyBindingMethods } from './legacy.mjs';
 export { capability } from './capability.mjs';
 
-// A digest pins the operator-supplied executable. Reject unmodified workerd
-// even when its own digest was accidentally configured as an approved build.
-async function identity(path) {
-  const { dev, ino, size, ctimeNs, mtimeNs } = await stat(path, { bigint: true });
-  return [dev, ino, size, ctimeNs, mtimeNs].join('/');
-}
-async function checkBinary(path, expected) {
-  const fileIdentity = await identity(path);
-  const hash = createHash('sha256');
-  const marker = Buffer.from('MOSETTA_CPU_LIMIT request used_us=');
-  const startupMarker = Buffer.from('MOSETTA_STARTUP_CPU_MS');
-  let tail = Buffer.alloc(0),
-    hasMarker = false,
-    hasStartup = false;
-  for await (const chunk of createReadStream(path)) {
-    hash.update(chunk);
-    if (!hasMarker || !hasStartup) {
-      const combined = Buffer.concat([tail, chunk]);
-      hasMarker ||= combined.includes(marker);
-      hasStartup ||= combined.includes(startupMarker);
-      tail = combined.subarray(-marker.length);
-    }
-  }
-  if (hash.digest('hex') !== expected || !hasMarker || !hasStartup)
-    throw Error('Expected the pinned workerd binary with CPU accounting');
-  return fileIdentity;
-}
 function integer(v, min, max) {
   if (!Number.isSafeInteger(v) || v < min || v > max) throw RangeError('Resource setting out of range');
   return v;
@@ -43,53 +15,6 @@ function busy(seconds = 1) {
     status: 503,
     headers: { 'retry-after': String(seconds), 'cache-control': 'no-store' },
   });
-}
-function timed(p, signal) {
-  signal.throwIfAborted();
-  return new Promise((ok, fail) => {
-    const abort = () => fail(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    Promise.resolve(p)
-      .then(ok, fail)
-      .finally(() => signal.removeEventListener('abort', abort));
-  });
-}
-function stream(body, signal, finish) {
-  const reader = body.getReader();
-  let end;
-  const abort = () => {
-    end.error(signal.reason);
-    reader.cancel(signal.reason).catch(() => {});
-    finish();
-  };
-  return new ReadableStream(
-    {
-      start(c) {
-        end = c;
-        signal.addEventListener('abort', abort, { once: true });
-      },
-      async pull(c) {
-        try {
-          const { done, value } = await reader.read();
-          if (signal.aborted) return;
-          if (!done) return c.enqueue(value);
-          signal.removeEventListener('abort', abort);
-          c.close();
-          finish();
-        } catch (e) {
-          signal.removeEventListener('abort', abort);
-          c.error(e);
-          finish();
-        }
-      },
-      cancel(reason) {
-        signal.removeEventListener('abort', abort);
-        finish();
-        return reader.cancel(reason).catch(() => {});
-      },
-    },
-    { highWaterMark: 0 }
-  );
 }
 
 export class WorkerdLoader {
@@ -108,6 +33,7 @@ export class WorkerdLoader {
     startupCpuMs = 2500,
     memoryMb = 128,
     timeoutMs = 60000,
+    maxRequestsPerProcess,
     maxSubrequests,
     onLimit,
     policy = () => ({}),
@@ -133,6 +59,8 @@ export class WorkerdLoader {
     this.timeoutMs = integer(timeoutMs, 10, 3600000);
     this.cooldownMs = integer(cooldownMs, 10, 3600000);
     this.threshold = integer(threshold, 1, 1000);
+    this.maxRequestsPerProcess = maxRequestsPerProcess == null
+      ? Infinity : integer(maxRequestsPerProcess, 1, Number.MAX_SAFE_INTEGER);
     this.maxSubrequests = maxSubrequests == null ? undefined : integer(maxSubrequests, 0, 1000000);
     if (onLimit != null && typeof onLimit !== 'function') throw TypeError('Expected a limit callback');
     this.onLimit = onLimit;
@@ -205,19 +133,20 @@ export class WorkerdLoader {
     const memoryMb = integer(p.memoryMb ?? this.memoryMb, 8, 3584);
     const startupCpuMs = integer(p.startupCpuMs ?? this.startupCpuMs, 1, 3600000);
     const group = JSON.stringify([cpuMs, startupCpuMs, memoryMb, p.group ?? 'shared']);
-    const live = this.slots.filter((s) => !s.runtime.dead && s.group === group);
+    // Retire a busy process without revoking in-flight grants or replaying writes.
+    const retired = (s) => s.runtime.dead || s.admitted >= this.maxRequestsPerProcess;
+    const live = this.slots.filter((s) => !retired(s) && s.group === group);
     const warm = fresh ? null : live.find((s) => s.cache.has(name));
     if (warm) return warm.active < this.maxActive ? warm : null;
     const available = live
       .filter((s) => s.active < this.maxActive && (fresh || s.cache.size + s.retired < this.maxWarm))
       .sort((a, b) => a.active - b.active || a.cache.size - b.cache.size);
     if (available.length && (!available[0].active || this.slots.length >= this.maxProcesses)) return available[0];
-    let prev;
-    if (this.slots.length >= this.maxProcesses) {
-      prev = this.slots
-        .filter((s) => !s.active)
-        .sort((a, b) => Number(b.runtime.dead) - Number(a.runtime.dead) || a.used - b.used)[0];
-      if (!prev) return null;
+    const full = this.slots.length >= this.maxProcesses;
+    const prev = this.slots.filter((s) => !s.active && (full || retired(s)))
+      .sort((a, b) => Number(retired(b)) - Number(retired(a)) || a.used - b.used)[0];
+    if (full && !prev) return null;
+    if (prev) {
       this.slots.splice(this.slots.indexOf(prev), 1);
       this.stats.rotations++;
     }
@@ -230,7 +159,7 @@ export class WorkerdLoader {
       bindingMethods: this.bindingMethods,
       flushBindings: this.flushBindings,
     });
-    const slot = { runtime, group, cpuMs, memoryMb, cache: new Map(), retired: 0, active: 0, used: Date.now() };
+    const slot = { runtime, group, cpuMs, memoryMb, cache: new Map(), retired: 0, active: 0, admitted: 0, used: Date.now() };
     this.slots.push(slot);
     slot.ready = (async () => {
       if (prev) {
@@ -283,6 +212,7 @@ export class WorkerdLoader {
       this.stats.rejected++;
       return busy(until > now ? Math.ceil((until - now) / 1000) : 1);
     }
+    slot.admitted++;
     slot.active++;
     const broker = slot.runtime.broker;
     const call = { site, abort: new AbortController() };

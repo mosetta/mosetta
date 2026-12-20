@@ -29,3 +29,9 @@ try {
 ```
 
 Public HTTP(S) uses checked DNS results and literal socket addresses. Each redirect is checked separately. By default 32 public connections per host transport are available through response completion, with a five-minute deadline. Excess requests return 429. Guest uploads have a 4 MiB limit before the host's 16 MiB ceiling. Project database and file permissions are separate per-call grants. The optional subrequest budget applies to global fetch only. Overlapping metered calls get separate temporary workers, while sequential calls can reuse the named worker. Keep external OS and container isolation for untrusted workloads.
+
+By default the host stops assigning work to a process after 8192 invocations.
+A replacement starts once capacity is available. Active streams and grants survive
+until the caller finishes, cancels or reaches the deadline. The pool can return
+503 while all processes drain. Set maxRequestsPerProcess to tune this trade-off.
+Named workers lose their module state when replaced. Keep durable state in storage.
