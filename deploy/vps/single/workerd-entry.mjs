@@ -2,8 +2,8 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { createVpsMainHandler } from '../../../packages/vps/src/vpsMainWorker.ts';
-import { isolateLimitsFor, shouldIsolateStream } from '../../../packages/vps/src/isolatePool.ts';
+import { createVpsHostHandler } from '../../../packages/vps/src/vpsHostHandler.ts';
+import { isolateLimitsFor, shouldIsolateStream } from '../../../packages/vps/src/isolatePolicy.ts';
 import { workerdOptions } from './worker-command.mjs';
 
 const hopByHop = [
@@ -82,7 +82,7 @@ async function serveRequest(handler, req, res) {
 }
 
 export async function startWorkerdHost(env, loader, {
-  port = 9000, createHandler = createVpsMainHandler, drainMs = 10_000,
+  port = 9000, createHandler = createVpsHostHandler, drainMs = 10_000,
 } = {}) {
   const previousFetch = globalThis.fetch;
   const pending = new Set();

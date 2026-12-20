@@ -150,6 +150,9 @@ export const WORKER_FETCH_GUARD_SOURCE = `// 5. Wrap globalThis.fetch with subre
 const rawFetch = globalThis.fetch.bind(globalThis);
 
 function guardedFetch(input, init) {
+  if (outboundMode === 'denied') {
+    return Promise.reject(createError('Outbound fetch is not permitted for this isolate'));
+  }
   const rawUrl = typeof input === 'string'
     ? input
     : input instanceof URL
@@ -169,7 +172,7 @@ function guardedFetch(input, init) {
     }
   }
 
-  if (hasGlobalOutbound) {
+  if (outboundMode === 'capability') {
     return callFetchCapability(state ? state.id : null, '__GLOBAL_OUTBOUND__', input, init);
   }
 

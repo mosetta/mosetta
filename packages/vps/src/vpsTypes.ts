@@ -8,6 +8,7 @@ import type { ISqlDatabase } from '@mosetta/tenancy';
 import type { IDevIdp } from './devIdp';
 import type { IEdgeRuntimeHost } from './edgeRuntimeLoader';
 
+export const VPS_CAPABILITY_PATH = '/__mosetta_vps_cap__';
 export const VPS_HEALTH_PATH = '/__mosetta_vps_health__';
 
 /** Standard VPS / local-docker environment contract shared with `deploy/vps` and `deploy/local`. */

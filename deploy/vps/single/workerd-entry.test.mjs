@@ -19,18 +19,23 @@ const selected = {
 const rawFetch = globalThis.fetch;
 let dir;
 let entry;
+let vpsInputs;
 let startWorkerdHost, workerPolicy;
 
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'workerd-main-'));
   entry = join(dir, 'workerd-entry.mjs');
   const { build } = createRequire(new URL('../../../packages/vps/package.json', import.meta.url))('esbuild');
-  await build({
+  const { metafile } = await build({
     entryPoints: [join(directory, 'workerd-entry.mjs')],
-    bundle: true, minify: true, format: 'esm', platform: 'node',
+    bundle: true, minify: true, format: 'esm', platform: 'node', metafile: true,
     banner: { js: 'import {createRequire} from "node:module";const require=createRequire(import.meta.url);' },
     external: ['./workerd/loader.mjs'], outfile: entry,
   });
+  vpsInputs = Object.keys(metafile.inputs)
+    .map(path => path.replaceAll('\\', '/'))
+    .filter(path => /(^|\/)packages\/vps\/src\//.test(path))
+    .map(path => path.split('/').at(-1));
   const isolate = join(directory, '../../../packages/isolate');
   const installed = join(dir, 'node_modules/@mosetta/isolate');
   await cp(join(isolate, 'package.json'), join(installed, 'package.json'));
@@ -39,6 +44,16 @@ before(async () => {
   ({ startWorkerdHost, workerPolicy } = await import(pathToFileURL(entry).href));
 });
 after(async () => { if (dir) await rm(dir, { recursive: true }); });
+
+test('the Node bundle imports the host and shared policy without the legacy worker stack', () => {
+  assert.ok(vpsInputs.includes('vpsHostHandler.ts'));
+  assert.ok(vpsInputs.includes('isolatePolicy.ts'));
+  const legacy = [
+    'vpsMainWorker.ts', 'isolatePool.ts', 'isolateMaterializer.ts', 'isolateCircuitBreaker.ts',
+    'capabilityBridge.ts', 'capabilityHandlers.ts',
+  ];
+  assert.deepEqual(vpsInputs.filter(name => /^(deno|edgeRuntime)/.test(name) || legacy.includes(name)), []);
+});
 
 test('operator overrides validate resource budgets and the mounted executable', () => {
   assert.deepEqual(workerdOptions({ ...selected, MOSETTA_VPS_RUNTIME: 'workerd' }), workerdOptions(selected));

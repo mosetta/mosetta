@@ -51,7 +51,7 @@ function prepareVirtualModules(code: IWorkerCode): IPreparedVirtualModules {
 export function createIsolateWorkerThread(
   code: IWorkerCode,
   limits: IIntersectionLimits,
-  hasGlobalOutbound: boolean,
+  globalOutbound: IWarmIsolate['globalOutbound'],
 ): Worker {
   const { mainModule, jsModules, wasmModules } = prepareVirtualModules(code);
   return new Worker(WORKER_SOURCE, {
@@ -71,7 +71,7 @@ export function createIsolateWorkerThread(
         enforceProcessEnv: limits.enforceProcessEnv,
       },
       allowedOrigins: limits.allowedFetchOrigins,
-      hasGlobalOutbound,
+      outboundMode: globalOutbound === null ? 'denied' : globalOutbound ? 'capability' : 'default',
     },
     resourceLimits: {
       maxOldGenerationSizeMb: limits.maxMemoryMb,

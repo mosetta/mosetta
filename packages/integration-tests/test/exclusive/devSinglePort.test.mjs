@@ -1,5 +1,5 @@
-// In dev, ONE port faces the outside, and ONLY workerd holds the network side —
-// static, render, content channel and SSE. Node builds and watches files, opens no sockets.
+// The Node dev server owns one port for static files, rendering, content and SSE.
+// The isolate loader executes application code behind that server.
 // The practical motive: dev is exposed through a tunnel (cloudflared/ngrok) so a production app
 // can pull a module straight from someone else's dev, and one address is tunneled. Pins:
 //  1) static of all zones is served from the same port as render, byte-identical to the build;
@@ -12,7 +12,7 @@
 //  4) writing the next build is ALL OR NOTHING: a failed build leaves the previous tree intact,
 //     the lock is released regardless, and the reason goes to status (`dev.json`) for the overlay;
 //  5) the LOCK is a file: while it exists, the worker answers NEITHER static NOR render;
-//  6) the worker holds SSE reload, and the signal is a counter node bumps on CODE edits.
+//  6) the server holds SSE reload, and the signal is a counter bumped on CODE edits.
 import { COLD_BUILD_TIMEOUT } from '../harness/coldBuild.mjs';
 import assert from 'node:assert';
 import fs from 'node:fs';

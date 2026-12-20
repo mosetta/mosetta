@@ -60,7 +60,7 @@ export function wrapLoaderWithLocalOutbound(
   });
 
   const attach = (code: IWorkerCode, isolateName: string): IWorkerCode => (
-    code.globalOutbound == null ? { ...code, globalOutbound: makeLocalOutbound(isolateName) } : code
+    code.globalOutbound === undefined ? { ...code, globalOutbound: makeLocalOutbound(isolateName) } : code
   );
 
   return {

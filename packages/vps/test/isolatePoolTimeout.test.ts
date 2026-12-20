@@ -4,7 +4,8 @@ import { EdgeRuntimeWorkerLoader } from '../src/edgeRuntimeLoader';
 import { extractSiteKey, isStaleWorkerError, isSupervisorKillError } from '../src/edgeRuntimeTypes';
 import type { IEdgeRuntimeHost } from '../src/edgeRuntimeTypes';
 import { IsolateMaterializer } from '../src/isolateMaterializer';
-import { WarmIsolatePool, isolateLimitsFor, isolateTimeoutFor, shouldIsolateStream } from '../src/isolatePool';
+import { isolateLimitsFor, isolateTimeoutFor, shouldIsolateStream } from '../src/isolatePolicy';
+import { WarmIsolatePool } from '../src/isolatePool';
 
 function stubHost(onWrite?: (filePath: string) => Promise<void> | void) {
   const dirs: string[] = [];

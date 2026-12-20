@@ -211,3 +211,42 @@ describe('pure in-RAM build + runtime E2E (0 disk, 0 ports, 0 workerd)', () => {
     expect(await pageMeta.json()).toMatchObject({ scopeId: 'common', live: 1 });
   });
 });
+
+// Keep the default, diskless test independent of workerd. Only this extra run
+// uses the Node-managed child, its temporary socket directory and VPS grants.
+it.runIf(process.env.MOSETTA_WORKERD_BINARY || process.env.MOSETTA_WORKERD_SHA256)(
+  'runs the same dev app through the VPS loader and the local DATABASE_TOKEN',
+  async () => {
+    const { WorkerdLoader } = await import('../../../deploy/vps/single/workerd/loader.mjs');
+    const loader = new WorkerdLoader({
+      binary: process.env.MOSETTA_WORKERD_BINARY,
+      sha256: process.env.MOSETTA_WORKERD_SHA256,
+      processes: 1,
+      cpuMs: 5000,
+      debug: process.env.WORKERD_TEST_DEBUG === '1',
+    });
+    let runtime;
+    try {
+      runtime = await createMemoryApp(INLINE_APP_FILES, { brand: BRAND, version: VERSION, loader });
+      const html = await runtime.fetch('/');
+      expect(await html.text()).toContain('data-ram-hello="yes"');
+      const bump = (delta) => runtime.fetch(`/api/server-action/${COUNTER_SRV}/bump`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ delta }),
+      });
+      const bad = await bump('not-a-number');
+      expect(bad.status).toBe(400);
+      expect((await bad.json()).error.code).toBe('SERVER_ACTION_VALIDATION');
+      expect(await (await bump(3)).json()).toEqual({ total: 3 });
+      expect(await (await bump(4)).json()).toEqual({ total: 7 });
+      const logs = await runtime.fetch('/__mosetta__/logs/recent?stage=action&name=action.ok');
+      expect((await logs.json()).events).toHaveLength(2);
+      expect(loader.snapshot()).toMatchObject({ starts: 1, active: 0, grants: 0 });
+    } finally {
+      try { await runtime?.close(); } finally { await loader.dispose(); }
+    }
+    expect(loader.snapshot().workers).toEqual([]);
+  },
+  COLD_BUILD_TIMEOUT,
+);

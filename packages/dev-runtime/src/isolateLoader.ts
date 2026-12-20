@@ -170,7 +170,7 @@ export class NodeWorkerLoader implements IWorkerLoader {
   ): Promise<IWarmIsolate> {
     const code = await factory();
     const globalOutbound = normalizeGlobalOutbound(code.globalOutbound);
-    const worker = createIsolateWorkerThread(code, this.limits, globalOutbound !== null);
+    const worker = createIsolateWorkerThread(code, this.limits, globalOutbound);
 
     const isolate: IWarmIsolate = {
       key: name,

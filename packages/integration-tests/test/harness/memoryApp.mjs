@@ -216,6 +216,7 @@ export async function createMemoryApp(files, {
   buildConfig,
   origin,
   limits,
+  loader,
   contentProfile,
   quiet = true,
 } = {}) {
@@ -243,6 +244,7 @@ export async function createMemoryApp(files, {
     content,
     origin,
     limits,
+    loader,
     contentProfile,
   });
 

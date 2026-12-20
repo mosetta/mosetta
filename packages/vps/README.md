@@ -11,6 +11,10 @@ Layer 1 VPS runtime adapter for running the full Mosetta platform on Node.js and
 - `InMemoryRateLimiter` and `caddyClientIp`: Portable rate limiting and reverse-proxy client IP extraction.
 - `createDevIdp`: Opt-in local RS256 OIDC + PKCE identity provider for local development and automated smoke testing.
 
+## Executor boundary
+
+The Node image uses `createVpsHostHandler` with an injected loader. Its adapter selects the allowed methods of each Mosetta binding. Only telemetry opts into notification draining. The Node bundle excludes the Deno isolate pool, module materializer and loopback capability bridge. The compatibility entry `createVpsMainHandler` retains the Edge Runtime fallback for consumers of the legacy bundle.
+
 ## Legacy Deno bundling
 
 ```bash

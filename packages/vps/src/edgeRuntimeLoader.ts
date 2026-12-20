@@ -32,7 +32,8 @@ import type {
 import { isBlockedInternalUrl } from './internalUrlGuard';
 import { IsolateCircuitBreaker } from './isolateCircuitBreaker';
 import { IsolateMaterializer } from './isolateMaterializer';
-import { WarmIsolatePool, normalizePublicOrigins, shouldIsolateStream, wrapStreamingResponse } from './isolatePool';
+import { shouldIsolateStream } from './isolatePolicy';
+import { WarmIsolatePool, normalizePublicOrigins, wrapStreamingResponse } from './isolatePool';
 import { randomToken, toBase64Url } from './vpsEncoding';
 
 export {

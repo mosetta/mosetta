@@ -35,7 +35,7 @@ export interface IPendingRequest {
 export interface IWarmIsolate {
   readonly key: string;
   readonly worker: Worker;
-  readonly globalOutbound: ICallerFetch | null;
+  readonly globalOutbound: ICallerFetch | null | undefined;
   readonly ephemeral: boolean;
   readonly pending: Map<number, IPendingRequest>;
   readonly capStreamReaders: Map<number, ReadableStreamDefaultReader<Uint8Array>>;
@@ -177,8 +177,9 @@ export function buildCapabilityManifest(bindings: Record<string, unknown>): ICap
   return { caps, data };
 }
 
-export function normalizeGlobalOutbound(outbound: unknown): ICallerFetch | null {
-  if (!outbound) return null;
+/** Explicit null denies global fetch. An omitted binding keeps the dev runtime's default transport. */
+export function normalizeGlobalOutbound(outbound: unknown): IWarmIsolate['globalOutbound'] {
+  if (outbound === null) return null;
   if (typeof outbound === 'object' && 'fetch' in outbound && typeof (outbound as { fetch?: unknown }).fetch === 'function') {
     return outbound as ICallerFetch;
   }
@@ -186,7 +187,7 @@ export function normalizeGlobalOutbound(outbound: unknown): ICallerFetch | null 
     const fn = outbound as (request: Request) => Promise<Response>;
     return { fetch: (request: Request) => fn(request) };
   }
-  return null;
+  return undefined;
 }
 
 export function sanitizeStaticEnv(env: Record<string, unknown> | undefined): Record<string, unknown> {

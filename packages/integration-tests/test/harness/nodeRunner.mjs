@@ -239,7 +239,7 @@ export function createPortlessLoader(baseLoader, defaultGlobalOutbound) {
   const outbound = typeof defaultGlobalOutbound === 'function'
     ? { fetch: defaultGlobalOutbound }
     : defaultGlobalOutbound;
-  const patchCode = (code) => (code.globalOutbound == null ? { ...code, globalOutbound: outbound } : code);
+  const patchCode = (code) => (code.globalOutbound === undefined ? { ...code, globalOutbound: outbound } : code);
   const wrapped = {
     get(name, getCode) {
       return baseLoader.get(name, async () => patchCode(await getCode()));

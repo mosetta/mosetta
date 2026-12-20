@@ -6,7 +6,7 @@
 import { Errors } from '@mosetta/core';
 import { VpsRuntimeError } from './errors';
 
-export const VPS_CAPABILITY_PATH = '/__mosetta_vps_cap__';
+export { VPS_CAPABILITY_PATH } from './vpsTypes';
 export const VPS_CAP_TOKEN_HEADER = 'x-mosetta-vps-cap-token';
 export const VPS_CAP_META_HEADER = 'x-mosetta-vps-cap-meta';
 export const VPS_CAP_BINDING_HEADER = 'x-mosetta-vps-cap-binding';

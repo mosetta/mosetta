@@ -29,6 +29,7 @@ import {
   isBlockedInternalUrl,
 } from '../src/vps';
 import type { IEdgeRuntimeCreateOptions, IEdgeRuntimeHost, IEdgeRuntimeWorker, IVpsWorkerLoader } from '../src/vps';
+import { createVpsHostHandler } from '../src/vpsHostHandler';
 
 function createMemoryEdgeHost(
   workerFactory: (options: IEdgeRuntimeCreateOptions, files: Map<string, string | Uint8Array>) => IEdgeRuntimeWorker,
@@ -942,8 +943,14 @@ describe('createVpsMainHandler host routing', () => {
     IDENTITY_INTERNAL_SECRET: 'internal-secret',
   };
 
+  it('requires an injected loader outside the legacy entry even for untyped callers', () => {
+    // @ts-expect-error The Node host cannot silently fall back to a different engine.
+    expect(() => createVpsHostHandler(baseEnv, {})).toThrow('A VPS worker loader is required');
+  });
+
   it('serves health check, blocks external capability calls, and strictly gates devIdp on DEV_IDP_ENABLED=1', async () => {
     const prodHandler = createVpsMainHandler({ ...baseEnv, DEV_IDP_ENABLED: '0' });
+    expect(prodHandler.loader).toBeInstanceOf(EdgeRuntimeWorkerLoader);
     const healthRes = await prodHandler(new Request(`https://mosetta.localhost${VPS_HEALTH_PATH}`));
     expect(healthRes.status).toBe(200);
     expect(await healthRes.json()).toMatchObject({
