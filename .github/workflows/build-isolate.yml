@@ -1,13 +1,39 @@
 name: Build and verify workerd for VPS
 on:
+  push:
+    branches: [feature/workerd-vps-loader]
+    paths: ['.github/workflows/build-isolate.yml', 'packages/isolate/native/**']
   workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
+  mac:
+    if: github.event_name == 'push'
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: OUTPUT_DIR="$PWD/native/darwin-arm64" bash packages/isolate/native/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workerd-darwin-arm64
+          path: native/
+          retention-days: 14
+          if-no-files-found: error
   native:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -18,13 +44,25 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v3
+      - uses: actions/cache@v5
+        id: executor
+        with:
+          path: native/
+          key: executor-v1-${{ matrix.arch }}-${{ hashFiles('packages/isolate/native/**') }}
       - name: Compile on the target architecture
+        if: steps.executor.outputs.cache-hit != 'true'
         run: |
+          # Reclaim unused SDKs only on these ephemeral GitHub-hosted Linux builders.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           docker buildx build --target workerd-native --output type=local,dest=native \
             -f deploy/vps/single/Dockerfile .
       - name: Check CPU, memory, process lifetime and VPS bindings
         run: |
+          (cd native/${{ matrix.arch }} && sha256sum --check workerd.sha256)
           docker buildx build --load --target runtime --build-context workerd-native="$PWD/native" \
             -f deploy/vps/single/Dockerfile -t mosetta-isolate:runtime .
           docker run --rm --init --network none --read-only --tmpfs /tmp:rw,size=128m \
@@ -38,5 +76,5 @@ jobs:
         with:
           name: workerd-${{ matrix.arch }}
           path: native/
-          retention-days: 1
+          retention-days: 14
           if-no-files-found: error
