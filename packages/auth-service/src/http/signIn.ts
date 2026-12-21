@@ -13,7 +13,8 @@ import { IdentityReplies } from '../transport/transport';
 import { signedOutPage, signInFailedPage } from '../ui/identityPage';
 import { AuthHttpProtocol } from './httpProtocol';
 import type { IIdentityRuntime } from './runtime';
-import { constantTimeEqual, E2E_SECRET_MIN_LEN, parseE2eBody, resolveE2eSignInConfig } from './signInPolicy';
+import { E2eHttp } from './e2eHttp';
+import { resolveE2eSignInConfig } from './signInPolicy';
 import type { IE2eSignInConfig } from './signInPolicy';
 
 export { resolveE2eSignInConfig };
@@ -42,8 +43,7 @@ export interface IIdentitySignInConfig extends ISignInBase {
 export type TIdentitySignInConfig = IIdentitySignInConfig | (ISignInBase & { readonly provider?: never; readonly local: LocalCredentials });
 
 const attemptCookie = (state: string): string => IDENTITY_COOKIE_PREFIX + 'oidc-' + state;
-const SIGN_IN_PATHS = new Set(['/start', '/login', '/callback/oidc', '/logout', '/signed-out', '/e2e/sign-in']);
-const E2E_SESSION_TTL_SECONDS = 3600;
+const SIGN_IN_PATHS = new Set(['/start', '/login', '/callback/oidc', '/logout', '/signed-out']);
 
 /** Interactive root sign-in. OIDC credentials stay between the provider and the trusted host. */
 export class IdentitySignIn {
@@ -145,7 +145,13 @@ export class IdentitySignIn {
 
   private async completeSignIn(
     personId: string,
-    options: { readonly label: string; readonly ttlSeconds?: number; readonly onInstall?: () => void; readonly check?: () => Promise<void> },
+    options: {
+      readonly label: string;
+      readonly ttlSeconds?: number;
+      readonly onInstall?: () => void;
+      readonly check?: () => Promise<void>;
+      readonly afterInstall?: (expiresAt: number) => Promise<void>;
+    },
   ): Promise<{ readonly cookie: string; readonly expiresAt: number }> {
     const tokens = await this.config.runtime.manager.open({
       personId,
@@ -155,11 +161,14 @@ export class IdentitySignIn {
     });
     const identifier = IdentitySecrets.random();
     options.onInstall?.();
+    let slot: IBrowserSessionBinding | undefined;
     try {
       await options.check?.();
-      const slot = await BrowserSessionLocator.open(this.config.sessions, this.config.origin, identifier);
+      slot = await BrowserSessionLocator.open(this.config.sessions, this.config.origin, identifier);
       IdentityReplies.value(await slot.install(tokens));
+      if (options.afterInstall) await options.afterInstall(tokens.sessionExpiresAt);
     } catch (error) {
+      if (options.afterInstall) await slot?.revoke().catch(() => undefined);
       await this.config.runtime.manager.revoke(tokens.sessionId, personId).catch(() => undefined);
       throw error;
     }
@@ -230,29 +239,6 @@ export class IdentitySignIn {
     }
   }
 
-  private static e2eError(status: number, code: string): Response {
-    return Response.json({ error: { code } }, { status, headers: { 'cache-control': 'no-store' } });
-  }
-
-  private async e2eSignIn(request: Request): Promise<Response> {
-    const e2e = this.config.e2eSignIn;
-    if (!e2e || e2e.secret.length < E2E_SECRET_MIN_LEN || e2e.audience === 'mosetta:prod') {
-      return new Response(null, { status: 404 });
-    }
-    if (request.method !== 'POST') return AuthHttpProtocol.methodNotAllowed('POST');
-    const match = /^Bearer[ \t]+(\S+)$/i.exec(request.headers.get('authorization') ?? '');
-    if (!match || !constantTimeEqual(match[1], e2e.secret)) return IdentitySignIn.e2eError(403, 'FORBIDDEN');
-    const parsed = await parseE2eBody(request);
-    if (!parsed) return IdentitySignIn.e2eError(400, 'INVALID_REQUEST');
-    if (!parsed.email || !e2e.allowlist.has(parsed.email)) return IdentitySignIn.e2eError(403, 'FORBIDDEN');
-    const person = await this.config.runtime.people.signIn({ issuer: e2e.issuer, subject: parsed.subject, login: parsed.login });
-    const completed = await this.completeSignIn(person.id, { label: 'Browser (E2E)', ttlSeconds: E2E_SESSION_TTL_SECONDS });
-    return Response.json(
-      { ok: true, personId: person.id, email: parsed.email, expiresAt: completed.expiresAt },
-      { status: 200, headers: { 'cache-control': 'no-store', 'set-cookie': completed.cookie } },
-    );
-  }
-
   private async logout(request: Request): Promise<Response> {
     if (request.headers.get('origin') !== this.config.origin) return new Response(null, { status: 403 });
     if (request.headers.has('authorization')) {
@@ -277,9 +263,14 @@ export class IdentitySignIn {
 
   async handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
+    if (E2eHttp.handles(url.pathname)) {
+      return E2eHttp.handle(request, {
+        origin: this.config.origin, config: this.config.e2eSignIn, people: this.config.runtime.people,
+        complete: (id, ttlSeconds, afterInstall) => this.completeSignIn(id, { label: 'Browser (E2E)', ttlSeconds, afterInstall }),
+      });
+    }
     if (!SIGN_IN_PATHS.has(url.pathname)) return null;
     if (url.origin !== this.config.origin) return new Response(null, { status: 404 });
-    if (url.pathname === '/e2e/sign-in') return this.e2eSignIn(request);
     try {
       if (this.local && url.pathname !== '/logout' && url.pathname !== '/signed-out') {
         return await this.local.handle(request, url, this.returnTo(url.searchParams.get('return')));

@@ -1,0 +1,51 @@
+name: Maintain stage account pools
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Stage to prepare or rotate
+        type: choice
+        required: true
+        default: both-stages
+        options: [both-stages, stage-vps, stage-cf]
+
+permissions:
+  contents: read
+
+jobs:
+  maintain:
+    if: github.repository == 'mosetta/mosetta' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [stage-vps, stage-cf]
+    runs-on: ubuntu-latest
+    environment: ${{ matrix.stage }}
+    timeout-minutes: 5
+    concurrency:
+      group: maintain-e2e-pool-${{ matrix.stage }}
+      cancel-in-progress: false
+    steps:
+      - name: Select stage
+        id: stage
+        if: >-
+          (github.event_name == 'schedule' && vars.MOSETTA_E2E_POOL == '1') ||
+          (github.event_name == 'workflow_dispatch' && (inputs.target == 'both-stages' || inputs.target == matrix.stage))
+        run: echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: steps.stage.outputs.enabled == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        if: steps.stage.outputs.enabled == 'true'
+        with:
+          node-version: '24'
+      - name: Prepare missing pairs and rotate idle accounts
+        if: steps.stage.outputs.enabled == 'true'
+        env:
+          E2E_TARGET: ${{ matrix.stage }}
+          E2E_SIGN_IN_SECRET: ${{ secrets.E2E_SIGN_IN_SECRET }}
+        run: node tools/e2e-canary/scripts/rotatePool.mjs

@@ -4,6 +4,7 @@ import { expect } from '@playwright/test';
  * Retire any leftover `e2e-*` canary sites on the test owner's account so newcomer quota (0/1) is free.
  */
 export async function retireLeftoverCanarySites(page, env) {
+  if (env.pooled) return;
   await page.goto(`${env.platformOrigin}/`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.cab-who:not(.cab-who--skeleton)')).toBeVisible({ timeout: 30_000 });
   await page.locator('article.cab-card, .cab-quiet, [data-test-id="cab-new-site"]').first().waitFor({ state: 'visible', timeout: 20_000 }).catch(() => null);

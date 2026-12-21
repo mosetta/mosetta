@@ -43,6 +43,7 @@ import type { IBrowserSessionStore } from '../browser/browserSessionStore';
 import { NoopProviderIdentities, VerifiedOidcPeople } from '../oidc/verifiedPeople';
 import type { IVerifiedProviderIdentities } from '../oidc/verifiedPeople';
 import { WorkosUserIdentities } from '../oidc/workosIdentities';
+import { E2ePool } from './e2ePool';
 import { resolveE2eSignInConfig, type IIdentitySignInConfig } from './signIn';
 import { parseLongSessionSubjects, parseOidcSignInAllowlist } from './signInPolicy';
 
@@ -290,7 +291,7 @@ export function createSignInConfig(
       ...(revokeUpstream ? { revokeUpstream } : {}),
       ...(longSessionSubjects ? { longSessionSubjects } : {}),
       ...(oidcSignInAllowlist ? { oidcSignInAllowlist } : {}),
-      ...(e2eSignIn ? { e2eSignIn } : {}),
+      ...(e2eSignIn ? { e2eSignIn: { ...e2eSignIn, pool: new E2ePool(config.db) } } : {}),
     };
   } catch (error) {
     if (error instanceof IdentityError) throw error;

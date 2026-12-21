@@ -33,9 +33,35 @@ E2E_TARGET=prod pnpm run auth:capture
 
 ## Run Isolation
 
-Stage canaries run one at a time per stage (`e2e-canary-stage-cf`, `e2e-canary-stage-vps`): the test owner holds a single site on each stage, and two runs at once compete for it. Each stage job records the code the stage serves before and after the suites (`scripts/stageCode.mjs`) and warns in the job log when a redeploy or a palette release changed it in between.
+By default stage runs share one owner with a one-site quota. Signed-in suites run sequentially.
+The stage job checks the code served before and after the suites and warns about changes.
+Each run records wall time and per-suite `durationMs` in `reports/stage-summary.json`.
+Overlapping durations count only once toward wall time. Look for `[stage-step]` to find slow
+Playwright steps by source file and line. API-only jobs need only Node.js.
 
-The stage job runs the API latency probe alone, then runs the anonymous public browser alongside the adapter API checks. All suites using the shared owner still run sequentially. The job records wall time and per-suite `durationMs` in `reports/stage-summary.json`. Overlapping durations count only once toward wall time. Look for `[stage-step]` in the job log to find slow Playwright `test.step` blocks by source file and line. API-only jobs need only Node.js.
+### Stage account pool
+
+After deploying the stage pool endpoints, initialize each stage by running the maintenance
+workflow. Alternatively, with `E2E_SIGN_IN_SECRET` available in the environment, run the
+following from `tools/e2e-canary`. Repeat for `stage-cf`.
+
+```bash
+E2E_TARGET=stage-vps node scripts/rotatePool.mjs
+E2E_TARGET=stage-vps MOSETTA_E2E_POOL=1 E2E_SUITE=all node scripts/stageSuites.mjs
+```
+
+The scheduler leases one pair per signed-in suite. Lease requests fail closed, including
+HTTP 409 for an unprepared or empty pool. A pooled test cannot use saved login state
+or retire another run's leftover sites. The child receives only its own lease. The
+scheduler returns it even if the child fails. An interrupted job relies on server expiry.
+Do not pass a lease on the command line or store one in reports or secrets.
+
+The HTTP latency probe runs first. The anonymous browser overlaps adapter parity.
+Workbench, platform and archive checks then run concurrently in separate processes
+with their own owner/editor pairs, one browser worker apiece. Per-suite HTML and JSON
+reports live under `playwright-report/<suite>/` and `test-results/<suite>/`. The top-level
+HTML index links the reports. Sanitize the entire report tree before uploading it.
+Use a fresh checkout for each job. Production never uses this pool.
 
 ## Local Run
 

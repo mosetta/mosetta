@@ -20,16 +20,17 @@ async function assertNoCaptchaOrOtp(page, stage) {
 export async function signInWithWorkOs(page, env, credentials, options = {}) {
   // Stage-only E2E seam: obtain a genuine short-lived (1h) __Host-mosetta-session cookie
   // on authOrigin, then let the browser complete the real Mosetta OAuth /authorize PKCE redirect.
-  if (env.target !== 'prod' && env.e2eSignInSecret && credentials.email) {
+  if (env.target !== 'prod' && env.e2eSignInSecret && credentials.hasE2eSignIn) {
     const res = await page.context().request.post(`${env.authOrigin}/e2e/sign-in`, {
       headers: {
         authorization: `Bearer ${env.e2eSignInSecret}`,
         'content-type': 'application/json',
       },
-      data: { email: credentials.email },
-    });
+      data: env.signInBody(credentials),
+      maxRedirects: 0,
+    }).catch(() => { throw new Error('Stage sign-in request failed'); });
     if (res.status() !== 200) {
-      throw new Error(`Stage POST ${env.authOrigin}/e2e/sign-in for "${credentials.email}" failed with HTTP ${res.status()}`);
+      throw new Error(`Stage POST ${env.authOrigin}/e2e/sign-in for ${credentials.role} failed with HTTP ${res.status()}`);
     }
   }
 
@@ -67,6 +68,7 @@ export async function signInWithWorkOs(page, env, credentials, options = {}) {
     return;
   }
 
+  if (env.pooled) throw new Error('Stage account was redirected to interactive sign-in');
   // If we were relying on a saved Mosetta storageState and still got sent to WorkOS, the 30-day session expired.
   if (credentials.storageState && (!credentials.email || !credentials.password)) {
     throw new Error(

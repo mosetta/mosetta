@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
       - run: pnpm lint
-      - run: node --test tools/e2e-canary/scripts/stageSuites.test.mjs
+      - run: node --test tools/e2e-canary/scripts/stageSuites.test.mjs tools/e2e-canary/lib/stagePool.test.mjs
       - run: pnpm api:check
       - run: pnpm docs:check
       - run: pnpm ui-registry:check
