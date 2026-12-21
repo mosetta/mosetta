@@ -1,6 +1,6 @@
 {
   "name": "mosetta",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "The mosetta command, a shortcut to @mosetta/cli. New project: npm create mosetta@latest",
   "license": "MIT",
   "repository": {
@@ -20,7 +20,7 @@
     "node": ">=22.18"
   },
   "dependencies": {
-    "@mosetta/cli": "0.0.61"
+    "@mosetta/cli": "0.0.62"
   },
   "keywords": [
     "mosetta",
