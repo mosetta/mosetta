@@ -21,7 +21,8 @@ class Echo extends ServerAction<{ path: string }, unknown> {
   }
 
   async action({ input }: IServerActionPayload<{ path: string }>) {
-    calls += 1;
+    // Capture this invocation before another request enters the same warm isolate.
+    const invocation = ++calls;
     let reply: unknown = null;
     let blocked: string | null = null;
     try {
@@ -29,7 +30,7 @@ class Echo extends ServerAction<{ path: string }, unknown> {
     } catch (error) {
       blocked = error instanceof Error ? error.message : 'callback failed';
     }
-    return { calls, reply, blocked, transferable: 'authorization' in this.site || 'key' in (this.site.code ?? {}) };
+    return { calls: invocation, reply, blocked, transferable: 'authorization' in this.site || 'key' in (this.site.code ?? {}) };
   }
 }
 

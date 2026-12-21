@@ -43,7 +43,13 @@ describe('tools/quality-dashboard', () => {
     expect(fs.existsSync(path.join(outDir, 'quality/data/history.json'))).toBe(true);
     expect(fs.existsSync(path.join(outDir, 'quality/reports/playwright/stage-vps/index.html'))).toBe(true);
     expect(fs.existsSync(path.join(outDir, 'quality/reports/playwright/stage-cf/index.html'))).toBe(true);
-    expect(latest.integration?.totalFiles).toBe(97);
+    const root = new URL('../../integration-tests/', import.meta.url);
+    const suites = ['test', 'test/exclusive'].flatMap((dir) => {
+      return fs.readdirSync(new URL(dir, root)).filter((file) => file.endsWith('.test.mjs')).map((file) => dir + '/' + file);
+    });
+    const inventory = JSON.parse(fs.readFileSync(new URL('suite-classification.json', root), 'utf8'));
+    expect(inventory.files.map(({ file }: { file: string }) => file).sort()).toEqual(suites.sort());
+    expect(latest.integration?.totalFiles).toBe(suites.length);
     expect(history.snapshots.length).toBe(1);
   });
 

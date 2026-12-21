@@ -1,9 +1,9 @@
 import { defineConfig } from 'vitest/config';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, totalmem } from 'node:os';
 
-// Worker pools are configured at the root, not per project. Integration files also start builders
-// and workerd; leave CPU capacity for those child processes on smaller machines.
-const workers = Math.min(6, Math.max(1, Math.floor(availableParallelism() / 4)));
+// Integration files also start builders and workerd. Budget three logical CPUs and
+// 4 GiB per concurrent file. Exclusive tests stay serial within each checkout.
+const workers = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 3), Math.floor(totalmem() / 2 ** 32)));
 
 // Projects: fast units + the integration suite + the exclusive integration tests (shared
 // on-disk state; the pnpm script runs them strictly after everything else, serialized).
