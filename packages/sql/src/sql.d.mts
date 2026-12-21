@@ -22,7 +22,9 @@ export interface SqlServer {
 }
 export interface SqlServerOptions {
   path: string;
+  /** Absolute path to a custom addon. Omit both options to use the environment or the platform package. */
   binary?: string;
+  /** Trusted SHA-256 hex digest of the custom addon. Required with binary. */
   sha256?: string;
   listen?: boolean;
   primaryPort?: number;

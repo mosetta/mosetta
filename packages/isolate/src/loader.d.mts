@@ -37,7 +37,7 @@ export interface IWorkerHandle {
 
 /** Host-level loader. A key must identify immutable code, environment and static authority. */
 export declare class WorkerdLoader {
-  constructor(options: ILoaderOptions);
+  constructor(options?: ILoaderOptions);
   ready(): Promise<void>;
   setPublicFetch(transport: (request: Request) => Promise<Response>): void;
   get(key: string, factory: () => IWorkerSource<unknown> | Promise<IWorkerSource<unknown>>): IWorkerHandle;

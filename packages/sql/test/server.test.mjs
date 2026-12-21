@@ -24,7 +24,7 @@ async function directory(t) {
 
 native('checks integrity, isolates databases and preserves typed values', async t => {
   const path = await directory(t);
-  await assert.rejects(createServer({ path, sha256: '0'.repeat(64) }), /mismatch/);
+  await assert.rejects(createServer({ path, binary: process.env.MOSETTA_SQL_BINARY, sha256: '0'.repeat(64) }), /mismatch/);
   const server = await createServer({ path });
   try {
     assert.equal(server.port, 0);

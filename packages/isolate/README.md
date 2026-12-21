@@ -1,28 +1,21 @@
 # @mosetta/isolate
 
-Run JavaScript modules from a Node.js process. Supply source text, choose resource budgets and call exported functions or stream HTTP responses. The package has no npm runtime dependencies. It requires a separate, patched workerd executable. No Cloudflare account, Mosetta server, worker entry file or application-owned dispatcher is required.
+Run JavaScript modules from a Node.js process. Supply source text, choose resource budgets and call exported functions or stream HTTP responses. No Cloudflare account, Mosetta server, worker entry file or application-owned dispatcher is required.
 
 ## Try it locally
 
-Use Node 24 and a native build for the current host. From this package directory run the following commands. The first compilation needs the [workerd build prerequisites](https://github.com/cloudflare/workerd/tree/v1.20261217.1), Git, curl and a SHA-256 utility. Linux also needs a C compiler and static libc. Allow space for Bazel and V8. There is no binary download during npm installation.
+Use Node.js 22.18 or later on Linux x64 or arm64 with glibc, or macOS 14+ arm64. On Windows, install Linux Node.js inside WSL2 and install dependencies there. For Docker, use a glibc-based image such as `node:24-slim`.
 
 ```sh
-export OUTPUT_DIR="$HOME/.local/lib/mosetta-isolate"
-bash native/build.sh fastbuild
-export MOSETTA_WORKERD_BINARY="$OUTPUT_DIR/workerd"
-export MOSETTA_WORKERD_SHA256="$(cut -d' ' -f1 "$OUTPUT_DIR/workerd.sha256")"
+npm install @mosetta/isolate
 ```
 
-Install the local package archive in an ESM application. Keep the executable, manifest and Linux sibling `workerd.guard` on trusted, read-only storage. Record the expected workerd digest when building the artifact. The guard is a trusted executable and is not included in that digest.
+npm selects the matching optional package with a patched workerd. Installation works with `--ignore-scripts`. Keep optional dependencies enabled and install on the target platform. Both APIs resolve the package automatically.
 
 ```js
 import { IsolatePool } from '@mosetta/isolate';
 
-const pool = new IsolatePool({
-  binary: process.env.MOSETTA_WORKERD_BINARY,
-  sha256: process.env.MOSETTA_WORKERD_SHA256,
-  processes: 2,
-});
+const pool = new IsolatePool();
 try {
   const calculator = await pool.create({
     source: `
@@ -41,6 +34,18 @@ try {
 }
 ```
 
+## Selecting a runtime
+
+`IsolatePool` and `WorkerdLoader` use the first configured source in this list.
+
+1. Constructor options `binary` and `sha256`, for example `new IsolatePool({ binary, sha256, processes: 2 })`.
+2. The environment variables `MOSETTA_WORKERD_BINARY` and `MOSETTA_WORKERD_SHA256`.
+3. The platform package pinned by this release.
+
+Always set the path and its 64-character hexadecimal SHA-256 digest together. Incomplete overrides fail immediately. The loader never downloads binaries or runs a package manager. If you bundle a Node application, keep `@mosetta/isolate` external so its JavaScript modules and platform package remain available.
+
+Before the first process starts, the loader checks the workerd digest and both CPU patch markers. For npm packages it also verifies the package name and version and the Linux `workerd.guard` digest. It checks file identity again before launching each process. Keep executables on trusted storage that guests cannot modify.
+
 ## Choosing the API
 
 - `create({ source, name?, limits?, fresh? })` loads a self-contained JavaScript ES module and probes it before resolving. Repeated labels have independent state. A warm instance can be lost on process rotation or an error. With `fresh: true`, initialization runs at the probe and again on each operation. Keep initialization free of side effects.
@@ -56,7 +61,7 @@ Pass a record of functions to `capability()`. Implementations stay in Node. Each
 ```js
 import { capability, IsolatePool } from '@mosetta/isolate';
 
-await using pool = new IsolatePool({ binary, sha256 });
+await using pool = new IsolatePool();
 const notes = new Map([['welcome', 'Hello']]);
 const reader = capability({
   read(key) { return notes.get(key); },
@@ -84,7 +89,7 @@ Use ordinary function exports for `this.bindings`. Arrow functions have lexical 
 ```js
 import { WorkerdLoader, capability } from '@mosetta/isolate/loader';
 
-await using loader = new WorkerdLoader({ binary, sha256 });
+await using loader = new WorkerdLoader();
 const stub = loader.get('notes:v1', () => ({
   mainModule: 'main.js',
   modules: {
@@ -125,7 +130,18 @@ Node starts workerd as a child process. A small trusted Worker inside workerd ha
 
 **Isolation boundary.** This uses experimental dynamic loading and a downstream CPU patch. CPU accounting covers time on the executing thread in JavaScript scopes. Native calls can delay interruption. V8 memory accounting allows transient overshoot and excludes other process memory. Use external CPU, memory, filesystem and network restrictions. Separate mutually untrusted tenants at the OS boundary. Do not rely on a shared process alone for hostile code.
 
-See the [build notes](./native/README.md) for reproducibility and upgrade checks.
+## Custom builds
+
+To build locally, use the [workerd build prerequisites](https://github.com/cloudflare/workerd/tree/v1.20261217.1), Git, curl and a SHA-256 utility. Linux also needs a C compiler and static libc. Run these commands from the package directory.
+
+```sh
+export OUTPUT_DIR="$HOME/.local/lib/mosetta-isolate"
+bash native/build.sh fastbuild
+export MOSETTA_WORKERD_BINARY="$OUTPUT_DIR/workerd"
+export MOSETTA_WORKERD_SHA256="$(cut -d' ' -f1 "$OUTPUT_DIR/workerd.sha256")"
+```
+
+For custom Linux builds, deploy the sibling `workerd.guard` from the same trusted build. Verify it separately when provisioning the system. The explicit workerd digest covers only workerd. See the [build notes](./native/README.md) for reproducibility and upgrade checks.
 
 ## Docker
 
@@ -141,5 +157,5 @@ docker run --rm --init --read-only --tmpfs /tmp:rw,size=128m --network none \
 ```
 
 The entrypoint runs Node as the node user with MOSETTA_WORKERD_BINARY and
-MOSETTA_WORKERD_SHA256 set. The host script supplies these to IsolatePool.
+MOSETTA_WORKERD_SHA256 set. Both constructors read these variables automatically.
 The package lives in /app/node_modules. Mount the script without masking this directory.

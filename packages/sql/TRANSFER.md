@@ -3,8 +3,9 @@
 Use this offline procedure to move the **single** writable primary to another machine. It
 requires the current native addon on both machines, private local filesystems with working
 directory locks and sync, and a trusted operator controlling both services. Keep independent
-backups. Set `MOSETTA_SQL_BINARY` and `MOSETTA_SQL_SHA256` for the local architecture.
-All three calls also accept the same `binary` and `sha256` options as `createServer`.
+backups. Install `@mosetta/sql` locally on each machine so npm selects its native addon.
+All three calls use the same [binary selection and overrides](README.md#custom-native-builds)
+as `createServer`.
 
 This is a planned outage. If the owner is unreachable or its disk state is unknown, stop.
 A disconnected replica can lag. Never change its role, remove a marker, or start a second

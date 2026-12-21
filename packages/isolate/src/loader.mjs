@@ -1,5 +1,4 @@
-import { resolve } from 'node:path';
-import { checkBinary, identity } from './executable.mjs';
+import { checkBinary, identity, resolveExecutable } from './executable.mjs';
 import { timed, stream } from './response.mjs';
 import { RuntimeProcess } from './process.mjs';
 import { uid } from './broker.mjs';
@@ -18,6 +17,7 @@ function busy(seconds = 1) {
 }
 
 export class WorkerdLoader {
+  #executable;
   slots = [];
   calls = new Set();
   failures = new Map();
@@ -45,9 +45,7 @@ export class WorkerdLoader {
     debug = false,
     threshold = 2,
   } = {}) {
-    if (!binary || !/^[a-f0-9]{64}$/.test(sha256)) throw Error('A workerd path and SHA-256 digest are required');
-    this.binary = resolve(binary);
-    this.sha256 = sha256;
+    this.#executable = resolveExecutable(binary, sha256);
     this.debug = debug;
     this.maxProcesses = integer(processes, 1, 128);
     this.maxWarm = integer(maxWarm, 1, 1024);
@@ -154,7 +152,7 @@ export class WorkerdLoader {
       cpuMs,
       startupCpuMs,
       memoryMb,
-      binary: this.binary,
+      binary: this.#executable.binary,
       debug: this.debug,
       bindingMethods: this.bindingMethods,
       flushBindings: this.flushBindings,
@@ -166,8 +164,8 @@ export class WorkerdLoader {
         await prev.ready.catch(() => {});
         await prev.runtime.close();
       }
-      this.verified ??= checkBinary(this.binary, this.sha256);
-      if ((await this.verified) !== (await identity(this.binary)))
+      this.verified ??= checkBinary(this.#executable);
+      if ((await this.verified) !== (await identity(this.#executable)))
         throw Error('Runtime executable changed after verification');
       if (this.closed) throw Error('Closed');
       await runtime.open();

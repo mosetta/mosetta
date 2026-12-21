@@ -7,7 +7,7 @@ import { completed, fence, install, manifest, marker, sync, usedId, verify } fro
 
 const validId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
-function binding({ binary = process.env.MOSETTA_SQL_BINARY, sha256 = process.env.MOSETTA_SQL_SHA256 }) {
+function binding({ binary, sha256 }) {
   const api = loadBinding(binary, sha256);
   if (typeof api.fence !== 'function' || typeof api.lockTransfer !== 'function') {
     throw new Error('This SQL binding does not support transfers');

@@ -11,8 +11,10 @@ export interface IIsolateLimits {
 }
 
 export interface IIsolatePoolOptions extends IIsolateLimits {
-  readonly binary: string;
-  readonly sha256: string;
+  /** Override the packaged executable. Supply both binary and sha256 together. */
+  readonly binary?: string;
+  /** Expected SHA-256 digest of the explicitly selected workerd, encoded as hex. */
+  readonly sha256?: string;
   readonly processes?: number;
   readonly maxWarm?: number;
   readonly maxActive?: number;
@@ -105,7 +107,7 @@ export interface IIsolate {
  * ```
  */
 export declare class IsolatePool {
-  constructor(options: IIsolatePoolOptions);
+  constructor(options?: IIsolatePoolOptions);
   /** Verify and start the default worker process. Optional before create. */
   ready(): Promise<void>;
   /** Validate and evaluate the module before resolving the handle. */

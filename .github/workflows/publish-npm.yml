@@ -9,13 +9,15 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: 'Publish channel: stage (ephemeral snapshot dist-tag, no git commit) or latest (normal release)'
+        description: 'stage snapshots, latest wrappers, native binaries or verify-native (registry smoke only)'
         required: true
         default: 'stage'
         type: choice
         options:
           - stage
           - latest
+          - native
+          - verify-native
       release_commit:
         description: 'Optional full SHA of a version commit to resume (latest on main only)'
         type: string
@@ -31,7 +33,102 @@ permissions:
   id-token: write
 
 jobs:
+  native-archives:
+    if: github.repository == 'mosetta/mosetta' && github.event_name == 'workflow_dispatch' && inputs.channel == 'native'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: linux-x64 }
+          - { runner: ubuntu-24.04-arm, target: linux-arm64 }
+          - { runner: macos-15, target: darwin-arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify the build inputs and exercise both local tarballs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/native/prepare.mjs ${{ matrix.target }} "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.target }}
+          path: ${{ runner.temp }}/packages/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  native-publish:
+    needs: native-archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: native-*
+          path: ${{ runner.temp }}/packages
+      - name: Publish only the six verified packages via OIDC
+        run: node .github/native/publish.mjs "$RUNNER_TEMP/packages"
+
+  native-consumer:
+    if: github.event_name == 'workflow_dispatch' && inputs.channel == 'verify-native'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: linux-x64 }
+          - { runner: ubuntu-24.04-arm, target: linux-arm64 }
+          - { runner: macos-15, target: darwin-arm64 }
+          - { runner: windows-2025, target: win32-x64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install from npm outside the checkout with lifecycle scripts disabled
+        shell: bash
+        run: |
+          isolate=$(node -p "require('./packages/isolate/package.json').version")
+          sql=$(node -p "require('./packages/sql/package.json').version")
+          app=$(mktemp -d)
+          cp .github/native/smoke.mjs "$app/"
+          cd "$app"
+          echo '{"private":true}' >package.json
+          npm install --ignore-scripts --no-audit --no-fund @mosetta/isolate @mosetta/sql
+          npm ls --depth=0
+          node -e "require('node:assert/strict').equal(require('./node_modules/@mosetta/isolate/package.json').version, process.argv[1])" "$isolate"
+          node -e "require('node:assert/strict').equal(require('./node_modules/@mosetta/sql/package.json').version, process.argv[1])" "$sql"
+          node smoke.mjs ${{ matrix.target }}
+          npm audit signatures
+
   release:
+    if: inputs.channel != 'native' && inputs.channel != 'verify-native'
     name: Version & publish via Changesets (npm OIDC)
     runs-on: ubuntu-latest
     timeout-minutes: 25
