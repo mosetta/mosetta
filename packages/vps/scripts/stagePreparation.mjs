@@ -113,14 +113,18 @@ export async function prepareStageData(role, env, options = {}) {
   const sqlUrl = env.SQLD_PRIMARY_URL || (primary ? env.SQLD_URL || 'http://sqld:8080' : 'http://sqld-primary:8088');
   const registry = options.database ?? ((url) => new HranaSqlDatabase({ url, authToken: env.SQLD_AUTH_TOKEN || undefined,
     fetchImpl: (input, init) => request(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(30_000) }) }));
-  const db = registry(sqlUrl);
+  // The embedded worker exposes no cross-container SQL listener. The primary
+  // checks migrations and the worker host probes its local and strict paths.
+  const embeddedWorker = !primary && env.MOSETTA_STAGE_EMBEDDED_WORKER === '1';
+  const db = embeddedWorker ? null : registry(sqlUrl);
   const reader = await readerOf(env);
   const roles = bucketRoles(env);
-  await receipts(db);
+  if (db) await receipts(db);
   if (primary && env.MOSETTA_STORAGE_BACKEND !== 'filesystem') await configureReader(adminClient(env, request), roles, reader);
   const endpoint = new URL(env.S3_INTERNAL_ENDPOINT || 'http://garage:3900');
   if (!primary && endpoint.hostname === 'garage') endpoint.hostname = 'stage-garage-primary';
   await checkBucketReads({ roles, endpoint: endpoint.href, region: env.S3_REGION || 'auto' }, reader, request);
+  if (embeddedWorker) return;
   await prepareExistingRegistry(db, primary);
   if (!primary) await waitForReplica(registry(env.SQLD_URL || 'http://sqld-replica:8080'));
 }

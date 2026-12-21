@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/sql",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Experimental embedded libSQL server for Node.js with typed queries, scoped sessions and authenticated replication.",
   "type": "module",
   "sideEffects": false,

@@ -20,6 +20,9 @@ env:
 
 jobs:
   isolate:
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/build-isolate.yml
   publish:
     needs: isolate

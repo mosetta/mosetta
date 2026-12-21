@@ -12,6 +12,9 @@ concurrency: single-vps-publish
 jobs:
   isolate:
     if: github.repository == 'mosetta/mosetta' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/build-isolate.yml
   publish:
     needs: isolate

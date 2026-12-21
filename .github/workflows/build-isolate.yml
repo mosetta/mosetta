@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   mac:
@@ -53,8 +54,31 @@ jobs:
         with:
           path: native/
           key: executor-v1-${{ matrix.arch }}-${{ hashFiles('packages/isolate/native/**', '!packages/isolate/native/Dockerfile', '!packages/isolate/native/node.sh') }}
+      # A new branch has a separate cache. Reuse the qualified Linux build
+      # only for this exact input tree and archive. Fall back to a source build
+      # when the artifact expires. All native and host tests still run below.
+      - name: Restore pinned executor on a cold cache
+        id: pinned
+        if: >-
+          steps.executor.outputs.cache-hit != 'true' && github.repository == 'mosetta/mosetta' &&
+          hashFiles('packages/isolate/native/**', '!packages/isolate/native/Dockerfile', '!packages/isolate/native/node.sh') == 'e07d4f1b2ca370e5436ba3575fbd7be9131d9f3c15ed3c68f45a662f419ce6e7'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          case "$ARCH" in
+            amd64) id=17399479198; sha=da058f96148127aa5fa3af37da54babc0fe0346c2c5cbe29a173e4b75a8d2c00 ;;
+            arm64) id=17398854960; sha=efe093acee06bbcef9fa7c2b9f6b164385df9404f63af9fcb8d31b97fb42d314 ;;
+            *) exit 1 ;;
+          esac
+          archive="$RUNNER_TEMP/executor.zip"
+          if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$archive"; then
+            echo "$sha  $archive" | sha256sum --check -
+            unzip -q "$archive" -d native
+            echo 'restored=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Compile on the target architecture
-        if: steps.executor.outputs.cache-hit != 'true'
+        if: steps.executor.outputs.cache-hit != 'true' && steps.pinned.outputs.restored != 'true'
         run: |
           # Reclaim unused SDKs only on these ephemeral GitHub-hosted Linux builders.
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc

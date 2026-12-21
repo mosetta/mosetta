@@ -100,6 +100,14 @@ describe('stage data preparation', () => {
       expect(garage.info()).toEqual(before);
       expect(states).toEqual(['http://sqld-primary:8088', 'http://local']);
       expect(garage.reads.slice(-4)).toEqual(['mosetta-code', 'mosetta-cdn', 'mosetta-projects', 'mosetta-code-private']);
+      garage.reads.length = 0;
+      await prepareStageData('worker', { ...env, MOSETTA_STAGE_EMBEDDED_WORKER: '1' }, {
+        ...options, database: () => {
+          throw new Error('Embedded SQL is private to the host');
+        },
+      });
+      expect(garage.reads).toEqual(['mosetta-code', 'mosetta-cdn', 'mosetta-projects', 'mosetta-code-private']);
+      expect(garage.info()).toEqual(before);
     } finally {
       raw.close();
     }

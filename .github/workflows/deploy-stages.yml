@@ -60,13 +60,22 @@ jobs:
 
   stage-vps-isolate:
     needs: stage-vps-source
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/build-isolate.yml
+    with:
+      ref: ${{ needs.stage-vps-source.outputs.revision }}
+
+  stage-vps-sql:
+    needs: stage-vps-source
+    uses: ./.github/workflows/build-sql.yml
     with:
       ref: ${{ needs.stage-vps-source.outputs.revision }}
 
   deploy-stage-vps:
     name: Deploy stage-vps
-    needs: [stage-vps-source, stage-vps-isolate]
+    needs: [stage-vps-source, stage-vps-isolate, stage-vps-sql]
     environment: stage-vps
     concurrency:
       group: deploy-stage-vps
@@ -131,6 +140,14 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/native
 
+      - name: Download the tested Linux SQL addons
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: sqld-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/sql-native
+
       - name: Checkout private stage-vps overlays
         if: steps.check_secrets.outputs.ready == 'true'
         uses: actions/checkout@v7
@@ -146,7 +163,7 @@ jobs:
       - name: Package the pinned runtime for both stage architectures
         if: steps.check_secrets.outputs.ready == 'true'
         run: |
-          bash .stage-vps-cloud/deploy/stage-vps/build-stage-runtime.sh "$RUNNER_TEMP/native" "$RUNNER_TEMP/stage-runtime"
+          bash .stage-vps-cloud/deploy/stage-vps/build-stage-runtime.sh "$RUNNER_TEMP/native" "$RUNNER_TEMP/stage-runtime" "$RUNNER_TEMP/sql-native"
 
       - if: steps.check_secrets.outputs.ready == 'true'
         uses: ./.github/actions/setup-tests
