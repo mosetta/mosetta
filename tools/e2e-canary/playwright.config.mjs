@@ -38,6 +38,7 @@ export default defineConfig({
   },
   reporter: [
     ['list'],
+    ...(process.env.CI && ['stage-cf', 'stage-vps'].includes(target) ? [['./scripts/stageTimings.mjs']] : []),
     ['html', { outputFolder: 'playwright-report', open: 'never' }],
     ['json', { outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME || 'test-results/results.json' }],
   ],

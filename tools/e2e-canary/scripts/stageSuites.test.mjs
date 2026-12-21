@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runStageSuites } from './stageSuites.mjs';
+import StageTimings from './stageTimings.mjs';
+
+const names = ['public-front', 'api-smoke', 'adapter-parity', 'workbench-ui', 'platform-full', 'site-archive'];
+
+test('only the anonymous browser overlaps parity, both finish before the next browser', async () => {
+  const calls = [];
+  const active = new Set();
+  const overlaps = [];
+  const summary = await runStageSuites('stage-cf', 'all', async (command) => {
+    calls.push(command);
+    const task = command[2] === '--adapter' ? command[1] : command.at(-1);
+    if (active.size) overlaps.push([...active, task]);
+    active.add(task);
+    await Promise.resolve();
+    active.delete(task);
+    return 0;
+  });
+  assert.deepEqual(overlaps, [['test:public', 'scripts/adapterParity.mjs']]);
+  assert.deepEqual(calls, [
+    ['node', 'scripts/apiSmoke.mjs'],
+    ['pnpm', 'run', 'test:public'],
+    ['node', 'scripts/adapterParity.mjs', '--adapter', 'stage-cf', '--out', 'reports/parity-stage-cf.json'],
+    ['pnpm', 'run', 'test:ui'],
+    ['pnpm', 'run', 'test:full'],
+    ['pnpm', 'run', 'test:archive'],
+  ]);
+  assert.equal(summary.ok, true);
+  assert.deepEqual(summary.suites.map((s) => s.suite), names);
+  assert.ok(summary.suites.every((s) => s.status === 'passed' && s.durationMs >= 0 && s.durationMs <= summary.durationMs));
+});
+
+test('failures in either parallel branch fail the run without dropping subsequent suites', async () => {
+  const summary = await runStageSuites('stage-vps', 'all', async (command) => {
+    if (command.includes('test:public')) throw new Error('test spawn error');
+    if (command.includes('scripts/adapterParity.mjs')) return 12;
+    return 0;
+  });
+  assert.equal(summary.ok, false);
+  assert.deepEqual(summary.suites.map((s) => s.status), ['failed', 'passed', 'failed', 'passed', 'passed', 'passed']);
+  assert.equal(summary.suites[2].exitCode, 12);
+});
+
+test('single-suite dispatch runs exactly the selected suite', async () => {
+  for (const name of names) {
+    const commands = [];
+    const summary = await runStageSuites('stage-vps', name, async (command) => {
+      commands.push(command);
+      return 0;
+    });
+    assert.equal(commands.length, 1);
+    assert.deepEqual(summary.suites.filter((s) => s.status !== 'skipped').map((s) => s.suite), [name]);
+  }
+});
+
+test('rejects prod and invalid selections before launching a process', async () => {
+  const run = () => assert.fail('unexpected suite');
+  await assert.rejects(runStageSuites('prod', 'all', run), /Expected stage/);
+  await assert.rejects(runStageSuites('stage-vps', 'unknown', run), /Unsupported stage suite/);
+});
+
+test('step timings include only source references and durations', (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  const reporter = new StageTimings();
+  const step = { title: 'private', duration: 123, location: { file: '/private/tests/platform-full.spec.mjs', line: 42 } };
+  reporter.onStepEnd({}, {}, { ...step, category: 'pw:api' });
+  reporter.onStepEnd({}, {}, { ...step, category: 'test.step' });
+  assert.deepEqual(log.mock.calls.map((call) => call.arguments), [['[stage-step] platform-full.spec.mjs:42 123ms']]);
+});

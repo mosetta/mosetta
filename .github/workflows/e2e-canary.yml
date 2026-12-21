@@ -90,15 +90,15 @@ jobs:
         with:
           node-version: '22'
       - uses: pnpm/action-setup@v6
-        if: steps.check.outputs.run == 'true'
+        if: steps.check.outputs.run == 'true' && inputs.suite != 'api-smoke' && inputs.suite != 'adapter-parity'
         with:
           version: 9.15.9
       - name: Install Playwright canary dependencies
-        if: steps.check.outputs.run == 'true'
+        if: steps.check.outputs.run == 'true' && inputs.suite != 'api-smoke' && inputs.suite != 'adapter-parity'
         working-directory: tools/e2e-canary
         run: |
           pnpm install --frozen-lockfile
-          pnpm exec playwright install chromium --with-deps
+          pnpm exec playwright install chromium --only-shell --with-deps
       - name: Record the code the stage serves
         if: steps.check.outputs.run == 'true'
         working-directory: tools/e2e-canary
@@ -115,47 +115,8 @@ jobs:
           MOSETTA_OPERATOR_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
           E2E_SUITE: ${{ inputs.suite || 'all' }}
         run: |
-          set +e
-          mkdir -p reports
-          run_suite() {
-            local name="$1"; shift
-            if [ "$E2E_SUITE" != "all" ] && [ "$E2E_SUITE" != "$name" ]; then
-              echo "{\"suite\":\"$name\",\"status\":\"skipped\"}" > "reports/$name.status.json"
-              return 0
-            fi
-            echo "=== Running $name on $E2E_TARGET ==="
-            "$@"
-            local rc=$?
-            if [ $rc -eq 0 ]; then
-              echo "{\"suite\":\"$name\",\"status\":\"passed\"}" > "reports/$name.status.json"
-            else
-              echo "{\"suite\":\"$name\",\"status\":\"failed\",\"exitCode\":$rc}" > "reports/$name.status.json"
-            fi
-            return $rc
-          }
           FAIL=0
-          run_suite public-front pnpm run test:public || FAIL=1
-          run_suite api-smoke node scripts/apiSmoke.mjs || FAIL=1
-          run_suite adapter-parity node scripts/adapterParity.mjs --adapter "$E2E_TARGET" --out "reports/parity-${E2E_TARGET}.json" || FAIL=1
-          run_suite workbench-ui pnpm run test:ui || FAIL=1
-          run_suite platform-full pnpm run test:full || FAIL=1
-          run_suite site-archive pnpm run test:archive || FAIL=1
-          node -e '
-            const fs = require("fs");
-            const suites = ["public-front","api-smoke","adapter-parity","workbench-ui","platform-full","site-archive"].map((n) => {
-              const p = `reports/${n}.status.json`;
-              return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : { suite: n, status: "not-run" };
-            });
-            const summary = {
-              target: process.env.E2E_TARGET,
-              sha: process.env.GITHUB_SHA,
-              runId: process.env.GITHUB_RUN_ID,
-              timestamp: new Date().toISOString(),
-              ok: suites.every((s) => s.status === "passed" || s.status === "skipped"),
-              suites,
-            };
-            fs.writeFileSync("reports/stage-summary.json", JSON.stringify(summary, null, 2) + "\n");
-          '
+          node scripts/stageSuites.mjs || FAIL=1
           if ! node scripts/sanitizePlaywrightReport.mjs --in playwright-report --out playwright-report-sanitized; then
             rm -rf playwright-report-sanitized
             echo "::error::Playwright report sanitizer blocked upload due to detected secret pattern."
