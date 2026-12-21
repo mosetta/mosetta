@@ -20,7 +20,7 @@
     "node": ">=22.18"
   },
   "dependencies": {
-    "@mosetta/cli": "0.0.62"
+    "@mosetta/cli": "0.0.63"
   },
   "keywords": [
     "mosetta",

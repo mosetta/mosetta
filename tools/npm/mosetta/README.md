@@ -25,7 +25,7 @@ The package is not a workspace member, so Changesets does not release it. It pin
 ```bash
 cd tools/npm/mosetta
 # the pin names a version that is already published
-npm view @mosetta/cli@0.0.62 version
+npm view @mosetta/cli@0.0.63 version
 npm pack --dry-run
 npm publish --access public
 ```
