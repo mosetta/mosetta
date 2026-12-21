@@ -1,9 +1,8 @@
 # @mosetta/sql
 
-Experimental embedded libSQL server for trusted Node.js applications. Start one
-server in a process, create databases and run typed statements without a user HTTP
-listener. The server owns SQLite connections, replication and the transaction log.
-There is no JavaScript fallback or second SQLite writer.
+Embedded SQL for trusted Node.js applications. Create databases, execute typed
+statements and run scoped sessions with either libSQL or Node's built-in SQLite.
+The experimental libSQL server also supports authenticated replication.
 
 **Failure boundary.** A fatal log or native error can abort Node. Use a dedicated
 process when the rest of the application must survive that failure. Never open
@@ -13,26 +12,19 @@ not configure remote backups, per-user permissions or automatic primary failover
 
 ## Start here
 
-Use Node.js 22.18 or later on Linux x64 or arm64 with glibc 2.34+, or macOS 14+ arm64.
-On Windows, install Linux Node.js inside WSL2 and run both npm and the app there.
-Native Windows and Alpine Linux (musl) have no prebuilt addon.
+Use Node.js 22.18 or later. For a portable local server, choose `engine: 'sqlite'`
+on any platform with `node:sqlite`, including Windows.
 
 ```sh
 npm install @mosetta/sql
 ```
 
-npm installs the matching optional package with a prebuilt `sqld.node`.
-No install scripts or compiler are required. The wrapper checks the package
-name, exact version and SHA-256 digest before loading the addon. If optional
-dependencies were omitted, rerun `npm install --include=optional` on the target
-machine. Install on a filesystem that allows loading native code. When bundling, keep `@mosetta/sql` external so Node can resolve its files.
-
-For a new, empty storage directory:
+Choose one engine for each new, empty storage directory.
 
 ```js
 import { createServer } from '@mosetta/sql';
 
-const server = await createServer({ path: './data' });
+const server = await createServer({ path: './data', engine: 'sqlite' });
 try {
   const db = await server.createDatabase('shop');
   await db.execute('create table products(id integer primary key, title text)');
@@ -51,7 +43,64 @@ try {
 On later runs, open the same path and use `server.database('shop')`. That returns
 a handle with no provisioning step. Missing databases fail on use. Names match
 `[a-z0-9][a-z0-9_-]{0,127}`. Use one owner per directory. The native directory lock
-coordinates instances of this addon only.
+coordinates instances of the libSQL addon only.
+
+## Choosing an engine
+
+| `engine` | Behavior |
+| --- | --- |
+| `'libsql'` (default) | Start the native server. Only one can run per process. |
+| `'sqlite'` | Use local SQLite files without a native npm package. |
+| `'auto'` | Select libSQL on supported platforms and SQLite elsewhere. |
+
+`server.engine` reports the selected engine. Automatic selection happens before
+loading code. An explicit native path or digest, including an environment override,
+selects libSQL in auto mode. Missing packages, invalid options, checksum failures
+and startup errors propagate to the caller. There is no retry with another engine.
+
+The libSQL addon supports Linux x64 and arm64 with glibc 2.34+, and macOS 14+
+arm64. For libSQL on Windows use Linux Node.js inside WSL2. npm installs the
+matching optional package with `sqld.node` without install scripts. The wrapper
+verifies the package name, exact version and SHA-256 digest before loading it.
+If necessary, run `npm install --include=optional` on the target machine. Choose
+a filesystem that permits loading native code and keep `@mosetta/sql` external
+when bundling so Node can resolve its files.
+
+SQLite accepts only `path` and `engine`. It runs synchronously on the calling
+thread behind the same Promise API. It has no listeners, replication or offline
+primary handoff. Its role is `primary`, port is zero and replication index is
+null. SQLite operations can block the event loop. Overlapping writers can
+receive a busy error. Use a single owner and a private storage directory.
+
+Each engine checks the directory role. Opening a directory owned by the other
+engine fails. Keep the hidden marker with your files. Pin the engine when moving
+data between hosts and use a logical export and import for engine changes.
+
+## Synchronous SQLite files
+
+For existing SQLite files or an in-memory database, import the single-file API.
+It preserves the file layout and uses JavaScript numbers for integer results.
+
+```js
+import { openSqlite } from '@mosetta/sql/sqlite';
+
+const storage = openSqlite(':memory:');
+try {
+  storage.transaction(() => {
+    storage.sql.exec('create table items (name text)');
+    storage.sql.exec('insert into items values (?)', 'Pen');
+  });
+  console.log(storage.sql.exec('select name from items').one()); // { name: 'Pen' }
+} finally {
+  storage.close();
+}
+```
+
+Transactions use synchronous callbacks and nested savepoints. Scripts without
+parameters return the last cursor. `splitSqlStatements` handles quotes, comments
+and trigger bodies. `restoreSqliteDump(file, bytes)` accepts a UTF-8 dump for
+a fresh file in a private staging directory. It requires the SQLite authorizer
+in Node.js 24.10 or later. Discard the staging directory on any error.
 
 ## Custom native builds
 
@@ -69,6 +118,9 @@ binary in a trusted directory and restart Node to change builds.
   finite number, signed 64-bit bigint, Buffer or Uint8Array. Unsafe integer numbers
   are rejected. SQLite integers come back as bigint and blobs as copied Buffers.
   The result contains columns, rows, affected, lastInsertId and replicationIndex.
+  Use anonymous `?` placeholders. For embedded NUL bytes, use blobs. Some older
+  Node.js releases truncate SQLite text at NUL and the SQLite server rejects
+  such text parameters on those releases.
 - Each standalone execute uses an independent connection. Use withSession to
   keep the connection for a sequence or transaction. Await each statement before
   starting another. The callback owns its session until it finishes. Closing it
@@ -83,7 +135,7 @@ binary in a trusted directory and restart Node to change builds.
   phase. On failure, stop using this process as an owner. Reopen the data only
   after the process has exited. Use a fresh process for a different storage root.
 
-## Replication between machines
+## Replication between machines (libSQL)
 
 Start one primary and one or more replicas with distinct local directories.
 Use a private network and a dedicated cluster CA. Every peer with a valid client
@@ -149,8 +201,9 @@ or TLS. Leave it disabled on shared machines. No SQL or admin HTTP ports are ope
 
 ## Verification
 
-Run the tests from the source checkout. Set both environment variables above
-to enable native tests for sessions, recovery, directory
+Run the tests from the source checkout. SQLite contract tests run without an
+addon. Set both environment variables above to run the same tests with libSQL,
+plus native tests for recovery, directory
 locking, replication and shutdown. Run `bash test/upgrade.sh` with Docker
 to check two pinned baselines. One uses the standalone sqld from the single VPS
 image (0.24.33), the other uses the previous upstream release (0.24.32).

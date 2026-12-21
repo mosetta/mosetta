@@ -6,7 +6,7 @@ import { ArtifactCache } from '@mosetta/build/artifactCache';
 import { scanCatalog } from '@mosetta/build/scanner';
 import { addBuiltPalettePages } from './buildPalettePages.mjs';
 import { loadBuildConfig, mirrorArtifacts } from './buildConfigLoader.mjs';
-import { frameworkResolutions } from './scanner.mjs';
+import { frameworkResolutions } from '@mosetta/build/node';
 import { hasSomethingToBuild } from './staticBuild.mjs';
 import { sectionLog, silentLog } from './log.mjs';
 import { evaluateModule } from './evaluate.mjs';

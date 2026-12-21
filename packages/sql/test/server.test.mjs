@@ -22,96 +22,117 @@ async function directory(t) {
   return path;
 }
 
-native('checks integrity, isolates databases and preserves typed values', async t => {
+native('enforces explicit digests, exclusive ownership and engine separation', async t => {
   const path = await directory(t);
-  await assert.rejects(createServer({ path, binary: process.env.MOSETTA_SQL_BINARY, sha256: '0'.repeat(64) }), /mismatch/);
+  await assert.rejects(createServer({ path, engine: 'auto', binary: process.env.MOSETTA_SQL_BINARY, sha256: '0'.repeat(64) }), /mismatch/);
   const server = await createServer({ path });
   try {
-    assert.equal(server.port, 0);
+    assert.equal(server.engine, 'libsql');
     await assert.rejects(createServer({ path }), /already started/);
-    for (const name of ['', '.', '..', '../tmp', 'a/b', 'X', 'foo\0']) {
-      assert.throws(() => server.database(name), /name/);
-      await assert.rejects(server.createDatabase(name), /name/);
-    }
-    await assert.rejects(server.database('absent').execute('select 1'));
-    const db = await server.createDatabase('alpha');
-    const other = await server.createDatabase('beta');
-    assert.deepEqual((await db.execute('pragma foreign_keys')).rows, [[1n]]);
-    await db.withSession(async tx => {
-      assert.deepEqual((await tx.execute('pragma foreign_keys')).rows, [[1n]]);
-      await tx.execute('create table parent(id integer primary key)');
-      await tx.execute('create table child(id integer references parent(id))');
-      await assert.rejects(tx.execute('insert into child values(77)'), /FOREIGN KEY/i);
-    });
-    await assert.rejects(server.createDatabase('alpha'), /already exists/);
-    const args = [null, '雪 🌎\0', 2.25, 9223372036854775807n, -9223372036854775808n,
-      Buffer.from([255, 0]), Buffer.alloc(0)];
-    const { rows, columns } = await db.execute('select ? as c,?,?,?,?,?,?', args);
-    assert.deepEqual(rows, [args]);
-    assert.equal(columns[0], 'c');
-    for (const value of [2 ** 53, -9223372036854775809n, NaN, Infinity, {}, true,
-      new Uint8Array(new SharedArrayBuffer(8))]) await assert.rejects(db.execute('select ?', [value]));
-    await assert.rejects(db.execute('select 1; select 2'));
-    await db.execute('create table t(id integer primary key)');
-    const result = await db.execute('insert into t values (?)', [9]);
-    assert.equal(result.affected, 1n);
-    assert.equal(result.lastInsertId, 9n);
-    await assert.rejects(db.execute('insert or abort into t values(9)'), /UNIQUE/);
-    await assert.rejects(other.execute('select * from t'));
-    assert.deepEqual((await db.execute('select * from t')).rows, [[9n]]);
+    await assert.rejects(createServer({ path, engine: 'sqlite' }), /directory/);
   } finally { await server.close(); }
-  await assert.rejects(server.database('alpha').execute('select 1'), /closed/);
+  const sqlite = await directory(t);
+  await (await createServer({ path: sqlite, engine: 'sqlite' })).close();
+  await assert.rejects(createServer({ path: sqlite }), /role mismatch/);
 });
 
-native('sessions keep transaction state private and release slots on errors', async t => {
-  const server = await createServer({ path: await directory(t) });
-  try {
-    const db = await server.createDatabase('default');
-    await db.execute('create table t(i)');
-    let old;
-    await db.withSession(async session => {
-      old = session;
-      await session.execute('begin');
-      await session.execute('insert into t values(1)');
-      assert.deepEqual((await session.execute('select * from t')).rows, [[1n]]);
-      assert.deepEqual((await db.execute('select * from t')).rows, []);
-      await session.execute('rollback');
-      await assert.rejects(server.close(), /outside/);
-      const first = session.execute('select 1');
-      await assert.rejects(session.execute('select 2'), /previous/);
-      await first;
-    });
-    await assert.rejects(old.execute('select 1'), /closed/);
-    await assert.rejects(db.withSession(async session => {
-      await session.execute('begin');
-      await session.execute('insert into t values(2)');
-      throw new Error('test failure');
-    }), /test failure/);
-    await db.withSession(async session => {
-      await session.execute('begin');
-      await session.execute('insert into t values(3)');
-      await session.execute('commit');
-    });
-    assert.deepEqual((await db.execute('select * from t')).rows, [[3n]]);
-    const { promise, resolve } = Promise.withResolvers();
-    const leases = Array.from({ length: 8 }, () => db.withSession(() => promise));
-    try { await assert.rejects(db.withSession(() => 0), /session limit/); }
-    finally { resolve(); await Promise.all(leases); }
-  } finally { await server.close(); }
-});
+for (const engine of ['sqlite', 'libsql']) {
+  const check = (label, run) => (engine === 'sqlite' ? test : native)(engine + ' ' + label, run);
+  check('isolates databases and preserves typed values', async t => {
+    const path = await directory(t);
+    const server = await createServer({ path, engine });
+    try {
+      assert.equal(server.port, 0);
+      assert.equal(server.engine, engine);
+      for (const name of ['', '.', '..', '../tmp', 'a/b', 'X', 'foo\0']) {
+        assert.throws(() => server.database(name), /name/);
+        await assert.rejects(server.createDatabase(name), /name/);
+      }
+      await assert.rejects(server.database('absent').execute('select 1'));
+      const db = await server.createDatabase('alpha');
+      const other = await server.createDatabase('beta');
+      assert.deepEqual((await db.execute('pragma foreign_keys')).rows, [[1n]]);
+      await db.withSession(async tx => {
+        assert.deepEqual((await tx.execute('pragma foreign_keys')).rows, [[1n]]);
+        await tx.execute('create table parent(id integer primary key)');
+        await tx.execute('create table child(id integer references parent(id))');
+        await assert.rejects(tx.execute('insert into child values(77)'), /FOREIGN KEY/i);
+      });
+      await assert.rejects(server.createDatabase('alpha'), /already exists/);
+      const args = [null, '雪 🌎', 2.25, 9223372036854775807n, -9223372036854775808n,
+        Buffer.from([255, 0]), Buffer.alloc(0)];
+      const { rows, columns } = await db.execute('select ? as c,?,?,?,?,?,?', args);
+      assert.deepEqual(rows, [args]);
+      if (engine === 'sqlite' && (await db.execute('select char(65,0,66)')).rows[0][0] === 'A') {
+        await assert.rejects(db.execute('select ?', ['A\0B']), /NUL/);
+      } else {
+        assert.deepEqual((await db.execute('select ?', ['A\0B'])).rows, [['A\0B']]);
+      }
+      assert.equal(columns[0], 'c');
+      for (const value of [2 ** 53, -9223372036854775809n, NaN, Infinity, {}, true,
+        new Uint8Array(new SharedArrayBuffer(8))]) await assert.rejects(db.execute('select ?', [value]));
+      await assert.rejects(db.execute('select 1; select 2'));
+      await db.execute('create table t(id integer primary key)');
+      const result = await db.execute('insert into t values (?)', [9]);
+      assert.equal(result.affected, 1n);
+      assert.equal(result.lastInsertId, 9n);
+      await assert.rejects(db.execute('insert or abort into t values(9)'), /UNIQUE/);
+      await assert.rejects(other.execute('select * from t'));
+      assert.deepEqual((await db.execute('select * from t')).rows, [[9n]]);
+    } finally { await server.close(); }
+    await assert.rejects(server.database('alpha').execute('select 1'), /closed/);
+  });
 
-native('close drains accepted work and invalidates handles across restarts', async t => {
-  const path = await directory(t);
-  const server = await createServer({ path });
-  const db = await server.createDatabase('persist');
-  const pending = db.execute('create table t(a)');
-  const closed = server.close();
-  assert.equal(closed, server.close());
-  await assert.rejects(db.execute('select 1'), /closed/);
-  await Promise.all([pending, closed]);
-  const next = await createServer({ path });
-  try {
-    await assert.rejects(db.execute('drop table t'), /closed/);
-    assert.deepEqual((await next.database('persist').execute('select * from t')).rows, []);
-  } finally { await next.close(); }
-});
+  check('sessions keep transaction state private and release slots on errors', async t => {
+    const server = await createServer({ path: await directory(t), engine });
+    try {
+      const db = await server.createDatabase('default');
+      await db.execute('create table t(i)');
+      let old;
+      await db.withSession(async session => {
+        old = session;
+        await session.execute('begin');
+        await session.execute('insert into t values(1)');
+        assert.deepEqual((await session.execute('select * from t')).rows, [[1n]]);
+        assert.deepEqual((await db.execute('select * from t')).rows, []);
+        await session.execute('rollback');
+        await assert.rejects(server.close(), /outside/);
+        const first = session.execute('select 1');
+        await assert.rejects(session.execute('select 2'), /previous/);
+        await first;
+      });
+      await assert.rejects(old.execute('select 1'), /closed/);
+      await assert.rejects(db.withSession(async session => {
+        await session.execute('begin');
+        await session.execute('insert into t values(2)');
+        throw new Error('test failure');
+      }), /test failure/);
+      await db.withSession(async session => {
+        await session.execute('begin');
+        await session.execute('insert into t values(3)');
+        await session.execute('commit');
+      });
+      assert.deepEqual((await db.execute('select * from t')).rows, [[3n]]);
+      const { promise, resolve } = Promise.withResolvers();
+      const leases = Array.from({ length: 8 }, () => db.withSession(() => promise));
+      try { await assert.rejects(db.withSession(() => 0), /session limit/); }
+      finally { resolve(); await Promise.all(leases); }
+    } finally { await server.close(); }
+  });
+
+  check('close drains accepted work and invalidates handles across restarts', async t => {
+    const path = await directory(t);
+    const server = await createServer({ path, engine });
+    const db = await server.createDatabase('persist');
+    const pending = db.execute('create table t(a)');
+    const closed = server.close();
+    assert.equal(closed, server.close());
+    await assert.rejects(db.execute('select 1'), /closed/);
+    await Promise.all([pending, closed]);
+    const next = await createServer({ path, engine });
+    try {
+      await assert.rejects(db.execute('drop table t'), /closed/);
+      assert.deepEqual((await next.database('persist').execute('select * from t')).rows, []);
+    } finally { await next.close(); }
+  });
+}

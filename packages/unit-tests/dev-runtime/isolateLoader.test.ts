@@ -384,10 +384,17 @@ describe('NodeWorkerLoader (worker_threads CF ∩ VPS intersection)', () => {
             async fetch(req) {
               const mode = new URL(req.url).searchParams.get('mode');
               if (mode === 'busy') {
-                const until = Date.now() + 90;
+                // A busy CI process can be descheduled for most of a 90 ms wall interval.
+                const usage = process.threadCpuUsage?.();
+                const start = Date.now();
+                const spent = () => {
+                  if (!usage) return Date.now() - start;
+                  const { user, system } = process.threadCpuUsage(usage);
+                  return (user + system) / 1000;
+                };
                 let acc = 0;
-                while (Date.now() < until) {
-                  acc += Math.sqrt(acc + 1);
+                while (spent() < 90) {
+                  for (let n = 0; n < 1024; n++) acc += Math.sqrt(acc + 1);
                 }
                 return Response.json({ acc });
               }

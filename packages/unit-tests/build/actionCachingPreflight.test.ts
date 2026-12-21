@@ -9,7 +9,7 @@ import { checkServerActionCaching } from '../../build/src/preflight.mjs';
 import { scanCatalog } from '../../build/src/scanner.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 import { evaluateModule } from '../../cli/src/evaluate.mjs';
-import { frameworkFileOf, frameworkResolutions } from '../../cli/src/scanner.mjs';
+import { frameworkFileOf, frameworkResolutions } from '@mosetta/build/node';
 
 const nodeFS = new NodeFileSystem();
 const repoRoot = path.resolve(import.meta.dirname, '../../..');

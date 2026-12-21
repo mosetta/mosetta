@@ -2,18 +2,15 @@ import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join } from 'node:path';
+import { unsupportedHost } from './platform.mjs';
 
 const load = createRequire(import.meta.url);
 const validDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
 
 function packagedBinding() {
   const target = `${process.platform}-${process.arch}`;
-  if (process.platform === 'win32') {
-    throw new Error('@mosetta/sql has no native Windows build. Install and run with Linux Node.js inside WSL2');
-  }
-  if (process.platform === 'linux' && !process.report?.getReport().header.glibcVersionRuntime) {
-    throw new Error('@mosetta/sql requires glibc on Linux. Use a glibc-based distribution or provide your own build');
-  }
+  const reason = unsupportedHost();
+  if (reason) throw new Error(reason);
 
   // Only the wrapper supplies the trusted digest. Bundled hosts with an explicit
   // binary can run without node_modules or an adjacent artifacts.json.

@@ -167,6 +167,14 @@ export default { async fetch(request) {
     await loader?.dispose();
   });
 
+  // The host keeps stream capacity and per-call grants until EOF or cancellation.
+  // Status-only assertions still own the body, including error responses.
+  async function statusOf(pending) {
+    const response = await pending;
+    await response.body?.cancel();
+    return response.status;
+  }
+
   async function authorize(startPath = '/start') {
     const start = await workerFetch(startPath, { redirect: 'manual' });
     expect(start.status).toBe(302);
@@ -183,16 +191,16 @@ export default { async fetch(request) {
     expect(await response.json()).toEqual({ identity: { issuer: provider, subject: 'stable-external-person', name: 'Local OIDC Person', emailVerified: false }, returnTo: '/workbench' });
     const requests = tokenRequests;
     const replay = await workerFetch(signed.callback, { headers: { cookie: signed.cookie } });
-    expect(replay.status).toBe(401);
+    expect(await statusOf(replay)).toBe(401);
     expect(tokenRequests).toBe(requests);
   });
 
   it('binds the callback to the original browser before exchanging the code', async () => {
     const signed = await authorize();
     const requests = tokenRequests;
-    expect((await workerFetch(signed.callback)).status).toBe(401);
+    expect(await statusOf(workerFetch(signed.callback))).toBe(401);
     expect(tokenRequests).toBe(requests);
-    expect((await workerFetch(signed.callback, { headers: { cookie: signed.cookie } })).status).toBe(200);
+    expect(await statusOf(workerFetch(signed.callback, { headers: { cookie: signed.cookie } }))).toBe(200);
   });
 
   it('rejects a provider response carrying the nonce of another attempt', async () => {
@@ -216,7 +224,7 @@ export default { async fetch(request) {
     const verifier = new AccessPassVerifier(new AccessPassPolicy({ issuer: 'https://identity.test', audience: 'mosetta:local' }), new AccessKeyRepository(jwks));
     expect(await verifier.verify(first.accessToken)).toMatchObject({ personId: 'mosetta-person', sessionId: first.sessionId, kind: 'session' });
     const protectedRequest = (accessToken) => workerFetch('/protected', { headers: { authorization: `Bearer ${accessToken}` } });
-    expect((await protectedRequest(first.accessToken)).status).toBe(200);
+    expect(await statusOf(protectedRequest(first.accessToken))).toBe(200);
     const refresh = (refreshToken) => workerFetch('/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) });
     const refreshed = await refresh(first.refreshToken);
     expect(refreshed.status).toBe(200);
@@ -225,10 +233,10 @@ export default { async fetch(request) {
     expect(next.sessionExpiresAt).toBe(first.sessionExpiresAt);
     expect(next.refreshToken).not.toBe(first.refreshToken);
     expect((await verifier.verify(next.accessToken)).personId).toBe('mosetta-person');
-    expect((await refresh(first.refreshToken)).status).toBe(401);
-    expect((await refresh(next.refreshToken)).status).toBe(401);
+    expect(await statusOf(refresh(first.refreshToken))).toBe(401);
+    expect(await statusOf(refresh(next.refreshToken))).toBe(401);
     expect((await verifier.verify(next.accessToken)).personId).toBe('mosetta-person');
-    expect((await protectedRequest(next.accessToken)).status).toBe(401);
+    expect(await statusOf(protectedRequest(next.accessToken))).toBe(401);
     expect(await (await workerFetch(`/session-status?id=${first.sessionId}`)).json()).toEqual({ revoked: true });
   });
 
@@ -244,8 +252,8 @@ export default { async fetch(request) {
     expect((await client.resolve(tokens.accessToken, 'project')).current.checkedAtMs).toBe(first.current.checkedAtMs);
     expect(await client.profile(tokens.accessToken)).toEqual({ id: 'mosetta-person', login: 'Local Person', via: provider });
     const refresh = (refreshToken) => workerFetch('/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) });
-    expect((await refresh(tokens.refreshToken)).status).toBe(200);
-    expect((await refresh(tokens.refreshToken)).status).toBe(401);
+    expect(await statusOf(refresh(tokens.refreshToken))).toBe(200);
+    expect(await statusOf(refresh(tokens.refreshToken))).toBe(401);
     await expect(client.resolve(tokens.accessToken, 'project', { fresh: true })).rejects.toMatchObject({ status: 401 });
   });
 });

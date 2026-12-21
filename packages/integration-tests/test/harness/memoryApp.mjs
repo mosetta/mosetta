@@ -9,7 +9,7 @@ import { MemoryFileSystem } from '../../../build/src/memoryFileSystem.mjs';
 import { build } from '../../../build/src/build.mjs';
 import { loadLockEdges } from '../../../build/src/scanner.mjs';
 import { PackagesResolver } from '../../../build/src/packagesResolver.mjs';
-import { frameworkResolutions } from '../../../cli/src/scanner.mjs';
+import { frameworkResolutions } from '@mosetta/build/node';
 import { createMemoryDevRuntime } from '../../../dev-runtime/src/dev-runtime.ts';
 import { nodeBinding } from './buildBinding.mjs';
 

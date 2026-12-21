@@ -17,10 +17,10 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "dependencies": {
-    "@mosetta/cli": "0.0.60"
+    "@mosetta/cli": "0.0.61"
   },
   "keywords": [
     "mosetta",

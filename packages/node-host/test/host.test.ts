@@ -4,32 +4,34 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createMosettaLoader, createPublicFetch } from '../src/index.mjs';
-import { installExecutor, installedExecutor } from '../src/native.mjs';
+import { createMosettaLoader, createPublicFetch, WorkerdLoader } from '../src/index.mjs';
 
 const request = () => new Request('https://public.example/');
 const resolve = () => Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
 const response = (body: Readable, statusCode = 200, headers = {}) => Object.assign(body, { statusCode, headers });
 afterEach(() => vi.unstubAllEnvs());
 
-it('selects only a verified, complete build and refuses partial overrides', async () => {
+it('uses the pinned executor and refuses partial overrides in auto mode', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mosetta-install-'));
-  const dir = join(root, 'cache');
   try {
-    expect(() => installedExecutor({}, dir)).toThrow('mosetta-install-workerd');
+    const binary = join(root, 'workerd');
     const digest = createHash('sha256').update('fixture').digest('hex');
-    await writeFile(join(root, 'workerd'), 'fixture');
-    await writeFile(join(root, 'workerd.guard'), 'fixture');
-    await expect(installExecutor(root, 'bad', digest, dir)).rejects.toThrow('Usage');
-    await expect(installExecutor(root, 'a'.repeat(64), digest, dir)).rejects.toThrow('checksum');
-    await installExecutor(root, digest, digest, dir);
-    await installExecutor(root, digest, digest, dir);
-    const binary = join(dir, digest, 'workerd');
-    expect(installedExecutor({}, dir)).toEqual({ binary, sha256: digest });
-    expect(() => installedExecutor({ MOSETTA_WORKERD_BINARY: binary }, dir)).toThrow('together');
+    await writeFile(binary, 'fixture');
     vi.stubEnv('MOSETTA_WORKERD_BINARY', binary);
+    vi.stubEnv('MOSETTA_WORKERD_SHA256', undefined);
+    expect(() => createMosettaLoader({ engine: 'auto' })).toThrow(/MOSETTA_WORKERD_SHA256|Windows/);
+    const portable = createMosettaLoader({ engine: 'node' });
+    expect(portable.engine).toBe('node');
+    await portable.dispose();
+    if (process.platform === 'win32') return;
     vi.stubEnv('MOSETTA_WORKERD_SHA256', digest.toUpperCase());
+    const strict = new WorkerdLoader({ binary, sha256: digest });
+    expect(strict.engine).toBe('workerd');
+    expect(strict.bindingMethods('TELEMETRY')).toEqual(['emit']);
+    expect(strict.siteOf('iso:store|module')).toBe('store');
+    await strict.dispose();
     const pool = createMosettaLoader();
+    expect(pool.engine).toBe('workerd');
     expect(pool.siteOf('prj:example:hash')).toBe('example');
     expect(pool.bindingMethods('STORE_1')).toContain('get');
     expect(pool.bindingMethods('DATABASE')).toContain('query');

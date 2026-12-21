@@ -9,7 +9,7 @@ import { normalizeComponentPrivate } from '../../build/src/preflight.mjs';
 import { scanCatalog } from '../../build/src/scanner.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 import { evaluateModule } from '../../cli/src/evaluate.mjs';
-import { frameworkResolutions } from '../../cli/src/scanner.mjs';
+import { frameworkResolutions } from '@mosetta/build/node';
 import { buildSideCatalog } from '../../core/src/catalog.mjs';
 import { parseSiteManifest } from '../../content/src/manifest';
 import { privateTileIdsOf, rootsEntryOf } from '../../content/src/roots';

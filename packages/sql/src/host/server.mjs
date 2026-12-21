@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve } from 'node:path';
 import { clusterOptions } from './cluster.mjs';
 import { loadBinding } from './binary.mjs';
+import { unsupportedHost } from './platform.mjs';
 
 const scope = new AsyncLocalStorage();
 
@@ -49,12 +50,11 @@ async function useSession(binding, name, slot, callback, strong) {
   }
 }
 
-export async function createServer({
+function nativeServer({
   path, binary, sha256,
   listen: legacyListen = false, primaryPort: legacyPrimary = 0, shutdownTimeoutMs = 30_000,
   replication, compatibility, maxActiveNamespaces,
-} = {}) {
-  if (typeof path !== 'string' || !path.trim() || path.includes('\0')) throw new TypeError('SQL path required');
+}) {
   const { listen, primaryPort, options } = clusterOptions({
     listen: legacyListen, primaryPort: legacyPrimary, replication, compatibility, maxActiveNamespaces,
   });
@@ -63,6 +63,33 @@ export async function createServer({
   }
   const binding = loadBinding(binary, sha256);
   const port = binding.start(resolve(path), primaryPort, listen, shutdownTimeoutMs, options);
+  return { binding, primaryPort, port, engine: 'libsql' };
+}
+
+function chooseEngine({ engine = 'libsql', binary, sha256 }) {
+  if (engine === 'sqlite' || engine === 'libsql') return engine;
+  if (engine !== 'auto') throw new TypeError('Expected SQL engine libsql, sqlite or auto');
+  // An override expresses intent to run native code, even on a custom platform.
+  // Never recover from a broken installation or failed startup by changing engines.
+  if (binary !== undefined || sha256 !== undefined ||
+      process.env.MOSETTA_SQL_BINARY !== undefined || process.env.MOSETTA_SQL_SHA256 !== undefined) return 'libsql';
+  return unsupportedHost() ? 'sqlite' : 'libsql';
+}
+
+export async function createServer(options = {}) {
+  const { path } = options;
+  if (typeof path !== 'string' || !path.trim() || path.includes('\0')) throw new TypeError('SQL path required');
+  if (chooseEngine(options) === 'libsql') return server(nativeServer(options));
+  for (const [key, value] of Object.entries(options)) {
+    if (key !== 'engine' && key !== 'path' && value !== undefined) {
+      throw new TypeError(`SQL option ${key} is unavailable with the sqlite engine`);
+    }
+  }
+  const { sqliteBinding } = await import('../sqlite/server.mjs');
+  return server({ binding: sqliteBinding(resolve(path)), engine: 'sqlite', port: 0, primaryPort: 0 });
+}
+
+function server({ binding, port, primaryPort, engine }) {
   const free = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
   const pending = new Set();
   const creating = new Set();
@@ -104,6 +131,7 @@ export async function createServer({
   }
 
   return Object.freeze({
+    engine,
     port,
     role: primaryPort ? 'replica' : 'primary',
     get alive() { return !closing && binding.health(); },

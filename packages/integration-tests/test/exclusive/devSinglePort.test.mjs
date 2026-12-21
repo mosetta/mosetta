@@ -322,7 +322,27 @@ describe(`dev single port (${runtime})`, () => {
     expect(await probePort(port), 'the port is free right after shutdown').toBe(false);
   });
 
-  it('defaults to workerd and rejects incomplete artifact settings without falling back to Node', async () => {
+  it('honors explicit Node selection over a native environment and refuses invalid engine names', async () => {
+    await dev.shutdown();
+    vi.stubEnv('MOSETTA_DEV_RUNTIME', 'workerd');
+    vi.stubEnv('MOSETTA_WORKERD_BINARY', path.join(contentRoot, 'missing-executor'));
+    vi.stubEnv('MOSETTA_WORKERD_SHA256', undefined);
+    const options = { root, contentRoot, port: 0, typecheck: false, ...nodeBinding };
+    let portable;
+    try {
+      await expect(startDev({ ...options, runtime: 'unknown' })).rejects.toThrow(/workerd.*node.*auto/);
+      portable = await startDev({ ...options, runtime: 'node' });
+      expect(portable.runtime).toBe('node');
+      const response = await fetch(portable.origin);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('pageContent');
+    } finally {
+      vi.unstubAllEnvs();
+      await portable?.shutdown();
+    }
+  }, COLD_BUILD_TIMEOUT);
+
+  it('rejects incomplete artifact settings in auto mode without falling back to Node', async () => {
     await dev.shutdown();
     const before = process.listenerCount('SIGTERM');
     vi.stubEnv('MOSETTA_DEV_RUNTIME', undefined);

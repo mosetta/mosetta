@@ -9,7 +9,7 @@ import { scanCatalog } from '../../build/src/scanner.mjs';
 import { extractEditorPreviewSize, normalizeComponentExtensions, normalizeEditorPreviewSize } from '../../build/src/preflight.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 import { evaluateModule } from '../../cli/src/evaluate.mjs';
-import { frameworkResolutions } from '../../cli/src/scanner.mjs';
+import { frameworkResolutions } from '@mosetta/build/node';
 import { buildSideCatalog } from '../../core/src/catalog.mjs';
 
 const nodeFS = new NodeFileSystem();

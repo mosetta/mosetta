@@ -55,7 +55,8 @@ afterEach(() => {
 
 it('resolves and verifies the platform package, reusing only the same loaded addon', async () => {
   const { createServer } = await import('../src/sql.mjs');
-  const server = await createServer({ path });
+  const server = await createServer({ path, engine: 'auto' });
+  expect(server.engine).toBe('libsql');
   expect(server.alive).toBe(true);
   expect(io.resolve).toHaveBeenCalledWith(pkg.name + '/package.json');
   expect(io.load).toHaveBeenCalledWith(binary);
@@ -86,6 +87,8 @@ it('diagnoses unsupported hosts before attempting to load code', async () => {
   await expect(createServer({ path })).rejects.toThrow(/WSL2/);
   platform('linux');
   await expect(createServer({ path })).rejects.toThrow(/glibc/);
+  platform('linux', '2.33');
+  await expect(createServer({ path })).rejects.toThrow(/glibc/);
   platform('darwin');
   await expect(createServer({ path })).rejects.toThrow(/darwin-x64/);
   expect(io.resolve).not.toHaveBeenCalled();
@@ -107,7 +110,7 @@ it('rejects missing, substituted or unverified addons before loading native code
   io.resolve.mockImplementationOnce(() => {
     throw new Error('not installed');
   });
-  await expect(createServer({ path })).rejects.toThrow(/--include=optional/);
+  await expect(createServer({ path, engine: 'auto' })).rejects.toThrow(/--include=optional/);
   for (const invalid of [{ name: 'other' }, { version: '0.0.2' }]) {
     io.read.mockReturnValueOnce(JSON.stringify({ 'linux-x64': artifact }))
       .mockReturnValueOnce(JSON.stringify({ ...pkg, ...invalid }));
@@ -117,7 +120,7 @@ it('rejects missing, substituted or unverified addons before loading native code
   await expect(createServer({ path })).rejects.toThrow(/native .node file/);
   const stale = { ...artifact, files: { 'sqld.node': '0'.repeat(64) } };
   io.read.mockReturnValueOnce(JSON.stringify({ 'linux-x64': stale }));
-  await expect(createServer({ path })).rejects.toThrow(/SHA-256 mismatch/);
+  await expect(createServer({ path, engine: 'auto' })).rejects.toThrow(/SHA-256 mismatch/);
   expect(io.load).not.toHaveBeenCalled();
 });
 

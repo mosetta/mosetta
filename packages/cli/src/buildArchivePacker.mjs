@@ -3,8 +3,7 @@ import path from 'node:path';
 import { writeTar, gzip, SCAN_ENTRY } from '@mosetta/build/archive';
 import { loadLockEdges, scanCatalog, scanToolingCatalog } from '@mosetta/build/scanner';
 import { packageDirOf } from '@mosetta/build/packagesResolver';
-import { NodeFileSystem } from './host/nodeFileSystem.mjs';
-import { frameworkResolutions } from './scanner.mjs';
+import { NodeFileSystem, frameworkResolutions } from '@mosetta/build/node';
 
 /**
  * Packer for the build-action body — the trusted node side.

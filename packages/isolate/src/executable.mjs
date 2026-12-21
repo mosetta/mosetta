@@ -1,21 +1,38 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
+import os from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
 
+// Keep OS detection independent of the installed package and binary. Missing
+// files, permission errors and failed integrity checks must never select Node.
+export function supportsPackagedWorkerd() {
+  if (process.platform === 'darwin' && process.arch === 'arm64') {
+    const kernel = Number(os.release().split('.')[0]);
+    if (!Number.isSafeInteger(kernel) || kernel <= 0) throw Error('Unknown Darwin version');
+    return kernel >= 23; // macOS 14
+  }
+  if (process.platform !== 'linux' || !['x64', 'arm64'].includes(process.arch)) return false;
+  const version = process.report.getReport().header.glibcVersionRuntime;
+  if (version == null) return false;
+  const match = /^(\d+)\.(\d+)(?:\.|$)/.exec(version);
+  if (!match) throw Error('Unknown glibc version');
+  return Number(match[1]) > 2 || (Number(match[1]) === 2 && Number(match[2]) >= 34);
+}
+
 function installedExecutable() {
   const target = process.platform + '-' + process.arch;
-  if (process.platform === 'linux' && !process.report?.getReport().header.glibcVersionRuntime)
-    throw Error('The packaged workerd for Linux requires glibc. Use a glibc-based Node.js image.');
+  if (!supportsPackagedWorkerd())
+    throw Error('Packaged workerd requires glibc 2.34+ on Linux x64/arm64 or macOS 14+ arm64. Use engine: "node" for trusted code.');
 
   // A bundled host can supply its own executable without shipping npm artifacts.
   // Read only data from the optional package. The wrapper owns the trusted hashes.
   const artifacts = JSON.parse(readFileSync(new URL('./artifacts.json', import.meta.url), 'utf8'));
   const entry = artifacts[target];
-  if (!entry) throw Error('No packaged workerd for ' + target + '. Supported hosts are Linux x64/arm64 (glibc) and macOS arm64.');
+  if (!entry) throw Error('Missing workerd artifact manifest entry for ' + target);
   const { name, version, files } = entry;
   const linux = process.platform === 'linux';
   if (name !== '@mosetta/isolate-' + target || !version || !digest(files?.workerd) || (linux && !digest(files['workerd.guard'])))

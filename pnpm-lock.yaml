@@ -266,9 +266,6 @@ importers:
 
   packages/cli:
     dependencies:
-      '@mosetta/node-host':
-        specifier: workspace:*
-        version: link:../node-host
       '@mosetta/build':
         specifier: workspace:*
         version: link:../build
@@ -371,6 +368,9 @@ importers:
       '@mosetta/media':
         specifier: workspace:*
         version: link:../media
+      '@mosetta/node-host':
+        specifier: workspace:*
+        version: link:../node-host
       '@mosetta/scaffold':
         specifier: workspace:*
         version: link:../scaffold
@@ -383,6 +383,9 @@ importers:
       '@mosetta/settings':
         specifier: workspace:*
         version: link:../settings
+      '@mosetta/sql':
+        specifier: workspace:*
+        version: link:../sql
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
@@ -1002,6 +1005,9 @@ importers:
         specifier: workspace:*
         version: link:../workerd
     devDependencies:
+      '@mosetta/build':
+        specifier: workspace:*
+        version: link:../build
       '@mosetta/blog-kit':
         specifier: 0.0.13
         version: 0.0.13

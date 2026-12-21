@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Errors } from '@mosetta/core';
 import { DevSqlError } from './errors';
-import { NodeProjectDatabase } from './nodeSqlStorage';
+import { NodeProjectDatabase } from './nodeProjectDatabase';
 
 /** Multi-site Node hosts keep each project's databases beside the primary registry. */
 export class NodeProjectDatabaseRegistry {

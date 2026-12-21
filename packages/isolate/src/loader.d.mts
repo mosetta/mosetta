@@ -1,10 +1,18 @@
-import type { IIsolateLimits, IIsolatePoolOptions, IIsolateSnapshot } from './pool.mjs';
+import type { IIsolateLimits, IIsolatePoolOptions, IIsolateSnapshot, TIsolateEngine } from './pool.mjs';
 
-export { capability, type ICapability, type TCapabilityMethods } from './pool.mjs';
+export { capability, type ICapability, type TCapabilityMethods, type TIsolateEngine } from './pool.mjs';
 
 /** @deprecated Use explicit capabilities or bindingMethods instead. */
 export type TBindingType = 'Store' | 'Database' | 'Secrets' | 'Outbound' | 'Telemetry';
 export interface ILoaderOptions extends IIsolatePoolOptions {
+  /** Trusted worker_threads settings. Native execution ignores these options. */
+  readonly node?: {
+    readonly allowedNodeBuiltins?: readonly string[];
+    readonly enforceProcessEnv?: boolean;
+    readonly throwOnLimit?: boolean;
+    /** End an open response cleanly when its client disconnects. */
+    readonly closeOnAbort?: boolean;
+  };
   /** Stop admitting new work after this many invocations. Replace the process once idle. */
   readonly maxRequestsPerProcess?: number;
   /** Global outbound requests per invocation. Scoped capabilities are accounted separately. */
@@ -36,7 +44,7 @@ export interface IWorkerHandle {
 }
 
 /** Host-level loader. A key must identify immutable code, environment and static authority. */
-export declare class WorkerdLoader {
+declare class Loader {
   constructor(options?: ILoaderOptions);
   ready(): Promise<void>;
   setPublicFetch(transport: (request: Request) => Promise<Response>): void;
@@ -50,3 +58,15 @@ export declare class WorkerdLoader {
   dispose(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
+
+export declare class WorkerdLoader extends Loader {
+  readonly engine: 'workerd';
+}
+
+/** In-memory ES modules in worker_threads. Only for code trusted by this Node process. */
+export declare class NodeWorkerLoader extends Loader {
+  readonly engine: 'node';
+}
+
+export declare function resolveEngine(engine?: TIsolateEngine): 'node' | 'workerd';
+export declare function createLoader(options?: ILoaderOptions): WorkerdLoader | NodeWorkerLoader;
