@@ -26,6 +26,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-tests
+      - name: Check portable worker lifecycle and cancellation
+        run: node --expose-gc --test packages/isolate/test/node-loader.test.mjs
       - run: node tools/dev-engines/pack.mjs "$RUNNER_TEMP/dev-engines" ${{ inputs.registry && '--registry' || '' }}
       - uses: actions/upload-artifact@v7
         with:

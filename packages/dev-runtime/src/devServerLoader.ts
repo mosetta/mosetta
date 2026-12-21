@@ -18,14 +18,18 @@ export interface IDevLoaderSettings {
   readonly onLimit: (kind: TLimitKind, name: string) => void;
 }
 
+// HTTP development includes cold renderer startup. Use the same VPS budget on both engines.
+export function resolveServerLimits(overrides: Partial<IIntersectionLimits>): IIntersectionLimits {
+  return resolveIntersectionLimits(overrides, 750);
+}
+
 /** Translate the native pool's resource events into the existing dev log and SSE overlay contract. */
 export function devLoaderSettings(
   overrides: Partial<IIntersectionLimits>,
   maxWarm: number | undefined,
   report: (error: IntersectionLimitError, name: string) => void,
 ): IDevLoaderSettings {
-  // Match the native VPS request budget. A cold dispatch also loads the renderer module graph.
-  const { maxCpuMs, maxMemoryMb, maxWallMs, maxSubrequests } = resolveIntersectionLimits(overrides, 750);
+  const { maxCpuMs, maxMemoryMb, maxWallMs, maxSubrequests } = resolveServerLimits(overrides);
   const diagnostics: Record<TLimitKind, [TIntersectionLimitCode, string]> = {
     cpu: ['CPU_LIMIT_EXCEEDED', `Worker exceeded its CPU budget (${maxCpuMs} ms per request)`],
     memory: ['MEMORY_LIMIT_EXCEEDED', `Worker exceeded its ${maxMemoryMb} MiB memory limit`],

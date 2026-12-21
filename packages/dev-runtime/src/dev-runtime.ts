@@ -17,7 +17,7 @@ import type {
   IMemoryDevRuntimeOptions,
 } from './devServer';
 import { addOriginSafely } from './devUtils';
-import { devLoaderSettings } from './devServerLoader';
+import { devLoaderSettings, resolveServerLimits } from './devServerLoader';
 import type { IDevLoaderSettings, IManagedDevLoader } from './devServerLoader';
 import type { IIntersectionLimits, IntersectionLimitError } from './errors';
 import { NodeWorkerLoader } from './isolateLoader';
@@ -271,7 +271,8 @@ export async function startDevServer(options: IStartDevServerOptions): Promise<I
   const portOrigins = options.port > 0
     ? [`http://${host}:${options.port}`, ...(host === '127.0.0.1' ? [`http://localhost:${options.port}`] : [])]
     : [];
-  const effectiveLimits = buildEffectiveLimits(options.limits, [...portOrigins, options.providerOrigin]);
+  const limits = buildEffectiveLimits(options.limits, [...portOrigins, options.providerOrigin]);
+  const effectiveLimits = options.engine ? resolveServerLimits(limits) : limits;
   const handleLimitViolation = createLimitViolationHandler({
     buildStore: options.buildStore,
     loaderOnLimitViolation: options.loaderOptions?.onLimitViolation,

@@ -73,7 +73,12 @@ async function checkApis() {
 
 async function checkPage(origin, heading) {
   const response = await fetch(origin, { signal: AbortSignal.timeout(30_000) });
-  assert.equal(response.status, 200);
+  if (response.status !== 200) {
+    const status = await fetch(origin + '/__mosetta_dev__/status.json', { signal: AbortSignal.timeout(5000) });
+    const diagnostic = await status.json();
+    const code = diagnostic.runtime?.match(/\[([A-Z_]+)\]/)?.[1] ?? (diagnostic.build ? 'BUILD' : 'RUNTIME');
+    throw Error('HTTP ' + response.status + ' rendering "' + heading + '" (' + code + ')');
+  }
   const html = await response.text();
   assert.ok(html.includes('greetings-from-node-settings'), 'Missing page settings');
   assert.ok(html.match(/<h1>.*?<\/h1>/s)?.[0].includes(heading), 'Expected SSR heading: ' + heading);

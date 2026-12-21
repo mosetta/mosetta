@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryBuildStore, startDevServer } from '../src/dev-runtime';
+import { resolveServerLimits } from '../src/devServerLoader';
 import type { IDevLoaderSettings, IManagedDevLoader } from '../src/dev-runtime';
 
 function createLoader() {
@@ -14,6 +15,18 @@ function createLoader() {
 }
 
 describe('dev HTTP loader ownership', () => {
+  it('uses the same HTTP budget on cold renders and honors explicit overrides', () => {
+    try {
+      vi.stubEnv('MOSETTA_DEV_MAX_CPU_MS', undefined);
+      expect(resolveServerLimits({}).maxCpuMs).toBe(750);
+      vi.stubEnv('MOSETTA_DEV_MAX_CPU_MS', '100');
+      expect(resolveServerLimits({}).maxCpuMs).toBe(100);
+      expect(resolveServerLimits({ maxCpuMs: 42 }).maxCpuMs).toBe(42);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('rejects startup when the native runtime is unavailable and releases the loader', async () => {
     const loader = createLoader();
     loader.ready.mockRejectedValueOnce(new Error('Missing binary'));
