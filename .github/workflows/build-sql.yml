@@ -5,6 +5,11 @@ on:
       - 'packages/sql/**'
       - '.github/workflows/build-sql.yml'
   workflow_dispatch:
+    inputs:
+      mac_only:
+        description: 'Only build the Apple silicon release artifact'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -16,6 +21,7 @@ permissions:
 
 jobs:
   native:
+    if: inputs.mac_only != true
     strategy:
       fail-fast: false
       matrix:

@@ -1,0 +1,12 @@
+diff --git a/libsql-ffi/build.rs b/libsql-ffi/build.rs
+--- a/libsql-ffi/build.rs
++++ b/libsql-ffi/build.rs
+@@ -255,6 +255,7 @@
+     if cfg!(feature = "sqlean-extension-regexp") {
+         enabled_extensions.push("regexp");
+         sqlean_patterns.push("regexp/*.c");
+-        sqlean_patterns.push("regexp/pcre2/pcre2_internal.h");
++        // Headers are included by the C files. Compiling one as a separate
++        // source would put a precompiled header in the object archive.
+         sqlean_patterns.push("regexp/pcre2/*.c");
+     }
