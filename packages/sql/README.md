@@ -79,7 +79,9 @@ or TLS. Leave it disabled on shared machines. No SQL or admin HTTP ports are ope
 
 Run the tests from the source checkout. Without a configured binary only the
 input checks run. With a binary the suite also tests sessions, recovery, directory
-locking, replication and shutdown. The Docker upgrade test writes disposable
-data using the pinned standalone sqld, then alternates writes between the addon
-and standalone server on clean copies. The initial baseline uses the same engine
-revision. This verifies packaging compatibility, not a change of engine version.
+locking, replication and shutdown. Run `bash test/upgrade.sh` with Docker
+to check two pinned baselines. One uses the standalone sqld from the single VPS
+image (0.24.33), the other uses the previous upstream release (0.24.32).
+For each baseline the test alternates writes on disposable copies, checking both
+namespaces, 64-bit values and integrity after each handoff. This tests clean
+storage transitions only. It does not certify all historical data or live upgrades.

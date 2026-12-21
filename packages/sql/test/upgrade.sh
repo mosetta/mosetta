@@ -6,7 +6,9 @@ cd "$(dirname "$0")/.."
 : "${MOSETTA_SQL_SHA256:?Set the trusted SHA-256 of that addon}"
 
 # The exact sqld distributed in the single-container VPS image.
-image=ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67
+current=ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67
+# Previous upstream release, independently pinned for an engine-version transition.
+previous=ghcr.io/tursodatabase/libsql-server@sha256:dedf5273da945d90f3b85fe367ed8f821349117ac2c488bf43c4a6bf9f2123e0
 work=$(mktemp -d "${TMPDIR:-/tmp}/mosetta-sql-upgrade.XXXXXXXX")
 container=''
 cleanup() {
@@ -42,9 +44,19 @@ old_server() {
   container=''
 }
 
-old_server seed "$work/original"
-cp -R "$work/original" "$work/upgraded"
-node test/upgrade/check.mjs upgrade "$work/upgraded"
-old_server rollback "$work/rolled-back" "$work/upgraded"
-node test/upgrade/check.mjs reopen "$work/rolled-back"
-echo 'sqld → addon → sqld → addon passed on disposable copies'
+round_trip() {
+  local image=$1 revision=$2 root="$work/$2" version
+  mkdir "$root"
+  version=$(docker run --rm --network none --entrypoint /bin/sqld "$image" --version)
+  echo "$version"
+  [[ "$version" == *"$revision"* ]] || { echo "Unexpected upstream revision" >&2; return 1; }
+  old_server seed "$root/original"
+  cp -R "$root/original" "$root/upgraded"
+  node test/upgrade/check.mjs upgrade "$root/upgraded"
+  old_server rollback "$root/rolled-back" "$root/upgraded"
+  node test/upgrade/check.mjs reopen "$root/rolled-back"
+  echo "sqld $revision → addon → sqld $revision → addon passed on disposable copies"
+}
+
+round_trip "$current" d6c75af6
+round_trip "$previous" 40c272de
