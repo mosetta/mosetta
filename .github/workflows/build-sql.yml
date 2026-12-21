@@ -94,7 +94,14 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24.21.0'
-      - name: Build and verify the macOS ARM64 addon
+      - name: Look up a compiled macOS addon
+        id: darwin
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/sql-native/darwin-arm64
+          key: sqld-darwin-v1-${{ hashFiles('packages/sql/native/**', '.github/workflows/build-sql.yml') }}
+      - name: Build the macOS ARM64 addon
+        if: steps.darwin.outputs.cache-hit != 'true'
         working-directory: packages/sql
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -111,6 +118,22 @@ jobs:
           codesign -v sqld.node
           otool -L sqld.node
           shasum -a 256 sqld.node | tee sqld.node.sha256
+      - name: Cache the compiled module before validation
+        if: steps.darwin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/sql-native/darwin-arm64
+          key: ${{ steps.darwin.outputs.cache-primary-key }}
+      - name: Verify the native release with OpenSSL 3
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          cd "$RUNNER_TEMP/sql-native/darwin-arm64"
+          shasum -a 256 -c sqld.node.sha256
+          codesign --verify sqld.node
+          test -x "$(brew --prefix openssl@3)/bin/openssl" || brew install openssl@3
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          openssl version
           export MOSETTA_SQL_BINARY="$PWD/sqld.node"
           export MOSETTA_SQL_SHA256="$(cut -d' ' -f1 sqld.node.sha256)"
           cd "$GITHUB_WORKSPACE/packages/sql"
