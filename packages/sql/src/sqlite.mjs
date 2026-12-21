@@ -36,11 +36,22 @@ function storageError(code, message) {
   return Object.assign(new Error(message), { code });
 }
 
-export function openSqlite(file, { error = storageError } = {}) {
+export function openSqlite(file, options) {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
   const db = connect(file, true);
-  let depth = 0;
   let closed = false;
+  return {
+    ...bindSqlite(db, options),
+    close() {
+      if (!closed) db.close();
+      closed = true;
+    },
+  };
+}
+
+// A bound adapter never closes its caller's connection or changes its PRAGMAs.
+export function bindSqlite(db, { error = storageError } = {}) {
+  let depth = 0;
 
   function exec(query, ...params) {
     const bound = params.map(value => input(value, error));
@@ -51,7 +62,7 @@ export function openSqlite(file, { error = storageError } = {}) {
   }
 
   function transaction(callback) {
-    const savepoint = depth ? 'sql_sp_' + depth : '';
+    const savepoint = db.isTransaction ? 'sql_sp_' + depth : '';
     db.exec(savepoint ? 'SAVEPOINT ' + savepoint : 'BEGIN IMMEDIATE');
     depth++;
     try {
@@ -68,11 +79,5 @@ export function openSqlite(file, { error = storageError } = {}) {
     }
   }
 
-  return {
-    sql: { exec }, transaction,
-    close() {
-      if (!closed) db.close();
-      closed = true;
-    },
-  };
+  return { sql: { exec }, transaction };
 }

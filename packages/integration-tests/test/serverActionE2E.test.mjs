@@ -1,39 +1,28 @@
-// A server action executes END-TO-END through the render runner on pure Node.js (`@mosetta/dev-runtime`).
-//   browser → POST /api/server-action/<full-id>/<action> → Node HTTP (FactoryGate)
-//     → fetch monolith + glue from the PRIVATE provider → NodeWorkerLoader isolate → DI-resolve → Zod → run
-//     → serialized result. Proves isolate execution, private-namespace read, and the DI/Zod glue.
+// Exercise the dev host for browser requests and the trusted FactoryGate for service calls.
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
-import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStaticProviderHandler } from './harness/staticProvider.mjs';
-import { createPortlessLoader } from './harness/nodeRunner.mjs';
+import { createTestApp } from './harness/testApp.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { devEditorSession } from './harness/devEditorSession.mjs';
-import { DRAFT_ACCESS_HEADER, HostContextCodec, ServerActionStreamReader } from '../../server-action/src/core/core.ts';
+import { HostContextCodec, ServerActionStreamReader } from '../../server-action/src/core/core.ts';
 import { FactoryGate } from '../../server/src/FactoryGate.ts';
-import { grantThrough } from '../../server/src/storeCapability.ts';
-import { createStoreCapability } from '../../server/src/storeGrant.ts';
-import { parseStoreConnectors } from '../../stores/src/stores.ts';
-import { createDiskFetcher, NodeWorkerLoader, openNodeSqlStorage } from '../../dev-runtime/src/dev-runtime.ts';
-import { DEV_CONTENT_PROFILE, DevContentProject, devContentContext, handleDevContentBootstrap } from '../../dev-runtime/src/devContent.ts';
-import { createDevStoreReadFactory, devPreviewReadsThrough } from '../../dev-runtime/src/devStoreReads.ts';
-import { handleDevProjectMemory } from '../../dev-runtime/src/devMemory.ts';
+import { createDevLoader } from '../../dev-runtime/src/dev-runtime.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'saframework');
 const FULL = '@fixture/saframework@0.0.1/echo/server';
 const APP_ORIGIN = 'http://app.mosetta.local';
 
-describe('server-action E2E through Node worker runner (stage 3/4)', () => {
+describe('server-action E2E through the dev host (stage 3/4)', () => {
   let provider = null;
   let handlerFetch = null;
   let loader = null;
-  let devContentProject = null;
-  let contentRoot = '';
+  let app = null;
   let session = null;
 
   function post(route, body, headers = {}, signal = undefined, fetcher = handlerFetch) {
@@ -47,82 +36,32 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
 
   beforeAll(async () => {
     provider = await createStaticProviderHandler({ ...nodeBinding, root });
-    contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-action-content-'));
-    fs.cpSync(path.join(root, 'pages'), path.join(contentRoot, 'pages'), { recursive: true });
-    for (const name of ['prefabs', 'media', '.mosetta', 'static']) fs.mkdirSync(path.join(contentRoot, name), { recursive: true });
-    const origin = APP_ORIGIN;
     const bootstrap = crypto.randomBytes(48).toString('hex');
-    const browserLinkPath = path.join(contentRoot, '.mosetta', 'developer-login.url');
-    fs.writeFileSync(browserLinkPath, `${origin}/__mosetta__/dev/session?key=${bootstrap}\n`, { mode: 0o600 });
-    const providers = [
-      { name: 'fixture', store: 'content', intent: 'read', connector: { transport: 's3', endpoint: `${provider.origin}/__mosetta_s3__/`, bucket: 'content' } },
-      { name: 'fixture', store: 'public-code', intent: 'read', connector: { transport: 'web', url: `${provider.origin}/` } },
-      { name: 'fixture', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${provider.origin}/private/` } },
-    ];
-    const explicitRegistry = parseStoreConnectors(providers);
-    const stateDir = path.join(contentRoot, '.mosetta', 'state');
-    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-    const inMemoryFetch = async (input, init) => {
-      const req = input instanceof Request
-        ? (init ? new Request(input, init) : input)
-        : new Request(new URL(String(input), origin), init);
-      const reqOrigin = new URL(req.url).origin;
-      if (reqOrigin === provider.origin) return provider.fetch(req);
-      if (reqOrigin === origin && handlerFetch) return handlerFetch(req);
-      return globalThis.fetch(req);
-    };
-    const baseLoader = new NodeWorkerLoader({ limits: { enforceSsrf: false, maxCpuMs: 5_000 } });
-    loader = createPortlessLoader(baseLoader, inMemoryFetch);
-    const baseEnv = {
-      DEFAULT_PROVIDER_ORIGIN: `${origin}/`,
-      PROVIDERS: JSON.stringify(providers),
-      LOADER: loader,
-      PAGES: createDiskFetcher(path.join(contentRoot, 'pages'), { writable: true }),
-      PREFABS: createDiskFetcher(path.join(contentRoot, 'prefabs'), { writable: true }),
-      APP: createDiskFetcher(contentRoot, { writable: false }),
-      DEV_CONTENT_PROFILE,
-      DEV_CONTENT_ROOT: crypto.createHash('sha256').update(contentRoot).digest('hex'),
-      DEV_CONTENT_BOOTSTRAP: bootstrap,
-      DEV_CONTENT_BOOTSTRAP_EXPIRES: String(Date.now() + 60_000),
-    };
-    const contentStorage = openNodeSqlStorage(path.join(stateDir, 'content-profile.sqlite'));
-    devContentProject = new DevContentProject(contentStorage, baseEnv);
-    const env = { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject };
-    const ctx = {
-      exports: {
-        StoreCapability: ({ props }) => createStoreCapability(props, inMemoryFetch),
-        DevStoreRead: createDevStoreReadFactory(env),
+    const pages = fs.readdirSync(path.join(root, 'pages'), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.join(entry.parentPath, entry.name));
+    const content = new Map(pages.map((file) => [path.relative(root, file).split(path.sep).join('/'), fs.readFileSync(file)]));
+    loader = createDevLoader({ engine: process.env.MOSETTA_DEV_RUNTIME, limits: { maxCpuMs: 5_000 } });
+    app = await createTestApp({
+      origin: APP_ORIGIN,
+      files: provider.getState().fs.files,
+      content,
+      limits: { maxCpuMs: 5_000 },
+      contentProfile: {
+        root: crypto.createHash('sha256').update(root).digest('hex'),
+        bootstrap,
+        expiresAtMs: Date.now() + 60_000,
       },
-    };
-    const gate = new FactoryGate(loader, `${origin}/`, inMemoryFetch, explicitRegistry);
-    handlerFetch = async (input, init) => {
-      const request = input instanceof Request
-        ? (init ? new Request(input, init) : input)
-        : new Request(new URL(String(input), origin), init);
-      const reqPath = new URL(request.url).pathname;
-      const bootstrapRes = await handleDevContentBootstrap(request, env, reqPath);
-      if (bootstrapRes) return bootstrapRes;
-      const principal = await devContentContext(request, env, false);
-      const memory = await handleDevProjectMemory(request, env, principal, reqPath);
-      if (memory) return memory;
-      const preview = await devPreviewReadsThrough(request, env, ctx, principal);
-      const headers = new Headers(request.headers);
-      headers.delete(DRAFT_ACCESS_HEADER);
-      if (preview) headers.set(DRAFT_ACCESS_HEADER, '1');
-      const reqInit = { headers, signal: request.signal };
-      if (request.body !== null && request.method !== 'GET' && request.method !== 'HEAD') {
-        reqInit.duplex = 'half';
-      }
-      return gate.fetch(new Request(request, reqInit), env, grantThrough(ctx, undefined, preview));
-    };
-    session = await devEditorSession({ origin, browserLinkPath }, handlerFetch);
+    });
+    handlerFetch = app.fetch;
+    const browserLink = `${app.origin}/__mosetta__/dev/session?key=${bootstrap}`;
+    session = await devEditorSession({ origin: app.origin, browserLink }, handlerFetch);
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
-    await loader?.dispose();
-    await devContentProject?.close();
-    await provider?.close();
-    if (contentRoot) fs.rmSync(contentRoot, { recursive: true, force: true });
+    try { await app?.close(); } finally {
+      await Promise.all([loader?.dispose(), provider?.close()]);
+    }
   });
 
   // 1) happy path → action runs in the isolate, echoes input
@@ -171,14 +110,27 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
   // the publisher's runner takes the block its host was given — the action's palette's only, and
   // never reads its own pages for it
   it('reads a service call\'s block for its host, and takes the block a host gives', async () => {
-    const asked = await post(`${FULL}/whence`, {}, { 'x-mosetta-service-call': '1', 'x-mosetta-block-origin': 'page=home&node=form' });
+    // The browser-facing host must strip both privileged headers.
+    const spoof = await post(`${FULL}/whence`, {}, {
+      'x-mosetta-service-call': '1',
+      'x-mosetta-block-given': HostContextCodec.encodeBlock({
+        page: 'forged', node: 'chat', reference: '@fixture/saframework@0.0.1/echo', settings: {}, draft: false,
+      }),
+    });
+    expect(spoof.status).toBe(200);
+    expect((await spoof.json()).block).toBeNull();
+
+    const gate = new FactoryGate(loader, `${provider.origin}/`, provider.fetch);
+    const trusted = (headers) => post(`${FULL}/whence`, {}, headers, undefined, (url, init) =>
+      gate.fetch(new Request(url, init), { LOADER: loader, DEFAULT_PROVIDER_ORIGIN: `${provider.origin}/` }));
+    const asked = await trusted({ 'x-mosetta-service-call': '1', 'x-mosetta-block-origin': 'page=home&node=form' });
     expect(asked.status, 'nothing run').toBe(204);
     expect(asked.headers.get('x-mosetta-service-call')).toBe('1');
     expect(HostContextCodec.parseBlock(asked.headers.get('x-mosetta-block'))).toMatchObject({ page: 'home', node: 'form', settings: { greeting: 'Здравствуйте' } });
-    const none = await post(`${FULL}/whence`, {}, { 'x-mosetta-service-call': '1' });
+    const none = await trusted({ 'x-mosetta-service-call': '1' });
     expect(none.status).toBe(204);
     expect(none.headers.get('x-mosetta-block'), 'a call from no page').toBeNull();
-    const whence = async (headers) => (await (await post(`${FULL}/whence`, {}, headers)).json()).block;
+    const whence = async (headers) => (await (await trusted(headers)).json()).block;
     const given = { page: 'shop-home', node: 'chat', reference: '@fixture/saframework@0.0.1/echo', settings: { greeting: 'from the consumer' }, draft: false };
     expect(await whence({ 'x-mosetta-block-given': HostContextCodec.encodeBlock(given) })).toEqual(given);
     expect(await whence({ 'x-mosetta-block-given': HostContextCodec.encodeBlock({ ...given, reference: 'other@0.0.1/echo/component' }) }), 'another palette\'s block').toBeNull();
@@ -217,7 +169,8 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
     }
     expect(first).toContain('data: {"n":1}');
     ac.abort();
-    await reader.cancel();
+    // Fetch may already have errored the body with this exact abort reason.
+    await reader.cancel().catch((error) => { expect(error).toBe(ac.signal.reason); });
     let stopped = false;
     // the action is quiet: the reader's leaving is noticed at the stream's next beat (every 5 s)
     for (let i = 0; i < 90 && !stopped; i++) {

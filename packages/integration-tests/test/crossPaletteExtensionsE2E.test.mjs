@@ -9,8 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { createStaticProviderHandler } from './harness/staticProvider.mjs';
-import { createNodeRunner } from './harness/nodeRunner.mjs';
-import { DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions } from '../../server/src/FactoryGate.ts';
+import { createTestApp } from './harness/testApp.mjs';
+import { createDevLoader } from '../../dev-runtime/src/dev-runtime.ts';
+import { FactoryGate, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions } from '../../server/src/FactoryGate.ts';
 import { EXTENSION_POINT_PATH } from '../../server-action/src/core/core.ts';
 import { connectorsFromSingleOrigin } from '../../stores/src/stores.ts';
 
@@ -22,6 +23,8 @@ describe('Cross-palette extensions E2E (ExtensionSlot SSR + Data Extension Point
   let hostProvider = null;
   let guestProvider = null;
   let runner = null;
+  let loader = null;
+  let trustedFetch;
   let managedPageJson = '';
 
   beforeAll(async () => {
@@ -45,7 +48,12 @@ describe('Cross-palette extensions E2E (ExtensionSlot SSR + Data Extension Point
       return hostProvider.fetch(req);
     };
 
-    runner = await createNodeRunner({
+    loader = createDevLoader({ engine: process.env.MOSETTA_DEV_RUNTIME, limits: { maxCpuMs: 5_000 } });
+    const origin = `${hostProvider.origin}/`;
+    const gate = new FactoryGate(loader, origin, (input, init) => multiFetch(new Request(input, init)), connectors);
+    trustedFetch = (url, init) => gate.fetch(new Request(new URL(url, runner.origin), init),
+      { LOADER: loader, DEFAULT_PROVIDER_ORIGIN: origin });
+    runner = await createTestApp({
       providerOrigin: `${hostProvider.origin}/`,
       providersJson: JSON.stringify(connectors),
       providerFetch: multiFetch,
@@ -54,7 +62,7 @@ describe('Cross-palette extensions E2E (ExtensionSlot SSR + Data Extension Point
   }, COLD_BUILD_TIMEOUT * 2);
 
   afterAll(async () => {
-    await runner?.close();
+    try { await runner?.close(); } finally { await loader?.dispose(); }
     await hostProvider?.close();
     await guestProvider?.close();
   });
@@ -119,7 +127,9 @@ describe('Cross-palette extensions E2E (ExtensionSlot SSR + Data Extension Point
     const offSlotHeader = encodeDisabledExtensions([
       { palette: '@fixture/ext-guest', kind: 'slot', name: 'demo.home.banners' },
     ]);
-    const offHtml = await (await runner.fetch('/', { headers: { [DISABLED_EXTENSIONS_HEADER]: offSlotHeader } })).text();
+    const off = { headers: { [DISABLED_EXTENSIONS_HEADER]: offSlotHeader } };
+    expect(await (await runner.fetch('/', off)).text(), 'a browser cannot revoke a slot').toContain('Guest banner for');
+    const offHtml = await (await trustedFetch('/', off)).text();
     expect(offHtml).toContain('Managed Host Page');
     expect(offHtml).not.toContain('Guest banner for');
     expect(offHtml).not.toContain('banner.styles.css');
@@ -128,7 +138,7 @@ describe('Cross-palette extensions E2E (ExtensionSlot SSR + Data Extension Point
     const offPointHeader = encodeDisabledExtensions([
       { palette: '@fixture/ext-guest', kind: 'point', name: 'demo.entity-badges' },
     ]);
-    const offDataRes = await runner.fetch(EXTENSION_POINT_PATH, {
+    const offDataRes = await trustedFetch(EXTENSION_POINT_PATH, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [DISABLED_EXTENSIONS_HEADER]: offPointHeader },
       body: JSON.stringify({ point: 'demo.entity-badges', input: { ids: ['p1'] } }),

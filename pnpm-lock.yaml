@@ -927,6 +927,9 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
+      '@mosetta/sql':
+        specifier: workspace:*
+        version: link:../sql
       '@mosetta/telemetry-core':
         specifier: workspace:*
         version: link:../telemetry-core
@@ -998,6 +1001,9 @@ importers:
       '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@mosetta/sql':
+        specifier: workspace:*
+        version: link:../sql
       '@mosetta/telemetry-core':
         specifier: workspace:*
         version: link:../telemetry-core
@@ -1005,12 +1011,12 @@ importers:
         specifier: workspace:*
         version: link:../workerd
     devDependencies:
-      '@mosetta/build':
-        specifier: workspace:*
-        version: link:../build
       '@mosetta/blog-kit':
         specifier: 0.0.13
         version: 0.0.13
+      '@mosetta/build':
+        specifier: workspace:*
+        version: link:../build
       '@mosetta/core':
         specifier: workspace:*
         version: link:../core
@@ -1105,9 +1111,6 @@ importers:
 
   packages/workerd:
     dependencies:
-      '@mosetta/content':
-        specifier: workspace:*
-        version: link:../content
       '@mosetta/core':
         specifier: workspace:*
         version: link:../core
@@ -1117,9 +1120,6 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
-      '@mosetta/settings':
-        specifier: workspace:*
-        version: link:../settings
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores

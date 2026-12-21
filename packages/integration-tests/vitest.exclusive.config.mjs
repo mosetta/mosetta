@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { nativeBundleLoaders, server } from './vitest.deps.mjs';
 
 // Exclusive integration tests: files sharing mutable on-disk state (fixture sources, mtimes of
 // workspace libraries, the editorapp fixture's dist). They must not overlap with ANY other test, so
@@ -8,11 +9,12 @@ import { defineConfig } from 'vitest/config';
 // fileParallelism when invoked through the root `projects` list, so the pnpm script also
 // passes --no-file-parallelism explicitly; keep both in sync.
 export default defineConfig({
+  plugins: [nativeBundleLoaders],
   esbuild: { tsconfigRaw: { compilerOptions: { experimentalDecorators: true } } },
   test: {
     env: { MOSETTA_DEV_RUNTIME: process.env.MOSETTA_DEV_RUNTIME ?? 'node' },
     bail: 1,
-    server: { deps: { inline: [/@mosetta\//] } },
+    server,
     name: 'integration-exclusive',
     include: ['test/exclusive/*.test.mjs'],
     globalSetup: './test/harness/workerdSweep.mjs',

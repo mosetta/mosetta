@@ -1,5 +1,5 @@
 // END OF THE CHAIN: the build action — the server facet of the platform — builds a
-// FOREIGN distribution inside a workerd isolate. The full path with no side doors:
+// FOREIGN distribution in a Node worker thread. The full path with no side doors:
 //   the platform build bundles the action (JS engines into a monolith, wasm as private assets)
 //   → the runner verifies SRI against the catalog and mounts wasm as declared modules
 //   → POST of a binary tar container ("sources + lockfile + tarballs") via /api/server-action/…
@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStaticProviderHandler } from './harness/staticProvider.mjs';
-import { createNodeRunner } from './harness/nodeRunner.mjs';
+import { createTestApp } from './harness/testApp.mjs';
 import { DEFAULT_INTERSECTION_LIMITS } from '../../dev-runtime/src/dev-runtime.ts';
 import { packBuildArchive } from '../../cli/src/buildArchivePacker.mjs';
 import { build } from '../../build/src/build.mjs';
@@ -42,8 +42,9 @@ describe('build action e2e', () => {
   beforeAll(async () => {
     // the PLATFORM distribution: the builder action gets bundled, wasm engines ship as assets
     provider = await createStaticProviderHandler({ ...nodeBinding, root: platformRoot });
-    // pure Node runner: composes the action from the catalog and runs esbuild/rollup/lightningcss wasm in a worker thread
-    runner = await createNodeRunner({
+    // This trusted compiler fixture bundles several WASM engines beyond the 16 MiB workerd graph budget.
+    runner = await createTestApp({
+      isolate: 'node',
       providerOrigin: `${provider.origin}/`,
       providerFetch: provider.fetch,
       limits: {

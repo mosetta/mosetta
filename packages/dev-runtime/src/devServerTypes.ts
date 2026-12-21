@@ -9,7 +9,7 @@ import type { DevLogBuffer } from './devLogBuffer';
 import type { IDevContentEnv } from './devContent';
 import type { IDevSecretsEnv } from './devSecrets';
 import type { IFetcher } from './diskFetcher';
-import type { IIntersectionLimits, IntersectionLimitError } from './errors';
+import type { IDevLoaderOptions } from './devServerLoader';
 import type { INodeWorkerLoaderOptions } from './isolateLoader';
 import type { IMemoryBuildStore } from './memoryBuildStore';
 import type { TMemoryFileInit } from './memoryFetcher';
@@ -84,6 +84,7 @@ export const isWriteMethod = (method: string): boolean => method === 'PUT' || me
 
 export interface IDevEnv extends IRenderEnv, IContentEnv, IDevContentEnv, IDevSecretsEnv {
   readonly FILES?: IFetcher;
+  readonly PROVIDER?: { readonly origin: string; fetch(request: Request): Promise<Response> };
   readonly BUILD_STORE?: IMemoryBuildStore;
   readonly PROVIDERS?: string;
   readonly MEDIA?: IFetcher;
@@ -98,7 +99,13 @@ export interface IDevContentProfileConfig {
   readonly stateDir: string;
 }
 
-export interface IDevRuntimeOptions {
+interface IDevExecutionOptions extends Pick<IDevLoaderOptions, 'engine' | 'createLoader' | 'limits' | 'onLimitViolation'> {
+  /** An injected loader takes precedence and remains caller-owned. */
+  readonly loader?: IWorkerLoader;
+  readonly loaderOptions?: Omit<INodeWorkerLoaderOptions, 'limits'>;
+}
+
+export interface IDevRuntimeOptions extends IDevExecutionOptions {
   readonly origin?: string;
   readonly providerOrigin?: string;
   readonly staticDir?: string;
@@ -108,10 +115,7 @@ export interface IDevRuntimeOptions {
   readonly databaseDir?: string;
   readonly providersJson?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
-  readonly loader?: IWorkerLoader;
   readonly publicFetch?: (request: Request) => Promise<Response>;
-  readonly limits?: Partial<IIntersectionLimits>;
-  readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
   readonly log?: (line: string) => void;
 }
 
@@ -121,19 +125,17 @@ export interface IDevRuntimeHandle {
   close(): Promise<void>;
 }
 
-export interface IMemoryDevRuntimeOptions {
+export interface IMemoryDevRuntimeOptions extends IDevExecutionOptions {
   readonly files?: TMemoryFileInit;
   readonly buildStore?: IMemoryBuildStore;
   readonly content?: TMemoryFileInit;
+  /** In-process transport for a provider with its own distinct origin. */
+  readonly providerFetch?: (request: Request) => Promise<Response>;
   readonly appRoot?: string;
   readonly origin?: string;
   readonly providerOrigin?: string;
   readonly providersJson?: string;
   readonly contentProfile?: (Omit<IDevContentProfileConfig, 'stateDir'> & { readonly stateDir?: string }) | null;
-  readonly loader?: IWorkerLoader;
-  readonly loaderOptions?: Omit<INodeWorkerLoaderOptions, 'limits'>;
-  readonly limits?: Partial<IIntersectionLimits>;
-  readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
   readonly maxWarmIsolates?: number;
   readonly log?: (line: string) => void;
 }

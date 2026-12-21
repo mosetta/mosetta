@@ -1,4 +1,4 @@
-// SSR epic stage 5 — the WHOLE chain on pure Node.js (`@mosetta/dev-runtime` + `FactoryGate`):
+// SSR epic stage 5 — the dev request pipeline (`@mosetta/dev-runtime` + `FactoryGate`):
 //   browser → runner (thin) → router isolate (PageRenderStrategy: effective-ssr walk +
 //   dependencies.json closure) → verdict with sibling refs → runner composes the ssr isolate
 //   (universal glue + closure) → MiniSystem links → Component streamed into #root → browser.
@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStaticProviderHandler } from './harness/staticProvider.mjs';
-import { createNodeRunner } from './harness/nodeRunner.mjs';
+import { createTestApp } from './harness/testApp.mjs';
 import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -19,13 +19,13 @@ const root = path.join(here, 'fixtures', 'renderapp');
 const HELLO = '@fixture/renderapp@0.0.1/hello/component';
 const SCRIPT_MAIN = '@fixture/renderapp@0.0.1/main/script';
 
-describe('SSR E2E through Node worker runner (stage 5)', () => {
+describe('SSR E2E through the dev host (stage 5)', () => {
   let provider = null;
   let runner = null;
 
   beforeAll(async () => {
     provider = await createStaticProviderHandler({ ...nodeBinding, root });
-    runner = await createNodeRunner({
+    runner = await createTestApp({
       providerOrigin: `${provider.origin}/`,
       providerFetch: provider.fetch,
       limits: { enforceSsrf: false, maxCpuMs: 5_000 },

@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@mosetta/runtime": "workspace:*",
+    "@mosetta/sql": "workspace:*",
     "@mosetta/telemetry-core": "workspace:*",
     "@mosetta/workerd": "workspace:*"
   }

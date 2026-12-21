@@ -1,6 +1,6 @@
 // End-to-end integration test for PM-0086 declarative ServerAction caching:
 // Exercises React `useServerAction` + `useServerActionCache` + `notifyAuthChange` in jsdom
-// wired via `FetchServerActionExecutor` to `FactoryGate` + `FsResponseCache` + `NodeWorkerLoader`.
+// wired via `FetchServerActionExecutor` to `FactoryGate` + `FsResponseCache` + `createDevLoader`.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,7 +16,7 @@ import { scanCatalog } from '../../build/src/scanner.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 import { evaluateModule } from '../../cli/src/evaluate.mjs';
 import { frameworkFileOf, frameworkResolutions } from '@mosetta/build/node';
-import { NodeWorkerLoader } from '../../dev-runtime/src/dev-runtime.ts';
+import { createDevLoader } from '../../dev-runtime/src/dev-runtime.ts';
 import { FactoryGate } from '../../server/src/FactoryGate.ts';
 import { FsResponseCache } from '../../vps/src/fsResponseCache.ts';
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
@@ -135,7 +135,7 @@ describe('PM-0086 end-to-end declarative ServerAction caching (server, client, c
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
     if (!globalThis.MessageChannel) globalThis.MessageChannel = MessageChannel;
-    loader = new NodeWorkerLoader();
+    loader = createDevLoader();
   }, 60_000);
 
   afterAll(async () => {

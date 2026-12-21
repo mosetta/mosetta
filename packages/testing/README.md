@@ -7,7 +7,7 @@ Lightweight testing utilities for Mosetta React tiles and `ServerAction` modules
 - **`renderTile(tile, options)`**: Mounts a `defineComponentSide` tile inside a real `BlueprintRoot` and DI container with custom settings, nested child tiles, route parameters, preview mode, typed `diOverrides`, and controlled `useServerAction` responses (or a live `ServerAction` module).
 - **`createTestDi(options)` & `assertDiGraphValid(container)`**: Builds isolated DI test containers (or clones registrations from a base container without sharing mutable instances) with typed `overrideValue` / `overrideFactory` / `overrideMultiValues` / `overrideMultiFactory`, automatic disposal via `useTestDiCleanup(afterEach)` or `Symbol.dispose`, and static dependency-graph validation without instantiation.
 - **`createActionTestEnv(serverSide, options)` / `invokeAction(...)`**: Executes real `ServerAction` modules through the full Zod `createSchema()`, `authorize()`, `SECRETS_TOKEN`, `BLOCK_TOKEN`, `CALLER_TOKEN`, and `DATABASE_TOKEN` pipeline.
-- **`SqliteMemoryDatabase` / `createMemoryDatabase()`**: Isolated per-test in-memory SQLite database powered by Node.js 22+ `node:sqlite`, supporting SQL migrations, `RETURNING`, foreign keys, and transactional `batch()`.
+- **`SqliteMemoryDatabase` / `createMemoryDatabase()`**: Isolated per-test in-memory SQLite database using the same `@mosetta/sql/sqlite` adapter as the local server on Node.js 22.18+. It supports trigger migrations, `RETURNING`, foreign keys, and transactional `batch()`. The `raw` handle refers to the same `DatabaseSync` connection. Close the test database once through `close()` or `Symbol.dispose`.
 
 ## Quick Example
 

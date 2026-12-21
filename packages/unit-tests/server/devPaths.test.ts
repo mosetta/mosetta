@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import worker from '../../workerd/src/devWorker';
+import { serveDev } from '../../dev-runtime/src/devServer';
+import { authorizeDevRequest, registryOf } from '../../dev-runtime/src/devServerAuth';
+import { serveObject, stateFor } from '../../dev-runtime/src/devServerStorage';
+import { createDevSecrets } from '../../dev-runtime/src/devSecrets';
 import { FactoryGate } from '../../server/src/FactoryGate';
 import { signRequest } from '../../stores/src/stores';
 
@@ -55,13 +58,13 @@ function fixture() {
   };
   // Unrelated site rendering is outside this HTTP-provider boundary suite and never uses network.
   vi.spyOn(FactoryGate.prototype, 'fetch').mockResolvedValue(new Response('public route fallback', { status: 404 }));
-  const call = (path: string, method = 'GET', body?: string) => worker.fetch(new Request(ORIGIN + path, { method, ...(body ? { body } : {}) }), env);
+  const call = (path: string, method = 'GET', body?: string) => serveDev(new Request(ORIGIN + path, { method, ...(body ? { body } : {}) }), env);
   const signed = async (path: string, credentials = read, method = 'GET', body?: string) => {
     const url = ORIGIN + path;
     const headers = await signRequest({ method, url, credentials, body });
-    return worker.fetch(new Request(url, { method, headers: { ...headers }, ...(body ? { body } : {}) }), env);
+    return serveDev(new Request(url, { method, headers: { ...headers }, ...(body ? { body } : {}) }), env);
   };
-  return { call, signed, draftReads, privateArtifacts, writes, diskReads };
+  return { env, call, signed, draftReads, privateArtifacts, writes, diskReads };
 }
 
 describe('one canonical dev provider path for authorization and dispatch', () => {
@@ -143,5 +146,66 @@ describe('one canonical dev provider path for authorization and dispatch', () =>
     expect(await response.text()).toBe('public Unicode script');
     expect(response.headers.get('SourceMap')).toBe('/private/assets/' + encodeURIComponent('скрипт.js') + '.map');
     expect(f.draftReads).toEqual([]);
+  });
+});
+
+describe('dev access rules', () => {
+  it('keeps localhost exceptions limited to status and unlocked source maps', async () => {
+    const { env } = fixture();
+    const authorize = (origin: string, reqPath: string, method = 'GET') => {
+      const url = new URL(reqPath, origin);
+      return authorizeDevRequest(new Request(url, { method }), url, { env, reqPath, state: stateFor(env) });
+    };
+    vi.stubEnv('SOURCE_MAP_TOKEN', undefined);
+    const local = 'http://127.0.0.1';
+    try {
+      for (const path of ['/private/app.js.map', '/__mosetta_dev__/status.json']) {
+        expect(await authorize(local, path)).toBeNull();
+        expect((await authorize(ORIGIN, path))?.status).toBe(403);
+      }
+      vi.stubEnv('SOURCE_MAP_TOKEN', 'fixture-token');
+      expect((await authorize(local, '/private/app.js.map'))?.status).toBe(403);
+      const asset = '/__mosetta_s3__/public-code/a.js';
+      expect(await authorize(local, asset)).toBeNull();
+      expect((await authorize(local, asset, 'PUT'))?.status).toBe(403);
+      expect((await authorize(local, '/__mosetta_s3__/content/pages/a'))?.status).toBe(403);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('ignores malformed provider data and credentials outside the local S3 route', () => {
+    const { env } = fixture();
+    const state = stateFor(env);
+    const local = registryOf(env, state);
+    expect(local.keys.get(write.accessKeyId)).toEqual({ secret: write.secretAccessKey, write: true });
+    env.PROVIDERS = env.PROVIDERS.replaceAll(ORIGIN + '/__mosetta_s3__/', 'https://store.example/other/');
+    expect(registryOf(env, state).keys.size).toBe(0);
+    env.PROVIDERS = '{bad';
+    expect(registryOf(env, state).keys.size).toBe(0);
+  });
+
+  it('sets MIME, ETag and CORS headers on disk-backed assets', async () => {
+    const env = {
+      FILES: { fetch: () => Promise.resolve(new Response('asset', { headers: { 'last-modified': 'Mon', 'content-length': '5' } })) },
+    };
+    for (const [file, type] of [['app.mjs', 'text/javascript; charset=utf-8'], ['unknown.bin', 'application/octet-stream']]) {
+      const response = await serveObject(env, 'public/' + file, {
+        request: new Request(ORIGIN + '/' + file),
+        extraHeaders: { 'x-test': '1' },
+      });
+      expect(response?.headers.get('etag')).toBe('"Mon-5"');
+      expect(response?.headers.get('content-type')).toBe(type);
+      expect(response?.headers.get('access-control-allow-origin')).toBe('*');
+      expect(response?.headers.get('x-test')).toBe('1');
+    }
+  });
+
+  it('distinguishes missing secrets from unreadable or malformed JSON', async () => {
+    const reader = (status: number) => createDevSecrets({ fetch: () => Promise.resolve(new Response('{bad', { status })) });
+    expect(await createDevSecrets(undefined).get('VALID_NAME')).toBeNull();
+    expect(await reader(404).get('VALID_NAME')).toBeNull();
+    await expect(reader(500).get('VALID_NAME')).rejects.toMatchObject({ code: 'SECRETS_READ_FAILED', status: 500 });
+    await expect(reader(200).get('VALID_NAME')).rejects.toMatchObject({ code: 'SECRETS_INVALID_JSON', parentError: expect.any(Error) });
   });
 });

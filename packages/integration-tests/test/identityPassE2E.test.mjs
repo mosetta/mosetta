@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier } from '../../identity/src/identity.ts';
-import { NodeWorkerLoader } from '../../dev-runtime/src/dev-runtime.ts';
+import { createDevLoader } from '../../dev-runtime/src/dev-runtime.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const source = `import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy, AccessPassVerifier, IdentityError }
@@ -47,7 +47,7 @@ describe('identity passes across Web Crypto isolates', () => {
   beforeAll(async () => {
     const { outputFiles } = await esbuild.build({ stdin: { contents: source, resolveDir: root, sourcefile: 'identity-worker.ts', loader: 'ts' },
       bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022', logLevel: 'silent' });
-    loader = new NodeWorkerLoader({ limits: { maxCpuMs: 5_000 } });
+    loader = createDevLoader({ limits: { maxCpuMs: 5_000 } });
     entry = loader.get('identity-pass-worker', () => ({
       mainModule: 'index.js',
       modules: { 'index.js': outputFiles[0].text },

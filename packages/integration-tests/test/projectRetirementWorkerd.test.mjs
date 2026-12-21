@@ -14,7 +14,6 @@ let port;
 
 beforeAll(async () => {
   application = await fs.mkdtemp(path.join(os.tmpdir(), 'mosetta-project-retirement-'));
-  await Promise.all(['pages', 'prefabs', 'media', '.mosetta'].map((name) => fs.mkdir(path.join(application, name))));
   const bundle = await esbuild.build({
     entryPoints: [fileURLToPath(new URL('./fixtures/project-retirement-worker.mjs', import.meta.url))],
     bundle: true,
@@ -28,8 +27,7 @@ beforeAll(async () => {
   config = writeWorkerdConfig({
     workerCode: bundle.outputFiles[0].text,
     providerOrigin: `http://127.0.0.1:${port}`,
-    appRoot: application,
-    staticDir: application,
+    databaseDir: application,
     port,
   });
   child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port });

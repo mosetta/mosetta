@@ -3,7 +3,7 @@
  * Node dev-runtime HTTP parity host for PM-0032.
  *
  * Starts a loopback server on an OS-assigned port with the following dependencies.
- *   - NodeWorkerLoader or the native Mosetta workerd loader
+ *   - The shared dev loader for Node or workerd
  *   - `node:sqlite` + `@mosetta/tenancy` (`REGISTRY_MIGRATIONS`, `GcMetadataReader`)
  *   - `@mosetta/host-platform` (`runOperatorGc`, `objectStoreFetch`)
  *   - `@mosetta/telemetry-core` (signed first-party beacons) and the local dev log buffer
@@ -15,8 +15,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
-import { createMosettaLoader } from '@mosetta/node-host';
-import { NodeWorkerLoader } from '../../../packages/dev-runtime/src/isolateLoader';
+import { createDevLoader } from '../../../packages/dev-runtime/src/devServerLoader';
 import { REGISTRY_MIGRATIONS } from '../../../packages/tenancy/src/tenancy';
 import type { IProjectRecord, ISqlDatabase, ISqlStatement } from '../../../packages/tenancy/src/tenancy';
 import { runOperatorGc } from '../../../packages/host-platform/src/host-platform';
@@ -136,9 +135,11 @@ const contentStore = new MemoryStore();
 const mediaStore = new MemoryStore();
 const logs = new DevLogBuffer();
 const tokenSecret = crypto.randomBytes(32).toString('hex');
-const workerLoader = process.env.MOSETTA_DEV_RUNTIME === 'workerd'
-  ? createMosettaLoader({ cpuMs: 750, maxSubrequests: 50 })
-  : new NodeWorkerLoader({ limits: { maxCpuMs: 250 } });
+const native = process.env.MOSETTA_DEV_RUNTIME === 'workerd';
+const workerLoader = createDevLoader({
+  engine: native ? 'workerd' : 'node',
+  limits: native ? { maxCpuMs: 750, maxSubrequests: 50 } : { maxCpuMs: 250 },
+});
 
 const endpoint = 'https://s3.dev-parity/';
 const providers = (project: IProjectRecord): readonly IStoreConnector[] => [

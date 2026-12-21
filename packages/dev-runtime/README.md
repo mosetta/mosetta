@@ -5,7 +5,8 @@ Node worker threads elsewhere, including Windows. Both use local SQLite through
 `@mosetta/sql/sqlite`, preserving existing project databases. The Node engine is for
 trusted local code only. Its limits are approximate.
 
-- `NodeWorkerLoader` adapts the portable engine in `@mosetta/isolate` to existing dev diagnostics.
+- `createDevLoader({ engine })` selects the engine for direct use. Call `dispose()` when finished.
+  `NodeWorkerLoader` remains available for compatibility with callers using Node diagnostics.
 - `openLocalDevProfile` owns the writer lock, store registry and one-time browser login file.
 - `startDevServer`: single-port `node:http` dev server with `node:sqlite`-backed local content, project memory, secrets, app `DATABASE`, static/S3 serving, echo translator, and SSE live reload.
 
@@ -23,12 +24,40 @@ packages at their installed locations so workers can load their adjacent modules
 For a portable distribution keep the host packages external and install them on
 the target machine.
 
+## Running an application in tests
+
+Use the same request handler as the HTTP server with a fresh SQLite database and no listening port.
+
+```ts
+import { createMemoryDevRuntime } from '@mosetta/dev-runtime';
+
+const app = await createMemoryDevRuntime({
+  files: build.fs.files,
+  content,
+  engine: 'auto',
+  limits: { maxCpuMs: 750 },
+});
+try {
+  const page = await app.fetch('/');
+  await page.text();
+} finally {
+  await app.close();
+}
+```
+
+Supply built artifacts in `files` and project files such as `pages/home/page.json` in `content`.
+To test an independent in-process provider, supply `providerOrigin` and `providerFetch(request)`.
+Only requests to that origin use the provider. The application must have a different origin.
+
 ## Loader ownership
 
 `createMemoryDevRuntime()` keeps the diskless Node profile for programmatic use. The other
 programmatic entry points also use `NodeWorkerLoader` when given no executor. A host can
 supply an `IWorkerLoader` to `createDevRuntime`, `createMemoryDevRuntime` or `startDevServer`.
-The caller owns an injected loader, including cleanup if startup fails.
+The caller owns an injected loader, including cleanup if startup fails. When the runtime creates
+a loader itself or via `createLoader`, it waits for readiness and disposes it on failure or close.
+Each entry point accepts `engine` with `node`, `workerd` or `auto`. An explicit loader wins over
+the factory, and the factory wins over engine selection.
 
 The CLI passes the selected engine to `startDevServer`. The server uses `@mosetta/node-host` for binding policy and public HTTP. The server waits for the
 loader to become ready before binding the port and disposes it on failure or close. Native

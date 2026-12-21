@@ -273,6 +273,7 @@ function createLocalFetch(
     const request = typeof input === 'string' || input instanceof Request ? toRequest(input, init) : new Request(input, init);
     if (!env.FILES || ownOrigins.size === 0) return real(request);
     const requestUrl = new URL(request.url);
+    if (requestUrl.origin === env.PROVIDER?.origin) return env.PROVIDER.fetch(request);
     if (!ownOrigins.has(requestUrl.origin)) return real(request);
     const reqPath = devPathOf(requestUrl);
     if (reqPath === null) return new Response('bad request path', { status: 400 });

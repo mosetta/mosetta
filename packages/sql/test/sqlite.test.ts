@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createServer } from '../src/sql.mjs';
-import { openSqlite, restoreSqliteDump, splitSqlStatements } from '../src/sqlite.mjs';
+import { bindSqlite, openSqlite, restoreSqliteDump, splitSqlStatements } from '../src/sqlite.mjs';
 
 let root: string;
 beforeEach(() => {
@@ -16,6 +16,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   rmSync(root, { force: true, recursive: true });
+});
+
+it('borrows an existing connection without changing its row format or owning its transaction', () => {
+  const db = new DatabaseSync(':memory:', { enableForeignKeyConstraints: false });
+  try {
+    db.exec('create table items (v integer); begin; insert into items values (1)');
+    const storage = bindSqlite(db);
+    expect(storage).not.toHaveProperty('close');
+    storage.transaction(() => storage.sql.exec('insert into items values (?)', 2));
+    expect(() => storage.transaction(() => {
+      storage.sql.exec('insert into items values (3)');
+      throw new Error('test abort');
+    })).toThrow('test abort');
+    expect(db.isTransaction).toBe(true);
+    expect(db.prepare('pragma foreign_keys').get()).toEqual({ foreign_keys: 0 });
+    expect(db.prepare('select v from items order by v').all()).toEqual([{ v: 1 }, { v: 2 }]);
+    expect([...storage.sql.exec('select v as x, v+1 as x from items order by v').raw()]).toEqual([[1, 2], [2, 3]]);
+    db.exec('rollback');
+    expect(storage.sql.exec('select * from items').toArray()).toEqual([]);
+  } finally {
+    db.close();
+  }
 });
 
 it('selects SQLite on unsupported hosts only and rejects unsupported server options', async () => {

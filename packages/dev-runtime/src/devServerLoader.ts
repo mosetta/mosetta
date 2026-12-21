@@ -1,3 +1,7 @@
+import { createMosettaLoader, resolveEngine } from '@mosetta/node-host';
+import type { TIsolateEngine } from '@mosetta/node-host';
+import { NodeWorkerLoader } from './isolateLoader';
+import type { INodeWorkerLoaderOptions } from './isolateLoader';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import { IntersectionLimitError } from './errors';
 import type { IIntersectionLimits, TIntersectionLimitCode } from './errors';
@@ -46,4 +50,17 @@ export function devLoaderSettings(
       report(new IntersectionLimitError(...diagnostics[kind], { maxCpuMs, maxMemoryMb, maxWallMs, maxSubrequests }), name);
     },
   };
+}
+
+export interface IDevLoaderOptions extends INodeWorkerLoaderOptions {
+  readonly engine?: TIsolateEngine;
+  readonly createLoader?: (settings: IDevLoaderSettings) => IManagedDevLoader;
+}
+
+/** Direct callers own the returned loader. Programmatic hosts default to trusted Node execution. */
+export function createDevLoader(options: IDevLoaderOptions = {}): IManagedDevLoader {
+  const factory = options.createLoader ?? (resolveEngine(options.engine ?? 'node') === 'workerd'
+    ? createMosettaLoader : undefined);
+  if (!factory) return new NodeWorkerLoader(options);
+  return factory(devLoaderSettings(options.limits ?? {}, options.maxWarmIsolates, options.onLimitViolation ?? (() => {})));
 }
