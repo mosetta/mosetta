@@ -76,3 +76,43 @@ jobs:
           path: ${{ runner.temp }}/sql-native/
           retention-days: 14
           if-no-files-found: error
+
+  mac:
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Build and verify embedded sqld'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - name: Build and verify the macOS ARM64 addon
+        working-directory: packages/sql
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        run: |
+          test "$(uname -m)" = arm64
+          command -v protoc || brew install protobuf
+          rustup toolchain install 1.85.0 --profile minimal
+          export OUTPUT_DIR="$RUNNER_TEMP/sql-native/darwin-arm64"
+          bash native/build.sh release
+          cd "$OUTPUT_DIR"
+          install_name_tool -id @rpath/sqld.node sqld.node
+          codesign --force --sign - sqld.node
+          codesign -v sqld.node
+          otool -L sqld.node
+          shasum -a 256 sqld.node | tee sqld.node.sha256
+          export MOSETTA_SQL_BINARY="$PWD/sqld.node"
+          export MOSETTA_SQL_SHA256="$(cut -d' ' -f1 sqld.node.sha256)"
+          cd "$GITHUB_WORKSPACE/packages/sql"
+          node --test --test-concurrency=1 test/*.test.mjs
+          bash test/archive.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sqld-darwin-arm64
+          path: ${{ runner.temp }}/sql-native/
+          retention-days: 14
+          if-no-files-found: error
