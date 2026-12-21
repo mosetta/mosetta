@@ -37,10 +37,12 @@ export function publicRegistryFor(
     const now = Date.now();
     const hit = records.get(cacheKey);
     if (hit && now - hit.at < PUBLIC_PROJECT_TTL_MS) return Promise.resolve(hit.value);
-    return coalescer.run(`pub\0${cacheKey}`, async () => {
+    // A read from before an invalidation must never join a new lookup or refill the shared cache.
+    return coalescer.run(`pub\0${cacheKey}`, async current => {
       const freshHit = records.get(cacheKey);
       if (freshHit && Date.now() - freshHit.at < PUBLIC_PROJECT_TTL_MS) return freshHit.value;
       const loaded = await load();
+      if (!current()) return loaded;
       if (loaded && loaded.status === 'active' && loaded.ready === true) {
         if (records.size >= 256) records.delete(records.keys().next().value!);
         records.set(cacheKey, { at: Date.now(), value: loaded });
@@ -75,13 +77,20 @@ export function freshCoalescedRegistryFor(
 
 export function invalidatePublicProjectRecord(
   cacheBinding: object | null | undefined,
-  subdomain: string,
+  subdomain: string | undefined,
   scopeKey?: string,
 ): void {
   if (!cacheBinding) return;
   ProjectLookupCoalescer.forBinding(cacheBinding).clear();
   const records = publicProjectRecords.get(cacheBinding);
   if (!records) return;
+  if (subdomain === undefined) {
+    // When a cluster link reconnects, any record in this scope may have changed.
+    for (const key of records.keys()) {
+      if (scopeKey === undefined || key.startsWith(`${scopeKey}\0`)) records.delete(key);
+    }
+    return;
+  }
   const normalized = subdomain.trim().toLowerCase();
   if (scopeKey !== undefined) {
     records.delete(`${scopeKey}\0${subdomain}`);

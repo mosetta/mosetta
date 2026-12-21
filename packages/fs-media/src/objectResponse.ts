@@ -31,11 +31,13 @@ export function objectResponse(index: ObjectIndex, row: IMetadata, options: IFsR
   const range = options.range && !options.head ? rangeOf(row.size, options.range) : undefined;
   if (range === null) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${row.size}` } });
   const headers = new Headers({
+    ...(row.metadata ? JSON.parse(row.metadata) as Record<string, string> : {}),
     etag: row.etag,
     'content-length': String(range ? range.end - range.start + 1 : row.size),
     'content-type': row.contentType,
     'accept-ranges': 'bytes',
   });
+  if (row.metadata) headers.set('last-modified', index.lastModified(row).toUTCString());
   if (range) headers.set('content-range', `bytes ${range.start}-${range.end}/${row.size}`);
   if (row.cacheControl) headers.set('cache-control', row.cacheControl);
   return new Response(options.head ? null : index.body(row, range), { status: range ? 206 : 200, headers });

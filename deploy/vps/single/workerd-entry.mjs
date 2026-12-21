@@ -1,3 +1,7 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { startClusterStorage } from './cluster-storage.mjs';
+import { startEmbeddedTelemetry } from './telemetry.mjs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
@@ -82,7 +86,7 @@ async function serveRequest(handler, req, res) {
 }
 
 export async function startWorkerdHost(env, loader, {
-  port = 9000, publicFetch, createHandler = createVpsHostHandler, drainMs = 10_000,
+  port = 9000, clusterPort = 9091, publicFetch, createHandler = createVpsHostHandler, drainMs = 10_000,
 } = {}) {
   const previousFetch = globalThis.fetch;
   const pending = new Set();
@@ -94,7 +98,8 @@ export async function startWorkerdHost(env, loader, {
       console.error('Background work failed');
     });
   };
-  let handler;
+  let handler, storage, collector, cluster;
+  const bind = env.MOSETTA_WORKER_BIND === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
   // Let Caddy (2-minute idle pool) retire sockets first. A POST on a stale
   // upstream connection can fail with EOF and cannot safely be replayed.
   const server = createServer({ keepAliveTimeout: 135_000 }, (req, res) => {
@@ -103,6 +108,11 @@ export async function startWorkerdHost(env, loader, {
   let stopping;
   function close() {
     return stopping ??= (async () => {
+      // End persistent peer subscriptions before draining regular application responses.
+      if (cluster?.listening) {
+        cluster.close();
+        cluster.closeAllConnections();
+      }
       const drained = async () => {
         if (server.listening) await new Promise(resolve => server.close(resolve));
         while (pending.size) await Promise.allSettled([...pending]);
@@ -114,23 +124,43 @@ export async function startWorkerdHost(env, loader, {
         })]);
       } finally {
         clearTimeout(timer);
-        if (handler) {
-          globalThis.fetch = previousFetch;
-          await handler.dispose();
-        } else {
-          await loader.dispose();
+        if (handler) globalThis.fetch = previousFetch;
+        try {
+          await collector?.close();
+        } finally {
+          try {
+            if (handler) await handler.dispose();
+            else await loader.dispose();
+          } finally {
+            await storage?.close();
+          }
         }
       }
     })();
   }
   try {
+    if (env.MOSETTA_STORAGE_ROOT) {
+      // Refuse to silently initialize a missing or unverified production volume.
+      if (env.MOSETTA_CLUSTER_ROLE !== 'primary' || !existsSync(join(env.MOSETTA_STORAGE_ROOT, '.sealed.json'))) {
+        throw Error('A sealed primary storage volume is required');
+      }
+      storage = await startClusterStorage(env, { host: bind });
+    }
     await loader.ready();
     handler = createHandler(env, { loader, publicFetch, fetchImpl: previousFetch.bind(globalThis), waitUntil });
+    collector = await startEmbeddedTelemetry(env, loader);
+    if (env.MOSETTA_CLUSTER_ROLE === 'primary') {
+      cluster = createServer({ requestTimeout: 15_000 }, (req, res) => {
+        waitUntil(serveRequest(handler.clusterFetch, req, res));
+      });
+      cluster.listen(clusterPort, bind);
+      await once(cluster, 'listening');
+    }
     // Install only after the trusted loopback has captured the original network transport.
     globalThis.fetch = handler.internalFetch;
-    server.listen(port, env.MOSETTA_WORKER_BIND === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1');
+    server.listen(port, bind);
     await once(server, 'listening');
-    return { server, close };
+    return { server, cluster, close };
   } catch (error) {
     await close();
     throw error;

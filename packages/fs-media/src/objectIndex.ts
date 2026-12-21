@@ -1,5 +1,6 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { FsMediaError, objectPath, readStream } from './objectFiles';
 import type { IRange, ITarget, StagedFile } from './objectFiles';
@@ -9,10 +10,20 @@ export interface IMetadata extends ITarget {
   readonly etag: string;
   readonly contentType: string;
   readonly cacheControl: string;
+  readonly metadata?: string;
 }
 
 interface IEntry extends IMetadata {
   readonly staged: string | null;
+}
+
+function syncDirectory(directory: string): void {
+  const fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function safeRoot(root: string): string {
@@ -33,20 +44,35 @@ export class ObjectIndex {
 
   bytes = 0;
 
-  constructor(readonly root: string, readonly maxBytes: number | null, origin: string) {
+  constructor(
+    readonly root: string, readonly maxBytes: number | null,
+    private readonly options: { origin: string; digest: boolean },
+  ) {
     this.db = new DatabaseSync(safeRoot(root));
+    try {
+      this.open();
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+
+  private open(): void {
+    // Never let a migration process and a live server race recovery of .part files.
+    const { digest } = this.options;
+    if (digest) this.db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
+    const origin = digest ? 'digest:v1' : this.options.origin;
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS source (id INTEGER PRIMARY KEY, origin TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS objects (
         bucket TEXT NOT NULL, key TEXT NOT NULL, size INTEGER NOT NULL, etag TEXT NOT NULL,
         contentType TEXT NOT NULL, cacheControl TEXT NOT NULL, touched INTEGER NOT NULL,
-        staged TEXT, PRIMARY KEY (bucket, key)
+        staged TEXT, ${digest ? 'metadata TEXT,' : ''} PRIMARY KEY (bucket, key)
       );
       CREATE INDEX IF NOT EXISTS lru ON objects (touched);
     `);
     this.db.prepare('INSERT OR IGNORE INTO source VALUES (1, ?)').run(origin);
     if (this.db.prepare('SELECT origin FROM source WHERE id=1').get()?.origin !== origin) {
-      this.close();
       throw new FsMediaError('Use a separate cache root for each S3 endpoint and local store');
     }
     const stats = this.db.prepare('SELECT sum(size) AS bytes, max(touched) AS seq FROM objects').get();
@@ -54,6 +80,13 @@ export class ObjectIndex {
     this.sequence = Number(stats?.seq ?? 0);
     this.recover();
     this.evict();
+  }
+
+  private path(object: ITarget, create = false): string {
+    if (!this.options.digest) return objectPath(this.root, object, create);
+    // Flat S3 keys may collide with directories or exceed NAME_MAX. Only the index sees the raw key.
+    const id = createHash('sha256').update(object.key).digest('hex');
+    return objectPath(this.root, { bucket: object.bucket, key: `${id.slice(0, 2)}/${id}` }, create);
   }
 
   private recover(): void {
@@ -65,11 +98,18 @@ export class ObjectIndex {
   }
 
   private finish(row: IEntry): void {
+    if (this.options.digest && row.staged === 'delete') return this.remove(row);
     if (!row.staged || !/^\.part-[a-f0-9-]{36}$/.test(row.staged)) throw new FsMediaError('Invalid staging record');
     const pending = join(this.root, row.staged);
-    const path = objectPath(this.root, row, true);
+    const path = this.path(row, true);
     if (existsSync(pending)) renameSync(pending, path);
     if (!existsSync(path)) throw new FsMediaError('Missing staged object');
+    if (this.options.digest) {
+      // Publish the rename and its parent directories before clearing the durable write intent.
+      syncDirectory(dirname(path));
+      syncDirectory(dirname(dirname(path)));
+      syncDirectory(this.root);
+    }
     this.db.prepare('UPDATE objects SET staged=NULL WHERE bucket=? AND key=?').run(row.bucket, row.key);
   }
 
@@ -88,8 +128,12 @@ export class ObjectIndex {
   find(object: ITarget): IMetadata | undefined {
     const row = this.entry(object);
     if (!row) return;
-    if (row.staged) this.finish(row);
-    if (existsSync(objectPath(this.root, row))) return row;
+    if (row.staged) {
+      this.finish(row);
+      if (row.staged === 'delete') return;
+    }
+    if (existsSync(this.path(row))) return row;
+    if (this.options.digest) throw new FsMediaError('Missing stored object');
     this.remove(row);
   }
 
@@ -97,15 +141,20 @@ export class ObjectIndex {
     if (this.maxBytes !== null) {
       this.db.prepare('UPDATE objects SET touched=? WHERE bucket=? AND key=?').run(++this.sequence, row.bucket, row.key);
     }
-    return readStream(objectPath(this.root, row), range);
+    return readStream(this.path(row), range);
   }
 
   save(metadata: IMetadata, file: StagedFile): void {
     const { bucket, key, size, etag, contentType, cacheControl } = metadata;
     const previous = this.entry(metadata);
-    objectPath(this.root, metadata, true);
-    this.db.prepare('INSERT OR REPLACE INTO objects VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(bucket, key, size, etag, contentType, cacheControl, ++this.sequence, file.name);
+    this.path(metadata, true);
+    const values = [bucket, key, size, etag, contentType, cacheControl, ++this.sequence, file.name];
+    if (this.options.digest) {
+      // The staged file is flushed by the writer. Its directory entry must also survive a crash.
+      syncDirectory(this.root);
+      values.push(metadata.metadata ?? '{}');
+    }
+    this.db.prepare(`INSERT OR REPLACE INTO objects VALUES (${values.map(() => '?').join(',')})`).run(...values);
     file.indexed = true;
     this.bytes += size - (previous?.size ?? 0);
     this.finish({ ...metadata, staged: file.name });
@@ -115,14 +164,19 @@ export class ObjectIndex {
   remove(object: ITarget): void {
     const row = this.entry(object);
     if (!row) return;
-    rmSync(objectPath(this.root, row), { force: true });
+    const path = this.path(row);
+    if (this.options.digest && row.staged !== 'delete') {
+      this.db.prepare('UPDATE objects SET staged=? WHERE bucket=? AND key=?').run('delete', row.bucket, row.key);
+    }
+    rmSync(path, { force: true });
+    if (this.options.digest) syncDirectory(dirname(path));
     this.db.prepare('DELETE FROM objects WHERE bucket=? AND key=?').run(row.bucket, row.key);
     this.bytes -= row.size;
   }
 
   // The LRU sequence is unrelated to object age. Use the persisted file time even after restart.
   lastModified(row: IMetadata): Date {
-    return lstatSync(objectPath(this.root, row)).mtime;
+    return lstatSync(this.path(row)).mtime;
   }
 
   *list(bucket: string, prefix: string, after: string): Generator<IMetadata> {
@@ -131,7 +185,7 @@ export class ObjectIndex {
     for (const record of rows) {
       const row = record as unknown as IEntry;
       if (!row.key.startsWith(prefix)) break;
-      yield row;
+      if (row.staged !== 'delete') yield row;
     }
   }
 

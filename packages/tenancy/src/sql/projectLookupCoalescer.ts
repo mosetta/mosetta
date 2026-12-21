@@ -30,7 +30,7 @@ export class ProjectLookupCoalescer {
     return coalescer;
   }
 
-  async run<T>(key: string, load: () => Promise<T>): Promise<T> {
+  async run<T>(key: string, load: (current: () => boolean) => Promise<T>): Promise<T> {
     const waiterStartedAt = Date.now();
     const active = this.pending.get(key);
     if (active !== undefined) {
@@ -43,16 +43,19 @@ export class ProjectLookupCoalescer {
 
     const mine = ++this.seq;
     this.pending.set(key, { seq: mine, since: Date.now() });
+    const current = () => this.pending.get(key)?.seq === mine;
     try {
-      const value = await load();
-      this.record(key, value, Date.now());
+      const value = await load(current);
+      if (current()) this.record(key, value, Date.now());
       return value;
     } finally {
-      if (this.pending.get(key)?.seq === mine) this.pending.delete(key);
+      if (current()) this.pending.delete(key);
     }
   }
 
   clear(): void {
+    // Already-running lookups may still finish for their caller, never for a later reader.
+    this.pending.clear();
     this.recent.clear();
   }
 

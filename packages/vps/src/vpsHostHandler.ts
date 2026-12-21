@@ -4,7 +4,7 @@ import { scheduleMediaMaintenance } from '@mosetta/media';
 //   (`IDatabaseRpc`, `IStoreCapability`, `IRateLimiter`, `IBrowserSessionBinding`, `IWorkerLoader`).
 // - Per-request capabilities stay bound until streaming/SSE responses finish or abort (`AbortSignal`).
 // - `devIdp` is strictly for `deploy/local` development; single-container deployments support local and external sign-in.
-// - Optional multi-node clustering (`NATS_URL` / `SQLD_SHARDS`) binds cluster traffic exclusively to
+// - Optional multi-node clustering (direct or NATS) binds cluster traffic exclusively to
 //   `CLUSTER_BIND_IP` and degrades transparently to single-node local behavior when unset.
 import type { IIdentityConsumerEnv } from '@mosetta/auth-service';
 import type { IHttpFetcher } from '@mosetta/host-platform/internal';
@@ -122,6 +122,7 @@ function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) 
           codeStoreRevision: mutableObjects ? 2 : 0,
           nodeId: cluster.nodeId,
           cluster: {
+            ...(cluster.directConfigured ? { directConfigured: true, directConnected: cluster.directConnected } : {}),
             natsConfigured: cluster.natsConfigured,
             natsConnected: cluster.natsConnected,
           },
@@ -175,6 +176,7 @@ export function createVpsHostHandler(env: IVpsEnv, runtime: IVpsRuntime): TVpsMa
     cacheScopeKey: 'vps',
     rateLimiter: runtime.rateLimiter,
     webSocketFactory: runtime.natsWebSocketFactory,
+    fetchImpl: baseFetch,
     now: runtime.now,
   });
 
@@ -245,6 +247,7 @@ export function createVpsHostHandler(env: IVpsEnv, runtime: IVpsRuntime): TVpsMa
     loader,
     devIdp,
     internalFetch: loopback.fetch,
+    clusterFetch: cluster.clusterFetch,
     dispose: () => {
       stopMediaMaintenance?.();
       cluster.dispose();

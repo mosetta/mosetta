@@ -4,6 +4,7 @@ import { verifyPresigned } from '@mosetta/stores';
 import type { IS3Credentials } from '@mosetta/stores';
 import type { FsMediaStore, IFsMediaConfig, IFsWriteOptions } from './fsMedia';
 import { target, validateBucket } from './objectFiles';
+import { retainedMetadata } from './objectMetadata';
 import type { ITarget } from './objectFiles';
 
 interface IRequestTarget extends ITarget {
@@ -18,7 +19,8 @@ function parse(request: Request): IRequestTarget | null {
     validateBucket(bucket);
     if (parts.some(segment => segment.includes('/'))) return null;
     const key = parts.join('/');
-    if (!key && parts.length <= 1 && request.method === 'GET' && query.get('list-type') === '2') {
+    const list = request.method === 'GET' && query.get('list-type') === '2';
+    if (!key && parts.length <= 1 && (list || (request.method === 'HEAD' && !query.size))) {
       return { bucket, key, query };
     }
     return { ...target(bucket, key), query };
@@ -65,6 +67,7 @@ function writeOptions(headers: Headers): IFsWriteOptions | null {
     ifNoneMatch: none ?? undefined,
     sha256: sha256 && sha256 !== S3_UNSIGNED_PAYLOAD ? sha256 : undefined,
     checksum: headers.get('x-amz-checksum-sha256') ?? undefined,
+    contentMd5: headers.get('content-md5') ?? undefined,
   };
 }
 
@@ -97,13 +100,13 @@ export class ObjectGateway {
   private async authorized(request: Request, object: ITarget, now: Date): Promise<boolean> {
     const { credentials, readOnly } = this.config;
     if (await verifyHeader(request, credentials, now)) return true;
-    if (!readOnly || !object.key || !readOnly.buckets.includes(object.bucket)) return false;
-    if (request.method !== 'GET' && request.method !== 'HEAD') return false;
+    if (!readOnly || !readOnly.buckets.includes(object.bucket)) return false;
+    if (request.method !== 'HEAD' && !(request.method === 'GET' && object.key)) return false;
     return verifyHeader(request, readOnly.credentials, now);
   }
 
   private async dispatch(request: Request, { bucket, key, query }: IRequestTarget): Promise<Response> {
-    if (!key) return this.store.list(bucket, query);
+    if (!key) return request.method === 'HEAD' ? status(200) : this.store.list(bucket, query);
     const headers = request.headers;
     switch (request.method) {
       case 'GET':
@@ -116,12 +119,22 @@ export class ObjectGateway {
         });
       case 'DELETE':
         return this.store.delete(bucket, key);
-      case 'PUT': {
-        const options = writeOptions(headers);
-        return options ? this.store.put(bucket, key, request.body ?? '', options) : status(400);
-      }
+      case 'PUT':
+        return this.upload(request, { bucket, key, query });
       default:
         return status(405);
     }
+  }
+
+  private upload(request: Request, { bucket, key, query }: IRequestTarget): Response | Promise<Response> {
+    const headers = request.headers;
+    const options = writeOptions(headers);
+    if (!options) return status(400);
+    const metadata = this.config.layout === 'digest' ? retainedMetadata(headers) : undefined;
+    if (metadata && query.has('X-Amz-Signature')) {
+      const signed = new Set(query.get('X-Amz-SignedHeaders')?.split(';'));
+      if (Object.keys(metadata).some(header => !signed.has(header))) return status(403);
+    }
+    return this.store.put(bucket, key, request.body ?? '', { ...options, metadata, signal: request.signal });
   }
 }

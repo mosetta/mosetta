@@ -22,6 +22,9 @@ export interface IVpsEnv {
   readonly SQLD_ADMIN_AUTH_TOKEN?: string;
   readonly SQLD_NAMESPACE_MODE?: 'header' | 'subdomain' | 'path';
   readonly SQLD_SHARDS?: string;
+  readonly MOSETTA_CLUSTER_ROLE?: 'primary' | 'worker';
+  readonly MOSETTA_CLUSTER_TOKEN?: string;
+  readonly MOSETTA_CLUSTER_URL?: string;
   readonly NATS_URL?: string;
   readonly NATS_AUTH_TOKEN?: string;
   readonly VPS_NODE_ID?: string;
@@ -67,6 +70,7 @@ export interface IVpsEnv {
   readonly DEV_IDP_ORIGIN?: string;
   readonly DEV_IDP_PRIVATE_JWK?: string;
   readonly BUILDER_URL?: string;
+  readonly MOSETTA_BUILDER_TOKEN?: string;
   readonly PALETTE_FRAMEWORK_VERSION?: string;
   readonly BUILDER_VERSION?: string;
   readonly EDGE_HTML_CACHE_DIR?: string;
@@ -132,6 +136,8 @@ export type TVpsMainHandler<TLoader extends IVpsWorkerLoader = IVpsWorkerLoader>
   readonly loader: TLoader;
   readonly devIdp: IDevIdp | null;
   readonly internalFetch: typeof fetch;
+  /** Only the private cluster listener may route requests here. */
+  readonly clusterFetch: (request: Request) => Promise<Response>;
   dispose(): ReturnType<TLoader['dispose']>;
 };
 

@@ -1,7 +1,7 @@
 // Trusted VPS broker. Only this process holds the Docker socket. It passes archive bytes to
 // a fresh container over stdin and accepts a bounded result over stdout.
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { promisify } from 'node:util';
@@ -53,7 +53,18 @@ async function inputOf(req) {
   return Buffer.concat(chunks, length);
 }
 
+export function brokerAuthorizer(token) {
+  if (token === undefined) return () => true; // Local, unpublished broker.
+  if (!/^[!-~]{32,512}$/.test(token)) throw new Error('Invalid builder credential');
+  const expected = Buffer.from('Bearer ' + token);
+  return value => {
+    const supplied = Buffer.from(value ?? '');
+    return supplied.length === expected.length && timingSafeEqual(expected, supplied);
+  };
+}
+
 export async function startBroker() {
+  const authorize = brokerAuthorizer(process.env.MOSETTA_BUILDER_TOKEN);
   const own = (await control(['inspect', '--type', 'container', process.env.HOSTNAME])).stdout;
   const [container] = JSON.parse(own);
   const volume = container.Mounts.find((mount) => mount.Type === 'volume' && mount.Destination === '/run/mosetta-registry')?.Name;
@@ -66,6 +77,10 @@ export async function startBroker() {
   let active = 0;
   let queue = Promise.resolve();
   const server = http.createServer((req, res) => {
+    if (!authorize(req.headers.authorization)) {
+      res.writeHead(401, { connection: 'close' }).end();
+      return;
+    }
     if (req.method === 'GET' && req.url === '/ping') {
       res.writeHead(204, { 'x-mosetta-builder': version }).end();
       return;

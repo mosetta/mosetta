@@ -4,6 +4,7 @@ import { BLOCK_HEADER, BLOCK_ORIGIN_HEADER, SERVICE_CALL_HEADER } from '@mosetta
 import { describe, expect, it, vi } from 'vitest';
 import {
   INSTALLATIONS_PATH,
+  invalidateServiceConnections,
   SERVICES_PATH,
   SealedServiceConnections,
   ServiceConnectionClient,
@@ -104,6 +105,24 @@ function memoryTechnical(installations: IInstallations | null): IServiceTechnica
 }
 
 describe('SealedServiceConnections & SqlServiceInstallations', () => {
+  it.each(['single', 'all'])('discards late name lookups after %s cache invalidation', async scope => {
+    const values = memoryHeldValues();
+    const projectId = crypto.randomUUID();
+    const connections = new SealedServiceConnections({ values, projectId, now: () => 1234 });
+    const slow = Promise.withResolvers<string[]>();
+    const reads = vi.spyOn(values, 'heldNames').mockReturnValueOnce(slow.promise);
+    const stale = connections.declined();
+    const key = ServiceProtocolCodec.declinedSecretName('assistant');
+    await values.hold(projectId, key, JSON.stringify({ brand: 'assistant' }), 'alice');
+    invalidateServiceConnections(scope === 'all' ? undefined : projectId);
+    const fresh = connections.declined();
+    slow.resolve([]);
+    await stale;
+    await expect(fresh).resolves.toEqual(new Set(['assistant']));
+    await expect(connections.declined()).resolves.toEqual(new Set(['assistant']));
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
   it('caches names within TTL, invalidates on mutations, and clears decline on reconnect', async () => {
     const held = memoryHeldValues();
     let clock = 1_000;

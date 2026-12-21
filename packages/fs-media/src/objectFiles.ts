@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, rmSync } from 'node:fs';
+import { constants, createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -66,13 +66,18 @@ export class StagedFile {
 
   private readonly hash = createHash('sha256');
 
+  private md5Hash?: ReturnType<typeof createHash>;
+
+  md5?: string;
+
   indexed = false;
 
   size = 0;
 
   sha256 = '';
 
-  constructor(root: string) {
+  constructor(root: string, verifyMd5 = false) {
+    if (verifyMd5) this.md5Hash = createHash('md5');
     this.path = join(root, this.name);
   }
 
@@ -82,6 +87,7 @@ export class StagedFile {
       this.size += chunk.length;
       if (limit !== undefined && this.size > limit) throw new FsMediaError('Object exceeds declared size');
       this.hash.update(chunk);
+      this.md5Hash?.update(chunk);
       yield chunk;
     }
   }
@@ -92,6 +98,11 @@ export class StagedFile {
     const output = createWriteStream(this.path, { fd, flush: true });
     await pipeline(this.chunks(body, limit), output, { signal });
     this.sha256 = this.hash.digest('hex');
+    this.md5 = this.md5Hash?.digest('base64');
+  }
+
+  setModified(modified: Date): void {
+    utimesSync(this.path, modified, modified);
   }
 
   discard(): void {

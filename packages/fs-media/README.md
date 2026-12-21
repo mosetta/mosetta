@@ -1,7 +1,7 @@
 # @mosetta/fs-media
 
 Node.js 22.13+ path-style object storage for Mosetta connectors and media clients.
-Use one process per private, case-sensitive filesystem root. Object bytes live at
+Use one process per private, case-sensitive filesystem root. By default object bytes live at
 `<root>/<bucket>/<key>`. The root also contains a private SQLite index with ETags,
 MIME types, cache policy, pending renames and LRU order. Keep the index together
 with the files when taking local snapshots. Never serve the root as a public directory.
@@ -28,9 +28,29 @@ store.close();
 
 The programmatic API trusts the caller. Keys are raw S3 keys. Empty segments,
 dot segments, backslashes, control characters, symlinks and hard links are rejected.
-Keys must fit the host filesystem and an object cannot also be a directory.
+In the default layout keys must fit the host filesystem and an object cannot also be a directory.
 Writes hash a staged stream before committing an atomic rename. Conditional writes
 return 412 on conflicts. Reads support ETags, HEAD and a single byte range.
+
+## Single-writer cluster volume
+
+For a fresh local volume, set `layout: 'digest'` to map arbitrary-length key
+segments and overlapping names such as `foo` and `foo/bar` to separate files.
+The index retains the exact keys. Files live under
+`<root>/<bucket>/<first-two-hex-digits>/<SHA-256-of-key>`. This layout
+requires a local filesystem with directory fsync and SQLite WAL support. The
+database is exclusively locked by the owner. Stop that process before taking
+a filesystem copy or switching owners. Only the primary owns this volume.
+Other nodes use the authenticated HTTP endpoint. Never mount an active
+volume in multiple runtimes.
+
+The offline importer can pass `importETag`, `importLastModified` (Date,
+timestamp in milliseconds, or date string), and `metadata` to `put`.
+The metadata map retains `x-amz-meta-*`, content encoding, language,
+disposition and expiry. Supply original bytes for encoded representations.
+PUTs accept the optional base64 Content-MD5 checksum and verify SHA-256
+when supplied. An ETag is a conditional request token, not a checksum.
+Digest mode cannot share a root with the default path layout or an S3 cache.
 
 ## HTTP access
 

@@ -85,6 +85,17 @@ describe('FsMediaStore', () => {
     expect(readdirSync(root).filter(name => name.startsWith('.part-'))).toEqual([]);
   });
 
+  it('finishes a retriable rename on the next read and refuses digest-only metadata in path mode', async () => {
+    await store.put(bucket, key, 'one');
+    const db = new DatabaseSync(join(root, '.objects.sqlite'));
+    const staged = `.part-${randomUUID()}`;
+    writeFileSync(join(root, staged), 'two');
+    db.prepare('UPDATE objects SET staged=?, etag=?').run(staged, '"new"');
+    db.close();
+    expect(await (await store.get(bucket, key)).text()).toBe('two');
+    await expect(store.put(bucket, key, 'three', { importETag: 'prior' })).rejects.toThrow();
+  });
+
   it('serializes competing writes and keeps already opened readers pinned to the correct bytes', async () => {
     const results = await Promise.all(['one', 'two'].map(value => store.put(bucket, key, value, { ifNoneMatch: '*' })));
     expect(results.map(response => response.status)).toEqual([200, 412]);

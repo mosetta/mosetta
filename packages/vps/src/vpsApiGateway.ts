@@ -44,6 +44,21 @@ import type { IVpsResolvedConfig } from './vpsEnvConfig';
 import type { IVpsProviderStrings } from './vpsProviders';
 import type { VpsMutableObjects } from './vpsMutableObjects';
 
+// Only the host attaches the private credential, after validating the exact broker target.
+export function brokerTransport(baseUrl: string, token: string | undefined, send: typeof fetch): typeof fetch {
+  if (!token) return send;
+  const origin = new URL(baseUrl).origin;
+  return (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const valid = request.method === 'GET' ? url.pathname === '/ping'
+      : request.method === 'POST' && ['/build', '/build-sources'].includes(url.pathname);
+    if (url.origin !== origin || !valid || url.search || url.hash) return Promise.resolve(new Response(null, { status: 403 }));
+    request.headers.set('authorization', 'Bearer ' + token);
+    return send(request, { redirect: 'error' });
+  };
+}
+
 export interface IVpsApiGatewayOptions {
   readonly config: IVpsResolvedConfig;
   readonly providers: IVpsProviderStrings;
@@ -120,7 +135,10 @@ export class VpsApiGateway {
       builder: builderUrl
         ? {
           version: builderVersion,
-          coordinator: () => new HttpBuildCoordinator({ baseUrl: builderUrl, fetchImpl: baseFetch }),
+          coordinator: () => new HttpBuildCoordinator({
+            baseUrl: builderUrl,
+            fetchImpl: brokerTransport(builderUrl, cfg.env.MOSETTA_BUILDER_TOKEN, baseFetch),
+          }),
         }
         : null,
     });

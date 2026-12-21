@@ -3,6 +3,7 @@ import { S3Client, S3SigV4Signer } from '@mosetta/s3-media/http';
 import type { IS3ClientConfig, IS3PutOptions } from '@mosetta/s3-media/http';
 import { encodeKey, presignUrl } from '@mosetta/stores';
 import type { IS3Credentials } from '@mosetta/stores';
+import { importTag, importTime, retainedMetadata } from './objectMetadata';
 import { ObjectGateway } from './objectGateway';
 import { FsMediaError, readStream, StagedFile, target, validateBucket } from './objectFiles';
 import type { ITarget, TObjectBody } from './objectFiles';
@@ -16,6 +17,8 @@ export type { IFsReadOptions } from './objectResponse';
 
 export interface IFsMediaConfig {
   readonly root: string;
+  /** A dedicated local root with hashed file names, full object metadata and exclusive writer ownership. */
+  readonly layout?: 'path' | 'digest';
   /** Local credentials, separate from the optional upstream S3 account. */
   readonly credentials: IS3Credentials;
   readonly readOnly?: { readonly credentials: IS3Credentials; readonly buckets: readonly string[] };
@@ -27,6 +30,11 @@ export interface IFsMediaConfig {
 export interface IFsWriteOptions extends IS3PutOptions {
   readonly signal?: AbortSignal;
   readonly checksum?: string;
+  readonly contentMd5?: string;
+  /** Only accepted on a digest root. Imports are trusted local operations, never HTTP overrides. */
+  readonly importETag?: string;
+  readonly importLastModified?: Date | string | number;
+  readonly metadata?: Readonly<Record<string, string>>;
 }
 
 export interface IFsPresignOptions extends ITarget {
@@ -50,6 +58,7 @@ function cacheLimit(config: IFsMediaConfig): number | null {
 
 function validUpload(file: StagedFile, options: IFsWriteOptions): boolean {
   if (options.contentLength !== undefined && file.size !== options.contentLength) return false;
+  if (options.contentMd5 !== undefined && file.md5 !== options.contentMd5) return false;
   if (options.sha256 !== undefined && file.sha256 !== options.sha256) return false;
   return options.checksum === undefined || options.checksum === Buffer.from(file.sha256, 'hex').toString('base64');
 }
@@ -77,7 +86,10 @@ export class FsMediaStore {
       throw new FsMediaError('Use distinct credentials for the read-only identity');
     }
     this.remote = config.s3 && new S3Client(config.s3);
-    this.index = new ObjectIndex(config.root, cacheLimit(config), this.remote?.internalEndpoint ?? 'local');
+    if (config.layout === 'digest' && this.remote) throw new FsMediaError('Digest roots only support local storage');
+    this.index = new ObjectIndex(config.root, cacheLimit(config), {
+      origin: this.remote?.internalEndpoint ?? 'local', digest: config.layout === 'digest',
+    });
     this.gateway = new ObjectGateway(this, config);
   }
 
@@ -191,24 +203,32 @@ export class FsMediaStore {
     return new S3Client({ ...s3, fetch: (url, init) => send(url, { ...init, signal }) });
   }
 
+  private validateImport(options: IFsWriteOptions): void {
+    const importing = options.importETag !== undefined || options.importLastModified !== undefined || options.metadata !== undefined;
+    if (importing && this.config.layout !== 'digest') throw new FsMediaError('Object imports require a digest root');
+  }
+
   private async write(upload: IUpload): Promise<Response> {
     const { bucket, key, body, options } = upload;
     if (!this.remote && conditionFailed(this.index.find(upload), options)) return new Response(null, { status: 412 });
-    const file = new StagedFile(this.index.root);
+    this.validateImport(options);
+    const file = new StagedFile(this.index.root, options.contentMd5 !== undefined);
     try {
       await file.write(body, options.contentLength, options.signal);
       options.signal?.throwIfAborted();
       if (!validUpload(file, options)) return new Response(null, { status: 400 });
+      if (options.importLastModified !== undefined) file.setModified(importTime(options.importLastModified));
       const remote = this.writer(options.signal);
       const response = remote
         ? await remote.put(bucket, key, readStream(file.path), { ...options, sha256: file.sha256, contentLength: file.size })
-        : new Response(null, { headers: { etag: `"${file.sha256}"` } });
+        : new Response(null, { headers: { etag: importTag(options.importETag ?? file.sha256) } });
       if (!response.ok) return response;
       const etag = response.headers.get('etag');
       if (etag && this.cacheable(file.size)) {
         this.index.save({
           bucket, key, size: file.size, etag, contentType: options.contentType ?? 'application/octet-stream',
           cacheControl: options.cacheControl ?? '',
+          metadata: options.metadata && JSON.stringify(retainedMetadata(new Headers(options.metadata))),
         }, file);
       } else {
         this.index.remove(upload);

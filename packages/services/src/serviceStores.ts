@@ -14,16 +14,18 @@ const MAX_CONNECTION_NAME_CACHE = 4096;
 const COALESCE_POLL_MS = 5;
 const COALESCE_WAIT_MAX_MS = 150;
 const namesKept = new Map<string, { at: number; names: Set<string> }>();
-const namesInFlight = new Map<string, number>();
+const namesInFlight = new Map<string, { readonly at: number }>();
 const mutationListeners = new Set<(projectId: string) => void>();
 
 /** Immediately clears cached service connection names for a project (or all projects when omitted). */
 export function invalidateServiceConnections(projectId?: string): void {
   if (projectId === undefined) {
     namesKept.clear();
+    namesInFlight.clear();
     return;
   }
   namesKept.delete(projectId);
+  namesInFlight.delete(projectId);
 }
 
 /** Subscribes to synchronous service-connection mutations (used by multi-node cluster invalidation). */
@@ -35,7 +37,7 @@ export function onServiceConnectionsMutated(listener: (projectId: string) => voi
 }
 
 function notifyConnectionMutated(projectId: string): void {
-  namesKept.delete(projectId);
+  invalidateServiceConnections(projectId);
   for (const listener of mutationListeners) {
     try {
       listener(projectId);
@@ -132,7 +134,7 @@ export class SealedServiceConnections implements IServiceConnections {
     if (cached) return cached;
     if (this.cacheMs > 0) {
       const started = namesInFlight.get(this.projectId);
-      if (started !== undefined && this.now() - started < COALESCE_WAIT_MAX_MS) {
+      if (started !== undefined && this.now() - started.at < COALESCE_WAIT_MAX_MS) {
         const deadline = Date.now() + COALESCE_WAIT_MAX_MS;
         while (namesInFlight.has(this.projectId) && Date.now() < deadline) {
           await new Promise<void>((resolve) => setTimeout(resolve, COALESCE_POLL_MS));
@@ -141,14 +143,15 @@ export class SealedServiceConnections implements IServiceConnections {
         }
       }
     }
-    const ownStart = this.now();
+    // Different requests can start in the same millisecond. Only the current owner may refill the cache.
+    const ownStart = { at: this.now() };
     if (this.cacheMs > 0) namesInFlight.set(this.projectId, ownStart);
     try {
       const all = await this.values.heldNames(this.projectId);
       const found = new Set(
         all.filter((name) => name.startsWith(CONNECTION_SECRET_PREFIX) || name.startsWith(DECLINED_SECRET_PREFIX)),
       );
-      if (this.cacheMs > 0) {
+      if (this.cacheMs > 0 && namesInFlight.get(this.projectId) === ownStart) {
         if (!namesKept.has(this.projectId) && namesKept.size >= MAX_CONNECTION_NAME_CACHE) {
           const oldest = namesKept.keys().next().value;
           if (oldest !== undefined) namesKept.delete(oldest);

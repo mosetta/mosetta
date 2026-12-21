@@ -1,0 +1,53 @@
+# Add to docker-compose.yml instead of docker-compose.cluster.yml, after sealing
+# the new volume. The "garage" DNS alias preserves existing signed object origins.
+services:
+  garage:
+    profiles: [offline-source]
+    ports: !reset []
+  edge-runtime:
+    depends_on: !override [sqld]
+    environment:
+      MOSETTA_CLUSTER_ROLE: primary
+      MOSETTA_CLUSTER_TOKEN: ${MOSETTA_CLUSTER_TOKEN:?Private cluster token required}
+      MOSETTA_STORAGE_ROOT: /data/storage
+      MOSETTA_BUILDER_TOKEN: ${MOSETTA_BUILDER_TOKEN:?Separate broker token required}
+      BUILDER_URL: http://mosetta-build-broker:8080
+      S3_INTERNAL_ENDPOINT: http://garage:3900
+      S3_PUBLIC_READ_GARAGE_DERIVE: "1"
+      NATS_URL: ""
+      NATS_AUTH_TOKEN: ""
+      GARAGE_ADMIN_TOKEN: ""
+      GARAGE_RPC_SECRET: ""
+      SQLD_NAMESPACE_MODE: header
+      SQLD_NAMESPACE_URL: http://sqld:8080
+    networks: !override
+      mosetta:
+        aliases: [garage]
+    ports:
+      - "${CLUSTER_BIND_IP:?Private interface required}:3900:3900"
+      - "${CLUSTER_BIND_IP}:3902:3902"
+      - "${CLUSTER_BIND_IP}:9091:9091"
+    volumes:
+      - type: bind
+        source: ${MOSETTA_STORAGE_PATH:?Expected sealed storage volume}
+        target: /data/storage
+        bind:
+          create_host_path: false
+    stop_grace_period: 35s
+  sqld:
+    ports:
+      - "${CLUSTER_BIND_IP}:5001:5001"
+      - "${CLUSTER_BIND_IP}:8088:8080"
+      - "${CLUSTER_BIND_IP}:8081:8081"
+  builder:
+    environment:
+      MOSETTA_BUILDER_TOKEN: ${MOSETTA_BUILDER_TOKEN:?Separate broker token required}
+    ports:
+      - "${CLUSTER_BIND_IP}:9080:8080"
+  caddy:
+    depends_on: !override [edge-runtime]
+  backup:
+    depends_on: !override [sqld, edge-runtime, caddy]
+    environment:
+      SQLD_NAMESPACE_URL: http://sqld:8080
+      SQLD_NAMESPACE_MODE: header

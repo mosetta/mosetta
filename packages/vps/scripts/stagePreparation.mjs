@@ -117,7 +117,7 @@ export async function prepareStageData(role, env, options = {}) {
   const reader = await readerOf(env);
   const roles = bucketRoles(env);
   await receipts(db);
-  if (primary) await configureReader(adminClient(env, request), roles, reader);
+  if (primary && env.MOSETTA_STORAGE_BACKEND !== 'filesystem') await configureReader(adminClient(env, request), roles, reader);
   const endpoint = new URL(env.S3_INTERNAL_ENDPOINT || 'http://garage:3900');
   if (!primary && endpoint.hostname === 'garage') endpoint.hostname = 'stage-garage-primary';
   await checkBucketReads({ roles, endpoint: endpoint.href, region: env.S3_REGION || 'auto' }, reader, request);

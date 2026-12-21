@@ -1,0 +1,18 @@
+# Add to docker-compose.worker.yml. No Docker socket or object volume on compute nodes.
+services:
+  edge-runtime:
+    extra_hosts:
+      - "mosetta-primary:${PRIMARY_HOST:?Private primary address required}"
+    environment:
+      MOSETTA_CLUSTER_ROLE: worker
+      MOSETTA_CLUSTER_URL: http://mosetta-primary:9091
+      MOSETTA_CLUSTER_TOKEN: ${MOSETTA_CLUSTER_TOKEN:?Private cluster token required}
+      MOSETTA_BUILDER_TOKEN: ${MOSETTA_BUILDER_TOKEN:?Separate broker token required}
+      BUILDER_URL: http://mosetta-primary:9080
+      S3_INTERNAL_ENDPOINT: http://garage:3900
+      S3_PUBLIC_READ_GARAGE_DERIVE: "1"
+      NATS_URL: ""
+      NATS_AUTH_TOKEN: ""
+      SQLD_NAMESPACE_MODE: header
+      SQLD_NAMESPACE_URL: http://sqld-primary:8088
+    stop_grace_period: 35s

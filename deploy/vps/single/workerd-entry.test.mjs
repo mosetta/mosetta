@@ -318,3 +318,35 @@ test('dynamic worker can only reach the public network through the VPS host', {
     finally { globalThis.fetch = rawFetch; }
   }
 });
+
+test('private subscriptions use a distinct listener and do not hold shutdown open', async () => {
+  const app = async () => new Response('public');
+  app.internalFetch = rawFetch;
+  app.dispose = async () => {};
+  app.clusterFetch = req => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode(req.headers.get('x-mosetta-node')));
+    },
+  }), { headers: { 'x-mosetta-session': 'session' } });
+  const result = await startWorkerdHost({ MOSETTA_CLUSTER_ROLE: 'primary' }, { async ready() {} }, {
+    port: 0, clusterPort: 0, createHandler: () => app,
+  });
+  const endpoint = server => 'http://127.0.0.1:' + server.address().port + '/cluster/events';
+  try {
+    assert.equal(await (await rawFetch(endpoint(result.server))).text(), 'public');
+    const stream = await rawFetch(endpoint(result.cluster), { headers: { 'x-mosetta-node': 'peer' } });
+    assert.equal(stream.headers.get('x-mosetta-session'), 'session');
+    assert.equal(new TextDecoder().decode((await stream.body.getReader().read()).value), 'peer');
+  } finally {
+    const started = Date.now();
+    await result.close();
+    assert.ok(Date.now() - started < 2500);
+  }
+});
+
+test('missing filesystem mount stops startup instead of serving empty buckets', async () => {
+  let disposed = false;
+  await assert.rejects(startWorkerdHost({ MOSETTA_CLUSTER_ROLE: 'primary', MOSETTA_STORAGE_ROOT: dir },
+    { async dispose() { disposed = true; } }, { port: 0, clusterPort: 0 }), /sealed/);
+  assert.equal(disposed, true);
+});
