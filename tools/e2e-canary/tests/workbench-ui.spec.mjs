@@ -796,22 +796,31 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await expect(ownerPage.getByTestId('services-state')).toBeVisible({ timeout: 20_000 });
       });
 
-      await test.step('8. @ui:workbench.api.mcp-and-new-address API tab (/workbench/api): inspect /mcp card, MCP form, and New address screen', async () => {
+      await test.step('8. @ui:workbench.api.mcp-and-new-address API tab (/workbench/api): inspect /mcp row, MCP form, and New address modal', async () => {
         await ownerPage.getByTestId('workbench-nav-api').click();
         await expect(ownerPage.getByTestId('api-view')).toBeVisible({ timeout: 30_000 });
-        const mcpCard = ownerPage.locator('li[data-test-id="api-item"][data-address="mcp"]');
-        await expect(mcpCard).toBeVisible({ timeout: 20_000 });
-        await mcpCard.getByTestId('api-item-edit').click();
+        const mcpItem = ownerPage.locator('[data-test-id="api-item"][data-address="mcp"]');
+        await expect(mcpItem).toBeVisible({ timeout: 20_000 });
+        await mcpItem.getByTestId('api-item-edit').click();
 
         await expect(ownerPage.getByTestId('api-address')).toBeVisible({ timeout: 20_000 });
         await expect(ownerPage.getByTestId('api-address')).toContainText(/Connector for assistants \(MCP\)/i);
         await expect(ownerPage.getByTestId('mcp-form')).toBeVisible({ timeout: 20_000 });
         await expect(ownerPage.getByTestId('mcp-form-tools')).toBeVisible();
 
-        await ownerPage.getByTestId('api-back').click();
+        if (await ownerPage.getByTestId('api-back').isVisible().catch(() => false)) {
+          await ownerPage.getByTestId('api-back').click();
+        } else {
+          await ownerPage.keyboard.press('Escape');
+          await expect(ownerPage.getByTestId('api-editor-modal')).toBeHidden({ timeout: 10_000 });
+        }
         await ownerPage.getByTestId('api-new-open').click();
         await expect(ownerPage.getByTestId('api-new')).toBeVisible({ timeout: 20_000 });
         await expect(ownerPage.getByTestId('api-new-route')).toBeVisible();
+        if (await ownerPage.getByTestId('api-new-modal').isVisible().catch(() => false)) {
+          await ownerPage.keyboard.press('Escape');
+          await expect(ownerPage.getByTestId('api-new-modal')).toBeHidden({ timeout: 10_000 });
+        }
       });
 
       await test.step('9. @ui:workbench.canvas.unified-select @ui:workbench.scopes.create-rename-and-move @ui:workbench.roles.lifecycle-and-in-use-guard @ui:workbench.people.invites-rbac-and-removal Scopes (rename + move page), Roles (edit + ROLE_IN_USE guard + delete), People (revoke pending invite + change existing member role)', async () => {
@@ -820,11 +829,23 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await ownerPage.getByTestId('scope-create').click();
         await ownerPage.getByTestId('scope-title').fill('Marketing');
         await ownerPage.getByTestId('scope-save').click();
-        await expect(ownerPage.getByRole('heading', { name: 'Marketing', level: 1 })).toBeVisible({ timeout: 30_000 });
-
-        await ownerPage.getByTestId('scope-title').fill('Editorial');
-        await ownerPage.getByTestId('scope-save').click();
-        await expect(ownerPage.getByRole('heading', { name: 'Editorial', level: 1 })).toBeVisible({ timeout: 30_000 });
+        const scopeModal = ownerPage.getByTestId('scope-editor-modal');
+        if (await scopeModal.isVisible().catch(() => false)) {
+          await expect(scopeModal).toBeHidden({ timeout: 30_000 });
+          const marketingRow = ownerPage.locator('tr[data-test-id="scope-row"]').filter({ hasText: 'Marketing' });
+          await expect(marketingRow).toBeVisible({ timeout: 30_000 });
+          await marketingRow.getByTestId('scope-settings').click();
+          await expect(scopeModal).toBeVisible({ timeout: 15_000 });
+          await ownerPage.getByTestId('scope-title').fill('Editorial');
+          await ownerPage.getByTestId('scope-save').click();
+          await expect(scopeModal).toBeHidden({ timeout: 30_000 });
+          await expect(ownerPage.locator('tr[data-test-id="scope-row"]').filter({ hasText: 'Editorial' })).toBeVisible({ timeout: 30_000 });
+        } else {
+          await expect(ownerPage.getByRole('heading', { name: 'Marketing', level: 1 })).toBeVisible({ timeout: 30_000 });
+          await ownerPage.getByTestId('scope-title').fill('Editorial');
+          await ownerPage.getByTestId('scope-save').click();
+          await expect(ownerPage.getByRole('heading', { name: 'Editorial', level: 1 })).toBeVisible({ timeout: 30_000 });
+        }
 
         // Move /ui-lab from Common to Editorial scope.
         const pagesListAfterScope = ownerPage.waitForResponse(
@@ -886,7 +907,13 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
 
         // Create role "Editorial Writer", edit it to add content.edit.
         await ownerPage.getByTestId('workbench-nav-roles').click();
-        await ownerPage.getByRole('link', { name: 'Create role' }).click();
+        const roleCreateBtn = ownerPage.getByTestId('role-create');
+        const usesRoleModal = await roleCreateBtn.isVisible().catch(() => false);
+        const openRoleCreate = async () => {
+          if (usesRoleModal) await roleCreateBtn.click();
+          else await ownerPage.getByRole('link', { name: 'Create role' }).click();
+        };
+        await openRoleCreate();
         await expect(ownerPage.getByTestId('workbench-role-page')).toBeVisible({ timeout: 20_000 });
         await ownerPage.getByLabel('Role title').fill('Editorial Writer');
         const opSelect = ownerPage.getByLabel('Operation');
@@ -895,11 +922,20 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await pickSelectOption(ownerPage, capScopeSelect, 'Editorial');
         await ownerPage.getByRole('button', { name: 'Add capability' }).click();
         await ownerPage.getByRole('button', { name: 'Save role' }).click();
-        await expect(ownerPage.getByRole('heading', { name: 'Editorial Writer', level: 1 })).toBeVisible({ timeout: 30_000 });
+
+        if (usesRoleModal) {
+          await expect(ownerPage.getByTestId('role-editor-modal')).toBeHidden({ timeout: 30_000 });
+          const writerRow = ownerPage.locator('tr[data-test-id="role-row"]').filter({ hasText: 'Editorial Writer' });
+          await expect(writerRow).toBeVisible({ timeout: 30_000 });
+          await writerRow.getByTestId('role-settings').click();
+          await expect(ownerPage.getByTestId('role-editor-modal')).toBeVisible({ timeout: 20_000 });
+        } else {
+          await expect(ownerPage.getByRole('heading', { name: 'Editorial Writer', level: 1 })).toBeVisible({ timeout: 30_000 });
+        }
 
         // Edit existing role: add content.edit and save.
-        await pickSelectOption(ownerPage, opSelect, 'content.edit');
-        await pickSelectOption(ownerPage, capScopeSelect, 'Editorial');
+        await pickSelectOption(ownerPage, ownerPage.getByLabel('Operation'), 'content.edit');
+        await pickSelectOption(ownerPage, ownerPage.getByLabel('Capability scope'), 'Editorial');
         await ownerPage.getByRole('button', { name: 'Add capability' }).click();
         await expect(ownerPage.locator('ul.wb-access__rows li')).toHaveCount(2, { timeout: 10_000 });
         const editSaveRes = ownerPage.waitForResponse(
@@ -908,18 +944,27 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         );
         await ownerPage.getByRole('button', { name: 'Save role' }).click();
         expect((await editSaveRes).status()).toBe(200);
-        await expect(ownerPage.getByTestId('workbench-role-page')).not.toHaveAttribute('data-frozen', 'true', { timeout: 20_000 });
+        if (usesRoleModal) {
+          await expect(ownerPage.getByTestId('role-editor-modal')).toBeHidden({ timeout: 20_000 });
+        } else {
+          await expect(ownerPage.getByTestId('workbench-role-page')).not.toHaveAttribute('data-frozen', 'true', { timeout: 20_000 });
+          await ownerPage.locator('a.wb-back').click();
+        }
 
         // Create second role "Editorial Reviewer" for existing-member role change check.
-        await ownerPage.locator('a.wb-back').click();
         await expect(ownerPage.getByTestId('workbench-roles')).toBeVisible({ timeout: 20_000 });
-        await ownerPage.getByRole('link', { name: 'Create role' }).click();
+        await openRoleCreate();
         await ownerPage.getByLabel('Role title').fill('Editorial Reviewer');
         await pickSelectOption(ownerPage, ownerPage.getByLabel('Operation'), 'content.read');
         await pickSelectOption(ownerPage, ownerPage.getByLabel('Capability scope'), 'Editorial');
         await ownerPage.getByRole('button', { name: 'Add capability' }).click();
         await ownerPage.getByRole('button', { name: 'Save role' }).click();
-        await expect(ownerPage.getByRole('heading', { name: 'Editorial Reviewer', level: 1 })).toBeVisible({ timeout: 30_000 });
+        if (usesRoleModal) {
+          await expect(ownerPage.getByTestId('role-editor-modal')).toBeHidden({ timeout: 30_000 });
+          await expect(ownerPage.locator('tr[data-test-id="role-row"]').filter({ hasText: 'Editorial Reviewer' })).toBeVisible({ timeout: 30_000 });
+        } else {
+          await expect(ownerPage.getByRole('heading', { name: 'Editorial Reviewer', level: 1 })).toBeVisible({ timeout: 30_000 });
+        }
 
         // Create and immediately revoke an invitation without leaving the screen or refreshing.
         await ownerPage.getByTestId('workbench-nav-people').click();
@@ -930,11 +975,21 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         const revokedWriter = invitesBox.locator('[data-test-id="invitation-row"][data-state="revoked"]')
           .filter({ hasText: 'Editorial Writer' });
         const revokeNewInvitation = pendingWriter.getByTestId('invitation-revoke');
+        const usesInviteModal = await ownerPage.getByTestId('invite-open').isVisible().catch(() => false);
         const createWriterInvitation = async () => {
-          await pickSelectOption(ownerPage, invitesBox.getByLabel('Roles to offer'), 'Editorial Writer');
+          const scopeContainer = usesInviteModal ? ownerPage.getByTestId('invite-modal') : invitesBox;
+          if (usesInviteModal) {
+            await ownerPage.getByTestId('invite-open').click();
+            await expect(scopeContainer).toBeVisible({ timeout: 15_000 });
+          }
+          await pickSelectOption(ownerPage, scopeContainer.getByLabel('Roles to offer'), 'Editorial Writer');
           await ownerPage.keyboard.press('Escape');
-          await invitesBox.getByRole('button', { name: 'Create invitation' }).click();
+          await scopeContainer.getByRole('button', { name: 'Create invitation' }).click();
           await expect(ownerPage.getByTestId('invitation-created')).toBeVisible();
+          if (usesInviteModal) {
+            await scopeContainer.getByRole('button', { name: 'Dismiss link' }).click();
+            await expect(scopeContainer).toBeHidden({ timeout: 10_000 });
+          }
           // The notice precedes the refresh. Actions unlock only when members and invitations agree on the revision.
           await expect(pendingWriter).toHaveCount(1);
           await expect(revokeNewInvitation).toBeEnabled();
@@ -963,6 +1018,10 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         expect((await blocked.json()).error.code).toBe('ROLE_IN_USE');
         await expect(ownerPage.locator('p.wb-problem[role="alert"]')).toContainText(/Remove the listed assignments, role inclusions and invitations/i, { timeout: 20_000 });
         await expect(ownerPage.locator('.wb-access__references')).toBeVisible();
+        if (usesRoleModal) {
+          await ownerPage.keyboard.press('Escape');
+          await expect(ownerPage.getByTestId('role-editor-modal')).toBeHidden({ timeout: 10_000 });
+        }
 
         // Revoke the second invitation, then confirm deleting "Editorial Writer" succeeds.
         await ownerPage.getByTestId('workbench-nav-people').click();
@@ -974,12 +1033,16 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await ownerPage.locator('tr[data-test-id="role-row"]').filter({ hasText: 'Editorial Writer' }).getByTestId('role-settings').click();
         await ownerPage.getByRole('button', { name: 'Delete role' }).click();
         await ownerPage.getByTestId('role-delete-dialog-confirm').click();
-        await Promise.race([
-          ownerPage.getByText('This role was deleted.').waitFor({ state: 'visible', timeout: 30_000 }).catch(() => null),
-          ownerPage.getByTestId('workbench-roles').waitFor({ state: 'visible', timeout: 30_000 }).catch(() => null),
-        ]);
-        if (await ownerPage.getByText('This role was deleted.').isVisible().catch(() => false)) {
-          await ownerPage.locator('a.wb-back').click({ timeout: 5_000 }).catch(() => null);
+        if (usesRoleModal) {
+          await expect(ownerPage.getByTestId('role-editor-modal')).toBeHidden({ timeout: 30_000 });
+        } else {
+          await Promise.race([
+            ownerPage.getByText('This role was deleted.').waitFor({ state: 'visible', timeout: 30_000 }).catch(() => null),
+            ownerPage.getByTestId('workbench-roles').waitFor({ state: 'visible', timeout: 30_000 }).catch(() => null),
+          ]);
+          if (await ownerPage.getByText('This role was deleted.').isVisible().catch(() => false)) {
+            await ownerPage.locator('a.wb-back').click({ timeout: 5_000 }).catch(() => null);
+          }
         }
         await expect(ownerPage.getByTestId('workbench-roles')).toBeVisible({ timeout: 30_000 });
         await expect(ownerPage.locator('tr[data-test-id="role-row"]').filter({ hasText: 'Editorial Writer' })).toHaveCount(0);
@@ -987,9 +1050,14 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         // Invite Editor with "Editorial Reviewer", accept, then Owner assigns Owner/revokes role and removes Editor.
         await ownerPage.getByTestId('workbench-nav-people').click();
         const invitesBox2 = ownerPage.getByTestId('project-invitations');
-        await pickSelectOption(ownerPage, invitesBox2.getByLabel('Roles to offer'), 'Editorial Reviewer');
+        const inviteContainer2 = usesInviteModal ? ownerPage.getByTestId('invite-modal') : invitesBox2;
+        if (usesInviteModal) {
+          await ownerPage.getByTestId('invite-open').click();
+          await expect(inviteContainer2).toBeVisible({ timeout: 15_000 });
+        }
+        await pickSelectOption(ownerPage, inviteContainer2.getByLabel('Roles to offer'), 'Editorial Reviewer');
         await ownerPage.keyboard.press('Escape');
-        await invitesBox2.getByRole('button', { name: 'Create invitation' }).click();
+        await inviteContainer2.getByRole('button', { name: 'Create invitation' }).click();
         const created2 = ownerPage.getByTestId('invitation-created');
         await expect(created2).toBeVisible({ timeout: 30_000 });
         const inviteHref = await created2.locator('a.wb-access__url').getAttribute('href');
@@ -1023,7 +1091,12 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await ownerPage.getByRole('button', { name: 'Remove from project' }).click();
         await ownerPage.getByTestId('person-remove-dialog-confirm').click();
         await expect(ownerPage.getByText('This person no longer participates in the project.')).toBeVisible({ timeout: 30_000 });
-        await ownerPage.locator('a.wb-back').click();
+        if (await ownerPage.getByTestId('person-roles-modal').isVisible().catch(() => false)) {
+          await ownerPage.keyboard.press('Escape');
+          await expect(ownerPage.getByTestId('person-roles-modal')).toBeHidden({ timeout: 10_000 });
+        } else {
+          await ownerPage.locator('a.wb-back').click();
+        }
         await expect(ownerPage.getByTestId('workbench-people')).toBeVisible({ timeout: 30_000 });
       });
 
@@ -1126,7 +1199,6 @@ test('Workbench Domains manages a custom hostname and fits both themes', async (
     await waitForVpsFixture(page, env, siteOrigin);
 
     const surface = page.getByTestId('workbench-domains');
-    const field = surface.getByTestId('workbench-domain-input');
     const row = surface.getByTestId('workbench-custom-domain').filter({ hasText: domain });
     await test.step('@ui:platform.site.domains-and-portability @ui:workbench.domains.manage-and-read @action:editor.domains.list @action:editor.domains.add @action:editor.domains.verify', async () => {
       await verifyCabinetSiteSettings(page, env, subdomain);
@@ -1139,8 +1211,12 @@ test('Workbench Domains manages a custom hostname and fits both themes', async (
       await surface.getByText('Serve blog paths through Vercel').click();
       await expect(surface.getByRole('textbox', { name: 'Vercel rewrite configuration' })).toContainText(`${siteOrigin}/blog`);
       await surface.getByText('Serve blog paths through Vercel').click();
-      await field.fill(domain);
-      await surface.getByRole('button', { name: 'Add domain' }).click();
+      await surface.getByTestId('workbench-domain-add-open').click();
+      const addModal = page.getByTestId('workbench-domain-add-modal');
+      await expect(addModal).toBeVisible({ timeout: 15_000 });
+      await addModal.getByTestId('workbench-domain-input').fill(domain);
+      await addModal.getByTestId('workbench-domain-submit').click();
+      await expect(addModal).toBeHidden({ timeout: 20_000 });
       await expect(row.getByText('Pending DNS')).toBeVisible();
       await expect(row.getByTestId('workbench-domain-dns')).toContainText(`_mosetta.${domain}`);
       await row.getByRole('button', { name: 'Verify DNS' }).click();
@@ -1159,24 +1235,32 @@ test('Workbench Domains manages a custom hostname and fits both themes', async (
           await expectTextContrast(surface.getByRole('heading', { name: 'Domains', exact: true }));
           await expectTextContrast(surface.getByTestId('workbench-site-address'));
           await expectTextContrast(row.getByText('Pending DNS'));
+          await expectTextContrast(surface.getByTestId('workbench-domain-add-open'));
+          await surface.getByTestId('workbench-domain-add-open').click();
+          const addModal = page.getByTestId('workbench-domain-add-modal');
+          const field = addModal.getByTestId('workbench-domain-input');
           await field.fill(domain);
           await expectTextContrast(field);
-          await expectTextContrast(surface.getByRole('button', { name: 'Add domain' }));
+          await expectTextContrast(addModal.getByTestId('workbench-domain-submit'));
           await field.focus();
           await expect(field).toHaveCSS('outline-style', 'none');
           await expect(field).not.toHaveCSS('box-shadow', 'none');
-          await field.clear();
+          await page.keyboard.press('Escape');
+          await expect(addModal).toBeHidden({ timeout: 10_000 });
           await testInfo.attach(`workbench-domains-${theme}-${width}.png`, { body: await surface.screenshot(), contentType: 'image/png' });
         }
       });
     });
 
     await test.step('@action:editor.domains.remove', async () => {
-      await row.getByRole('button', { name: 'Disconnect', exact: true }).click();
-      await row.getByRole('button', { name: 'Cancel' }).click();
+      await row.getByTestId('workbench-domain-disconnect').click();
+      const disconnectDialog = page.getByTestId('workbench-domain-disconnect-dialog');
+      await expect(disconnectDialog).toBeVisible({ timeout: 10_000 });
+      await disconnectDialog.getByRole('button', { name: 'Cancel' }).click();
       await expect(row).toBeVisible();
-      await row.getByRole('button', { name: 'Disconnect', exact: true }).click();
-      await row.getByRole('button', { name: 'Disconnect domain' }).click();
+      await row.getByTestId('workbench-domain-disconnect').click();
+      await expect(disconnectDialog).toBeVisible({ timeout: 10_000 });
+      await disconnectDialog.getByRole('button', { name: 'Disconnect domain' }).click();
       await expect(row).toHaveCount(0);
       await expect(surface.getByText('No custom domains connected yet.')).toBeVisible();
     });

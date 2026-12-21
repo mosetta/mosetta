@@ -243,12 +243,20 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         await expect(ownerPage.getByTestId('workbench-scope-page')).toBeVisible({ timeout: 20_000 });
         await ownerPage.getByTestId('scope-title').fill('Blog');
         await ownerPage.getByTestId('scope-save').click();
-        await expect(ownerPage.getByRole('heading', { name: 'Blog', level: 1 })).toBeVisible({ timeout: 30_000 });
+        if (await ownerPage.getByTestId('scope-editor-modal').isVisible().catch(() => false)) {
+          await expect(ownerPage.getByTestId('scope-editor-modal')).toBeHidden({ timeout: 30_000 });
+          await expect(ownerPage.locator('tr[data-test-id="scope-row"]').filter({ hasText: 'Blog' })).toBeVisible({ timeout: 30_000 });
+        } else {
+          await expect(ownerPage.getByRole('heading', { name: 'Blog', level: 1 })).toBeVisible({ timeout: 30_000 });
+        }
 
         // Create custom role "Blog Editor" scoped ONLY to Blog (read/edit/publish).
         await ownerPage.getByTestId('workbench-nav-roles').click();
         await expect(ownerPage.getByTestId('workbench-roles')).toBeVisible({ timeout: 30_000 });
-        await ownerPage.getByRole('link', { name: 'Create role' }).click();
+        const roleCreateBtn = ownerPage.getByTestId('role-create');
+        const usesRoleModal = await roleCreateBtn.isVisible().catch(() => false);
+        if (usesRoleModal) await roleCreateBtn.click();
+        else await ownerPage.getByRole('link', { name: 'Create role' }).click();
         await expect(ownerPage.getByTestId('workbench-role-page')).toBeVisible({ timeout: 20_000 });
         await ownerPage.getByLabel('Role title').fill('Blog Editor');
 
@@ -262,15 +270,26 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
           await addCapBtn.click();
         }
         await ownerPage.getByRole('button', { name: 'Save role' }).click();
-        await expect(ownerPage.getByRole('heading', { name: 'Blog Editor', level: 1 })).toBeVisible({ timeout: 30_000 });
+        if (usesRoleModal) {
+          await expect(ownerPage.getByTestId('role-editor-modal')).toBeHidden({ timeout: 30_000 });
+          await expect(ownerPage.locator('tr[data-test-id="role-row"]').filter({ hasText: 'Blog Editor' })).toBeVisible({ timeout: 30_000 });
+        } else {
+          await expect(ownerPage.getByRole('heading', { name: 'Blog Editor', level: 1 })).toBeVisible({ timeout: 30_000 });
+        }
 
         // Create invitation for "Blog Editor".
         await ownerPage.getByTestId('workbench-nav-people').click();
         const invitesBox = ownerPage.getByTestId('project-invitations');
         await expect(invitesBox).toBeVisible({ timeout: 30_000 });
-        await pickSelectOption(ownerPage, invitesBox.getByLabel('Roles to offer'), 'Blog Editor');
+        const usesInviteModal = await ownerPage.getByTestId('invite-open').isVisible().catch(() => false);
+        const inviteContainer = usesInviteModal ? ownerPage.getByTestId('invite-modal') : invitesBox;
+        if (usesInviteModal) {
+          await ownerPage.getByTestId('invite-open').click();
+          await expect(inviteContainer).toBeVisible({ timeout: 15_000 });
+        }
+        await pickSelectOption(ownerPage, inviteContainer.getByLabel('Roles to offer'), 'Blog Editor');
         await ownerPage.keyboard.press('Escape');
-        await invitesBox.getByRole('button', { name: 'Create invitation' }).click();
+        await inviteContainer.getByRole('button', { name: 'Create invitation' }).click();
 
         const createdBanner = ownerPage.getByTestId('invitation-created');
         await expect(createdBanner).toBeVisible({ timeout: 30_000 });

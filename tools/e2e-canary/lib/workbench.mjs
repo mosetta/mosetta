@@ -165,6 +165,11 @@ export async function setSiteSecretsInWorkbench(page, siteOrigin, entries) {
   }
 
   for (const entry of entries) {
+    const createBtn = page.getByTestId('site-secret-create');
+    if (await createBtn.isVisible().catch(() => false)) {
+      await createBtn.click();
+      await expect(page.getByTestId('site-secret-modal')).toBeVisible({ timeout: 15_000 });
+    }
     await page.getByTestId('site-secret-name').fill(entry.name);
     await page.getByTestId('site-secret-value').fill(entry.value);
     const sealedBox = page.getByTestId('site-secret-sealed');
