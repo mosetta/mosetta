@@ -365,9 +365,6 @@ importers:
       '@mosetta/host-platform':
         specifier: workspace:*
         version: link:../host-platform
-      '@mosetta/isolate':
-        specifier: workspace:*
-        version: link:../isolate
       '@mosetta/media':
         specifier: workspace:*
         version: link:../media

@@ -10,6 +10,19 @@ const pending = new Map();
 let capId = 0;
 let module;
 
+// Use actual thread CPU time when available. Starting at the guest boundary
+// excludes Node bootstrap, transport setup and time descheduled by the OS.
+function begin(id) {
+  const usage = process.threadCpuUsage?.();
+  const start = usage ?? performance.eventLoopUtilization();
+  post(port, { type: 'running', id, usage });
+  return () => {
+    if (!usage) return performance.eventLoopUtilization(start).active;
+    const { user, system } = process.threadCpuUsage(start);
+    return (user + system) / 1000;
+  };
+}
+
 function rpc(id, key, method, args) {
   if (!active.has(id)) return Promise.reject(Error('Capability unavailable'));
   const envelope = { type: 'call', id, capId: ++capId, key, method, args: packet(args, 8 * 1024 * 1024) };
@@ -84,13 +97,13 @@ async function run(msg) {
     await requests.run(state, async () => {
       const props = unpack(msg.props);
       for (const cap of caps) props.bindings[cap[0]] = grant(state, cap);
-      const request = new Request(url, { method, headers, body, duplex: 'half', signal: state.controller.signal, redirect: 'manual' });
+      const request = state.request = new Request(url, { method, headers, body, duplex: 'half', signal: state.controller.signal, redirect: 'manual' });
       const ctx = { props, waitUntil(task) { Promise.resolve(task).catch(() => {}); } };
-      const start = performance.eventLoopUtilization();
+      const elapsed = begin(id);
       const response = await handler(entry)(request, workerData.env, ctx);
       if (!(response instanceof Response)) throw Error('Expected a Response');
       if (state.notifications.size) await Promise.allSettled([...state.notifications]);
-      const cpuMs = performance.eventLoopUtilization(start).active;
+      const cpuMs = elapsed();
       const maxCpuMs = workerData.limits.cpuMs;
       if (cpuMs > maxCpuMs) throw limitError('CPU_LIMIT_EXCEEDED', 'Request CPU limit exceeded', 500, { cpuMs, maxCpuMs });
       if (state.violation && response.status >= 500) throw state.violation;
@@ -104,7 +117,11 @@ async function run(msg) {
 
 port.on('message', msg => {
   if (msg.type === 'request') return void run(msg);
-  if (msg.type === 'finish') return finish(msg.id, msg.aborted);
+  if (msg.type === 'finish') {
+    finish(msg.id, msg.aborted);
+    if (msg.aborted) post(port, { type: 'canceled', id: msg.id });
+    return;
+  }
   if (msg.type === 'result') {
     const call = pending.get(msg.capId);
     if (!call) return void msg.body?.cancel().catch(() => {});
@@ -115,7 +132,11 @@ port.on('message', msg => {
 
 try {
   const state = scope(null);
+  const elapsed = begin(null);
   module = await requests.run(state, () => import(ISOLATE_SCHEME + workerData.mainModule));
+  const cpuMs = elapsed();
+  const maxCpuMs = workerData.limits.startupCpuMs;
+  if (cpuMs > maxCpuMs) throw limitError('CPU_LIMIT_EXCEEDED', 'Module CPU limit exceeded', 500, { cpuMs, maxCpuMs });
   post(port, { type: 'ready' });
 } catch (error) {
   post(port, { type: 'ready', error: failure(error) });

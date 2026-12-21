@@ -1,3 +1,4 @@
+import { installedHostPackages } from '@mosetta/dev-runtime/esbuild';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,17 +15,6 @@ const require = createRequire(import.meta.url);
 export const SERVER_RENDER_ENTRY = require.resolve('@mosetta/server/render');
 export const DEV_RUNTIME_ENTRY = require.resolve('@mosetta/dev-runtime');
 export const SCAFFOLD_ENTRY = require.resolve('@mosetta/scaffold');
-
-// The dev bundle runs from a temporary directory. Resolve installed host modules from
-// their actual importer so workers and native assets retain their package-relative URLs.
-const HOST_PACKAGES = {
-  name: 'mosetta-installed-hosts',
-  setup(build) {
-    build.onResolve({ filter: /^@mosetta\/(node-host|isolate|sql)(\/|$)/ }, ({ path: name, importer }) => ({
-      path: pathToFileURL(createRequire(importer).resolve(name)).href, external: true,
-    }));
-  },
-};
 
 // Bundle a server entry to a single ESM string. platform 'neutral' = Web API (workerd); 'node' = in-process.
 // In-process (node) execution of a server entry — tests, the static render: workerd's own
@@ -55,7 +45,7 @@ export async function bundleServer(entry, { platform = 'neutral', mode = 'develo
     minify: mode === 'production',
     // the Workers runtime's own modules (WorkerEntrypoint for the store capability) — workerd
     // provides them at run time; in node a shim stands in
-    ...(platform === 'node' ? { plugins: [WORKERS_SHIM, HOST_PACKAGES] } : { external: ['cloudflare:*'] }),
+    ...(platform === 'node' ? { plugins: [WORKERS_SHIM, installedHostPackages] } : { external: ['cloudflare:*'] }),
   });
   return result.outputFiles[0].text;
 }

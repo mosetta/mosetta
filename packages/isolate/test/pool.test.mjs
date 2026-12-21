@@ -139,6 +139,7 @@ eachEngine('an HTTP POST cannot impersonate an RPC; streams release on cancellat
     const ctrl = new AbortController();
     const pending = (await worker.fetch(req('stream', { signal: ctrl.signal }))).body.getReader();
     await pending.read();
+    globalThis.gc?.(); // The response must retain the full chain of abort signals.
     ctrl.abort();
     await assert.rejects(pending.read(), { name: 'AbortError' });
     const open = (await worker.fetch(req('stream'))).body.getReader();

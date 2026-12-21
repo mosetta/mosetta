@@ -17,13 +17,13 @@
     "src"
   ],
   "exports": {
-    ".": "./src/dev-runtime.ts"
+    ".": "./src/dev-runtime.ts",
+    "./esbuild": "./src/esbuild.mjs"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/host-platform": "workspace:*",
-    "@mosetta/isolate": "workspace:*",
     "@mosetta/media": "workspace:*",
     "@mosetta/node-host": "workspace:*",
     "@mosetta/scaffold": "workspace:*",

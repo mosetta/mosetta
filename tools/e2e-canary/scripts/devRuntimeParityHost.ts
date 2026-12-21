@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
+import { createMosettaLoader } from '@mosetta/node-host';
 import { NodeWorkerLoader } from '../../../packages/dev-runtime/src/isolateLoader';
 import { REGISTRY_MIGRATIONS } from '../../../packages/tenancy/src/tenancy';
 import type { IProjectRecord, ISqlDatabase, ISqlStatement } from '../../../packages/tenancy/src/tenancy';
@@ -135,9 +136,8 @@ const contentStore = new MemoryStore();
 const mediaStore = new MemoryStore();
 const logs = new DevLogBuffer();
 const tokenSecret = crypto.randomBytes(32).toString('hex');
-const nativeHost = process.env.MOSETTA_PARITY_NODE_HOST_URL;
-const workerLoader = nativeHost
-  ? (await import(nativeHost)).createMosettaLoader({ cpuMs: 750, maxSubrequests: 50 })
+const workerLoader = process.env.MOSETTA_DEV_RUNTIME === 'workerd'
+  ? createMosettaLoader({ cpuMs: 750, maxSubrequests: 50 })
   : new NodeWorkerLoader({ limits: { maxCpuMs: 250 } });
 
 const endpoint = 'https://s3.dev-parity/';

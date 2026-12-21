@@ -17,15 +17,20 @@ fs.mkdirSync(output);
 fs.mkdirSync(app);
 fs.mkdirSync(archives);
 
-const dependencies = { '@mosetta/react': 'latest' };
+const dependencies = {};
 for (const name of ['react', 'react-dom', 'scheduler']) {
   dependencies[name] = manifest(repo).pnpm.overrides[name];
 }
 
 // pnpm pack rewrites workspace: ranges. Pin every local dependency to the corresponding
 // archive so that npm never needs an unpublished version from the registry.
-const roots = ['@mosetta/cli', '@mosetta/sql', '@mosetta/isolate'];
+const roots = ['@mosetta/cli', '@mosetta/react', '@mosetta/sql', '@mosetta/isolate'];
 if (registry) {
+  const expected = {};
+  for (const name of [...roots, '@mosetta/node-host', '@mosetta/dev-runtime']) {
+    expected[name] = manifest(path.join(packages, name.slice('@mosetta/'.length))).version;
+  }
+  fs.writeFileSync(path.join(app, 'expected.json'), JSON.stringify(expected));
   for (const name of roots) dependencies[name] = 'latest';
 }
 const closure = new Set(registry ? [] : roots);
@@ -51,5 +56,9 @@ fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify(pkg, null, 2));
 for (const dir of ['tiles/main', 'tiles/hello', 'tiles/fallback', 'pages/home']) {
   fs.cpSync(path.join(fixture, dir), path.join(app, dir), { recursive: true });
 }
+// The fixture's home route normally renders only a shell. Require the actual server-rendered tile.
+const home = path.join(app, 'pages/home/versions/1.json');
+const page = JSON.parse(fs.readFileSync(home, 'utf8'));
+fs.writeFileSync(home, JSON.stringify({ ...page, ssr: true }));
 fs.copyFileSync(path.join(import.meta.dirname, 'smoke.mjs'), path.join(app, 'smoke.mjs'));
 console.log('Packed', closure.size, 'workspace packages');

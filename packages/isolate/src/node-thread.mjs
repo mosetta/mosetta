@@ -10,6 +10,7 @@ export class NodeThread {
   stop = new AbortController();
   startup = Promise.withResolvers();
   calls = new Map();
+  cancelTimers = new Map();
 
   constructor(source, limits, loader) {
     const { mainModule, modules, env = {}, globalOutbound = loader.publicFetch } = source;
@@ -34,23 +35,41 @@ export class NodeThread {
     });
     this.worker.once('exit', code => this.close(Error('Worker exited with code ' + code)));
     this.worker.on('message', msg => this.receive(msg));
-    this.monitor(null, limits.startupCpuMs);
   }
 
-  // Sampling from the host can terminate an infinite loop. ELU is per thread,
-  // so concurrent calls on that same thread also consume the sampled budget.
-  monitor(id, maxCpuMs) {
+  // The host can terminate a tight loop even when worker timers cannot run.
+  // Concurrent invocations on the same thread share its CPU counter.
+  monitor(call, { id, usage }) {
+    const maxCpuMs = id === null ? this.limits.startupCpuMs : this.limits.cpuMs;
     const start = this.worker.performance.eventLoopUtilization();
-    const timer = setInterval(() => {
-      const cpuMs = this.worker.performance.eventLoopUtilization(start).active;
-      if (cpuMs > maxCpuMs)
-        this.close(limitError('CPU_LIMIT_EXCEEDED', 'Worker CPU limit exceeded', 500, { cpuMs, maxCpuMs }));
+    let measuring = false;
+    call.timer = setInterval(async () => {
+      if (measuring) return;
+      measuring = true;
+      try {
+        let cpuMs;
+        if (usage && this.worker.cpuUsage) {
+          const { user, system } = await this.worker.cpuUsage(usage);
+          cpuMs = (user + system) / 1000;
+        } else cpuMs = this.worker.performance.eventLoopUtilization(start).active;
+        if (this.calls.has(id) && cpuMs > maxCpuMs)
+          this.close(limitError('CPU_LIMIT_EXCEEDED', 'Worker CPU limit exceeded', 500, { cpuMs, maxCpuMs }));
+      } catch (error) {
+        if (this.calls.has(id)) this.close(error);
+      } finally {
+        measuring = false;
+      }
     }, Math.min(50, Math.max(5, maxCpuMs))).unref();
-    this.calls.get(id).timer = timer;
   }
 
   receive(msg) {
     const call = this.calls.get(msg.id);
+    if (msg.type === 'canceled') {
+      clearTimeout(this.cancelTimers.get(msg.id));
+      this.cancelTimers.delete(msg.id);
+      return;
+    }
+    if (msg.type === 'running' && call) return this.monitor(call, msg);
     if (msg.type === 'ready') {
       clearInterval(this.calls.get(null)?.timer);
       this.calls.delete(null);
@@ -103,7 +122,6 @@ export class NodeThread {
     const meta = packet({ ...props, bindings: Object.fromEntries(data) }, 2 * 1024 * 1024);
     const pending = Promise.withResolvers();
     this.calls.set(id, Object.assign(call, pending));
-    this.monitor(id, this.limits.cpuMs);
     const body = req.body instanceof ReadableStream ? stream(req.body, signal, () => {}) : req.body;
     post(this.worker, {
       type: 'request', id, entry, caps, props: meta,
@@ -117,6 +135,11 @@ export class NodeThread {
     if (!call) return;
     clearInterval(call.timer);
     this.calls.delete(id);
+    // Keep a responsive warm graph alive so user cancellation handlers can
+    // finish. A synchronous loop cannot acknowledge cancellation, so reap it.
+    if (aborted) this.cancelTimers.set(id, setTimeout(() => {
+      this.close(Error('Worker did not acknowledge cancellation'));
+    }, 1000).unref());
     post(this.worker, { type: 'finish', id, aborted });
   }
 
@@ -125,6 +148,8 @@ export class NodeThread {
       this.closing = this.worker.terminate();
       for (const call of this.calls.values()) clearInterval(call.timer);
       this.calls.clear();
+      for (const timer of this.cancelTimers.values()) clearTimeout(timer);
+      this.cancelTimers.clear();
       this.startup.reject(reason);
       this.stop.abort(reason);
     }

@@ -112,3 +112,32 @@ test('outbound budgets are per request and null denies even an installed host tr
   await assert.rejects(blocked.fetch(request()), /not permitted/);
   assert.equal(sent, 2);
 });
+
+test('client abort and reader cancellation reach the warm guest without losing its state', async t => {
+  const loader = new NodeWorkerLoader();
+  t.after(() => loader.dispose());
+  const entry = loader.get('sse', () => source(`
+    let count = 0;
+    export function fetch(req) {
+      if (new URL(req.url).pathname === '/count') return Response.json(count);
+      return new Response(new ReadableStream({
+        start(c) {
+          req.signal.addEventListener('abort', () => { count++; }, { once: true });
+          c.enqueue(Uint8Array.of(42));
+        }
+      }));
+    }
+  `)).getEntrypoint();
+  const controller = new AbortController();
+  const first = (await entry.fetch(request(controller.signal))).body.getReader();
+  await first.read();
+  controller.abort();
+  await assert.rejects(first.read(), { name: 'AbortError' });
+  const second = (await entry.fetch(request())).body.getReader();
+  await second.read();
+  await second.cancel();
+  const count = await entry.fetch(new Request('https://worker.invalid/count'));
+  assert.equal(await count.json(), 2);
+  assert.equal(loader.snapshot().starts, 1);
+  assert.equal(loader.snapshot().active, 0);
+});

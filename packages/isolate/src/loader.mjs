@@ -140,7 +140,8 @@ export class WorkerdLoader extends Loader {
     slot.admitted++;
     slot.active++;
     const broker = slot.runtime.broker;
-    const call = { site, abort: new AbortController() };
+    // The source request owns abort listeners needed until the end of the stream.
+    const call = { site, request: req, abort: new AbortController() };
     this.calls.add(call);
     const ticket = uid(),
       caps = new Set();

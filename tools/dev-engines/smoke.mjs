@@ -28,6 +28,12 @@ for (const [name, version] of Object.entries(lock.packages[''].dependencies)) {
   }
 }
 
+if (fs.existsSync('expected.json')) {
+  for (const [name, version] of Object.entries(JSON.parse(fs.readFileSync('expected.json', 'utf8')))) {
+    assert.equal(lock.packages['node_modules/' + name].version, version, name + ' latest release');
+  }
+}
+
 async function checkApis() {
   const pool = new IsolatePool({ engine: 'auto' });
   let answer;
@@ -117,16 +123,20 @@ async function checkDev() {
   const closed = once(child, 'close');
   const profile = '.mosetta/content-profile/';
   let banner;
+  let diagnostic = '';
   // Never forward the terminal log: it includes the one-time workbench URL.
   child.stderr.resume();
   createInterface({ input: child.stdout }).on('line', line => {
+    if (line.startsWith('dev: ') && !/https?:|key|token|password|secret|login|authorization/i.test(line)) {
+      diagnostic = line.slice(0, 240).replace(/[\w+=-]{24,}/g, '[redacted]');
+    }
     banner ??= line.match(/^dev: (http:\/\/127\.0\.0\.1:(\d+))\s+\(application runtime: (\w+)\)/);
   });
   try {
     const deadline = Date.now() + 90_000;
     while (!banner) {
-      assert.equal(child.exitCode, null, 'CLI exited before readiness');
-      assert.ok(Date.now() < deadline, 'Timed out waiting for the CLI banner');
+      assert.equal(child.exitCode, null, 'CLI exited before readiness. ' + diagnostic);
+      assert.ok(Date.now() < deadline, 'Timed out waiting for the CLI banner. ' + diagnostic);
       await delay(100);
     }
     const [, origin, port, engine] = banner;

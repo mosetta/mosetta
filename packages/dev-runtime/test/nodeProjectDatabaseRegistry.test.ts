@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeProjectDatabaseRegistry } from '../src/dev-runtime';
+import { NodeProjectDatabase, NodeProjectDatabaseRegistry } from '../src/dev-runtime';
 
 describe('NodeProjectDatabaseRegistry', () => {
   let directory: string;
@@ -16,6 +17,36 @@ describe('NodeProjectDatabaseRegistry', () => {
   afterEach(() => {
     databases.close();
     fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  it('reopens existing development files in place with their migration history', async () => {
+    const files = ['dev.sqlite', 'app-site.sqlite', 'internal-site.sqlite'];
+    for (const file of files) {
+      const old = new DatabaseSync(path.join(directory, file));
+      try {
+        old.exec(`
+          PRAGMA journal_mode=WAL;
+          CREATE TABLE _mosetta_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+          INSERT INTO _mosetta_migrations VALUES ('init', '2026-01-01');
+          CREATE TABLE items (value TEXT);
+        `);
+        old.prepare('INSERT INTO items VALUES (?)').run(file);
+      } finally {
+        old.close();
+      }
+    }
+    const primary = new NodeProjectDatabase(directory);
+    try {
+      const handles = [primary, databases.app('site'), databases.internal('site')];
+      for (const [index, database] of handles.entries()) {
+        expect(await database.migrate([{ name: 'init', sql: 'DROP TABLE items' }])).toEqual([]);
+        expect((await database.query('SELECT value FROM items', [])).rows).toEqual([[files[index]]]);
+      }
+    } finally {
+      primary.close();
+      databases.close();
+    }
+    expect(fs.readdirSync(directory).sort()).toEqual(files.sort());
   });
 
   it('closes both open databases and removes only the retired project files', async () => {

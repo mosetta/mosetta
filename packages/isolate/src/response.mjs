@@ -39,7 +39,7 @@ export function stream(body, signal, finish, closeOnAbort = false) {
       },
       cancel(reason) {
         signal.removeEventListener('abort', abort);
-        finish();
+        finish(true);
         return reader.cancel(reason).catch(() => {});
       },
     },

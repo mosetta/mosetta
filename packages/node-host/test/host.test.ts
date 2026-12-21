@@ -4,8 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createMosettaLoader, createPublicFetch } from '../src/index.mjs';
-
+import { createMosettaLoader, createPublicFetch, WorkerdLoader } from '../src/index.mjs';
 
 const request = () => new Request('https://public.example/');
 const resolve = () => Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
@@ -26,6 +25,11 @@ it('uses the pinned executor and refuses partial overrides in auto mode', async 
     await portable.dispose();
     if (process.platform === 'win32') return;
     vi.stubEnv('MOSETTA_WORKERD_SHA256', digest.toUpperCase());
+    const strict = new WorkerdLoader({ binary, sha256: digest });
+    expect(strict.engine).toBe('workerd');
+    expect(strict.bindingMethods('TELEMETRY')).toEqual(['emit']);
+    expect(strict.siteOf('iso:store|module')).toBe('store');
+    await strict.dispose();
     const pool = createMosettaLoader();
     expect(pool.engine).toBe('workerd');
     expect(pool.siteOf('prj:example:hash')).toBe('example');

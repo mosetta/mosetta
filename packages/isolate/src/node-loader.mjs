@@ -125,10 +125,10 @@ export class NodeWorkerLoader extends Loader {
     const timer = setTimeout(() => {
       call.abort.abort(limitError('WALL_TIMEOUT', 'Worker deadline exceeded', 504, { maxWallMs }));
     }, maxWallMs);
-    const finish = (error) => {
+    const finish = (error, canceled = false) => {
       if (!this.calls.delete(call)) return;
       clearTimeout(timer);
-      slot.thread?.release(call.id, !!error);
+      slot.thread?.release(call.id, canceled || !!error);
       call.abort.abort();
       slot.active--;
       const kind = resource.get(error?.code);
@@ -136,7 +136,7 @@ export class NodeWorkerLoader extends Loader {
         if (kind !== 'subrequests') this.record(site, kind);
         try { this.onLimit?.(kind, name); } catch {}
       }
-      if (kind === 'timeout' || (!slot.active && (req.signal.aborted || this.closed))) this.retire(slot);
+      if (kind === 'timeout' || this.closed || (!slot.active && req.signal.aborted && !call.methods)) this.retire(slot);
       else if (slot.retired && !slot.active) this.stop(slot);
     };
     try {
@@ -150,7 +150,7 @@ export class NodeWorkerLoader extends Loader {
         finish();
         return response;
       }
-      return new Response(stream(response.body, signal, () => finish(signal.reason), this.closeOnAbort), response);
+      return new Response(stream(response.body, signal, canceled => finish(signal.reason, canceled), this.closeOnAbort), response);
     } catch (error) {
       finish(error);
       if (req.signal.aborted) throw req.signal.reason;

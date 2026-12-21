@@ -4,13 +4,13 @@ Run JavaScript modules from a Node.js process. Supply source text, choose resour
 
 ## Try it locally
 
-Use Node.js 22.18 or later on Linux x64 or arm64 with glibc 2.34+, or macOS 14+ arm64. On Windows, install Linux Node.js inside WSL2 and install dependencies there. For Docker, use a glibc-based image such as `node:24-slim`.
+Use Node.js 22.18 or later. The default engine runs workerd on Linux x64 or arm64 with glibc 2.34+, or macOS 14+ arm64. For Docker, use a glibc-based image such as `node:24-slim`. On Windows you can run trusted code directly with `engine: 'node'` or `engine: 'auto'`. For workerd on Windows install Linux Node.js and the package inside WSL2.
 
 ```sh
 npm install @mosetta/isolate
 ```
 
-npm selects the matching optional package with a patched workerd. Installation works with `--ignore-scripts`. Keep optional dependencies enabled and install on the target platform. Both APIs resolve the package automatically. The installation directory must allow execution. On minimal Linux images without a system CA store, the child uses the root certificates bundled with Node.js.
+npm selects the matching optional package with a patched workerd. Installation works with `--ignore-scripts`. Keep optional dependencies enabled and install on the target platform. The default engine resolves this package automatically. The installation directory must allow execution. On minimal Linux images without a system CA store, the child uses the root certificates bundled with Node.js.
 
 ```js
 import { IsolatePool } from '@mosetta/isolate';
@@ -36,7 +36,30 @@ try {
 
 ## Selecting a runtime
 
-`IsolatePool` and `WorkerdLoader` use the first configured source in this list.
+```js
+import { IsolatePool } from '@mosetta/isolate';
+import { createLoader, resolveEngine } from '@mosetta/isolate/loader';
+
+console.log(resolveEngine('auto')); // 'workerd' or 'node'
+const pool = new IsolatePool({ engine: 'auto' });
+const loader = createLoader({ engine: 'node' });
+console.log(pool.engine, loader.engine);
+await Promise.all([pool.dispose(), loader.dispose()]);
+```
+
+| `engine` | Selection |
+| --- | --- |
+| `'workerd'` (default) | Require a verified native executable. |
+| `'node'` | Use Node.js worker threads for trusted local code. No native package is needed. |
+| `'auto'` | Use workerd on supported hosts. Use Node.js on other platforms. Only select this for trusted code. |
+
+`auto` never switches engines after a missing package, invalid configuration, checksum failure or startup error. Setting a native path or digest also selects workerd in automatic mode, including on unsupported hosts. Explicit `node` ignores native environment variables and rejects constructor overrides for the binary. `resolveEngine()` reports the platform and environment decision without opening a worker. The pool or loader exposes the selected engine via `.engine`.
+
+Both engines expose the same pool operations, request bindings, cancellation and lifecycle. The loader entry point also exports `WorkerdLoader` and `NodeWorkerLoader` for direct use.
+
+### Native executable
+
+Workerd uses the first configured source in this list.
 
 1. Constructor options `binary` and `sha256`, for example `new IsolatePool({ binary, sha256, processes: 2 })`.
 2. The environment variables `MOSETTA_WORKERD_BINARY` and `MOSETTA_WORKERD_SHA256`.
@@ -49,10 +72,10 @@ Before the first process starts, the loader checks the workerd digest and both C
 ## Choosing the API
 
 - `create({ source, name?, limits?, fresh? })` loads a self-contained JavaScript ES module and probes it before resolving. Repeated labels have independent state. A warm instance can be lost on process rotation or an error. With `fresh: true`, initialization runs at the probe and again on each operation. Keep initialization free of side effects.
-- `call(name, ...args)` and `batch([[name, ...args], ...])` copy values across a process boundary. Supported values include finite numbers, booleans, strings, null, undefined, bigint, plain records, dense arrays, ArrayBuffer and Uint8Array. The runtime chooses the encoding per value. Callers pass ordinary JavaScript values and retain ownership of their buffers. A batch shares a CPU budget and executes in order, stopping at the first error. Earlier side effects remain. Each direction has a 1 MiB budget for the entire batch, with up to 1024 calls. The budget counts tagged JSON bytes including the base64 equivalent for binary values, even when their actual transfer is smaller. Use streaming HTTP for larger bodies.
-- `fetch(request)` uses the named fetch export or default.fetch. HTTP bodies stream through private Unix sockets. Headers and status are reconstructed. Consume or cancel every response body to release its slot. Use the request signal for cancellation. Large payloads belong here. An HTTP POST cannot select function dispatch.
-- The high-level API grants no outbound network by default. Explicit host capabilities are described below. Hosts that provide services can import `WorkerdLoader` from `@mosetta/isolate/loader`. It accepts a module graph, a host policy and explicit binding types. Key each immutable version and its static authority separately. Request bindings expire on completion, cancellation or deadline.
-- `pool.snapshot()` reports processes, active calls, grants and failures. Both handles and pool support `await using` on compatible hosts. Dispose the pool to close all sockets, remove temporary directories and reap children. Linux installs a parent death signal before exec. A hard crash can leave temporary directories. On macOS supervise the process tree externally for abrupt termination.
+- `call(name, ...args)` and `batch([[name, ...args], ...])` copy values into and out of the selected runtime. Supported values include finite numbers, booleans, strings, null, undefined, bigint, plain records, dense arrays, ArrayBuffer and Uint8Array. The runtime chooses the encoding per value. Callers pass ordinary JavaScript values and retain ownership of their buffers. A batch shares a CPU budget and executes in order, stopping at the first error. Earlier side effects remain. Each direction has a 1 MiB budget for the entire batch, with up to 1024 calls. The budget counts tagged JSON bytes including the base64 equivalent for binary values, even when their actual transfer is smaller. Use streaming HTTP for larger bodies.
+- `fetch(request)` uses the named fetch export or default.fetch. HTTP bodies stream through private Unix sockets on workerd and transferable Web Streams on Node. Headers and status are reconstructed. Consume or cancel every response body to release its slot. Use the request signal for cancellation. Large payloads belong here. An HTTP POST cannot select function dispatch.
+- The high-level API grants no outbound network by default. Explicit host capabilities are described below. Hosts that provide services can import `createLoader` from `@mosetta/isolate/loader`. It accepts a module graph, a host policy and explicit binding types. Key each immutable version and its static authority separately. Request bindings expire on completion, cancellation or deadline.
+- `pool.snapshot()` reports workers, active calls, grants and failures. Both handles and pool support `await using` on compatible hosts. Dispose the pool to terminate threads or close sockets, remove temporary directories and reap children. The Linux native engine installs a parent death signal before exec. A hard crash can leave temporary directories. On macOS supervise the process tree externally for abrupt termination.
 
 ## Host capabilities
 
@@ -124,7 +147,17 @@ console.log(await response.json());
 | memoryMb | 128 | V8 memory setting per dynamic isolate |
 | timeoutMs | 60000 | Wall clock through stream completion |
 
-Pool limits provide defaults. The trusted caller can override the four resource settings per handle. Each CPU, startup and memory profile needs a compatible child. An idle process may be replaced to accommodate a different profile. Saturation returns HTTP 503. Repeated resource failures trigger a cooldown (two hits in a minute, 30 seconds by default). A cutoff before headers generally returns 546. A late cutoff interrupts the stream. Function calls reject on errors. Interrupted calls are never automatically replayed.
+Pool limits provide defaults. The trusted caller can override the four resource settings per handle. On workerd each CPU, startup and memory profile needs a compatible child. An idle process may be replaced to accommodate a different profile. Saturation returns HTTP 503. Repeated resource failures trigger a cooldown (two hits in a minute, 30 seconds by default). A cutoff before headers generally returns 546. A late cutoff interrupts the stream. Function calls reject on errors. Interrupted calls are never automatically replayed.
+
+### Node worker threads
+
+Node starts one thread per module graph on first use. Warm graphs are cached in least-recently-used order up to `processes * maxWarm` keys. The pool admits up to `processes * maxActive` operations overall and up to `maxActive` on one thread. A fresh call gets a dedicated thread. Eviction lets active streams finish. A timed-out thread, a CPU overrun or a heap failure can interrupt concurrent requests that share the same thread.
+
+Node uses the worker's old-generation heap setting. CPU accounting uses thread CPU time when available, with active event-loop time as the fallback. The host samples the thread during startup and requests so it can terminate a synchronous loop. Concurrent invocations on a warm thread share its CPU counter. The separate wall deadline also covers I/O.
+
+**Trusted code only.** Worker threads share the host process. The module loader resolves in-memory JavaScript and declared WebAssembly, blocks dynamic WebAssembly compilation and limits direct `process.env` access to `NODE_ENV`. By default the loader exposes no Node built-ins or outbound fetch service. A host may grant specific `node:` imports using `node.allowedNodeBuiltins`, or supply a fetch implementation via `setPublicFetch` or `globalOutbound`. These controls help identify portability problems. They cannot isolate hostile code.
+
+### Native workers
 
 Node starts workerd as a child process. A small trusted Worker inside workerd handles dynamic loading and capability forwarding. Small request envelopes travel with the request. Larger ones use a private callback socket. The host does not share JavaScript objects or mutable memory with workerd. A single message can combine tagged JSON with raw binary fields. The encoding is private to the package. Calls are never merged or replayed to change encodings. Each batch result is captured before running the next function.
 

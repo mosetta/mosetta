@@ -15,6 +15,14 @@ code and tile dependencies. The local developer can access the restored scopes, 
 project memory and private media after opening the developer session link. Archives with an
 application SQL dump require Node 24.10 or later.
 
+## Bundling a local host
+
+Use the `installedHostPackages` plugin from `@mosetta/dev-runtime/esbuild` for
+a temporary esbuild bundle running on the current machine. It leaves the host
+packages at their installed locations so workers can load their adjacent modules.
+For a portable distribution keep the host packages external and install them on
+the target machine.
+
 ## Loader ownership
 
 `createMemoryDevRuntime()` keeps the diskless Node profile for programmatic use. The other

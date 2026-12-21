@@ -68,11 +68,8 @@ export class NodeWorkerLoader implements IWorkerLoader {
       getEntrypoint: (entry, options) => ({
         fetch: async (request) => {
           try {
-            const response = await stub.getEntrypoint(entry, options).fetch(request);
-            if (response.status >= 400) console.error('debug502', response.status, await response.clone().text());
-            return response;
+            return await stub.getEntrypoint(entry, options).fetch(request);
           } catch (error) {
-            console.error('debug502', error);
             if (request.signal.aborted) throw request.signal.reason;
             if (!(error instanceof Error)) throw error;
             const { code, details } = error as Error & { code?: string; details?: Readonly<Record<string, unknown>> };

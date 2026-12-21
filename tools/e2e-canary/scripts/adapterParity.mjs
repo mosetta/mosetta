@@ -19,7 +19,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { loadCanaryEnv, SYNTHETIC_PNG, uniqueSubdomain } from '../lib/env.mjs';
 import { createMcpClient } from '../lib/mcp.mjs';
 import { singleVpsFetch } from '../lib/singleVpsFetch.mjs';
@@ -264,9 +264,7 @@ async function startDevRuntimeHost() {
   const hostScript = path.join(HERE, 'devRuntimeParityHost.ts');
   const cliRequire = createRequire(path.join(REPO_ROOT, 'packages/cli/package.json'));
   const esbuild = cliRequire('esbuild');
-  // Resolve the host outside the temporary bundle so workerd can find its module graph.
-  const nativeHost = process.env.MOSETTA_DEV_RUNTIME === 'workerd'
-    ? pathToFileURL(cliRequire.resolve('@mosetta/node-host')).href : '';
+  const { installedHostPackages } = await import('../../../packages/dev-runtime/src/esbuild.mjs');
   const bundledPath = path.join(os.tmpdir(), `mosetta-parity-host-${process.pid}-${Date.now()}.mjs`);
   await esbuild.build({
     entryPoints: [hostScript],
@@ -276,6 +274,7 @@ async function startDevRuntimeHost() {
     format: 'esm',
     target: 'node22',
     external: ['node:*'],
+    plugins: [installedHostPackages],
     banner: {
       js: "import { createRequire as __mosettaCreateRequire } from 'node:module'; const require = __mosettaCreateRequire(import.meta.url);",
     },
@@ -283,7 +282,6 @@ async function startDevRuntimeHost() {
   const child = spawn(process.execPath, [bundledPath], {
     cwd: REPO_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, MOSETTA_PARITY_NODE_HOST_URL: nativeHost },
   });
   const cleanupBundle = () => { try { fs.unlinkSync(bundledPath); } catch { /* ignore */ } };
   let stderrBuf = '';
