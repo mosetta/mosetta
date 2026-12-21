@@ -1,0 +1,31 @@
+# Last overlay after docker-compose.compact-worker.yml. Never share a primary directory.
+services:
+  sqld-replica:
+    profiles: [offline-source]
+  edge-runtime:
+    image: ${MOSETTA_SQL_IMAGE:?Set the qualified embedded-runtime image}
+    depends_on: !reset []
+    environment:
+      MOSETTA_SQL_DIR: /data/sql
+      MOSETTA_SQL_TLS_DIR: /run/sql-tls
+      MOSETTA_SQL_PRIMARY: mosetta-primary
+      SQLD_MAX_ACTIVE_NAMESPACES: ${SQLD_REPLICA_MAX_ACTIVE_NAMESPACES:-128}
+      SQLD_URL: http://localhost:18080
+      SQLD_PRIMARY_URL: http://localhost:18080
+      SQLD_NAMESPACE_URL: http://localhost:18080
+      SQLD_ADMIN_URL: http://localhost:18081
+      SQLD_AUTH_TOKEN: ""
+      SQLD_ADMIN_AUTH_TOKEN: ""
+    volumes:
+      - type: bind
+        source: ${MOSETTA_SQL_DATA:?Provide a dedicated replica directory}
+        target: /data/sql
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${MOSETTA_SQL_TLS:?Provide the worker TLS directory}
+        target: /run/sql-tls
+        read_only: true
+        bind: { create_host_path: false }
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    stop_grace_period: 60s

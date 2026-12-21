@@ -265,6 +265,8 @@ Caddy with their DNS provider module (e.g. `caddy-dns/cloudflare`, `caddy-dns/he
 
 For an existing two-node installation, the [compact deployment](compact.md) moves object serving,
 telemetry and peer communication into Node, with a single authenticated build broker on the primary.
+The [experimental embedded SQL profile](embedded-sql.md) also runs the database inside each
+Node host with authenticated replication and a planned handoff procedure.
 The standard deployment below continues to support external services. Select one cluster profile
 and use the matching configuration on every node.
 

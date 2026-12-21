@@ -28,7 +28,7 @@ COPY apps ./apps
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --offline --frozen-lockfile --ignore-scripts
 
 FROM dependencies AS host-build
-COPY deploy/vps/single/workerd-entry.mjs deploy/vps/single/worker-command.mjs \
+COPY deploy/vps/single/workerd-entry.mjs deploy/vps/single/embedded-sql.mjs deploy/vps/single/worker-command.mjs \
   deploy/vps/single/telemetry.mjs deploy/vps/single/cluster-storage.mjs deploy/vps/single/import-objects.mjs ./deploy/vps/single/
 RUN packages/vps/node_modules/.bin/esbuild deploy/vps/single/workerd-entry.mjs --platform=node --bundle --format=esm --minify \
   --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);' \
@@ -60,6 +60,14 @@ COPY packages/node-host/package.json ./node_modules/@mosetta/node-host/
 COPY packages/node-host/src ./node_modules/@mosetta/node-host/src/
 COPY --from=host-build /opt/workerd-entry.mjs /opt/import-objects.mjs ./deploy/vps/single/
 ENTRYPOINT ["node", "/app/deploy/vps/single/workerd-entry.mjs"]
+
+# Override this empty stage with a trusted --build-context sql-native=... .
+FROM scratch AS sql-native
+FROM runtime AS embedded-runtime
+ARG TARGETARCH
+COPY --from=sql-native /${TARGETARCH}/sqld.node /${TARGETARCH}/sqld.node.sha256 /${TARGETARCH}/libsql-notices.txt /opt/mosetta/
+COPY packages/sql/package.json ./node_modules/@mosetta/sql/
+COPY packages/sql/src ./node_modules/@mosetta/sql/src/
 
 FROM ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67 AS sql
 FROM runtime AS single

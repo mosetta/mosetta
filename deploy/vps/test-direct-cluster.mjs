@@ -90,7 +90,7 @@ try {
       contents: "export * from './src/vpsClusterCoordinator';export * from './src/vpsDatabaseRegistry';export * from './src/vpsEnvConfig';export { startWorkerdHost } from '../../deploy/vps/single/workerd-entry.mjs';",
     },
     bundle: true, platform: 'node', format: 'esm', outfile,
-    banner: { js: 'import {createRequire} from "node:module";const require=createRequire(import.meta.url);' },
+    banner: { js: 'import {createRequire as makeHostRequire} from "node:module";const require=makeHostRequire(import.meta.url);' },
   });
   const { VpsClusterCoordinator, VpsDatabaseRegistry, resolveVpsConfig, startWorkerdHost } = await import(pathToFileURL(outfile).href);
   await testCluster(VpsClusterCoordinator, startWorkerdHost);

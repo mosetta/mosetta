@@ -9,6 +9,9 @@ This profile upgrades an existing SQL-backed installation with four path-style S
 
 Guest applications keep their existing database, object and telemetry capabilities. The primary Node host owns the filesystem object index and files. Only one process may mount that root for writes. The private DNS name `garage` remains an alias so that signed origins stay stable. Existing installations using a dedicated S3 service and NATS can continue to use the standard cluster overlay.
 
+After this migration, [embedded SQL](embedded-sql.md) is a separate optional step for an
+existing installation. Keep the two cutovers independent.
+
 ### Prerequisites
 
 - Build the [runtime image](workerd/README.md) from this revision and use the matching builder. Do not mix a published earlier image with newer Compose files.

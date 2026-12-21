@@ -1,5 +1,6 @@
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import { startEmbeddedSql } from './embedded-sql.mjs';
 import { startClusterStorage } from './cluster-storage.mjs';
 import { startEmbeddedTelemetry } from './telemetry.mjs';
 import { once } from 'node:events';
@@ -98,7 +99,7 @@ export async function startWorkerdHost(env, loader, {
       console.error('Background work failed');
     });
   };
-  let handler, storage, collector, cluster;
+  let handler, storage, collector, cluster, database;
   const bind = env.MOSETTA_WORKER_BIND === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
   // Let Caddy (2-minute idle pool) retire sockets first. A POST on a stale
   // upstream connection can fail with EOF and cannot safely be replayed.
@@ -132,7 +133,7 @@ export async function startWorkerdHost(env, loader, {
             if (handler) await handler.dispose();
             else await loader.dispose();
           } finally {
-            await storage?.close();
+            try { await storage?.close(); } finally { await database?.close(); }
           }
         }
       }
@@ -150,8 +151,12 @@ export async function startWorkerdHost(env, loader, {
       }
       storage = await startClusterStorage(env, { host: bind });
     }
+    if (env.MOSETTA_SQL_DIR !== undefined) {
+      database = await startEmbeddedSql(env);
+      env = database.env;
+    }
     await loader.ready();
-    handler = createHandler(env, { loader, publicFetch, fetchImpl: previousFetch.bind(globalThis), waitUntil });
+    handler = createHandler(env, { ...(database ? { embeddedSql: database.sql } : {}), loader, publicFetch, fetchImpl: previousFetch.bind(globalThis), waitUntil });
     collector = await startEmbeddedTelemetry(env, loader);
     if (env.MOSETTA_CLUSTER_ROLE === 'primary') {
       cluster = createServer({ requestTimeout: 15_000 }, (req, res) => {
@@ -193,7 +198,7 @@ async function main() {
   async function stop() {
     if (stopping) return;
     stopping = true;
-    setTimeout(() => process.exit(1), 30_000).unref();
+    setTimeout(() => process.exit(1), process.env.MOSETTA_SQL_DIR ? 55_000 : 30_000).unref();
     try {
       const host = await starting;
       await host.close();

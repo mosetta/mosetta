@@ -24,6 +24,7 @@ export {
   unavailableCapabilityResponse,
 } from './exportsBridge';
 export type { IVpsHostExports, IVpsHostExportsOptions } from './exportsBridge';
+export type { IVpsEmbeddedSql } from './vpsEmbeddedSql';
 export { VpsClusterCoordinator } from './vpsClusterCoordinator';
 export type { IVpsClusterCoordinatorOptions } from './vpsClusterCoordinator';
 export { VPS_HEALTH_PATH, createVpsMainHandler } from './vpsMainWorker';

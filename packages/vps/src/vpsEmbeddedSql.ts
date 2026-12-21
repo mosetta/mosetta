@@ -1,0 +1,202 @@
+import { Errors } from '@mosetta/core';
+import {
+  EMPTY_DATABASE_QUERY, HranaValueCodec, SqliteValidationError, SqlMigrationRunner, SqlScriptSplitter,
+} from '@mosetta/sqlite-http';
+import type { IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration } from '@mosetta/sqlite-http';
+import type { ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
+import { VpsStorageError } from './errors';
+
+type TValue = null | string | number | bigint | Uint8Array;
+
+interface IResult {
+  readonly columns: string[];
+  readonly rows: TValue[][];
+  readonly affected: bigint;
+  readonly lastInsertId: bigint | null;
+}
+
+interface ISession {
+  execute(sql: string, args?: readonly TValue[]): Promise<IResult>;
+}
+
+interface IHandle extends ISession {
+  withSession<T>(callback: (session: ISession) => Promise<T>): Promise<T>;
+}
+
+/** Subset of @mosetta/sql owned by the Node host. Never expose the server to user code. */
+export interface IVpsEmbeddedSql {
+  readonly role: 'primary' | 'replica';
+  database(name: string, options?: { consistency: 'primary' }): IHandle;
+}
+
+function bind(value: unknown): TValue {
+  if (value == null) return null;
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  if (typeof value === 'string' || typeof value === 'bigint') return value;
+  if (typeof value === 'number' && Number.isFinite(value)
+    && (!Number.isInteger(value) || Number.isSafeInteger(value))) return value;
+  const bytes = HranaValueCodec.toBinaryBytes(value);
+  if (bytes && bytes.buffer instanceof ArrayBuffer) return new Uint8Array(bytes);
+  throw new SqliteValidationError('Unsupported SQL parameter. Use bigint for large integers.', { field: 'params' });
+}
+
+function result(raw: IResult): IDatabaseQuery {
+  // The portable database contract, including Hrana, returns JS numbers for SQLite integers.
+  const rows = raw.rows.map(row => row.map(value => {
+    if (typeof value === 'bigint') return Number(value);
+    return value instanceof Uint8Array ? new Uint8Array(value) : value;
+  }));
+  const changes = Number(raw.affected);
+  return {
+    columns: raw.columns, rows, changes, lastRowId: Number(raw.lastInsertId ?? 0),
+    rowsRead: rows.length, rowsWritten: changes,
+  };
+}
+
+class EmbeddedStatement implements ISqlStatement {
+  constructor(
+    readonly owner: VpsEmbeddedRpc,
+    readonly sql: string,
+    readonly params: readonly TValue[] = [],
+  ) {}
+
+  bind(...values: unknown[]): ISqlStatement {
+    return new EmbeddedStatement(this.owner, this.sql, values.map(bind));
+  }
+
+  async first<T>(): Promise<T | null> {
+    const { rows, columns } = await this.owner.single(this.sql, this.params);
+    return rows.length ? HranaValueCodec.rowToObject<T>(columns, rows[0]) : null;
+  }
+
+  async all<T>(): Promise<{ results: T[] }> {
+    const { rows, columns } = await this.owner.single(this.sql, this.params);
+    return { results: rows.map(row => HranaValueCodec.rowToObject<T>(columns, row)) };
+  }
+
+  async run(): Promise<{ meta: { changes: number } }> {
+    const { changes } = await this.owner.single(this.sql, this.params);
+    return { meta: { changes } };
+  }
+}
+
+const transactionControl = /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*(?:BEGIN|END|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i;
+
+function batchItem({ sql, params }: IDatabaseStatement) {
+  const commands = SqlScriptSplitter.split(sql);
+  if (commands.length !== 1 || transactionControl.test(commands[0])) {
+    throw new SqliteValidationError('Each batch item must contain one statement without transaction control');
+  }
+  return { sql: commands[0], args: params.map(bind) };
+}
+
+class VpsEmbeddedRpc implements IDatabaseRpc {
+  readonly database: ISqlDatabase = {
+    prepare: sql => new EmbeddedStatement(this, sql),
+    batch: async statements => {
+      const items = statements.map(stmt => {
+        if (!(stmt instanceof EmbeddedStatement) || stmt.owner !== this) {
+          throw new SqliteValidationError('Expected statements from this database', { field: 'statements' });
+        }
+        return stmt;
+      });
+      const queries = await this.batch(items);
+      return queries.map(({ changes }) => ({ meta: { changes } }));
+    },
+  };
+
+  constructor(
+    private readonly handle: IHandle,
+    private readonly schedule: <T>(operation: () => Promise<T>) => Promise<T>,
+  ) {}
+
+  async single(sql: string, params: readonly TValue[]): Promise<IDatabaseQuery> {
+    // The pinned libSQL build sets SQLITE_DEFAULT_FOREIGN_KEYS=1. A standalone
+    // PRAGMA would use another connection and would force a primary RPC on replicas.
+    return result(await this.handle.execute(sql, params));
+  }
+
+  async query(sql: string, params: readonly unknown[]): Promise<IDatabaseQuery> {
+    if (params.length) return this.single(sql, params.map(bind));
+    const commands = SqlScriptSplitter.split(sql);
+    if (!commands.length) return EMPTY_DATABASE_QUERY;
+    if (commands.length === 1) return this.single(commands[0], []);
+    // A script can manage its own transaction. Session release rolls back any
+    // unfinished transaction and discards temporary tables and connection PRAGMAs.
+    return this.schedule(() => this.handle.withSession(async session => {
+      let last: IResult;
+      for (const command of commands) last = await session.execute(command);
+      return result(last!);
+    }));
+  }
+
+  async batch(statements: readonly IDatabaseStatement[]): Promise<IDatabaseQuery[]> {
+    if (!statements.length) return [];
+    const items = statements.map(batchItem);
+    return this.schedule(() => this.handle.withSession(async session => {
+      await session.execute('BEGIN IMMEDIATE');
+      const queries: IDatabaseQuery[] = [];
+      try {
+        for (const item of items) {
+          queries.push(result(await session.execute(item.sql, item.args)));
+        }
+        await session.execute('COMMIT');
+        return queries;
+      } catch (caught) {
+        // A failed commit may already have rolled back or lost its reply. Never replay a write.
+        try {
+          await session.execute('ROLLBACK');
+        } catch {
+          // safe: the session is discarded on exit. Preserve the original SQL error.
+        }
+        const error = Errors.toError(caught);
+        if (queries.length < items.length) Object.assign(error, { statementIndex: queries.length });
+        throw error;
+      }
+    }));
+  }
+
+  migrate(migrations: readonly IMigration[]): Promise<string[]> {
+    return SqlMigrationRunner.apply(this.database, migrations);
+  }
+}
+
+interface ISessionWaiter {
+  readonly name: string;
+  readonly enter: () => void;
+}
+
+/** One bounded queue per host for the addon's eight session slots. Keep competing
+ * BEGIN IMMEDIATE calls out of libuv while a writer on that database needs to commit. */
+export class VpsEmbeddedSql {
+  private readonly active = new Set<string>();
+
+  private readonly waiting: ISessionWaiter[] = [];
+
+  constructor(private readonly server: IVpsEmbeddedSql) {}
+
+  open(name: string, primary = false): VpsEmbeddedRpc {
+    const handle = primary ? this.server.database(name, { consistency: 'primary' }) : this.server.database(name);
+    return new VpsEmbeddedRpc(handle, operation => this.run(name, operation));
+  }
+
+  private async run<T>(name: string, operation: () => Promise<T>): Promise<T> {
+    if (this.active.size >= 8 || this.active.has(name)) {
+      if (this.waiting.length >= 128) throw new VpsStorageError('SQL session queue full');
+      await new Promise<void>(enter => this.waiting.push({ name, enter }));
+    } else {
+      this.active.add(name);
+    }
+    try {
+      return await operation();
+    } finally {
+      this.active.delete(name);
+      const index = this.waiting.findIndex(next => !this.active.has(next.name));
+      if (index >= 0) {
+        const [next] = this.waiting.splice(index, 1);
+        this.active.add(next.name);
+        next.enter();
+      }
+    }
+  }
+}

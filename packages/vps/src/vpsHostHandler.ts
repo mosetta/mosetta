@@ -106,29 +106,36 @@ function routeHostRequest(deps: IHostDispatcherDeps, request: Request, host: str
   return db.registryDb ? platformHost.handlePlatformRequest(request) : Promise.resolve(notFoundResponse());
 }
 
+async function hostHealth({ db, cfg, cluster, mutableObjects }: IHostDispatcherDeps): Promise<Response> {
+  const sql = await db.sqlHealth?.();
+  const ready = (!sql || (sql.local && sql.primary))
+    && (await mutableObjects?.ready().then(() => true, () => false) ?? true);
+  return Response.json(
+    {
+      ok: ready,
+      mode: 'vps',
+      ...(sql ? { embeddedSql: sql } : {}),
+      devIdp: cfg.devIdpEnabled,
+      mutableObjectsSql: Boolean(mutableObjects),
+      codeStoreRevision: mutableObjects ? 2 : 0,
+      nodeId: cluster.nodeId,
+      cluster: {
+        ...(cluster.directConfigured ? { directConfigured: true, directConnected: cluster.directConnected } : {}),
+        natsConfigured: cluster.natsConfigured,
+        natsConnected: cluster.natsConnected,
+      },
+    },
+    { status: ready ? 200 : 503, headers: { 'cache-control': 'no-store' } },
+  );
+}
+
 function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) => Promise<Response> {
-  const { cfg, db, cluster, loopback, mutableObjects } = deps;
+  const { cfg, db, loopback } = deps;
   return async (rawRequest: Request): Promise<Response> => {
     const request = normalizeExternalProto(rawRequest, cfg.scheme);
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === VPS_HEALTH_PATH) {
-      const ready = await mutableObjects?.ready().then(() => true, () => false) ?? true;
-      return Response.json(
-        {
-          ok: ready,
-          mode: 'vps',
-          devIdp: cfg.devIdpEnabled,
-          mutableObjectsSql: Boolean(mutableObjects),
-          codeStoreRevision: mutableObjects ? 2 : 0,
-          nodeId: cluster.nodeId,
-          cluster: {
-            ...(cluster.directConfigured ? { directConfigured: true, directConnected: cluster.directConnected } : {}),
-            natsConfigured: cluster.natsConfigured,
-            natsConnected: cluster.natsConnected,
-          },
-        },
-        { status: ready ? 200 : 503, headers: { 'cache-control': 'no-store' } },
-      );
+      return hostHealth(deps);
     }
     // Never dispatch requests for the retired internal endpoint to an application.
     if (url.pathname === '/__mosetta_vps_cap__') return notFoundResponse();

@@ -6,6 +6,7 @@ import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { IS3Credentials } from '@mosetta/stores';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import type { IDevIdp } from './devIdp';
+import type { IVpsEmbeddedSql } from './vpsEmbeddedSql';
 
 export const VPS_HEALTH_PATH = '/__mosetta_vps_health__';
 
@@ -120,6 +121,8 @@ export interface IVpsRuntime<TLoader extends IVpsWorkerLoader = IVpsWorkerLoader
   readonly loader: TLoader;
   /** Public network transport for guests, distinct from the host's internal fetch implementation. */
   readonly publicFetch?: (request: Request) => Promise<Response>;
+  /** Supplied and closed by the Node host after all SQL requests drain. */
+  readonly embeddedSql?: IVpsEmbeddedSql;
   readonly registryDb?: ISqlDatabase;
   readonly registryRpc?: IDatabaseRpc;
   readonly appDbPool?: IVpsNamespaceDatabasePool;

@@ -1,0 +1,47 @@
+# Last overlay after docker-compose.compact.yml. Mount a stopped, verified copy.
+services:
+  sqld:
+    profiles: [offline-source]
+    ports: !reset []
+  edge-runtime:
+    image: ${MOSETTA_SQL_IMAGE:?Set the qualified embedded-runtime image}
+    build: !reset null
+    depends_on: !reset []
+    environment:
+      MOSETTA_SQL_DIR: /data/sql
+      MOSETTA_SQL_BOOTSTRAP: "0"
+      MOSETTA_SQL_TLS_DIR: /run/sql-tls
+      SQLD_AUTH_TOKEN: ${SQLD_AUTH_TOKEN:?Dedicated SQL maintenance credential required}
+      SQLD_ADMIN_AUTH_TOKEN: ${SQLD_ADMIN_AUTH_TOKEN:?Dedicated SQL admin credential required}
+      SQLD_MAX_ACTIVE_NAMESPACES: ${SQLD_MAX_ACTIVE_NAMESPACES:-512}
+      SQLD_URL: http://localhost:18080
+      SQLD_PRIMARY_URL: http://localhost:18080
+      SQLD_NAMESPACE_URL: http://localhost:18080
+      SQLD_ADMIN_URL: http://localhost:18081
+    volumes:
+      - type: bind
+        source: ${MOSETTA_SQL_DATA:?Provide a stopped copy of the primary database}
+        target: /data/sql
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${MOSETTA_SQL_TLS:?Provide the primary TLS directory}
+        target: /run/sql-tls
+        read_only: true
+        bind: { create_host_path: false }
+    ports:
+      - "${CLUSTER_BIND_IP}:5001:5001"
+      - "${CLUSTER_BIND_IP}:5002:5002"
+    networks: !override
+      mosetta:
+        aliases: [garage, sqld]
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    stop_grace_period: 60s
+  backup:
+    depends_on: !override [edge-runtime, caddy]
+    environment:
+      SQLD_URL: http://sqld:8080
+      SQLD_PRIMARY_URL: ""
+      SQLD_NAMESPACE_URL: http://sqld:8080
+      SQLD_ADMIN_URL: http://sqld:8081
+      SQLD_SHARDS: ""

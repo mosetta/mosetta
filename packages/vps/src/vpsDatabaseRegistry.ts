@@ -6,12 +6,13 @@ import { HranaDatabaseRpc, HranaError, HranaNamespacePool, HranaShardRouter, Hra
 import { SqlRegistry } from '@mosetta/tenancy';
 import type { IManagedMediaProfile, ISqlDatabase } from '@mosetta/tenancy';
 import { VpsConfigError } from './errors';
+import { VpsEmbeddedSql } from './vpsEmbeddedSql';
 import { optStr } from './vpsEnvConfig';
 import type { IVpsEnv, IVpsNamespaceDatabasePool, IVpsResolvedConfig, IVpsRuntime } from './vpsEnvConfig';
 
 export interface IVpsDatabaseRegistryOptions {
   readonly config: IVpsResolvedConfig;
-  readonly runtime: Pick<IVpsRuntime, 'registryDb' | 'registryRpc' | 'appDbPool' | 'internalDbPool' | 'now'>;
+  readonly runtime: Pick<IVpsRuntime, 'embeddedSql' | 'registryDb' | 'registryRpc' | 'appDbPool' | 'internalDbPool' | 'now'>;
   readonly mediaProfile: IManagedMediaProfile | null;
   readonly baseFetch: typeof fetch;
   readonly now: () => number;
@@ -44,13 +45,25 @@ function resolveSqldConfig(env: IVpsEnv): ISqldConfig {
   };
 }
 
+function embeddedBackend({ runtime, config }: IVpsDatabaseRegistryOptions, sqld: ISqldConfig): VpsEmbeddedSql | undefined {
+  const { embeddedSql } = runtime;
+  if (!embeddedSql) return undefined;
+  const expected = embeddedSql.role === 'primary' ? 'primary' : 'worker';
+  if (config.env.MOSETTA_CLUSTER_ROLE !== expected || !sqld.adminUrl
+    || !optStr(config.env.SQLD_NAMESPACE_URL) || sqld.shardRouter || sqld.namespaceMode !== 'header') {
+    throw new VpsConfigError('Embedded SQL requires a matching role, namespace header and admin endpoints without shards');
+  }
+  return new VpsEmbeddedSql(embeddedSql);
+}
+
 function createNamespacePool(
   sqld: ISqldConfig,
   namespacePrefix: string,
-  baseFetch: typeof fetch,
+  options: { baseFetch: typeof fetch; local?: VpsEmbeddedSql },
 ): IVpsNamespaceDatabasePool | null {
+  const { baseFetch, local } = options;
   if (!sqld.url && !sqld.namespaceUrl && !sqld.shardRouter) return null;
-  return new HranaNamespacePool({
+  const pool = new HranaNamespacePool({
     baseUrl: sqld.url,
     namespaceBaseUrl: sqld.namespaceUrl,
     shardRouter: sqld.shardRouter ?? undefined,
@@ -61,6 +74,17 @@ function createNamespacePool(
     adminAuthToken: sqld.adminToken,
     fetchImpl: baseFetch,
   });
+  if (!local) return pool;
+  // Only the primary owns tenant connections. Replica hosts keep using the
+  // protected primary Hrana endpoint so a retired namespace cannot stay open locally.
+  return {
+    rpcFor: projectId => local.open(pool.namespaceFor(projectId)),
+    ensureRpcFor: async projectId => {
+      const { namespace } = await pool.provision(projectId);
+      return local.open(namespace);
+    },
+    deleteNamespace: projectId => pool.deleteNamespace(projectId),
+  };
 }
 
 function createMediaBackend(options: IVpsDatabaseRegistryOptions): S3MediaStorageBackend | null {
@@ -138,6 +162,9 @@ export class VpsDatabaseRegistry {
 
   readonly registryRpc: IDatabaseRpc | null;
 
+  /** Coalesce probes so a disconnected primary cannot exhaust the replica's query slots. */
+  readonly sqlHealth?: () => Promise<{ role: 'primary' | 'replica'; local: boolean; primary: boolean }>;
+
   readonly appDbPool: IVpsNamespaceDatabasePool | null;
 
   readonly internalDbPool: IVpsNamespaceDatabasePool | null;
@@ -153,17 +180,38 @@ export class VpsDatabaseRegistry {
   constructor(options: IVpsDatabaseRegistryOptions) {
     const { config, runtime, baseFetch, now } = options;
     const sqld = resolveSqldConfig(config.env);
-    this.registryDb = runtime.registryDb
-      ?? (sqld.url ? new HranaSqlDatabase({ url: sqld.url, authToken: sqld.token, fetchImpl: baseFetch }) : null);
-    this.strongRegistryDb = runtime.registryDb
-      ?? (sqld.primaryUrl && sqld.primaryUrl !== sqld.url
-        ? new HranaSqlDatabase({ url: sqld.primaryUrl, authToken: sqld.token, fetchImpl: baseFetch })
-        : this.registryDb);
-    const rpcUrl = sqld.primaryUrl ?? sqld.url;
-    this.registryRpc = runtime.registryRpc
-      ?? (rpcUrl ? new HranaDatabaseRpc({ url: rpcUrl, authToken: sqld.token, fetchImpl: baseFetch }) : null);
-    this.appDbPool = runtime.appDbPool ?? createNamespacePool(sqld, 'app-', baseFetch);
-    this.internalDbPool = runtime.internalDbPool ?? createNamespacePool(sqld, 'internal-', baseFetch);
+    const sql = embeddedBackend(options, sqld);
+    if (sql) {
+      const strong = sql.open('default', true);
+      this.registryDb = sql.open('default').database;
+      this.strongRegistryDb = strong.database;
+      this.registryRpc = strong;
+      const role = runtime.embeddedSql!.role;
+      const probe = (db: ISqlDatabase) => db.prepare('select 1 as alive').first<{ alive: number }>()
+        .then(row => row?.alive === 1, () => false);
+      const health = async () => {
+        const local = probe(this.registryDb!);
+        const primary = role === 'primary' ? local : probe(this.strongRegistryDb!);
+        return { role, local: await local, primary: await primary };
+      };
+      let active: ReturnType<typeof health> | undefined;
+      this.sqlHealth = () => active ??= health().finally(() => {
+        active = undefined;
+      });
+    } else {
+      this.registryDb = runtime.registryDb
+        ?? (sqld.url ? new HranaSqlDatabase({ url: sqld.url, authToken: sqld.token, fetchImpl: baseFetch }) : null);
+      this.strongRegistryDb = runtime.registryDb
+        ?? (sqld.primaryUrl && sqld.primaryUrl !== sqld.url
+          ? new HranaSqlDatabase({ url: sqld.primaryUrl, authToken: sqld.token, fetchImpl: baseFetch })
+          : this.registryDb);
+      const rpcUrl = sqld.primaryUrl ?? sqld.url;
+      this.registryRpc = runtime.registryRpc
+        ?? (rpcUrl ? new HranaDatabaseRpc({ url: rpcUrl, authToken: sqld.token, fetchImpl: baseFetch }) : null);
+    }
+    const pools = { baseFetch, local: config.env.MOSETTA_CLUSTER_ROLE === 'primary' ? sql : undefined };
+    this.appDbPool = runtime.appDbPool ?? createNamespacePool(sqld, 'app-', pools);
+    this.internalDbPool = runtime.internalDbPool ?? createNamespacePool(sqld, 'internal-', pools);
     this.s3MediaBackend = createMediaBackend(options);
     this.explicitCabinetProject = optStr(config.env.CABINET_PROJECT);
     this.now = now;
