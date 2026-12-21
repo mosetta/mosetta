@@ -1,0 +1,64 @@
+diff --git a/libsql-server/src/connection/legacy.rs b/libsql-server/src/connection/legacy.rs
+index ae5addd..b319c46 100644
+--- a/libsql-server/src/connection/legacy.rs
++++ b/libsql-server/src/connection/legacy.rs
+@@ -358,10 +358,9 @@ where
+                 )?;
+                 Ok((conn, id))
+             }
+         })
+-        .await
+-        .unwrap()?;
++        .await??;
+
+         let inner = Arc::new(Mutex::new(conn));
+
+         connection_manager.register_connection(&inner, id);
+@@ -375,11 +374,9 @@ where
+         ctx: RequestContext,
+         builder: B,
+     ) -> Result<B> {
+         let inner = self.inner.clone();
+-        let config = tokio::task::spawn_blocking(move || inner.lock().config())
+-            .await
+-            .unwrap();
++        let config = tokio::task::spawn_blocking(move || inner.lock().config()).await?;
+         check_program_auth(&ctx, &pgm, &config).await?;
+         let conn = self.inner.clone();
+         CoreConnection::run_async(conn, pgm, builder).await
+     }
+@@ -411,11 +408,9 @@ where
+     ) -> Result<crate::Result<DescribeResponse>> {
+         DESCRIBE_COUNT.increment(1);
+         check_describe_auth(ctx)?;
+         let conn = self.inner.clone();
+-        let res = tokio::task::spawn_blocking(move || conn.lock().describe(&sql))
+-            .await
+-            .unwrap();
++        let res = tokio::task::spawn_blocking(move || conn.lock().describe(&sql)).await?;
+
+         Ok(res)
+     }
+
+@@ -424,19 +419,15 @@ where
+     }
+
+     async fn checkpoint(&self) -> Result<()> {
+         let conn = self.inner.clone();
+-        tokio::task::spawn_blocking(move || conn.lock().checkpoint())
+-            .await
+-            .unwrap()?;
++        tokio::task::spawn_blocking(move || conn.lock().checkpoint()).await??;
+         Ok(())
+     }
+
+     async fn vacuum_if_needed(&self) -> Result<()> {
+         let conn = self.inner.clone();
+-        tokio::task::spawn_blocking(move || conn.lock().vacuum_if_needed())
+-            .await
+-            .unwrap()?;
++        tokio::task::spawn_blocking(move || conn.lock().vacuum_if_needed()).await??;
+         Ok(())
+     }
+
+     fn diagnostics(&self) -> String {

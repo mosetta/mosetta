@@ -1,0 +1,23 @@
+{
+  "name": "@mosetta/sql",
+  "version": "0.0.1",
+  "description": "Experimental embedded libSQL server for Node.js with typed queries, scoped sessions and local replication.",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/sql"
+  },
+  "engines": { "node": ">=22.18" },
+  "exports": { ".": "./src/sql.mjs" },
+  "types": "./src/sql.d.mts",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "native:check": "bash native/build.sh check",
+    "native:build": "bash native/build.sh release"
+  },
+  "publishConfig": { "access": "public" },
+  "files": ["src", "native", "README.md"]
+}

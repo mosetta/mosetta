@@ -1,0 +1,78 @@
+name: Build and verify embedded sqld
+on:
+  push:
+    paths:
+      - 'packages/sql/**'
+      - '.github/workflows/build-sql.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/sql
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - uses: actions/cache@v5
+        id: addon
+        with:
+          path: ${{ runner.temp }}/sql-native/${{ matrix.arch }}
+          key: sqld-v1-${{ matrix.arch }}-${{ hashFiles('packages/sql/native/**', '!packages/sql/native/README.md', '.github/workflows/build-sql.yml') }}
+      - name: Check pinned revision and patch series for a cached build
+        if: steps.addon.outputs.cache-hit == 'true'
+        run: bash native/build.sh check
+      - uses: docker/setup-buildx-action@v3
+        if: steps.addon.outputs.cache-hit != 'true'
+      - name: Compile the Node-API addon on the target architecture
+        if: steps.addon.outputs.cache-hit != 'true'
+        run: |
+          docker buildx build --target sql-native --output "type=local,dest=$RUNNER_TEMP/sql-native" \
+            -f native/Dockerfile .
+      - name: Verify the binary and run the native tests
+        run: |
+          cd "$RUNNER_TEMP/sql-native/${{ matrix.arch }}"
+          test -s libsql-notices.txt
+          sha256sum sqld.node | cmp - sqld.node.sha256
+          sha256sum --check sqld.node.sha256
+          export MOSETTA_SQL_BINARY="$PWD/sqld.node"
+          export MOSETTA_SQL_SHA256="$(cut -d' ' -f1 sqld.node.sha256)"
+          echo "MOSETTA_SQL_BINARY=$MOSETTA_SQL_BINARY" >> "$GITHUB_ENV"
+          echo "MOSETTA_SQL_SHA256=$MOSETTA_SQL_SHA256" >> "$GITHUB_ENV"
+          echo "$MOSETTA_SQL_SHA256  sqld.node (${{ matrix.arch }})" | tee -a "$GITHUB_STEP_SUMMARY"
+          cd "$GITHUB_WORKSPACE/packages/sql"
+          node --test --test-concurrency=1 test/*.test.mjs
+      - name: Test the package archive outside the workspace
+        run: bash test/archive.sh
+      - name: Check upgrade and reverse compatibility on disposable data
+        run: bash test/upgrade.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sqld-${{ matrix.arch }}
+          path: ${{ runner.temp }}/sql-native/
+          retention-days: 14
+          if-no-files-found: error

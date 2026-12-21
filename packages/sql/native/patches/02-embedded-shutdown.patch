@@ -1,0 +1,25 @@
+diff --git a/libsql-server/src/lib.rs b/libsql-server/src/lib.rs
+index 8abc19e..16a76a5 100644
+--- a/libsql-server/src/lib.rs
++++ b/libsql-server/src/lib.rs
+@@ -693,6 +693,7 @@ where
+             ));
+         }
+
++        let embedded = local.is_some();
+         let shutdown_timeout = self.shutdown_timeout.clone();
+         let shutdown = self.shutdown.clone();
+         let service_shutdown = Arc::new(Notify::new());
+@@ -788,6 +789,12 @@ where
+                     Ok(Ok(())) =>  {
+                         tracing::info!("sqld was shutdown gracefully. Bye!");
+                     }
++                    Ok(Err(e)) if embedded => {
++                        return Err(anyhow::Error::from(e).context("embedded sqld shutdown failed"));
++                    }
++                    Err(_) if embedded => {
++                        anyhow::bail!("embedded sqld shutdown timed out");
++                    }
+                     Ok(Err(e)) => {
+                         tracing::error!("failed to shutdown gracefully: {}", e);
+                         std::process::exit(1);

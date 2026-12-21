@@ -1,0 +1,125 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { resolve } from 'node:path';
+import { loadBinding } from './binary.mjs';
+
+const scope = new AsyncLocalStorage();
+
+function validateName(name) {
+  // Names map to filesystem components. Keep the same identity on case-insensitive hosts.
+  if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,127}$/.test(name)) {
+    throw new TypeError('Invalid database name');
+  }
+}
+
+function query(binding, name, sql, args, slot) {
+  if (typeof sql !== 'string' || !sql.trim() || sql.includes('\0') || !Array.isArray(args)) {
+    throw new TypeError('Expected one SQL statement and a positional argument array');
+  }
+  return slot === undefined ? binding.query(name, sql, args) : binding.query(name, sql, args, '', slot);
+}
+
+// A lease lasts for exactly one callback. A fresh connection prevents state
+// (temporary tables, PRAGMAs or a transaction) leaking to the next caller.
+async function useSession(binding, name, slot, callback) {
+  let open = true;
+  let active;
+  const session = Object.freeze({
+    async execute(sql, args = []) {
+      if (!open) throw new Error('SQL session closed');
+      if (active) throw new Error('Await the previous SQL statement before starting another');
+      try {
+        active = query(binding, name, sql, args, slot);
+        return await active;
+      } finally {
+        active = undefined;
+      }
+    },
+  });
+  try {
+    return await callback(session);
+  } finally {
+    open = false;
+    try {
+      if (active) await active;
+    } finally {
+      binding.release(slot);
+    }
+  }
+}
+
+export async function createServer({
+  path, binary = process.env.MOSETTA_SQL_BINARY, sha256 = process.env.MOSETTA_SQL_SHA256,
+  listen = false, primaryPort = 0, shutdownTimeoutMs = 30_000,
+} = {}) {
+  if (typeof path !== 'string' || !path.trim() || path.includes('\0')) throw new TypeError('SQL path required');
+  if (typeof listen !== 'boolean' || !Number.isInteger(primaryPort) || primaryPort < 0 ||
+      primaryPort > 65535 || (primaryPort && listen)) throw new TypeError('Invalid replication configuration');
+  if (!Number.isInteger(shutdownTimeoutMs) || shutdownTimeoutMs < 0 || shutdownTimeoutMs > 0xffffffff) {
+    throw new TypeError('Invalid shutdown timeout');
+  }
+  const binding = loadBinding(binary, sha256);
+  const port = binding.start(resolve(path), primaryPort, listen, shutdownTimeoutMs);
+  const free = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
+  const pending = new Set();
+  const creating = new Set();
+  let closing;
+
+  function submit(operation) {
+    if (closing) return Promise.reject(new Error('SQL server closed'));
+    if (pending.size >= 128) return Promise.reject(new Error('SQL request limit reached'));
+    // Register the operation before running any user callback.
+    const job = Promise.resolve().then(operation);
+    pending.add(job);
+    const done = () => pending.delete(job);
+    job.then(done, done);
+    return job;
+  }
+
+  function database(name) {
+    validateName(name);
+    return Object.freeze({
+      execute(sql, args = []) {
+        return submit(() => query(binding, name, sql, args));
+      },
+      withSession(callback) {
+        return submit(async () => {
+          if (typeof callback !== 'function') throw new TypeError('Session callback required');
+          const slot = free.values().next().value;
+          if (slot === undefined) throw new Error('SQL session limit reached');
+          free.delete(slot);
+          try {
+            return await scope.run(pending, () => useSession(binding, name, slot, callback));
+          } finally {
+            free.add(slot);
+          }
+        });
+      },
+    });
+  }
+
+  return Object.freeze({
+    port,
+    database,
+    createDatabase(name) {
+      return submit(async () => {
+        validateName(name);
+        if (primaryPort) throw new Error('Create databases on the primary');
+        if (creating.has(name)) throw new Error('Database creation in progress');
+        creating.add(name);
+        try {
+          await binding.create(name);
+          return database(name);
+        } finally {
+          creating.delete(name);
+        }
+      });
+    },
+    close() {
+      if (scope.getStore() === pending) return Promise.reject(new Error('Close the server outside its session'));
+      closing ??= Promise.allSettled([...pending]).then(() => {
+        if (binding.stop() !== 0) throw new Error('SQL shutdown failed. Restart Node before reopening storage');
+      });
+      return closing;
+    },
+  });
+}

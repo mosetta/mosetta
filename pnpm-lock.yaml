@@ -842,6 +842,8 @@ importers:
         specifier: '*'
         version: 5.9.3
 
+  packages/sql: {}
+
   packages/sqlite-http:
     dependencies:
       '@mosetta/core':

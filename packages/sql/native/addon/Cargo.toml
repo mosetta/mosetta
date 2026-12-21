@@ -1,0 +1,23 @@
+[package]
+name = "mosetta-sqld-lab"
+edition = "2021"
+version = "0.0.1"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1"
+hyper = { version = "0.14", features = ["client"] }
+libc = "0.2"
+libsql-server = { path = "../upstream/libsql-server" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "time", "macros"] }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+opt-level = 2
+codegen-units = 16

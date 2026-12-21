@@ -1,0 +1,282 @@
+diff --git a/libsql-server/src/http/user/mod.rs b/libsql-server/src/http/user/mod.rs
+index 1575a35..d87b2b4 100644
+--- a/libsql-server/src/http/user/mod.rs
++++ b/libsql-server/src/http/user/mod.rs
+@@ -242,6 +242,110 @@ pub(crate) struct AppState {
+     primary_url: Option<String>,
+ }
+
++/// Local SQL entry point using the same credential extractor and executor as Hrana.
++#[derive(Clone)]
++pub struct LocalSql {
++    state: AppState,
++    idle: Option<crate::utils::services::idle_shutdown::IdleKicker>,
++}
++
++/// A session belongs to one caller and one namespace. Drop it to close the connection.
++pub struct LocalSession {
++    host: LocalSql,
++    namespace: String,
++    authorization: Option<String>,
++    db: Option<(Arc<()>, crate::database::Connection)>,
++}
++
++impl LocalSession {
++    pub async fn execute(&mut self, stmt: crate::Stmt) -> anyhow::Result<crate::StmtResult> {
++        self.host
++            .run(
++                &self.namespace,
++                self.authorization.as_deref(),
++                stmt,
++                &mut self.db,
++            )
++            .await
++    }
++}
++
++impl LocalSql {
++    /// Trusted host operation. Never overwrite an existing namespace configuration.
++    pub async fn create(&self, namespace: &str) -> anyhow::Result<()> {
++        use crate::namespace::{NamespaceName, RestoreOption};
++        let name = NamespaceName::from_string(namespace.to_owned())?;
++        anyhow::ensure!(
++            !self.state.namespaces.exists(&name).await,
++            "database already exists"
++        );
++        self.state
++            .namespaces
++            .create(name, RestoreOption::Latest, Default::default())
++            .await?;
++        Ok(())
++    }
++
++    pub fn session(&self, namespace: String, authorization: Option<String>) -> LocalSession {
++        LocalSession {
++            host: self.clone(),
++            namespace,
++            authorization,
++            db: None,
++        }
++    }
++
++    pub async fn execute(
++        &self,
++        namespace: &str,
++        authorization: Option<&str>,
++        stmt: crate::Stmt,
++    ) -> anyhow::Result<crate::StmtResult> {
++        self.run(namespace, authorization, stmt, &mut None).await
++    }
++
++    async fn run(
++        &self,
++        namespace: &str,
++        authorization: Option<&str>,
++        stmt: crate::Stmt,
++        cached: &mut Option<(Arc<()>, crate::database::Connection)>,
++    ) -> anyhow::Result<crate::StmtResult> {
++        anyhow::ensure!(
++            !self.state.disable_namespaces || namespace == "default",
++            "named databases disabled"
++        );
++        if let Some(idle) = &self.idle {
++            idle.kick();
++        }
++        // Reuse the production extractor including per-namespace JWT overrides.
++        // No network request or encoded HTTP body is created.
++        let (mut parts, _) = Request::new(()).into_parts();
++        parts.headers.insert("x-namespace", namespace.parse()?);
++        if let Some(value) = authorization {
++            parts.headers.insert(header::AUTHORIZATION, value.parse()?);
++        }
++        let ctx = RequestContext::from_request_parts(&mut parts, &self.state).await?;
++        let (factory, incarnation) = self
++            .state
++            .namespaces
++            .with_authenticated(ctx.namespace().clone(), ctx.auth().clone(), |ns| {
++                (ns.db.connection_maker(), ns.incarnation.clone())
++            })
++            .await?;
++        let query =
++            hrana::stmt::proto_stmt_to_query(&stmt, &Default::default(), hrana::Version::Hrana2)?;
++        let db = match cached {
++            Some((original, db)) => {
++                anyhow::ensure!(Arc::ptr_eq(original, &incarnation), "session expired");
++                db
++            }
++            None => &mut cached.insert((incarnation, factory.create().await?)).1,
++        };
++        hrana::stmt::execute_stmt(db, ctx, query, stmt.replication_index).await
++    }
++}
++
+ pub struct UserApi<A, P, S> {
+     pub user_auth_strategy: Auth,
+     pub http_acceptor: Option<A>,
+@@ -264,7 +368,11 @@ where
+     P: Proxy,
+     S: ReplicationLog,
+ {
+-    pub fn configure(self, task_manager: &mut TaskManager) -> Arc<hrana::http::Server> {
++    pub fn configure(
++        self,
++        task_manager: &mut TaskManager,
++        local: Option<crate::LocalSender>,
++    ) -> Arc<hrana::http::Server> {
+         let (hrana_accept_tx, hrana_accept_rx) = mpsc::channel(8);
+         let (hrana_upgrade_tx, hrana_upgrade_rx) = mpsc::channel(8);
+         let hrana_http_srv = Arc::new(hrana::http::Server::new(self.self_url.clone()));
+@@ -310,18 +418,24 @@ where
+             });
+         }
+
+-        if let Some(acceptor) = self.http_acceptor {
+-            let state = AppState {
+-                user_auth_strategy: self.user_auth_strategy,
+-                upgrade_tx: hrana_upgrade_tx,
+-                hrana_http_srv: hrana_http_srv.clone(),
+-                enable_console: self.enable_console,
+-                namespaces: self.namespaces,
+-                disable_default_namespace: self.disable_default_namespace,
+-                disable_namespaces: self.disable_namespaces,
+-                primary_url: self.primary_url.clone(),
+-            };
++        let state = AppState {
++            user_auth_strategy: self.user_auth_strategy,
++            upgrade_tx: hrana_upgrade_tx,
++            hrana_http_srv: hrana_http_srv.clone(),
++            enable_console: self.enable_console,
++            namespaces: self.namespaces,
++            disable_default_namespace: self.disable_default_namespace,
++            disable_namespaces: self.disable_namespaces,
++            primary_url: self.primary_url.clone(),
++        };
+
++        if let Some(ready) = local {
++            let _ = ready.send(LocalSql {
++                state: state.clone(),
++                idle: self.idle_shutdown_kicker.clone().map(|k| k.into_kicker()),
++            });
++        }
++        if let Some(acceptor) = self.http_acceptor {
+             macro_rules! handle_hrana {
+                 ($endpoint:expr, $version:expr, $encoding:expr,) => {{
+                     async fn handle_hrana(
+diff --git a/libsql-server/src/lib.rs b/libsql-server/src/lib.rs
+index 1642ad9..8abc19e 100644
+--- a/libsql-server/src/lib.rs
++++ b/libsql-server/src/lib.rs
+@@ -62,6 +62,10 @@ use self::net::AddrIncoming;
+ use self::replication::script_backup_manager::{CommandHandler, ScriptBackupManager};
+ use self::schema::SchedulerHandle;
+
++pub use hrana::proto::{Stmt, StmtResult, Value as SqlValue};
++pub use http::user::{LocalSession, LocalSql};
++type LocalSender = tokio::sync::oneshot::Sender<LocalSql>;
++
+ pub mod admin_shell;
+ pub mod auth;
+ mod broadcaster;
+@@ -275,7 +279,7 @@ where
+     S: ReplicationLog,
+     C: Connector,
+ {
+-    fn configure(mut self, task_manager: &mut TaskManager) {
++    fn configure(mut self, task_manager: &mut TaskManager, local: Option<LocalSender>) {
+         let user_http = UserApi {
+             http_acceptor: self.user_api_config.http_acceptor,
+             hrana_ws_acceptor: self.user_api_config.hrana_ws_acceptor,
+@@ -292,7 +296,7 @@ where
+             primary_url: self.user_api_config.primary_url,
+         };
+
+-        let user_http_service = user_http.configure(task_manager);
++        let user_http_service = user_http.configure(task_manager, local);
+
+         if let Some(AdminApiConfig {
+             acceptor,
+@@ -532,7 +536,16 @@ where
+         }
+     }
+
+-    pub async fn start(mut self) -> anyhow::Result<()> {
++    pub async fn start(self) -> anyhow::Result<()> {
++        self.start_inner(None).await
++    }
++
++    /// Hand a typed query interface to the host without exposing raw SQLite handles.
++    pub async fn start_local(self, ready: LocalSender) -> anyhow::Result<()> {
++        self.start_inner(Some(ready)).await
++    }
++
++    async fn start_inner(mut self, local: Option<LocalSender>) -> anyhow::Result<()> {
+         static INIT: std::sync::Once = std::sync::Once::new();
+         let mut task_manager = TaskManager::new();
+
+@@ -736,7 +749,7 @@ where
+                     replication_svc,
+                     user_auth_strategy.clone(),
+                 )
+-                .configure(&mut task_manager);
++                .configure(&mut task_manager, local);
+             }
+             DatabaseKind::Replica => {
+                 let (channel, uri) = client_config.clone().unwrap();
+@@ -756,7 +769,7 @@ where
+                     replication_svc,
+                     user_auth_strategy,
+                 )
+-                .configure(&mut task_manager);
++                .configure(&mut task_manager, local);
+             }
+         };
+
+diff --git a/libsql-server/src/namespace/configurator/primary.rs b/libsql-server/src/namespace/configurator/primary.rs
+index f68405f..3637621 100644
+--- a/libsql-server/src/namespace/configurator/primary.rs
++++ b/libsql-server/src/namespace/configurator/primary.rs
+@@ -102,6 +102,7 @@ impl PrimaryConfigurator {
+         tracing::debug!("Done making new primary");
+
+         Ok(Namespace {
++            incarnation: Default::default(),
+             tasks: join_set,
+             db: Database::Primary(PrimaryDatabase {
+                 wal_wrapper,
+diff --git a/libsql-server/src/namespace/configurator/replica.rs b/libsql-server/src/namespace/configurator/replica.rs
+index b1a108a..33b178b 100644
+--- a/libsql-server/src/namespace/configurator/replica.rs
++++ b/libsql-server/src/namespace/configurator/replica.rs
+@@ -268,6 +268,7 @@ impl ConfigureNamespace for ReplicaConfigurator {
+             ));
+
+             Ok(Namespace {
++                incarnation: Default::default(),
+                 tasks: join_set,
+                 db: Database::Replica(ReplicaDatabase { connection_maker }),
+                 name: name.clone(),
+diff --git a/libsql-server/src/namespace/configurator/schema.rs b/libsql-server/src/namespace/configurator/schema.rs
+index 275fd71..9e4f6d2 100644
+--- a/libsql-server/src/namespace/configurator/schema.rs
++++ b/libsql-server/src/namespace/configurator/schema.rs
+@@ -73,6 +73,7 @@ impl ConfigureNamespace for SchemaConfigurator {
+             .await?;
+
+             Ok(Namespace {
++                incarnation: Default::default(),
+                 db: Database::Schema(SchemaDatabase::new(
+                     self.migration_scheduler.clone(),
+                     name.clone(),
+diff --git a/libsql-server/src/namespace/mod.rs b/libsql-server/src/namespace/mod.rs
+index ec45b50..4a89a90 100644
+--- a/libsql-server/src/namespace/mod.rs
++++ b/libsql-server/src/namespace/mod.rs
+@@ -58,6 +58,8 @@ pub enum NamespaceBottomlessDbIdInit {
+ /// A namespace isolates the resources pertaining to a database of type T
+ #[derive(Debug)]
+ pub struct Namespace {
++    /// New identity for each loaded database, even if its name was reused.
++    pub(crate) incarnation: Arc<()>,
+     pub db: Database,
+     name: NamespaceName,
+     /// The set of tasks associated with this namespace
