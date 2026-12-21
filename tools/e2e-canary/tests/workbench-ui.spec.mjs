@@ -1140,8 +1140,9 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
           const buttonBounds = await button.boundingBox();
           expect(buttonBounds.x + buttonBounds.width).toBeLessThanOrEqual(chatBounds.x + chatBounds.width);
           expect(await button.evaluate((element) => {
+            const target = element.querySelector('span') ?? element;
             const label = document.createRange();
-            label.selectNodeContents(element);
+            label.selectNodeContents(target);
             return label.getClientRects().length;
           })).toBe(1);
         }
