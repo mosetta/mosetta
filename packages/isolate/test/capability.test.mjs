@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { capability, IsolatePool } from '@mosetta/isolate';
-import { capability as loaderCapability, WorkerdLoader } from '@mosetta/isolate/loader';
+import { capability as loaderCapability, createLoader } from '@mosetta/isolate/loader';
 
-const binary = process.env.MOSETTA_WORKERD_BINARY;
-const sha256 = process.env.MOSETTA_WORKERD_SHA256;
-const native = binary || sha256 ? test : test.skip;
-const options = { binary, sha256, processes: 1, timeoutMs: 10000, debug: process.env.WORKERD_TEST_DEBUG === '1' };
+import { eachEngine } from './engines.mjs';
+
+const defaults = { processes: 1, timeoutMs: 10000, debug: process.env.WORKERD_TEST_DEBUG === '1' };
 const request = (path, init) => new Request('https://notes.invalid/' + path, init);
 
 test('capability rejects empty, non-callable and reserved methods before loading workerd', () => {
@@ -19,8 +18,8 @@ test('capability rejects empty, non-callable and reserved methods before loading
   }
 });
 
-native('explicit host methods work through call, batch and fetch', async (t) => {
-  const pool = new IsolatePool(options);
+eachEngine('explicit host methods work through call, batch and fetch', async (options, t) => {
+  const pool = new IsolatePool({ ...defaults, ...options });
   t.after(() => pool.dispose());
   const writes = [];
   let failures = 0;
@@ -71,8 +70,8 @@ native('explicit host methods work through call, batch and fetch', async (t) => 
   assert.equal(pool.snapshot().grants, 0);
 });
 
-native('a fetch capability forwards a Request and returns the host Response', async (t) => {
-  const pool = new IsolatePool(options);
+eachEngine('a fetch capability forwards a Request and returns the host Response', async (options, t) => {
+  const pool = new IsolatePool({ ...defaults, ...options });
   t.after(() => pool.dispose());
   const received = [];
   const service = capability({
@@ -93,8 +92,8 @@ native('a fetch capability forwards a Request and returns the host Response', as
   assert.equal(pool.snapshot().grants, 0);
 });
 
-native('warm loader grants are per request and never inferred from binding names', async (t) => {
-  const loader = new WorkerdLoader(options);
+eachEngine('warm loader grants are per request and never inferred from binding names', async (options, t) => {
+  const loader = createLoader({ ...defaults, ...options });
   t.after(() => loader.dispose());
   const stub = loader.get('shared', () => ({
     mainModule: 'worker.js',
@@ -157,8 +156,8 @@ native('warm loader grants are per request and never inferred from binding names
   assert.equal(loader.activeCapabilityCount, 0);
 });
 
-native('selected notifications submitted at return are drained without extending access after EOF', async (t) => {
-  const loader = new WorkerdLoader({ ...options, flushBindings: ['audit'] });
+eachEngine('selected notifications submitted at return are drained without extending access after EOF', async (options, t) => {
+  const loader = createLoader({ ...defaults, ...options, flushBindings: ['audit'] });
   t.after(() => loader.dispose());
   const stub = loader.get('notifications', () => ({
     mainModule: 'worker.js',
@@ -192,8 +191,8 @@ native('selected notifications submitted at return are drained without extending
   assert.equal(events.length, 10);
 });
 
-native('a host binding policy narrows an explicit token and cannot expose unrelated methods', async (t) => {
-  const loader = new WorkerdLoader({ ...options, bindingMethods: (key) => (key === 'data' ? ['read'] : null) });
+eachEngine('a host binding policy narrows an explicit token and cannot expose unrelated methods', async (options, t) => {
+  const loader = createLoader({ ...defaults, ...options, bindingMethods: (key) => (key === 'data' ? ['read'] : null) });
   t.after(() => loader.dispose());
   let writes = 0;
   const data = capability({ read: () => 'ok', write: () => ++writes });

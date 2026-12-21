@@ -1,3 +1,5 @@
+import { createMosettaLoader, createPublicFetch, resolveEngine } from '@mosetta/node-host';
+import type { TIsolateEngine } from '@mosetta/node-host';
 import net from 'node:net';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import {
@@ -57,7 +59,8 @@ export type { IIntersectionLimits, TIntersectionLimitCode } from './limits';
 export { NodeWorkerLoader } from './isolateLoader';
 export type { INodeWorkerLoaderOptions } from './isolateLoader';
 export type { IDevLoaderSettings, IManagedDevLoader } from './devServerLoader';
-export { renderIsolateWorkerSource } from './isolateWorkerSource';
+export { openLocalDevProfile } from './devProfile';
+export { resolveEngine as resolveDevEngine } from '@mosetta/node-host';
 export { NodeProjectDatabase, openNodeSqlStorage, splitSqlStatements } from './nodeSqlStorage';
 export { NodeProjectDatabaseRegistry } from './nodeProjectDatabaseRegistry';
 export type { ISqlCursor, ISqlStorage } from './nodeSqlStorage';
@@ -96,6 +99,8 @@ export interface ICreateDevRuntimeOptions extends Omit<IDevRuntimeOptions, 'load
 
 export interface IStartDevServerOptions extends Omit<IDevServerOptions, 'loader'> {
   readonly loader?: IWorkerLoader;
+  /** Omit for the programmatic Node default. An injected loader takes precedence. */
+  readonly engine?: TIsolateEngine;
   /** The server owns a loader returned by this factory. A supplied loader remains caller-owned. */
   readonly createLoader?: (settings: IDevLoaderSettings) => IManagedDevLoader;
   readonly limits?: Partial<IIntersectionLimits>;
@@ -246,7 +251,21 @@ export function probePort(port: number, host = '127.0.0.1'): Promise<boolean> {
   });
 }
 
-/** Starts the Node HTTP host. The CLI supplies the native loader factory from its own installation. */
+function createServerLoader(
+  options: IStartDevServerOptions,
+  effectiveLimits: Partial<IIntersectionLimits>,
+  handleLimitViolation: ReturnType<typeof createLimitViolationHandler>,
+) {
+  const engine = options.createLoader ? undefined : resolveEngine(options.engine ?? 'node');
+  const createLoader = options.createLoader ?? (engine === 'workerd' ? createMosettaLoader : undefined);
+  const loader: IManagedDevLoader = createLoader
+    ? createLoader(devLoaderSettings(effectiveLimits, options.loaderOptions?.maxWarmIsolates, handleLimitViolation))
+    : new NodeWorkerLoader({ ...options.loaderOptions, limits: effectiveLimits, onLimitViolation: handleLimitViolation });
+  const publicFetch = options.publicFetch ?? (options.engine && engine ? createPublicFetch() : undefined);
+  return { loader, publicFetch };
+}
+
+/** Starts the Node HTTP host. Explicit engine selection uses the same public network transport on all hosts. */
 export async function startDevServer(options: IStartDevServerOptions): Promise<IDevServerHandle> {
   const host = options.host ?? '127.0.0.1';
   const portOrigins = options.port > 0
@@ -261,12 +280,10 @@ export async function startDevServer(options: IStartDevServerOptions): Promise<I
   });
   const settings = { ...options, limits: effectiveLimits, onLimitViolation: handleLimitViolation };
   if (options.loader) return startNodeDevServer({ ...settings, loader: options.loader });
-  const loader: IManagedDevLoader = options.createLoader
-    ? options.createLoader(devLoaderSettings(effectiveLimits, options.loaderOptions?.maxWarmIsolates, handleLimitViolation))
-    : new NodeWorkerLoader({ ...options.loaderOptions, limits: effectiveLimits, onLimitViolation: handleLimitViolation });
+  const { loader, publicFetch } = createServerLoader(options, effectiveLimits, handleLimitViolation);
   try {
     await loader.ready?.();
-    const handle = await startNodeDevServer({ ...settings, loader });
+    const handle = await startNodeDevServer({ ...settings, loader, publicFetch });
     let closing: Promise<void> | undefined;
     return {
       port: handle.port,

@@ -1,9 +1,12 @@
 # @mosetta/dev-runtime
 
-Node hosts the Mosetta development server and its local storage. The CLI uses workerd for
-application code by default. Select `mosetta dev --runtime node` for the worker-thread profile.
+The CLI defaults to `--runtime auto`. The host selects workerd on supported systems and
+Node worker threads elsewhere, including Windows. Both use local SQLite through
+`@mosetta/sql/sqlite`, preserving existing project databases. The Node engine is for
+trusted local code only. Its limits are approximate.
 
-- `NodeWorkerLoader`: implements `IWorkerLoader` over `node:worker_threads` with LRU warm-worker pooling, `MessagePort` capability RPC + streaming SSE, and portable Cloudflare Workers and VPS intersection limits (`128 MB` heap cap, `50 ms` active CPU per request, `30 s` wall timeout, `50` external subrequests, blocked `node:*`/`cloudflare:*`/`deno:*` imports, read-only `process.env.NODE_ENV`, blocked runtime WebAssembly compilation, SSRF guard).
+- `NodeWorkerLoader` adapts the portable engine in `@mosetta/isolate` to existing dev diagnostics.
+- `openLocalDevProfile` owns the writer lock, store registry and one-time browser login file.
 - `startDevServer`: single-port `node:http` dev server with `node:sqlite`-backed local content, project memory, secrets, app `DATABASE`, static/S3 serving, echo translator, and SSE live reload.
 
 `mosetta import <file.tar.gz> --local --root <checkout>` installs an archive in a separate
@@ -19,7 +22,7 @@ programmatic entry points also use `NodeWorkerLoader` when given no executor. A 
 supply an `IWorkerLoader` to `createDevRuntime`, `createMemoryDevRuntime` or `startDevServer`.
 The caller owns an injected loader, including cleanup if startup fails.
 
-The CLI passes `createLoader` and `publicFetch` to `startDevServer`. The server waits for the
+The CLI passes the selected engine to `startDevServer`. The server uses `@mosetta/node-host` for binding policy and public HTTP. The server waits for the
 loader to become ready before binding the port and disposes it on failure or close. Native
 execution needs an executable and temporary Unix sockets. CPU, memory, wall-clock and
 subrequest limits feed the same diagnostics as the Node profile. Native V8 memory limits

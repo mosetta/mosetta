@@ -3,7 +3,7 @@
 The `mosetta` command: a development server and the build of a deployable tile palette.
 
 ```
-mosetta dev   [--root <dir>] [--port <n>] [--runtime workerd|node] [--write] [--no-typecheck]
+mosetta dev   [--root <dir>] [--port <n>] [--runtime auto|workerd|node] [--write] [--no-typecheck]
 mosetta build [--root <dir>] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>]
 mosetta add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles] [--no-test]
 mosetta push  [--root <dir>] [--target <name>] [--dry-run] [--draft]
@@ -16,11 +16,13 @@ mosetta version <patch|minor|major> [--package <brand|name>]
 ```
 
 - `dev` uses Node to serve static assets, local SQLite, content and live reload on one port.
-  Application code runs in workerd. [Install a verified build](../node-host/README.md) or set `MOSETTA_WORKERD_BINARY` and
-  `MOSETTA_WORKERD_SHA256` together. Linux also requires the matching `.guard` executable
-  beside the binary. Startup fails if workerd cannot be verified or started.
-  Use `--runtime node` to select Node worker threads explicitly. The flag overrides
-  `MOSETTA_DEV_RUNTIME`, which accepts `workerd` or `node`.
+  Use Node.js 24 and install with optional dependencies enabled. The default `auto` uses
+  verified workerd binaries on Linux (glibc x64/arm64) and Apple silicon. Windows and
+  other unsupported hosts run trusted local code in Node worker threads. This mode has
+  approximate resource limits and must only be used with trusted code.
+  `--runtime auto|workerd|node` overrides `MOSETTA_DEV_RUNTIME`. A missing, corrupt or
+  broken native executable on a supported host stops startup. To run a custom workerd,
+  set `MOSETTA_WORKERD_BINARY` and `MOSETTA_WORKERD_SHA256` together.
   The workerd profile checks literal imports in private modules and warns on direct reads
   such as `process.env.API_KEY`. Host environment variables are unavailable in the guest.
   Supply application secrets through `SECRETS_TOKEN`.

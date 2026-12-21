@@ -15,7 +15,7 @@ import { packageDirOf, PackagesResolver } from '../../build/src/packagesResolver
 import { scanCatalog } from '../../build/src/scanner.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 import { evaluateModule } from '../../cli/src/evaluate.mjs';
-import { frameworkFileOf, frameworkResolutions } from '../../cli/src/scanner.mjs';
+import { frameworkFileOf, frameworkResolutions } from '@mosetta/build/node';
 import { NodeWorkerLoader } from '../../dev-runtime/src/dev-runtime.ts';
 import { FactoryGate } from '../../server/src/FactoryGate.ts';
 import { FsResponseCache } from '../../vps/src/fsResponseCache.ts';

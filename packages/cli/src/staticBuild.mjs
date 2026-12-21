@@ -31,7 +31,7 @@ import {
 } from '@mosetta/runtime/catalog';
 import { loadBuildConfig } from './buildConfigLoader.mjs';
 import { scanCatalog } from '@mosetta/build/scanner';
-import { frameworkResolutions } from './scanner.mjs';
+import { frameworkResolutions } from '@mosetta/build/node';
 import { importServer, SERVER_RENDER_ENTRY } from './serverPackage.mjs';
 import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
 import { evaluateModule } from './evaluate.mjs';

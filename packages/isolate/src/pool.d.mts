@@ -10,7 +10,11 @@ export interface IIsolateLimits {
   readonly timeoutMs?: number;
 }
 
+export type TIsolateEngine = 'workerd' | 'node' | 'auto';
+
 export interface IIsolatePoolOptions extends IIsolateLimits {
+  /** Defaults to workerd. Only use node or auto with trusted local code. */
+  readonly engine?: TIsolateEngine;
   /** Override the packaged executable. Supply both binary and sha256 together. */
   readonly binary?: string;
   /** Expected SHA-256 digest of the explicitly selected workerd, encoded as hex. */
@@ -108,7 +112,8 @@ export interface IIsolate {
  */
 export declare class IsolatePool {
   constructor(options?: IIsolatePoolOptions);
-  /** Verify and start the default worker process. Optional before create. */
+  readonly engine: Exclude<TIsolateEngine, 'auto'>;
+  /** Verify the selected runtime. Optional before create. */
   ready(): Promise<void>;
   /** Validate and evaluate the module before resolving the handle. */
   create(options: IIsolateOptions): Promise<IIsolate>;

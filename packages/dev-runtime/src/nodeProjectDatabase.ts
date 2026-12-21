@@ -49,17 +49,12 @@ export class NodeProjectDatabase implements IDatabaseRpc {
   private run(sql: string, params: readonly unknown[]): IDatabaseQuery {
     const cursor = this.storage.sql.exec(sql, ...params);
     const rows = [...cursor.raw()];
-    const { columnNames: columns, rowsRead, rowsWritten } = cursor;
-    const changed = rowsWritten > 0
-      ? this.storage.sql
-        .exec<{ changes: number; id: number }>('SELECT changes() AS changes, last_insert_rowid() AS id')
-        .one()
-      : null;
+    const { columnNames: columns, rowsRead, rowsWritten, changes, lastInsertRowId } = cursor;
     return {
       columns,
       rows,
-      changes: Number(changed?.changes ?? 0),
-      lastRowId: Number(changed?.id ?? 0),
+      changes,
+      lastRowId: lastInsertRowId,
       rowsRead,
       rowsWritten,
     };

@@ -3,7 +3,7 @@ import { formatBytes } from '@mosetta/build';
 export { formatBytes };
 
 // Sectioned CLI log — the single tool for all output sources.
-// Every source ([cli], [typescript], [esbuild], [tiles], [workerd], [assets], ...) has a
+// Every source ([cli], [typescript], [esbuild], [tiles], [runtime], [assets], ...) has a
 // stable color; the HEADER prints once per run of lines from one source (source change → blank
 // separator line + new header), the body starts on a new line with no prefixes — copying from
 // the console does not drag `[typescript]` on every line. Body and header share the section
@@ -13,7 +13,7 @@ const PALETTE = {
   typescript: 34, // blue — tsc gate and the dev companion
   esbuild: 31, // red — compile errors (syntax and other hard failures, not types)
   tiles: 32, // green — the tiles being built: rebuilds, watcher, environment warnings
-  workerd: 35, // magenta — render process output
+  runtime: 35, // magenta — application runtime output
   assets: 33, // yellow — build asset table
 };
 const FALLBACK = [96, 94, 92, 95, 93, 90];
@@ -29,7 +29,7 @@ function colorOf(name) {
 
 /**
  * No-op log sink for embedders (e.g. tests) that opt out of CLI summary chatter.
- * Errors keep their own loud channels ([esbuild], [workerd]) and are never routed here.
+ * Errors keep their own loud channels ([esbuild], [runtime]) and are never routed here.
  */
 export function silentLog() {}
 

@@ -7,7 +7,7 @@ import { NodeFileSystem } from '../../build/src/node.mjs';
 import { PackagesResolver } from '../../build/src/packagesResolver.mjs';
 import { scanCatalog } from '../../build/src/scanner.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
-import { frameworkResolutions } from '../../cli/src/scanner.mjs';
+import { frameworkResolutions } from '@mosetta/build/node';
 import { evaluateModule } from '../../cli/src/evaluate.mjs';
 import {
   CATALOG_ENTRY_LIMIT,

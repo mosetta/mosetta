@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@mosetta/build": "workspace:*",
     "vitest": "^3.2.0",
     "@mosetta/di": "workspace:*",
     "@mosetta/core": "workspace:*",

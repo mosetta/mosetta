@@ -28,8 +28,7 @@ import {
   parseImportArgs,
 } from '../src/portability.mjs';
 import { runTypecheck } from '../src/typecheck.mjs';
-import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
-import { frameworkFileOf } from '../src/scanner.mjs';
+import { NodeFileSystem, frameworkFileOf } from '@mosetta/build/node';
 import { packageDirOf } from '@mosetta/build/packagesResolver';
 import { loadEngine } from '../src/engineLoader.mjs';
 import { sectionLog } from '../src/log.mjs';
@@ -209,7 +208,7 @@ switch (cmd) {
   }
   case 'dev': {
     // one public port: `@mosetta/dev-runtime` holds render, static assets and the content channel
-    // under strict CF ∩ VPS isolate limits; node builds and watches files. `--port` picks the
+    // under the selected engine; node builds and watches files. `--port` picks the
     // address; a busy port is diagnosed at startup (most often a copy that survived a previous run).
     // in-memory build by default; --write (or --emit) mirrors the raw build to <root>/dist for inspection.
     const write = flag('--write') || flag('--emit');
@@ -528,8 +527,8 @@ switch (cmd) {
       '      Scaffold a new Mosetta project.',
       '  ci init <github|gitlab> [--branch <name>] [--pm pnpm|npm] [--overwrite]',
       '      Generate GitHub Actions or GitLab CI/CD templates for drafts, version checks, and releases.',
-      '  dev [--root <dir>] [--port <n>] [--runtime workerd|node] [--open] [--write] [--no-typecheck]',
-      '      Start the local server with SSR, SQLite, and /workbench. Defaults to workerd.',
+      '  dev [--root <dir>] [--port <n>] [--runtime auto|workerd|node] [--open] [--write] [--no-typecheck]',
+      '      Start the local server with SSR, SQLite, and /workbench. Auto selects workerd where supported and Node elsewhere.',
       '  add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles] [--no-test]',
       '      Generate a new portable tile under tiles/<name>/ with a starter test and register it in package.json#exports.',
       '  eject workbench [--overwrite]',

@@ -1,10 +1,11 @@
 /**
  * @doc mosetta dev
  *
- * `mosetta dev [--root <dir>] [--port <n>] [--runtime workerd|node] [--write] [--no-typecheck]` — the development server
+ * `mosetta dev [--root <dir>] [--port <n>] [--runtime auto|workerd|node] [--write] [--no-typecheck]` — the development server
  * of a tile palette or a site. Node serves rendered pages, tile artifacts, content and SSE live
- * reload on one port. Application code runs in workerd by default. Choose `--runtime node` or
- * `MOSETTA_DEV_RUNTIME=node` to run it in Node worker threads. A missing or invalid workerd
+ * reload on one port. The default `auto` uses workerd on supported hosts and Node worker threads
+ * elsewhere, including Windows. `--runtime` takes precedence over `MOSETTA_DEV_RUNTIME`.
+ * The Node engine is for trusted local code. A missing or invalid workerd
  * executable stops startup. A failed build keeps the previous one serving, and the page shows
  * the error in an overlay. A type check runs beside it
  * (`tsc --watch`), its errors shown in the same overlay; `--no-typecheck` turns it off. `--write`
@@ -20,12 +21,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import net from 'node:net';
-import crypto from 'node:crypto';
 import { startDevBuilder } from './devBuilder.mjs';
 import { devPreflight } from './devPreflight.mjs';
 import { DEV_RUNTIME_ENTRY, importServer } from './serverPackage.mjs';
-import { loadDevKeys, devRegistry } from './devKeys.mjs';
 import { openInBrowser } from './login.mjs';
 import { startTypecheckWatch } from './typecheck.mjs';
 import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
@@ -42,38 +40,14 @@ async function loadDevRuntime() {
   return cachedRuntimePromise;
 }
 
-// Keep native runtime resources beside the installed package, outside the temporary dev bundle.
-async function devExecutor(runtime) {
-  if (runtime === 'node') return {};
-  if (runtime !== 'workerd') throw new Error('Expected --runtime workerd or --runtime node');
-  const { createMosettaLoader, createPublicFetch } = await import('@mosetta/node-host');
-  return {
-    createLoader: createMosettaLoader,
-    publicFetch: createPublicFetch(),
-  };
-}
-
 export async function importLocalSite(root, filename) {
   const runtime = await loadDevRuntime();
   return runtime.importDevSiteArchive(root, filename);
 }
 
-function probePort(port, host = '127.0.0.1') {
-  return new Promise((resolve) => {
-    const socket = net.connect({ port, host });
-    const done = (busy) => {
-      socket.destroy();
-      resolve(busy);
-    };
-    socket.once('connect', () => done(true));
-    socket.once('error', () => done(false));
-    socket.setTimeout(500, () => done(false));
-  });
-}
-
 export async function startDev({
   root, port, write = false, open = false, typecheck = true, quiet = false, contentRoot,
-  fileSystem, engine, frameworkDir, limits, runtime = process.env.MOSETTA_DEV_RUNTIME ?? 'workerd',
+  fileSystem, engine, frameworkDir, limits, runtime: requested = process.env.MOSETTA_DEV_RUNTIME ?? 'auto',
 }) {
   // NO port default here: 3000 is the DEVELOPER's port, and the human-facing default lives in
   // the CLI bin alone. Every other caller — tests, harnesses, tooling — states its port, and
@@ -81,24 +55,21 @@ export async function startDev({
   // simply forgetting the field.
   if (!Number.isInteger(port)) throw new Error('startDev: an explicit port is required (the CLI default lives in bin/mosetta.mjs)');
   const clog = sectionLog('cli');
-  if (port && await probePort(port)) {
-    const stale = await fetch(`http://127.0.0.1:${port}/__mosetta_ping__`).then((r) => r.status === 204).catch(() => false);
+  const devRuntime = await loadDevRuntime();
+  if (!['auto', 'workerd', 'node'].includes(requested)) throw new Error('Expected --runtime workerd, node or auto');
+  const runtime = devRuntime.resolveDevEngine(requested);
+  if (port && await devRuntime.probePort(port)) {
+    const stale = await fetch(`http://127.0.0.1:${port}/__mosetta_ping__`, { signal: AbortSignal.timeout(1000), redirect: 'manual' }).then((r) => r.status === 204).catch(() => false);
     throw new Error(stale
       ? `port ${port} is taken by a previous mosetta dev process — close it (or pick another: --port <n>)`
       : `port ${port} is taken by another process — pick a free one: --port <n>`);
   }
-  const executor = await devExecutor(runtime);
   const plog = quiet ? silentLog : sectionLog('tiles');
   const appRoot = fs.realpathSync(root);
   // where content writes land: the app's source folders by default; tests substitute a temp
   // dir so writes don't mutate the fixture
   const contentSource = contentRoot ? fs.realpathSync(contentRoot) : appRoot;
-  const devRuntime = await loadDevRuntime();
   const buildStore = devRuntime.createMemoryBuildStore();
-  // content bindings point at specific folders — they must exist even if the app has not created them yet
-  // media: pictures uploaded from the workbench — the dev's stand-in for the CDN folder
-  for (const dir of ['pages', 'prefabs', 'media']) fs.mkdirSync(path.join(contentSource, dir), { recursive: true });
-
   const builder = await startDevBuilder({
     root,
     write,
@@ -137,46 +108,23 @@ export async function startDev({
   const report = renderBuildReport(builder.getState().report);
   if (report && !quiet) sectionLog('assets')(report);
 
-  // dev is closed by default: keys always exist, the credentials registry is seeded into env
-  const keys = loadDevKeys(appRoot, clog);
-
-  // An explicit local profile owns its source and its private metadata. No HTTP identity header
-  // is a write principal. The browser's one-use login URL stays in a private local file.
-  let writer;
+  let profile;
   try {
-    writer = devRuntime.acquireDevProfileWriter(contentSource);
+    profile = devRuntime.openLocalDevProfile(appRoot, contentSource, clog);
   } catch (error) {
     tsWatch?.stop();
-    builder.close();
+    await builder.close();
     throw error;
   }
-  const metadataDir = writer.directory;
-  const browserKey = crypto.randomBytes(48).toString('hex');
-  let browserLink, registry;
-  const browserLinkPath = path.join(metadataDir, 'developer-login.url');
-  function providersForOrigin(origin) {
-    registry = devRegistry(origin, keys);
-    browserLink = new URL('/__mosetta__/dev/session', origin);
-    browserLink.searchParams.set('key', browserKey);
-    fs.writeFileSync(browserLinkPath, browserLink.toString() + '\n', { mode: 0o600 });
-    fs.chmodSync(browserLinkPath, 0o600);
-    return JSON.stringify(registry);
-  }
-  const contentProfile = { root: crypto.createHash('sha256').update(contentSource).digest('hex'), bootstrap: browserKey,
-    expiresAtMs: Date.now() + 8 * 60 * 60 * 1000, stateDir: path.join(metadataDir, 'state') };
-  const releaseProfile = () => {
-    writer.release();
-    try { if (browserLink && fs.readFileSync(browserLinkPath, 'utf8').trim() === browserLink.toString()) fs.unlinkSync(browserLinkPath); } catch { /* Already removed. */ }
-  };
 
   const starting = devRuntime.startDevServer({
-    ...executor,
+    engine: runtime,
     port,
     buildStore,
     appRoot,
     contentRoot: contentSource,
-    providersForOrigin,
-    contentProfile,
+    providersForOrigin: profile.providersForOrigin,
+    contentProfile: profile.contentProfile,
     limits,
     log: sectionLog('runtime'),
   });
@@ -190,7 +138,7 @@ export async function startDev({
     // startDevServer releases its own loader on startup failure. The caller below reports the error.
     closing = starting.then(server => server.close(), () => undefined).finally(async () => {
       tsWatch?.stop();
-      try { await builder.close(); } finally { releaseProfile(); }
+      try { await builder.close(); } finally { profile.release(); }
     });
     return closing;
   };
@@ -200,12 +148,13 @@ export async function startDev({
   try {
     const server = await starting;
     const { origin } = server;
+    const { keys, registry, browserLink, browserLinkPath } = profile;
     if (closing) throw new Error('Development server stopped during startup');
     if (!quiet) clog(`dev: ${origin}  (application runtime: ${runtime})`);
-    if (!quiet) clog(`workbench: ${browserLink.toString()}  (one-time login; also saved in ${browserLinkPath})`);
-    if (open === true) openInBrowser(browserLink.toString());
-    else if (typeof open === 'function') open(browserLink.toString());
-    return { builder, buildStore, server, runtime, origin, keys, registry, browserLink: browserLink.toString(), browserLinkPath, shutdown };
+    if (!quiet) clog(`workbench: ${browserLink}  (one-time login; also saved in ${browserLinkPath})`);
+    if (open === true) openInBrowser(browserLink);
+    else if (typeof open === 'function') open(browserLink);
+    return { builder, buildStore, server, runtime, origin, keys, registry, browserLink, browserLinkPath, shutdown };
   } catch (error) {
     await shutdown();
     throw error;

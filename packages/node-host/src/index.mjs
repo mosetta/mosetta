@@ -1,5 +1,5 @@
-import { installedExecutor } from './native.mjs';
-import { WorkerdLoader as Loader } from '@mosetta/isolate/loader';
+import { createLoader, WorkerdLoader as Loader } from '@mosetta/isolate/loader';
+export { resolveEngine } from '@mosetta/isolate/loader';
 
 const store = ['get', 'list', 'put', 'conditionalGet', 'delete'];
 const http = ['fetch'];
@@ -21,15 +21,19 @@ function bindingMethods(key) {
   return /^(STORE|GRANT)_\d+$/.test(key) ? store : Object.hasOwn(services, key) ? services[key] : null;
 }
 
-// Site identity and permission names belong to the VPS port, not the pool.
+// Keep site identity and the binding allowlist identical across engines.
+function hostOptions(options) {
+  return { maxRequestsPerProcess: 8192, ...options, siteOf, bindingMethods, flushBindings: ['TELEMETRY'] };
+}
+
 export class WorkerdLoader extends Loader {
   constructor(options) {
-    super({ maxRequestsPerProcess: 8192, ...options, siteOf, bindingMethods, flushBindings: ['TELEMETRY'] });
+    super(hostOptions(options));
   }
 }
 
 export { createPublicFetch } from './publicFetch.mjs';
 
 export function createMosettaLoader(options = {}) {
-  return new WorkerdLoader({ ...options, ...installedExecutor() });
+  return createLoader(hostOptions(options));
 }

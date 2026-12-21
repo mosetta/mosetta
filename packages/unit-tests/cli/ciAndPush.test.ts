@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { initCi, parseCiArgs } from '../../cli/src/ci.mjs';
 import { push } from '../../cli/src/push.mjs';
 import { withPackageVersionOverride } from '../../cli/src/staticBuild.mjs';
-import { NodeFileSystem } from '../../cli/src/host/nodeFileSystem.mjs';
+import { NodeFileSystem } from '@mosetta/build/node';
 
 const tempDirs: string[] = [];
 

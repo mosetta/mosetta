@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { IsolatePool } from '@mosetta/isolate';
 
-const binary = process.env.MOSETTA_WORKERD_BINARY;
-const sha256 = process.env.MOSETTA_WORKERD_SHA256;
-const native = binary || sha256 ? test : test.skip;
+import { eachEngine } from './engines.mjs';
+
 const source = `
 export async function echo(value) { return value; }
 export function windowOf(bytes) {
@@ -23,10 +21,9 @@ export function fail() { ++count; throw Error('operation rejected'); }
 export function invalid() { ++count; return [new Uint8Array(8), () => {}]; }
 `;
 
-native('public RPC transport', async (t) => {
+eachEngine('public RPC transport', async (options, t) => {
   const pool = new IsolatePool({
-    binary,
-    sha256,
+    ...options,
     processes: 1,
     cpuMs: 3000,
     debug: process.env.WORKERD_TEST_DEBUG === '1',
@@ -140,11 +137,10 @@ native('public RPC transport', async (t) => {
   });
 });
 
-native('host capabilities preserve binary arguments, binary results and streamed HTTP replies', async (t) => {
-  const { WorkerdLoader } = await import('@mosetta/isolate/loader');
-  const pool = new WorkerdLoader({
-    binary,
-    sha256,
+eachEngine('host capabilities preserve binary arguments, binary results and streamed HTTP replies', async (options, t) => {
+  const { createLoader } = await import('@mosetta/isolate/loader');
+  const pool = createLoader({
+    ...options,
     processes: 1,
     bindingType: (key) => ({ storage: 'Store', service: 'Outbound' }[key]),
   });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -11,7 +11,7 @@ const guard = 'fixture guard';
 const hash = text => createHash('sha256').update(text).digest('hex');
 
 // Copy the wrapper so these tests never touch installed packages or the release manifest.
-async function fixture(t, target, glibc = '2.36') {
+async function fixture(t, target, glibc = '2.36', darwin = '23.0.0') {
   const root = await mkdtemp(join(tmpdir(), 'mosetta-isolate-package-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const [platform, arch] = target.split('-');
@@ -20,6 +20,7 @@ async function fixture(t, target, glibc = '2.36') {
     Object.defineProperty(process, key, { value });
     t.after(() => Object.defineProperty(process, key, descriptor));
   }
+  t.mock.method(os, 'release', () => darwin);
   t.mock.method(process.report, 'getReport', () => ({ header: { glibcVersionRuntime: glibc } }));
   for (const key of ['MOSETTA_WORKERD_BINARY', 'MOSETTA_WORKERD_SHA256']) {
     const saved = process.env[key];
@@ -120,3 +121,55 @@ test('the packaged Linux runtime requires glibc', async t => {
   const f = await fixture(t, 'linux-x64', null);
   assert.throws(() => new f.WorkerdLoader(), /requires glibc/);
 });
+
+test('auto preserves strict verification on a supported host', async t => {
+  const f = await fixture(t, 'darwin-arm64');
+  assert.equal(f.resolveEngine(), 'workerd');
+  assert.equal(f.resolveEngine('auto'), 'workerd');
+  assert.throws(() => f.resolveEngine('other'), /auto/);
+  const pool = new f.IsolatePool({ engine: 'auto' });
+  assert.equal(pool.engine, 'workerd');
+  t.after(() => pool.dispose());
+  await writeFile(f.binary, 'wrong');
+  await assert.rejects(pool.ready(), /pinned workerd binary/);
+  assert.equal(pool.engine, 'workerd');
+  assert.equal(pool.snapshot().starts, 0);
+});
+
+test('auto does not replace a missing package on glibc Linux', async t => {
+  const f = await fixture(t, 'linux-x64');
+  await rm(f.dir, { recursive: true });
+  assert.throws(() => f.createLoader({ engine: 'auto' }), /optional dependencies/);
+  const node = f.createLoader({ engine: 'node' });
+  assert.equal(node.engine, 'node');
+  await node.dispose();
+});
+
+for (const target of ['win32-x64', 'darwin-x64', 'linux-arm64']) {
+  test('auto selects Node on unsupported ' + target + ' but never suppresses native overrides', async t => {
+    const f = await fixture(t, target, null);
+    assert.equal(f.resolveEngine('auto'), 'node');
+    const pool = new f.IsolatePool({ engine: 'auto' });
+    t.after(() => pool.dispose());
+    assert.equal(pool.engine, 'node');
+    const guest = await pool.create({ source: 'export function ok() { return 42; }' });
+    assert.equal(await guest.call('ok'), 42);
+    assert.throws(() => f.createLoader({ engine: 'auto', binary: 'bad' }), /WSL2|SHA-256/);
+    process.env.MOSETTA_WORKERD_SHA256 = 'bogus';
+    assert.equal(f.resolveEngine('auto'), 'workerd');
+    assert.throws(() => new f.IsolatePool({ engine: 'auto' }), /WSL2|SHA-256/);
+    assert.equal(f.resolveEngine('node'), 'node');
+  });
+}
+
+for (const [platform, glibc, kernel, expected] of [
+  ['linux-x64', '2.33', undefined, 'node'],
+  ['linux-arm64', '2.34', undefined, 'workerd'],
+  ['darwin-arm64', undefined, '22.6.0', 'node'],
+  ['darwin-arm64', undefined, '23.0.0', 'workerd'],
+]) {
+  test('auto uses the documented runtime baseline for ' + platform + ' ' + (glibc ?? kernel), async t => {
+    const f = await fixture(t, platform, glibc, kernel);
+    assert.equal(f.resolveEngine('auto'), expected);
+  });
+}

@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/node-host",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -13,7 +13,6 @@
   "engines": {
     "node": ">=22.18"
   },
-  "bin": { "mosetta-install-workerd": "./src/install.mjs" },
   "exports": {
     ".": "./src/index.mjs",
     "./network": "./src/publicFetch.mjs"

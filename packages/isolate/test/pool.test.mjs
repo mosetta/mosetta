@@ -2,9 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IsolatePool } from '../src/pool.mjs';
 
-const binary = process.env.MOSETTA_WORKERD_BINARY;
-const sha256 = process.env.MOSETTA_WORKERD_SHA256;
-const native = binary || sha256 ? test : test.skip;
+import { eachEngine } from './engines.mjs';
+
 const source = `
 let n = 0;
 export function calculate(a, b) { return a + b; }
@@ -35,8 +34,8 @@ export async function fetch(req, env, ctx) {
 `;
 const req = (path, init) => new Request('https://isolate.invalid/' + path, init);
 
-async function withPool(fn) {
-  const pool = new IsolatePool({ binary, sha256, processes: 1, debug: process.env.WORKERD_TEST_DEBUG === '1' });
+async function withPool(options, fn) {
+  const pool = new IsolatePool({ ...options, processes: 1, debug: process.env.WORKERD_TEST_DEBUG === '1' });
   try {
     await fn(pool);
   } finally {
@@ -60,10 +59,10 @@ test('invalid inputs and disposed handles are rejected without starting workerd'
   await assert.rejects(pool.create({ source }), /disposed/);
 });
 
-native('probe rejects invalid modules; fresh and named handles have independent state', () =>
-  withPool(async (pool) => {
+eachEngine('probe rejects invalid modules; fresh and named handles have independent state', options =>
+  withPool(options, async (pool) => {
     await pool.ready();
-    await assert.rejects(pool.create({ source: 'export const nope = ;' }), /502/);
+    await assert.rejects(pool.create({ source: 'export const nope = ;' }), options.engine === 'node' ? /Unexpected token/ : /502/);
     assert.equal(pool.snapshot().warm, 0);
     const a = await pool.create({ source, name: 'same' });
     const b = await pool.create({ source, name: 'same' });
@@ -85,8 +84,8 @@ native('probe rejects invalid modules; fresh and named handles have independent 
   })
 );
 
-native('RPC preserves tagged data and call order; errors stop the batch without replay', () =>
-  withPool(async (pool) => {
+eachEngine('RPC preserves tagged data and call order; errors stop the batch without replay', options =>
+  withPool(options, async (pool) => {
     const worker = await pool.create({ source });
     assert.equal(await worker.call('calculate', 1, 2), 3);
     assert.equal(await worker.call('outbound'), 'denied');
@@ -116,8 +115,8 @@ native('RPC preserves tagged data and call order; errors stop the batch without 
   })
 );
 
-native('an HTTP POST cannot impersonate an RPC; streams release on cancellation and disposal', () =>
-  withPool(async (pool) => {
+eachEngine('an HTTP POST cannot impersonate an RPC; streams release on cancellation and disposal', options =>
+  withPool(options, async (pool) => {
     const worker = await pool.create({ source });
     const body = JSON.stringify([['a', ['next']]]);
     const r = await worker.fetch(req('', { method: 'POST', headers: { 'x-operation': 'batch' }, body }));
@@ -150,8 +149,8 @@ native('an HTTP POST cannot impersonate an RPC; streams release on cancellation 
   })
 );
 
-native('per-handle budgets and default.fetch work, including a request deadline', () =>
-  withPool(async (pool) => {
+eachEngine('per-handle budgets and default.fetch work, including a request deadline', options =>
+  withPool(options, async (pool) => {
     await pool.ready();
     const worker = await pool.create({
       source: `export default { fetch: () => new Response('default') };
@@ -168,8 +167,8 @@ native('per-handle budgets and default.fetch work, including a request deadline'
   })
 );
 
-native('per-handle CPU cutoff leaves another warm module available', () =>
-  withPool(async (pool) => {
+eachEngine('per-handle CPU cutoff leaves another warm module available', options =>
+  withPool(options, async (pool) => {
     const limits = { cpuMs: 40 };
     const sibling = await pool.create({ source, name: 'sibling', limits });
     assert.equal(await sibling.call('next'), 1);

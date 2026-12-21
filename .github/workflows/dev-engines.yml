@@ -1,0 +1,70 @@
+name: Portable dev engines
+
+on:
+  push:
+    branches: [feature/dev-portable-engines]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: Test the public latest npm packages after a release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-engines-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pack:
+    # The branch push already covers this PR. Keep PR runs from forks with the same branch name.
+    if: github.event_name != 'pull_request' || github.head_ref != 'feature/dev-portable-engines' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tests
+      - run: node tools/dev-engines/pack.mjs "$RUNNER_TEMP/dev-engines" ${{ inputs.registry && '--registry' || '' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dev-engines
+          path: ${{ runner.temp }}/dev-engines
+          if-no-files-found: error
+          retention-days: 1
+
+  smoke:
+    needs: pack
+    name: npm install and mosetta dev (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-x64
+          - runner: macos-15
+            target: darwin-arm64
+          - runner: windows-2025
+            target: win32-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: dev-engines
+          path: ${{ runner.temp }}/dev-engines
+      - name: Install as an external consumer
+        working-directory: ${{ runner.temp }}/dev-engines/app
+        run: npm install --no-audit --no-fund
+      - name: Exercise public APIs and CLI
+        working-directory: ${{ runner.temp }}/dev-engines/app
+        run: node smoke.mjs ${{ matrix.target }}

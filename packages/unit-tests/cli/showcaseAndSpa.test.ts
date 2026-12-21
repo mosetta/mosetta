@@ -5,9 +5,8 @@ import vm from 'node:vm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { packageDirOf } from '../../build/src/packagesResolver.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
-import { NodeFileSystem } from '../../cli/src/host/nodeFileSystem.mjs';
+import { NodeFileSystem, frameworkFileOf } from '@mosetta/build/node';
 import { EMBEDDED_NAMING_SCRIPT } from '../../cli/src/namingSnippet.mjs';
-import { frameworkFileOf } from '../../cli/src/scanner.mjs';
 import {
   normalizeTileHostBases,
   renderShowcaseHtml,

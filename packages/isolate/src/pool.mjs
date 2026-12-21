@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { bindingsFor } from './capability.mjs';
 export { capability } from './capability.mjs';
 import { RpcRequest, collect } from './rpc.mjs';
-import { WorkerdLoader } from './loader.mjs';
+import { createLoader } from './loader.mjs';
 import { PacketWriter, PacketLimitError, unpack } from './wire.mjs';
 
 const adapter = readFileSync(new URL('./adapter.mjs', import.meta.url), 'utf8');
@@ -124,11 +124,13 @@ export class IsolatePool {
   #closing;
 
   constructor(options) {
-    this.#loader = new WorkerdLoader({
+    this.#loader = createLoader({
       ...options,
       policy: (_site, key) => this.#handles.get(key)?.policy ?? {},
     });
   }
+
+  get engine() { return this.#loader.engine; }
 
   async ready() {
     await this.#loader.ready();

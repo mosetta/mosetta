@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/dev-runtime",
-  "version": "0.0.19",
+  "version": "0.0.20",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -10,7 +10,8 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "Pure-JS local development runtime for Mosetta on Node 22+/24: worker_threads isolate loader enforcing strict Cloudflare Workers ∩ VPS limits, node:sqlite local storage, and single-port HTTP dev server.",
+  "description": "Local Mosetta development server with live reload, SQLite and automatic workerd or Node worker selection.",
+  "engines": { "node": ">=22.18" },
   "type": "module",
   "files": [
     "src"
@@ -22,11 +23,14 @@
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/host-platform": "workspace:*",
+    "@mosetta/isolate": "workspace:*",
     "@mosetta/media": "workspace:*",
+    "@mosetta/node-host": "workspace:*",
     "@mosetta/scaffold": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
     "@mosetta/settings": "workspace:*",
+    "@mosetta/sql": "workspace:*",
     "@mosetta/stores": "workspace:*",
     "@mosetta/telemetry-core": "workspace:*"
   },

@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/cli",
-  "version": "0.0.60",
+  "version": "0.0.61",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -9,12 +9,12 @@
   },
   "description": "mosetta CLI: development server (single port, live reload, type-check companion), building a deployable tile palette and publishing it.",
   "type": "module",
+  "engines": { "node": ">=22.18" },
   "files": ["bin", "src", "docs.md", "README.md", "CHANGELOG.md"],
   "bin": {
     "mosetta": "./bin/mosetta.mjs"
   },
   "dependencies": {
-    "@mosetta/node-host": "workspace:*",
     "@mosetta/build": "workspace:*",
     "@mosetta/dev-runtime": "workspace:*",
     "@mosetta/scaffold": "workspace:*",

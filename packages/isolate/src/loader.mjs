@@ -1,84 +1,40 @@
-import { checkBinary, identity, resolveExecutable } from './executable.mjs';
+import { checkBinary, identity, resolveExecutable, supportsPackagedWorkerd } from './executable.mjs';
 import { timed, stream } from './response.mjs';
 import { RuntimeProcess } from './process.mjs';
 import { uid } from './broker.mjs';
-import { legacyBindingMethods } from './legacy.mjs';
+import { Loader, integer, busy } from './loader-base.mjs';
+import { NodeWorkerLoader } from './node-loader.mjs';
+export { NodeWorkerLoader };
 export { capability } from './capability.mjs';
 
-function integer(v, min, max) {
-  if (!Number.isSafeInteger(v) || v < min || v > max) throw RangeError('Resource setting out of range');
-  return v;
-}
-function busy(seconds = 1) {
-  return new Response('Worker capacity unavailable', {
-    status: 503,
-    headers: { 'retry-after': String(seconds), 'cache-control': 'no-store' },
-  });
+export function resolveEngine(engine = 'workerd') {
+  if (engine === 'node' || engine === 'workerd') return engine;
+  if (engine !== 'auto') throw TypeError('Expected workerd, node or auto for engine');
+  // Explicit configuration (including incomplete overrides) always goes through verification.
+  if (process.env.MOSETTA_WORKERD_BINARY !== undefined || process.env.MOSETTA_WORKERD_SHA256 !== undefined)
+    return 'workerd';
+  return supportsPackagedWorkerd() ? 'workerd' : 'node';
 }
 
-export class WorkerdLoader {
+export function createLoader(options = {}) {
+  const override = options.binary !== undefined || options.sha256 !== undefined;
+  const engine = options.engine === 'auto' && override ? 'workerd' : resolveEngine(options.engine);
+  return engine === 'node' ? new NodeWorkerLoader(options) : new WorkerdLoader(options);
+}
+
+export class WorkerdLoader extends Loader {
   #executable;
   slots = [];
-  calls = new Set();
-  failures = new Map();
-  stats = { starts: 0, rotations: 0, rejected: 0, cpu: 0, memory: 0, timeout: 0, crashes: 0 };
-  constructor({
-    binary,
-    sha256,
-    processes = 2,
-    maxWarm = 8,
-    maxActive = 16,
-    perSite = 8,
-    cpuMs = 750,
-    startupCpuMs = 2500,
-    memoryMb = 128,
-    timeoutMs = 60000,
-    maxRequestsPerProcess,
-    maxSubrequests,
-    onLimit,
-    policy = () => ({}),
-    siteOf = (name) => name,
-    bindingMethods,
-    flushBindings = [],
-    bindingType,
-    cooldownMs = 30000,
-    debug = false,
-    threshold = 2,
-  } = {}) {
-    this.#executable = resolveExecutable(binary, sha256);
-    this.debug = debug;
-    this.maxProcesses = integer(processes, 1, 128);
-    this.maxWarm = integer(maxWarm, 1, 1024);
-    this.maxActive = integer(maxActive, 1, 1024);
-    this.perSite = integer(perSite, 1, 1024);
-    this.cpuMs = integer(cpuMs, 1, 3600000);
-    this.startupCpuMs = integer(startupCpuMs, 1, 3600000);
-    this.memoryMb = integer(memoryMb, 8, 3584);
-    this.timeoutMs = integer(timeoutMs, 10, 3600000);
-    this.cooldownMs = integer(cooldownMs, 10, 3600000);
-    this.threshold = integer(threshold, 1, 1000);
-    this.maxRequestsPerProcess = maxRequestsPerProcess == null
-      ? Infinity : integer(maxRequestsPerProcess, 1, Number.MAX_SAFE_INTEGER);
-    this.maxSubrequests = maxSubrequests == null ? undefined : integer(maxSubrequests, 0, 1000000);
-    if (onLimit != null && typeof onLimit !== 'function') throw TypeError('Expected a limit callback');
-    this.onLimit = onLimit;
-    this.policy = policy;
-    this.siteOf = siteOf;
-    if (bindingMethods && bindingType) throw TypeError('Choose a single binding policy');
-    this.bindingMethods = bindingType ? legacyBindingMethods(bindingType) : bindingMethods;
-    if (!Array.isArray(flushBindings) || flushBindings.some((key) => typeof key !== 'string' || !key))
-      throw TypeError('Expected notification binding names');
-    this.flushBindings = [...flushBindings];
+  get engine() { return 'workerd'; }
+  constructor(options = {}) {
+    super(options);
+    this.#executable = resolveExecutable(options.binary, options.sha256);
   }
   async ready() {
     if (this.closed) throw Error('Loader disposed');
     const slot = this.acquire('', true, {});
     if (!slot) throw Error('Worker capacity unavailable');
     await slot.ready;
-  }
-  setPublicFetch(transport) {
-    if (this.publicFetch || this.calls.size || this.warmIsolateCount) throw Error('Public transport is already in use');
-    this.publicFetch = { fetch: transport };
   }
   get activeCapabilityCount() {
     return this.slots.reduce((n, s) => n + s.runtime.broker.grants.size, 0);
@@ -105,24 +61,10 @@ export class WorkerdLoader {
       })),
     };
   }
-  get(name, factory) {
-    if (!name || typeof name !== 'string') throw TypeError('Expected non-empty worker name');
-    return this.stub(name, factory, false);
-  }
   forget(name) {
     // Drop host references immediately. Count retired guest keys until the
     // process rotates, since Worker Loader has no per-key eviction primitive.
     for (const slot of this.slots) if (slot.cache.delete(name)) slot.retired++;
-  }
-  load(code) {
-    return this.stub('once:' + uid(), () => code, true);
-  }
-  stub(name, factory, fresh) {
-    return {
-      getEntrypoint: (entry, options) => ({
-        fetch: (req) => this.invoke(name, factory, fresh, req, entry, options?.props ?? {}),
-      }),
-    };
   }
   // The runtime has no public named-worker eviction API. Replace only idle
   // processes, and never retry a request that could have committed an action.
@@ -180,35 +122,20 @@ export class WorkerdLoader {
     });
     return slot;
   }
-  record(site, kind) {
-    const now = Date.now();
-    this.stats[kind]++;
-    const f = this.failures.get(site) ?? { hits: [], until: 0 };
-    f.hits = f.hits.filter((at) => at > now - 60000);
-    f.hits.push(now);
-    if (f.hits.length >= this.threshold) {
-      f.until = now + this.cooldownMs;
-      f.hits = [];
-    }
-    this.failures.set(site, f);
-  }
   async invoke(name, factory, fresh, req, entry, props) {
     if (this.closed) throw Error('Loader disposed');
     req.signal.throwIfAborted();
     const site = this.siteOf(name),
       now = Date.now();
-    for (const [k, v] of this.failures) if (v.until <= now && !(v.hits.at(-1) > now - 60000)) this.failures.delete(k);
+    const denied = this.checkCapacity(site, now);
+    if (denied) return denied;
     const policy = this.policy(site, name, req);
     fresh ||= policy.fresh === true;
     const timeoutMs = integer(policy.timeoutMs ?? this.timeoutMs, 10, 3600000);
-    const until = this.failures.get(site)?.until;
-    const slot =
-      until > now || [...this.calls].filter((c) => c.site === site).length >= this.perSite
-        ? null
-        : this.acquire(name, fresh, policy);
+    const slot = this.acquire(name, fresh, policy);
     if (!slot) {
       this.stats.rejected++;
-      return busy(until > now ? Math.ceil((until - now) / 1000) : 1);
+      return busy();
     }
     slot.admitted++;
     slot.active++;
@@ -316,8 +243,5 @@ export class WorkerdLoader {
       this.failures.clear();
     });
     return this.closing;
-  }
-  async [Symbol.asyncDispose]() {
-    await this.dispose();
   }
 }

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { NodeFileSystem } from '../../cli/src/host/nodeFileSystem.mjs';
+import { NodeFileSystem } from '@mosetta/build/node';
 import { scanCatalog } from '../../build/src/scanner.mjs';
 import { PackagesResolver } from '../../build/src/packagesResolver.mjs';
 

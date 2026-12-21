@@ -8,11 +8,12 @@ export function timed(p, signal) {
       .finally(() => signal.removeEventListener('abort', abort));
   });
 }
-export function stream(body, signal, finish) {
+export function stream(body, signal, finish, closeOnAbort = false) {
   const reader = body.getReader();
   let end;
   const abort = () => {
-    end.error(signal.reason);
+    if (closeOnAbort && signal.reason?.name === 'AbortError') end.close();
+    else end.error(signal.reason);
     reader.cancel(signal.reason).catch(() => {});
     finish();
   };

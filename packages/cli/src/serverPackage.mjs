@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { createEsbuildEngine } from './esbuildEngine.mjs';
 
 const require = createRequire(import.meta.url);
@@ -11,26 +11,20 @@ const require = createRequire(import.meta.url);
 // convention as the @mosetta/* libraries) — bundled for workerd (the worker) or imported in node
 // (SSG renderer / tests). No compiled dist is ever emitted: `.ts` is the canonical form.
 //
-// Resolution prefers node module resolution via the package's `exports` map (`./worker`, `./render`), so
-// it keeps working once @mosetta/server is a real dependency / published to npm (installed under
-// node_modules by package NAME, not sibling-dir layout). It falls back to the monorepo sibling path for
-// now, because the package isn't yet symlinked into node_modules (nothing declares it as a dependency).
-const CLI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SIBLING_SERVER_DIR = path.resolve(CLI_ROOT, '..', 'server');
-const SIBLING_DEV_RUNTIME_DIR = path.resolve(CLI_ROOT, '..', 'dev-runtime');
-const SIBLING_SCAFFOLD_DIR = path.resolve(CLI_ROOT, '..', 'scaffold');
+export const SERVER_RENDER_ENTRY = require.resolve('@mosetta/server/render');
+export const DEV_RUNTIME_ENTRY = require.resolve('@mosetta/dev-runtime');
+export const SCAFFOLD_ENTRY = require.resolve('@mosetta/scaffold');
 
-function resolveEntry(pkgName, siblingDir, subpath, siblingFile) {
-  try {
-    return require.resolve(subpath ? `${pkgName}/${subpath}` : pkgName);
-  } catch {
-    return path.join(siblingDir, 'src', siblingFile);
-  }
-}
-
-export const SERVER_RENDER_ENTRY = resolveEntry('@mosetta/server', SIBLING_SERVER_DIR, 'render', 'renderNode.ts');
-export const DEV_RUNTIME_ENTRY = resolveEntry('@mosetta/dev-runtime', SIBLING_DEV_RUNTIME_DIR, '', 'dev-runtime.ts');
-export const SCAFFOLD_ENTRY = resolveEntry('@mosetta/scaffold', SIBLING_SCAFFOLD_DIR, '', 'scaffold.ts');
+// The dev bundle runs from a temporary directory. Resolve installed host modules from
+// their actual importer so workers and native assets retain their package-relative URLs.
+const HOST_PACKAGES = {
+  name: 'mosetta-installed-hosts',
+  setup(build) {
+    build.onResolve({ filter: /^@mosetta\/(node-host|isolate|sql)(\/|$)/ }, ({ path: name, importer }) => ({
+      path: pathToFileURL(createRequire(importer).resolve(name)).href, external: true,
+    }));
+  },
+};
 
 // Bundle a server entry to a single ESM string. platform 'neutral' = Web API (workerd); 'node' = in-process.
 // In-process (node) execution of a server entry — tests, the static render: workerd's own
@@ -61,7 +55,7 @@ export async function bundleServer(entry, { platform = 'neutral', mode = 'develo
     minify: mode === 'production',
     // the Workers runtime's own modules (WorkerEntrypoint for the store capability) — workerd
     // provides them at run time; in node a shim stands in
-    ...(platform === 'node' ? { plugins: [WORKERS_SHIM] } : { external: ['cloudflare:*'] }),
+    ...(platform === 'node' ? { plugins: [WORKERS_SHIM, HOST_PACKAGES] } : { external: ['cloudflare:*'] }),
   });
   return result.outputFiles[0].text;
 }
@@ -71,9 +65,14 @@ export async function importServer(entry, { platform = 'node' } = {}) {
   const code = await bundleServer(entry, { platform });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-server-'));
   const file = path.join(dir, 'entry.mjs');
-  fs.writeFileSync(file, code);
-  const module = await import(pathToFileURL(file).href);
-  return { module, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    fs.writeFileSync(file, code);
+    return { module: await import(pathToFileURL(file).href), cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 let cachedScaffoldPromise = null;
@@ -81,7 +80,7 @@ let cachedScaffoldPromise = null;
 export async function loadScaffold() {
   if (!cachedScaffoldPromise) {
     cachedScaffoldPromise = importServer(SCAFFOLD_ENTRY, { platform: 'node' })
-      .then(({ module }) => module)
+      .then(({ module, cleanup }) => { cleanup(); return module; })
       .catch((error) => {
         cachedScaffoldPromise = null;
         throw error;

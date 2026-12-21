@@ -1,9 +1,8 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { NodeFileSystem } from '../../../cli/src/host/nodeFileSystem.mjs';
+import { NodeFileSystem, frameworkResolutions, frameworkFileOf } from '@mosetta/build/node';
 import { createEsbuildEngine } from '../../../cli/src/esbuildEngine.mjs';
-import { frameworkResolutions, frameworkFileOf } from '../../../cli/src/scanner.mjs';
 import { scanCatalog } from '../../../build/src/scanner.mjs';
 import { PackagesResolver, packageDirOf } from '../../../build/src/packagesResolver.mjs';
 
