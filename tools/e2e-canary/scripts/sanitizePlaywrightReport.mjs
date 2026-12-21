@@ -17,6 +17,7 @@ const SECRET_PATTERNS = [
   /Bearer\s+[A-Za-z0-9._-]{20,}/,
   /__Host-mosetta-session=[A-Za-z0-9._-]{16,}/,
   /E2E_SIGN_IN_SECRET\s*[:=]\s*["']?[A-Za-z0-9._-]{16,}/,
+  /(?:MOSETTA_E2E_LEASE|["']lease["'])\s*[:=]\s*["']?[A-Za-z0-9._-]{16,}/,
   /ghp_[A-Za-z0-9]{20,}/,
   /github_pat_[A-Za-z0-9_]{20,}/,
   /sk-[A-Za-z0-9]{24,}/,

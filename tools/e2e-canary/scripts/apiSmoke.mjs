@@ -264,7 +264,7 @@ export class LatencyProfiler {
     if (!statusOk) {
       throw new Error(
         `[${step}] ${method} ${sanitizeUrlForReport(url)} returned HTTP ${res.status} `
-        + `(expected ${JSON.stringify(expectedStatus)}) in ${durationMs}ms (cf-ray=${cfRay || 'none'}): ${text.slice(0, 500)}`,
+        + `(expected ${JSON.stringify(expectedStatus)}) in ${durationMs}ms (cf-ray=${cfRay || 'none'}): ${step === 'auth.e2eSignIn' ? '[redacted]' : text.slice(0, 500)}`,
       );
     }
     if (!timingOk) {
@@ -764,11 +764,11 @@ async function main() {
   const env = loadCanaryEnv(targetArg ? { ...process.env, E2E_TARGET: targetArg } : process.env);
 
   const jar = new CookieJar();
-  const useE2eSignIn = !env.owner.storageState && env.target !== 'prod' && Boolean(env.e2eSignInSecret && env.owner.email);
+  const useE2eSignIn = !env.owner.storageState && env.target !== 'prod' && env.owner.hasE2eSignIn;
   if (env.owner.storageState) {
     jar.loadStorageState(env.owner.storageState);
   } else if (useE2eSignIn) {
-    console.log(`[auth] Using stage POST ${env.authOrigin}/e2e/sign-in for ${env.owner.email}...`);
+    console.log(`[auth] Using stage POST ${env.authOrigin}/e2e/sign-in for owner...`);
   } else if (env.target === 'local') {
     console.log('[auth] No .auth/local-owner.json found; authenticating via local dev-idp (?persona=owner)...');
   } else {
@@ -825,7 +825,7 @@ async function main() {
           authorization: `Bearer ${env.e2eSignInSecret}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ email: env.owner.email }),
+        body: JSON.stringify(env.signInBody(env.owner)),
         expectedStatus: 200,
         warnMs: 2_000,
       });
@@ -871,7 +871,7 @@ async function main() {
     if (!acct?.ok || !acct?.account) {
       throw new Error(`cabinet.myAccount failed: ${JSON.stringify(acct)}`);
     }
-    if (acct.account.owned >= acct.account.limit) {
+    if (!env.pooled && acct.account.owned >= acct.account.limit) {
       const stale = (acct.account.projects ?? []).filter((p) => /^e2e-api-/.test(p.subdomain));
       for (const old of stale) {
         console.warn(`[preflight] Retiring leftover canary site ${old.subdomain} (${old.id})...`);

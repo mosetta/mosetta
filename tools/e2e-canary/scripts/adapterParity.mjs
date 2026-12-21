@@ -350,6 +350,7 @@ async function runAdapterParity({ adapter, outPath }) {
   let devHost = null;
   let endpoints;
   let fetchImpl = fetch;
+  let pooledEnv;
   let e2eSecret = process.env.E2E_SIGN_IN_SECRET || '';
   let operatorToken = process.env.MOSETTA_OPERATOR_TOKEN || '';
 
@@ -369,6 +370,7 @@ async function runAdapterParity({ adapter, outPath }) {
       ? loadCanaryEnv({ ...process.env, E2E_TARGET: 'local', LOCAL_ORIGIN_SCHEME: 'https', LOCAL_HTTPS_PORT: '443' })
       : loadCanaryEnv({ ...process.env, E2E_TARGET: adapter });
     if (adapter === 'single-vps') fetchImpl = singleVpsFetch(env.frontOrigin, process.env.E2E_VPS_HTTP_PORT);
+    if (env.pooled) pooledEnv = env;
     e2eSecret = env.e2eSignInSecret;
     if (!e2eSecret) throw new Error(`E2E_SIGN_IN_SECRET is required for --adapter ${adapter}`);
     endpoints = {
@@ -454,7 +456,7 @@ async function runAdapterParity({ adapter, outPath }) {
         jar: ownerJar,
         method: 'POST',
         headers: { authorization: `Bearer ${e2eSecret}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'testowner@mosetta.dev' }),
+        body: JSON.stringify(pooledEnv ? pooledEnv.signInBody(pooledEnv.owner) : { email: 'testowner@mosetta.dev' }),
       });
       if (signIn.status !== 200) throw new Error(`Owner /e2e/sign-in returned ${signIn.status}`);
       await establishSession(httpFetch, ownerJar, endpoints.platformOrigin, endpoints.authOrigin);
@@ -472,7 +474,7 @@ async function runAdapterParity({ adapter, outPath }) {
     await runScenario('site_provision_and_blocks', async () => {
       let acct = (await callCabinet('myAccount', {})).data;
       if (!acct?.ok || !acct?.account) throw new Error('myAccount failed');
-      if (acct.account.owned >= acct.account.limit) {
+      if (!pooledEnv && acct.account.owned >= acct.account.limit) {
         for (const old of (acct.account.projects ?? []).filter((p) => /^e2e-(par|api)-/.test(p.subdomain))) {
           await callCabinet('removeSite', { id: old.id, confirm: old.subdomain });
         }
@@ -758,12 +760,12 @@ async function runAdapterParity({ adapter, outPath }) {
       const anonMembers = await httpFetch(`${siteOrigin}/__mosetta__/members`);
       if (anonMembers.status !== 401 && anonMembers.status !== 403) throw new Error(`Anon /members expected 401/403, got ${anonMembers.status}`);
 
-      // Sign in as testeditor@mosetta.dev (NOT a member of this freshly created site!)
+      // Sign in as the non-member editor.
       const edSignIn = await httpFetch(`${endpoints.authOrigin}/e2e/sign-in`, {
         jar: editorJar,
         method: 'POST',
         headers: { authorization: `Bearer ${e2eSecret}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'testeditor@mosetta.dev' }),
+        body: JSON.stringify(pooledEnv ? pooledEnv.signInBody(pooledEnv.editor) : { email: 'testeditor@mosetta.dev' }),
       });
       if (edSignIn.status !== 200) throw new Error(`Editor /e2e/sign-in returned ${edSignIn.status}`);
       await establishSession(httpFetch, editorJar, siteOrigin, endpoints.authOrigin, { requireEditor: false });

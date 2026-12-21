@@ -1,8 +1,11 @@
+import type { E2ePool } from './e2ePool';
+
 export interface IE2eSignInConfig {
   readonly secret: string;
   readonly allowlist: ReadonlySet<string>;
   readonly audience: string;
   readonly issuer: string;
+  readonly pool?: E2ePool;
 }
 
 export const E2E_SECRET_MIN_LEN = 32;
@@ -50,16 +53,18 @@ export function parseLongSessionSubjects(raw: string | undefined): ReadonlySet<s
   return subjects.size > 0 ? subjects : undefined;
 }
 
-export async function parseE2eBody(request: Request): Promise<{ email: string; subject: string; login: string } | null> {
-  let raw: { email?: unknown; name?: unknown; subject?: unknown };
+export function isPoolStage(config: IE2eSignInConfig, origin: string): boolean {
+  if (!config.allowlist.has('testowner@mosetta.dev') || !config.allowlist.has('testeditor@mosetta.dev')) return false;
+  if (origin === 'https://auth.mosetta.dev') return config.audience === 'mosetta:stage';
+  return origin === 'https://auth.mosetta.link' && (config.audience === 'mosetta:vps' || config.audience === 'mosetta:stage');
+}
+
+export async function parseE2eBody(request: Request): Promise<Record<string, unknown> | null> {
   try {
-    raw = (await request.json()) as { email?: unknown; name?: unknown; subject?: unknown };
+    const raw: unknown = await request.json();
+    return raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
   } catch {
-    // safe: malformed JSON body is rejected with HTTP 400 INVALID_REQUEST
+    // safe: invalid JSON cannot trigger acquisition or maintenance.
     return null;
   }
-  const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
-  const subject = typeof raw.subject === 'string' && raw.subject.trim() ? raw.subject.trim() : `e2e:${email}`;
-  const login = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : email;
-  return { email, subject, login };
 }

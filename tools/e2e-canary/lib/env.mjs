@@ -1,3 +1,4 @@
+import { poolEnabled } from './stagePool.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -53,12 +54,24 @@ export function loadCanaryEnv(raw = process.env) {
   const originOf = (host) => `${scheme}://${host}${localPort}`;
 
   const e2eSignInSecret = target !== 'prod' ? (raw.E2E_SIGN_IN_SECRET?.trim() ?? '') : '';
-  const ownerEmail = raw.E2E_OWNER_EMAIL?.trim() || (e2eSignInSecret ? 'testowner@mosetta.dev' : '');
-  const ownerPassword = raw.E2E_OWNER_PASSWORD ?? '';
-  const editorEmail = raw.E2E_EDITOR_EMAIL?.trim() || (e2eSignInSecret ? 'testeditor@mosetta.dev' : '');
-  const editorPassword = raw.E2E_EDITOR_PASSWORD ?? '';
-  const ownerStorageState = loadStorageState(target, 'owner', raw);
-  const editorStorageState = loadStorageState(target, 'editor', raw);
+  const pooled = poolEnabled(raw.MOSETTA_E2E_POOL);
+  const lease = raw.MOSETTA_E2E_LEASE;
+  if (pooled && (!['stage-cf', 'stage-vps'].includes(rawTarget) || !e2eSignInSecret || !lease)) {
+    throw new Error('Missing stage account lease or invalid target. Run scripts/stageSuites.mjs to acquire an account pair.');
+  }
+  if (!pooled && lease) throw new Error('Unexpected account lease outside a pooled suite');
+
+  function account(role) {
+    // No saved session or interactive login may override an assigned identity.
+    if (pooled) return { role, storageState: null, hasE2eSignIn: true };
+    const prefix = `E2E_${role.toUpperCase()}`;
+    const email = raw[prefix + '_EMAIL']?.trim() || (e2eSignInSecret ? `test${role}@mosetta.dev` : '');
+    return {
+      role, email, password: raw[prefix + '_PASSWORD'] ?? '',
+      storageState: loadStorageState(target, role, raw),
+      hasE2eSignIn: Boolean(e2eSignInSecret && email),
+    };
+  }
 
   return {
     target,
@@ -71,8 +84,10 @@ export function loadCanaryEnv(raw = process.env) {
     siteOrigin: (subdomain) => originOf(`${subdomain}.${domains.projects}`),
     siteHost: (subdomain) => `${subdomain}.${domains.projects}`,
     e2eSignInSecret,
-    owner: { role: 'owner', email: ownerEmail, password: ownerPassword, storageState: ownerStorageState, hasE2eSignIn: Boolean(e2eSignInSecret && ownerEmail) },
-    editor: { role: 'editor', email: editorEmail, password: editorPassword, storageState: editorStorageState, hasE2eSignIn: Boolean(e2eSignInSecret && editorEmail) },
+    pooled,
+    owner: account('owner'),
+    editor: account('editor'),
+    signInBody: ({ role, email }) => pooled ? { lease, role } : { email },
   };
 }
 

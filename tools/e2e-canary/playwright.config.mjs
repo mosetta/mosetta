@@ -22,7 +22,13 @@ for (const name of [`.env.${target}.local`, '.env.local']) {
   }
 }
 
-const sensitiveRun = Boolean(process.env.E2E_SIGN_IN_SECRET
+const report = process.env.MOSETTA_E2E_REPORT;
+if (report && (!['stage-cf', 'stage-vps'].includes(target)
+    || !['public-front', 'platform-full', 'workbench-ui', 'site-archive'].includes(report))) {
+  throw new Error('Invalid stage browser report directory');
+}
+const results = report ? `test-results/${report}` : 'test-results';
+const sensitiveRun = Boolean(report || process.env.E2E_SIGN_IN_SECRET
   || (process.env.CI && (process.env.E2E_OWNER_STORAGE_B64 || process.env.E2E_OWNER_PASSWORD)));
 
 export default defineConfig({
@@ -39,8 +45,8 @@ export default defineConfig({
   reporter: [
     ['list'],
     ...(process.env.CI && ['stage-cf', 'stage-vps'].includes(target) ? [['./scripts/stageTimings.mjs']] : []),
-    ['html', { outputFolder: 'playwright-report', open: 'never' }],
-    ['json', { outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME || 'test-results/results.json' }],
+    ['html', { outputFolder: report ? `playwright-report/${report}` : 'playwright-report', open: 'never' }],
+    ['json', { outputFile: report ? `${results}/results.json` : process.env.PLAYWRIGHT_JSON_OUTPUT_NAME || 'test-results/results.json' }],
   ],
   use: {
     browserName: 'chromium',
@@ -54,5 +60,5 @@ export default defineConfig({
     video: sensitiveRun ? 'off' : 'retain-on-failure',
     screenshot: sensitiveRun ? 'off' : 'only-on-failure',
   },
-  outputDir: 'test-results',
+  outputDir: results,
 });
