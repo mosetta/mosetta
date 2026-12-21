@@ -45,11 +45,21 @@ describe('managed Workbench application routes', () => {
     [route, telemetry], [route + '/catalog', telemetry], [route + '/events', telemetry],
     ['/workbench/experiments', '@mosetta/experiments'],
     [route + '/metrics', telemetry], ['/workbench/forge', '@mosetta/forge'],
+    ['/workbench/media', '@mosetta/editor'],
+    ['/workbench/palettes/{...name}', '@mosetta/editor'],
+    ['/workbench/api/{...rest}', '@mosetta/editor'],
+    ['/workbench/domains', '@mosetta/editor'],
+    ['/workbench/secrets', '@mosetta/editor'],
+    ['/workbench/scopes/{...rest}', '@mosetta/editor'],
+    ['/workbench/people/{...rest}', '@mosetta/editor'],
+    ['/workbench/roles/{...rest}', '@mosetta/editor'],
+    ['/workbench/memory', '@mosetta/editor'],
+    ['/workbench/assistant', '@mosetta/editor'],
   ])('installs the platform release in %s without unlocking the shell', async (pattern, palette) => {
     const result = await plan(pattern, palette);
     expect(result.conflict).toBe(false);
     expect(result.apply()).toMatchObject([{ pattern, operation: 'add', locked: true, paletteOrigin: { palette } }]);
-    expect(() => result.apply('/workbench/secrets')).toThrow('Route already occupied');
+    expect(() => result.apply('/workbench/custom-blocked')).toThrow('Route already occupied');
   });
 
   it('protects the shell against namesakes, foreign routes and occupied pages', async () => {

@@ -3,6 +3,7 @@ import { underFrozenRoute } from '@mosetta/content/paths';
 import { parsePattern } from '@mosetta/core/internal';
 import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import type { IContentEntityRecord } from '@mosetta/tenancy';
+import { WORKBENCH_EDITOR_SLOTS } from '../platform/platformWorkbenchSeed';
 
 export function managedRouteKey(pattern: string): string {
   const { segments, query } = parsePattern(pattern);
@@ -32,7 +33,9 @@ export function isManagedRoute(pattern: unknown): pattern is string {
 // Only platform releases can occupy these literal slots inside the locked shell.
 // An exact route, draft, or any other locked parent still takes precedence.
 const WORKBENCH_SLOTS = new Map([
-  ['/workbench/{kind}', '@mosetta/editor'], ['/workbench/{kind}/{name}', '@mosetta/editor'],
+  ...[...WORKBENCH_EDITOR_SLOTS.values()]
+    .filter((pattern) => pattern !== '/workbench/{...rest}')
+    .map((pattern) => [pattern, '@mosetta/editor'] as const),
   ['/workbench/experiments', '@mosetta/experiments'],
   ['/workbench/forge', '@mosetta/forge'],
   ...['', '/events', '/metrics', '/catalog'].map((suffix) => [`/workbench/telemetry${suffix}`, '@mosetta/telemetry'] as const),

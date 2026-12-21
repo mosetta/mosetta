@@ -63,7 +63,11 @@ export class SqlProjectTemplateSources {
     });
   }
 
-  async select(subdomain: string, manifest?: readonly IProjectTemplateEntry[], optional?: IProjectTemplateEntry): Promise<IProjectTemplateSource> {
+  async select(
+    subdomain: string,
+    manifest?: readonly IProjectTemplateEntry[],
+    optional?: IProjectTemplateEntry | readonly IProjectTemplateEntry[],
+  ): Promise<IProjectTemplateSource> {
     const row = await this.io(() => this.db.prepare(
       'SELECT p.*, c.source_key, c.source_generation, c.revision, '
       + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by, \'owner\', owner_subdomain)) FROM '
@@ -81,12 +85,18 @@ export class SqlProjectTemplateSources {
     if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
     const built = SqlProjectTemplateSources.buildSource(row);
     // New managed slots may be absent until the template itself has been upgraded.
-    if (manifest && optional && !manifest.some((one) => one.kind === optional.kind && one.name === optional.name)
-      && built.ownership.some((one) => one.lookupKey === optional.kind + '/' + optional.name)) {
-      manifest = [...manifest, optional];
+    const optionals: readonly IProjectTemplateEntry[] = optional
+      ? (Array.isArray(optional) ? optional as readonly IProjectTemplateEntry[] : [optional as IProjectTemplateEntry])
+      : [];
+    let resolved = manifest;
+    if (resolved && optionals.length) {
+      const existing = resolved;
+      const additions = optionals.filter((entry) => !existing.some((one) => one.kind === entry.kind && one.name === entry.name)
+        && built.ownership.some((one) => one.lookupKey === entry.kind + '/' + entry.name));
+      if (additions.length) resolved = [...existing, ...additions];
     }
-    const ownership = manifest ? SqlProjectTemplateSources.selectManifestOwnership(built.ownership, manifest) : built.ownership;
-    return { source: built.source, ownership, ...(manifest ? { manifest: structuredClone(manifest) } : {}) };
+    const ownership = resolved ? SqlProjectTemplateSources.selectManifestOwnership(built.ownership, resolved) : built.ownership;
+    return { source: built.source, ownership, ...(resolved ? { manifest: structuredClone(resolved) } : {}) };
   }
 }
 
