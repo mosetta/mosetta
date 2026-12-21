@@ -6,8 +6,9 @@ cd "$(dirname "$0")/.."
 out=$(mktemp -d "${TMPDIR:-/tmp}/mosetta-sql-archive.XXXXXXXX")
 trap 'find "$out" -depth -delete' EXIT
 out=$(cd "$out" && pwd -P)
-npm pack --silent --ignore-scripts --pack-destination "$out"
+npm pack --offline --silent --ignore-scripts --pack-destination "$out"
 cd "$out"
+# Extract only the wrapper, with no registry access or optional dependencies.
 mkdir -p node_modules/@mosetta/sql
 tar -xzf ./*.tgz -C node_modules/@mosetta/sql --strip-components=1
 for file in src/sql.d.mts native/build.sh native/addon/Cargo.lock native/patches/01-local-sql.patch; do
@@ -17,7 +18,20 @@ test ! -d node_modules/@mosetta/sql/test
 test -z "$(find node_modules -name '*.node' -print)"
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createServer } from '@mosetta/sql';
+import { prepareTransfer } from '@mosetta/sql/transfer';
+const metadata = JSON.parse(readFileSync('node_modules/@mosetta/sql/package.json', 'utf8'));
+if (metadata.optionalDependencies) {
+  const manifest = JSON.parse(readFileSync('node_modules/@mosetta/sql/src/artifacts.json', 'utf8'));
+  for (const [name, version] of Object.entries(metadata.optionalDependencies)) {
+    const artifact = manifest[name.slice('@mosetta/sql-'.length)];
+    assert.equal(artifact.name, name);
+    assert.equal(artifact.version, version);
+    assert.match(artifact.files['sqld.node'], /^[a-f0-9]{64}$/);
+  }
+}
+assert.ok(await prepareTransfer({ path: 'destination' }));
 const server = await createServer({ path: 'scratch' });
 try {
   const db = await server.createDatabase('shop');

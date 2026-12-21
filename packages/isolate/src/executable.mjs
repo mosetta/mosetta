@@ -1,22 +1,80 @@
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { createReadStream, readFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
 
-// A digest pins the operator-supplied executable. Reject unmodified workerd
-// even when its own digest was accidentally configured as an approved build.
-export async function identity(path) {
-  const { dev, ino, size, ctimeNs, mtimeNs } = await stat(path, { bigint: true });
-  return [dev, ino, size, ctimeNs, mtimeNs].join('/');
+const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
+
+function installedExecutable() {
+  const target = process.platform + '-' + process.arch;
+  if (process.platform === 'linux' && !process.report?.getReport().header.glibcVersionRuntime)
+    throw Error('The packaged workerd for Linux requires glibc. Use a glibc-based Node.js image.');
+
+  // A bundled host can supply its own executable without shipping npm artifacts.
+  // Read only data from the optional package. The wrapper owns the trusted hashes.
+  const artifacts = JSON.parse(readFileSync(new URL('./artifacts.json', import.meta.url), 'utf8'));
+  const entry = artifacts[target];
+  if (!entry) throw Error('No packaged workerd for ' + target + '. Supported hosts are Linux x64/arm64 (glibc) and macOS arm64.');
+  const { name, version, files } = entry;
+  const linux = process.platform === 'linux';
+  if (name !== '@mosetta/isolate-' + target || !version || !digest(files?.workerd) || (linux && !digest(files['workerd.guard'])))
+    throw Error('Invalid workerd artifact manifest for ' + target);
+  let metadata;
+  try {
+    metadata = createRequire(import.meta.url).resolve(name + '/package.json');
+  } catch (cause) {
+    throw Error('Missing ' + name + '@' + version + '. Install @mosetta/isolate with optional dependencies enabled.', { cause });
+  }
+  const installed = JSON.parse(readFileSync(metadata, 'utf8'));
+  if (installed.name !== name || installed.version !== version) throw Error('Expected ' + name + '@' + version);
+  return {
+    binary: join(dirname(metadata), 'workerd'),
+    sha256: files.workerd.toLowerCase(),
+    guardSha256: linux ? files['workerd.guard'].toLowerCase() : undefined,
+  };
 }
-export async function checkBinary(path, expected) {
-  const fileIdentity = await identity(path);
+
+export function resolveExecutable(binary, sha256) {
+  if (process.platform === 'win32') throw Error('Native Windows is unsupported. Install and run Linux Node.js inside WSL2.');
+  // A partial override must never be paired with a digest from another source.
+  if (binary === undefined && sha256 === undefined) {
+    binary = process.env.MOSETTA_WORKERD_BINARY;
+    sha256 = process.env.MOSETTA_WORKERD_SHA256;
+    if (binary === undefined && sha256 === undefined) return installedExecutable();
+  }
+  if (typeof binary !== 'string' || !binary.trim() || !digest(sha256))
+    throw Error('Supply both a workerd path and SHA-256 digest (binary and sha256, or MOSETTA_WORKERD_BINARY and MOSETTA_WORKERD_SHA256).');
+  return { binary: resolve(binary), sha256: sha256.toLowerCase() };
+}
+
+async function fileIdentity(path) {
+  const file = await stat(path, { bigint: true });
+  if (!file.isFile()) throw Error('Expected a regular runtime executable');
+  return [file.dev, file.ino, file.size, file.ctimeNs, file.mtimeNs].join('/');
+}
+
+export async function identity({ binary, guardSha256 }) {
+  const id = await fileIdentity(binary);
+  return guardSha256 ? id + ':' + await fileIdentity(binary + '.guard') : id;
+}
+
+export async function checkBinary(executable) {
+  const { binary, sha256, guardSha256 } = executable;
+  const before = await identity(executable);
+  if (guardSha256) {
+    const guard = createHash('sha256');
+    for await (const chunk of createReadStream(binary + '.guard')) guard.update(chunk);
+    if (guard.digest('hex') !== guardSha256) throw Error('Expected the pinned workerd.guard executable');
+  }
+  // Reject unmodified workerd even if its own digest was accidentally configured.
   const hash = createHash('sha256');
   const marker = Buffer.from('MOSETTA_CPU_LIMIT request used_us=');
   const startupMarker = Buffer.from('MOSETTA_STARTUP_CPU_MS');
   let tail = Buffer.alloc(0),
     hasMarker = false,
     hasStartup = false;
-  for await (const chunk of createReadStream(path)) {
+  for await (const chunk of createReadStream(binary)) {
     hash.update(chunk);
     if (!hasMarker || !hasStartup) {
       const combined = Buffer.concat([tail, chunk]);
@@ -25,7 +83,7 @@ export async function checkBinary(path, expected) {
       tail = combined.subarray(-marker.length);
     }
   }
-  if (hash.digest('hex') !== expected || !hasMarker || !hasStartup)
+  if (hash.digest('hex') !== sha256 || !hasMarker || !hasStartup)
     throw Error('Expected the pinned workerd binary with CPU accounting');
-  return fileIdentity;
+  return before;
 }

@@ -50,7 +50,7 @@ async function useSession(binding, name, slot, callback, strong) {
 }
 
 export async function createServer({
-  path, binary = process.env.MOSETTA_SQL_BINARY, sha256 = process.env.MOSETTA_SQL_SHA256,
+  path, binary, sha256,
   listen: legacyListen = false, primaryPort: legacyPrimary = 0, shutdownTimeoutMs = 30_000,
   replication, compatibility, maxActiveNamespaces,
 } = {}) {

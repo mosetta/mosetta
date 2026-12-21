@@ -1,5 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { rootCertificates } from 'node:tls';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import readline from 'node:readline';
@@ -54,6 +56,15 @@ export class RuntimeProcess {
     const args = ['serve', '--experimental', '--control-fd', '3', 'config.capnp'];
     // Fail closed on Linux. The shim installs the death signal, then execs workerd in place.
     const guarded = process.platform === 'linux';
+    // Minimal Linux images may have no system roots. workerd initializes TLS
+    // even for an isolate without network access. Keep the bundle private to
+    // this child and preserve an existing system trust store.
+    const tls = {};
+    if (guarded && !['/etc/ssl/certs', '/etc/ssl/cert.pem', '/etc/pki/tls/certs', '/etc/pki/ca-trust'].some(existsSync)) {
+      tls.SSL_CERT_FILE = this.dir + '/roots.pem';
+      await fs.writeFile(tls.SSL_CERT_FILE, rootCertificates.join('\n') + '\n', { mode: 0o600 });
+      if (this.closed) throw Error('Runtime process closed during startup');
+    }
     const cp = (this.child = spawn(
       guarded ? binary + '.guard' : binary,
       guarded ? [String(process.pid), binary, ...args] : args,
@@ -61,6 +72,7 @@ export class RuntimeProcess {
         cwd: this.dir,
         stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
         env: {
+          ...tls,
           MOSETTA_CPU_MS: String(this.options.cpuMs),
           MOSETTA_STARTUP_CPU_MS: String(this.options.startupCpuMs),
           HOME: this.dir,

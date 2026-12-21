@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/isolate",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -17,6 +17,11 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"
+  },
+  "optionalDependencies": {
+    "@mosetta/isolate-linux-x64": "0.0.1",
+    "@mosetta/isolate-linux-arm64": "0.0.1",
+    "@mosetta/isolate-darwin-arm64": "0.0.1"
   },
   "publishConfig": { "access": "public" },
   "files": ["src", "native", "README.md"]

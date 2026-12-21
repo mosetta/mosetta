@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/sql",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Experimental embedded libSQL server for Node.js with typed queries, scoped sessions and authenticated replication.",
   "type": "module",
   "sideEffects": false,
@@ -17,6 +17,11 @@
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "native:check": "bash native/build.sh check",
     "native:build": "bash native/build.sh release"
+  },
+  "optionalDependencies": {
+    "@mosetta/sql-linux-x64": "0.0.1",
+    "@mosetta/sql-linux-arm64": "0.0.1",
+    "@mosetta/sql-darwin-arm64": "0.0.1"
   },
   "publishConfig": { "access": "public" },
   "files": ["src", "native", "README.md", "TRANSFER.md"]

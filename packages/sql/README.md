@@ -13,12 +13,19 @@ not configure remote backups, per-user permissions or automatic primary failover
 
 ## Start here
 
-The package contains the JS API, native sources and patches. Installation never
-downloads or compiles executable code. [Build the addon](native/README.md) on the
-target architecture or use a trusted build artifact. Set MOSETTA_SQL_BINARY to
-its absolute path and MOSETTA_SQL_SHA256 to the expected digest from the builder,
-or pass binary and sha256 to createServer. Keep the binary in a trusted directory.
-The module verifies the digest before loading it. Restart Node to switch builds.
+Use Node.js 22.18 or later on Linux x64 or arm64 with glibc 2.34+, or macOS 14+ arm64.
+On Windows, install Linux Node.js inside WSL2 and run both npm and the app there.
+Native Windows and Alpine Linux (musl) have no prebuilt addon.
+
+```sh
+npm install @mosetta/sql
+```
+
+npm installs the matching optional package with a prebuilt `sqld.node`.
+No install scripts or compiler are required. The wrapper checks the package
+name, exact version and SHA-256 digest before loading the addon. If optional
+dependencies were omitted, rerun `npm install --include=optional` on the target
+machine. Install on a filesystem that allows loading native code. When bundling, keep `@mosetta/sql` external so Node can resolve its files.
 
 For a new, empty storage directory:
 
@@ -45,6 +52,16 @@ On later runs, open the same path and use `server.database('shop')`. That return
 a handle with no provisioning step. Missing databases fail on use. Names match
 `[a-z0-9][a-z0-9_-]{0,127}`. Use one owner per directory. The native directory lock
 coordinates instances of this addon only.
+
+## Custom native builds
+
+For a bundled host or [a local build](native/README.md), pass `binary` (an
+absolute path ending in `.node`) and `sha256` (the trusted hex digest from the
+builder) to `createServer` or the [transfer functions](TRANSFER.md). Alternatively,
+set `MOSETTA_SQL_BINARY` and `MOSETTA_SQL_SHA256` together. The options take
+precedence over the environment, then the platform package is used if neither
+override is set. Incomplete pairs and mismatched digests are errors. Keep the
+binary in a trusted directory and restart Node to change builds.
 
 ## Queries and sessions
 
@@ -132,8 +149,8 @@ or TLS. Leave it disabled on shared machines. No SQL or admin HTTP ports are ope
 
 ## Verification
 
-Run the tests from the source checkout. Without a configured binary only the
-input checks run. With a binary the suite also tests sessions, recovery, directory
+Run the tests from the source checkout. Set both environment variables above
+to enable native tests for sessions, recovery, directory
 locking, replication and shutdown. Run `bash test/upgrade.sh` with Docker
 to check two pinned baselines. One uses the standalone sqld from the single VPS
 image (0.24.33), the other uses the previous upstream release (0.24.32).

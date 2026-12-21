@@ -5,6 +5,11 @@ on:
       - 'packages/sql/**'
       - '.github/workflows/build-sql.yml'
   workflow_dispatch:
+    inputs:
+      mac_only:
+        description: 'Only build the Apple silicon release artifact'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -16,6 +21,7 @@ permissions:
 
 jobs:
   native:
+    if: inputs.mac_only != true
     strategy:
       fail-fast: false
       matrix:
@@ -73,6 +79,69 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: sqld-${{ matrix.arch }}
+          path: ${{ runner.temp }}/sql-native/
+          retention-days: 14
+          if-no-files-found: error
+
+  mac:
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Build and verify embedded sqld'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - name: Look up a compiled macOS addon
+        id: darwin
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/sql-native/darwin-arm64
+          key: sqld-darwin-v1-${{ hashFiles('packages/sql/native/**', '.github/workflows/build-sql.yml') }}
+      - name: Build the macOS ARM64 addon
+        if: steps.darwin.outputs.cache-hit != 'true'
+        working-directory: packages/sql
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        run: |
+          test "$(uname -m)" = arm64
+          command -v protoc || brew install protobuf
+          rustup toolchain install 1.85.0 --profile minimal
+          export OUTPUT_DIR="$RUNNER_TEMP/sql-native/darwin-arm64"
+          bash native/build.sh release
+          cd "$OUTPUT_DIR"
+          install_name_tool -id @rpath/sqld.node sqld.node
+          codesign --force --sign - sqld.node
+          codesign -v sqld.node
+          otool -L sqld.node
+          shasum -a 256 sqld.node | tee sqld.node.sha256
+      - name: Cache the compiled module before validation
+        if: steps.darwin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/sql-native/darwin-arm64
+          key: ${{ steps.darwin.outputs.cache-primary-key }}
+      - name: Verify the native release with OpenSSL 3
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          cd "$RUNNER_TEMP/sql-native/darwin-arm64"
+          shasum -a 256 -c sqld.node.sha256
+          codesign --verify sqld.node
+          test -x "$(brew --prefix openssl@3)/bin/openssl" || brew install openssl@3
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          openssl version
+          export MOSETTA_SQL_BINARY="$PWD/sqld.node"
+          export MOSETTA_SQL_SHA256="$(cut -d' ' -f1 sqld.node.sha256)"
+          cd "$GITHUB_WORKSPACE/packages/sql"
+          node --test --test-concurrency=1 test/*.test.mjs
+          bash test/archive.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sqld-darwin-arm64
           path: ${{ runner.temp }}/sql-native/
           retention-days: 14
           if-no-files-found: error
