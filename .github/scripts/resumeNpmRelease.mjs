@@ -12,7 +12,8 @@ const require = createRequire(import.meta.url);
 const semver = createRequire(require.resolve('@changesets/cli/package.json'))('semver');
 const REGISTRY = 'https://registry.npmjs.org';
 const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies'];
-const VISIBILITY_TIMEOUT_MS = 5 * 60_000;
+// npm can accept a publish several minutes before serving the exact version.
+const VISIBILITY_TIMEOUT_MS = 15 * 60_000;
 const VISIBILITY_POLL_MS = 10_000;
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
@@ -128,7 +129,7 @@ async function confirmSubmitted(submitted, available, outcomes, now) {
       lookupError = error.message;
     }
     if (now() >= deadline) {
-      const reason = 'Publish returned success, but the exact version is not visible in npm after 5 minutes';
+      const reason = `Publish succeeded, but npm has not served the version after ${VISIBILITY_TIMEOUT_MS / 60_000} minutes`;
       outcomes.set(item, `failed — ${reason}${lookupError ? ` (${lookupError})` : ''}`);
       submitted.delete(item);
     }

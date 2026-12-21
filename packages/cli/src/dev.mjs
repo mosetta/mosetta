@@ -133,12 +133,15 @@ export async function startDev({
   const bye = () => { shutdown().then(() => process.exit(0), () => process.exit(1)); };
   const shutdown = () => {
     if (closing) return closing;
-    process.off('SIGINT', bye);
-    process.off('SIGTERM', bye);
+    // A terminal interrupt can reach both npx and its child. Keep listening while
+    // npx forwards the same signal so the profile and watchers finish closing.
     // startDevServer releases its own loader on startup failure. The caller below reports the error.
     closing = starting.then(server => server.close(), () => undefined).finally(async () => {
       tsWatch?.stop();
       try { await builder.close(); } finally { profile.release(); }
+    }).finally(() => {
+      process.off('SIGINT', bye);
+      process.off('SIGTERM', bye);
     });
     return closing;
   };

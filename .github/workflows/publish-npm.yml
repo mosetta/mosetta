@@ -136,7 +136,8 @@ jobs:
     if: inputs.channel != 'native' && inputs.channel != 'verify-native'
     name: Version & publish via Changesets (npm OIDC)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # A resumed release waits for each dependency level to become installable.
+    timeout-minutes: ${{ inputs.release_commit && 65 || 25 }}
     env:
       NPM_CONFIG_PROVENANCE: "true"
       NODE_OPTIONS: --max-old-space-size=4096

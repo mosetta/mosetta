@@ -155,7 +155,11 @@ async function checkDev() {
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       if (windows) child.send('stop');
-      else child.kill('SIGTERM');
+      else {
+        // A terminal interrupt and npm's forwarded signal can both arrive during cleanup.
+        child.kill('SIGINT');
+        child.kill('SIGTERM');
+      }
     }
     const timeout = setTimeout(() => child.kill('SIGKILL'), 20_000);
     await closed;

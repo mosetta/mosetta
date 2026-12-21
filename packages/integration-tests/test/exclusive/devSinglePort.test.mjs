@@ -318,7 +318,12 @@ describe(`dev single port (${runtime})`, () => {
 
   it('shutdown frees the port cleanly', async () => {
     // shutdown must free the port — otherwise the next `mosetta dev` will not start
-    await Promise.all([dev.shutdown(), dev.shutdown()]);
+    const listeners = process.listenerCount('SIGINT');
+    const closing = dev.shutdown();
+    expect(process.listenerCount('SIGINT')).toBe(listeners);
+    await Promise.all([closing, dev.shutdown()]);
+    expect(process.listenerCount('SIGINT')).toBe(listeners - 1);
+    expect(fs.existsSync(dev.browserLinkPath)).toBe(false);
     expect(await probePort(port), 'the port is free right after shutdown').toBe(false);
   });
 
