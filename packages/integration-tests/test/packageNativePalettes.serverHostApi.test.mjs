@@ -1494,7 +1494,7 @@ describe('Feature 11: Editor, MCP, VPS & Cloudflare adapters', () => {
       expect(unknownRes.status).toBe(403);
     });
 
-    it('verifies VPS deploy scripts have zero legacy namespace markers and Cloudflare wrangler configs stay consistent', () => {
+    it('verifies VPS deploy scripts have zero legacy namespace markers and Cloudflare wrangler configs stay consistent', async () => {
       for (const rel of ['deploy/vps/seed.mjs', 'deploy/vps/bootstrap.mjs', 'deploy/vps/init/entrypoint.mjs']) {
         const abs = path.join(MOSETTA_ROOT, rel);
         if (!fs.existsSync(abs)) continue;
@@ -1505,18 +1505,22 @@ describe('Feature 11: Editor, MCP, VPS & Cloudflare adapters', () => {
 
       if (!fs.existsSync(MOSETTA_CLOUD_ROOT)) return;
 
-      const apiWrangler = path.join(MOSETTA_CLOUD_ROOT, 'deploy', 'cloudflare', 'api.wrangler.jsonc');
-      if (fs.existsSync(apiWrangler)) {
-        const text = fs.readFileSync(apiWrangler, 'utf8');
-        expect(text).toContain('"OPERATOR_PERMISSION": "@mosetta/cabinet.operate"');
+      const { parseConfigFileTextToJson } = await import('typescript');
+      const readWorker = (name) => {
+        const file = path.join(MOSETTA_CLOUD_ROOT, 'deploy', 'cloudflare', name + '.wrangler.jsonc');
+        const text = fs.readFileSync(file, 'utf8');
         expect(text.includes(LEGACY_DOCS_SITE)).toBe(false);
-      }
-
-      const platformWrangler = path.join(MOSETTA_CLOUD_ROOT, 'deploy', 'cloudflare', 'platform.wrangler.jsonc');
-      if (fs.existsSync(platformWrangler)) {
-        const text = fs.readFileSync(platformWrangler, 'utf8');
-        expect(text.includes(LEGACY_DOCS_SITE)).toBe(false);
-        expect(LEGACY_NS_RE.test(text)).toBe(false);
+        const { config, error } = parseConfigFileTextToJson(file, text);
+        expect(error).toBeUndefined();
+        return { config, text };
+      };
+      const api = readWorker('api').config;
+      const { config: platform, text } = readWorker('platform');
+      expect(LEGACY_NS_RE.test(text)).toBe(false);
+      for (const [gateway, host] of [[api, platform], [api.env.stage, platform.env.stage]]) {
+        expect(gateway.vars.OPERATOR_PERMISSION).toBe('@mosetta/platform.operate');
+        expect(host.vars.CABINET_SITE).toBe('platform.' + host.vars.PROJECTS_DOMAIN);
+        expect(gateway.vars.CABINET_PROJECT).toBe(host.vars.CABINET_PROJECT);
       }
     });
 
