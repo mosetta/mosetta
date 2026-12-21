@@ -540,15 +540,15 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await searchBar.fill('');
         await expect(uiLabRow).toBeVisible({ timeout: 15_000 });
 
-        // Create a throwaway draft and discard it (2-click armed confirm).
+        // Create a throwaway draft and discard it (2-click armed confirm inside Versions modal).
         await uiLabRow.getByTestId('pages-route-new-draft').click();
         await waitForCanvasReady(ownerPage);
         await ownerPage.getByTestId('workbench-nav-pages').click();
         await expect(uiLabRow).toBeVisible({ timeout: 30_000 });
-        if ((await uiLabRow.getAttribute('data-expanded')) !== 'true') {
-          await uiLabRow.locator('button[data-action="toggle"]').click();
-        }
-        const draftRow = uiLabRow.getByTestId('pages-draft-row').first();
+        await uiLabRow.getByTestId('pages-route-versions').click();
+        const versionsModal = ownerPage.getByTestId('pages-versions-modal');
+        await expect(versionsModal).toBeVisible({ timeout: 15_000 });
+        const draftRow = versionsModal.getByTestId('pages-draft-row').first();
         await expect(draftRow).toBeVisible({ timeout: 15_000 });
         const discardBtn = draftRow.getByTestId('pages-row-actions-delete');
         await discardBtn.click(); // Arm
@@ -556,16 +556,17 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await expect(draftRow).toBeHidden({ timeout: 20_000 });
 
         // Discarding the active draft tab may switch back to the read-only live revision canvas;
-        // return to Pages panel and expand uiLab to clone rev 1 (version history / revert flow).
+        // return to Pages panel and open Versions modal on uiLab to clone rev 1 (revert flow).
         if (!(await ownerPage.getByTestId('pages-panel').isVisible().catch(() => false))) {
           await ownerPage.getByTestId('workbench-nav-pages').click();
           await expect(ownerPage.getByTestId('pages-panel')).toBeVisible({ timeout: 30_000 });
         }
         await expect(uiLabRow).toBeVisible({ timeout: 30_000 });
-        if ((await uiLabRow.getAttribute('data-expanded')) !== 'true') {
-          await uiLabRow.locator('button[data-action="toggle"]').click();
+        if (!(await versionsModal.isVisible().catch(() => false))) {
+          await uiLabRow.getByTestId('pages-route-versions').click();
+          await expect(versionsModal).toBeVisible({ timeout: 15_000 });
         }
-        const rev1Row = uiLabRow.locator('[data-test-id="pages-publish-row"][data-rev="1"]');
+        const rev1Row = versionsModal.locator('[data-test-id="pages-publish-row"][data-rev="1"]');
         await expect(rev1Row).toBeVisible({ timeout: 15_000 });
         await expect(ownerPage.getByTestId('pages-panel')).not.toHaveAttribute('data-frozen', 'true', { timeout: 30_000 });
         const cloneResponse = ownerPage.waitForResponse(
@@ -578,7 +579,11 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         // Cloning a revision automatically navigates to the new draft canvas; only click "open" if still on Pages panel.
         const canvasAlreadyOpening = await ownerPage.getByTestId('inspector').waitFor({ state: 'visible', timeout: 5_000 }).then(() => true).catch(() => false);
         if (!canvasAlreadyOpening && await ownerPage.getByTestId('pages-panel').isVisible().catch(() => false)) {
-          const clonedDraft = uiLabRow.getByTestId('pages-draft-row').first();
+          if (!(await versionsModal.isVisible().catch(() => false))) {
+            await uiLabRow.getByTestId('pages-route-versions').click();
+            await expect(versionsModal).toBeVisible({ timeout: 15_000 });
+          }
+          const clonedDraft = versionsModal.getByTestId('pages-draft-row').first();
           if (await clonedDraft.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false)) {
             await clonedDraft.locator('button[data-action="open"]').click({ timeout: 5_000 }).catch(() => null);
           }
