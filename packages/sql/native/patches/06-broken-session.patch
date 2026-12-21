@@ -1,0 +1,80 @@
+diff --git a/libsql-server/src/connection/write_proxy.rs b/libsql-server/src/connection/write_proxy.rs
+index 60ab203..2963d95 100644
+--- a/libsql-server/src/connection/write_proxy.rs
++++ b/libsql-server/src/connection/write_proxy.rs
+@@ -1,4 +1,5 @@
+ use std::pin::Pin;
++use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::Arc;
+ use std::time::Duration;
+
+@@ -117,6 +118,8 @@ pub struct WriteProxyConnection<R, C> {
+     stats: Arc<Stats>,
+
+     remote_conn: Mutex<Option<RemoteConnection<R>>>,
++    // A disconnected stream loses transaction state. The caller must acquire a new session.
++    disconnected: AtomicBool,
+     /// the primary replication index when the namespace was loaded
+     primary_replication_index: Option<FrameNo>,
+ }
+@@ -141,6 +144,7 @@ impl<C: Connection> WriteProxyConnection<RpcStream, C> {
+             builder_config,
+             stats,
+             remote_conn: Default::default(),
++            disconnected: AtomicBool::new(false),
+             primary_replication_index,
+             get_current_frame_no,
+         })
+@@ -185,10 +189,14 @@ impl<C: Connection> WriteProxyConnection<RpcStream, C> {
+
+         let (builder, new_status, new_frame_no) = match res {
+             Ok(res) => res,
+-            Err(e @ (Error::PrimaryStreamDisconnect | Error::PrimaryStreamMisuse)) => {
+-                // drop the connection, and reset the state.
++            Err(
++                e @ (Error::PrimaryStreamDisconnect
++                | Error::PrimaryStreamMisuse
++                | Error::PrimaryStreamInterupted
++                | Error::RpcQueryExecutionError(_)),
++            ) => {
++                self.disconnected.store(true, Ordering::Release);
+                 self.remote_conn.lock().await.take();
+-                *status = TxnStatus::Init;
+                 return Err(e);
+             }
+             Err(e) => return Err(e),
+@@ -320,7 +328,13 @@ where
+             .map_err(|_| Error::PrimaryStreamDisconnect)?;
+
+         let cb_context = Arc::new(parking_lot::Mutex::new((response_cb, arg)));
+-        while let Some(resp) = self.response_stream.next().await {
++        loop {
++            // EOF before the terminal response is never a successful partial result.
++            let resp = self
++                .response_stream
++                .next()
++                .await
++                .ok_or(Error::PrimaryStreamDisconnect)?;
+             match resp {
+                 Ok(resp) => {
+                     // there was an interuption, and we moved to the next query
+@@ -459,6 +473,9 @@ impl<C: Connection> Connection for WriteProxyConnection<RpcStream, C> {
+         replication_index: Option<FrameNo>,
+     ) -> Result<B> {
+         let mut state = self.state.lock().await;
++        if self.disconnected.load(Ordering::Acquire) {
++            return Err(Error::PrimaryStreamDisconnect);
++        }
+
+         if ctx.force_primary || self.should_proxy() {
+             self.execute_remote(pgm, &mut state, ctx, builder).await
+@@ -493,6 +510,9 @@ impl<C: Connection> Connection for WriteProxyConnection<RpcStream, C> {
+         ctx: RequestContext,
+         replication_index: Option<FrameNo>,
+     ) -> Result<Result<DescribeResponse>> {
++        if self.disconnected.load(Ordering::Acquire) {
++            return Err(Error::PrimaryStreamDisconnect);
++        }
+         self.wait_replication_sync(replication_index).await?;
+         self.read_conn.describe(sql, ctx, replication_index).await
+     }

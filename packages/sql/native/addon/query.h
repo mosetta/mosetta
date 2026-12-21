@@ -7,7 +7,7 @@
 typedef napi_value Value;
 typedef napi_env Env;
 typedef struct Job Job;
-extern Job *sql_new(Env, const char *, size_t, const char *, size_t, uint32_t);
+extern Job *sql_new(Env, const char *, size_t, const char *, size_t, uint32_t, bool);
 extern bool sql_bind(Job *, int32_t, int64_t, double, const void *, size_t);
 extern void sql_run(Job *);
 extern void sql_drop(Job *);
@@ -174,18 +174,22 @@ static bool namespace_ok(const char *ns, size_t n) {
 }
 
 static Value submit(Env e, napi_callback_info info, bool create) {
-    size_t argc = 6, n = 0, m = 0, remaining = 64 * 1024 * 1024;
-    Value args[6];
+    size_t argc = 7, n = 0, m = 0, remaining = 64 * 1024 * 1024;
+    Value args[7];
+    bool primary = false;
     uint32_t count = 0, lane = UINT32_MAX;
     if (napi_get_cb_info(e, info, &argc, args, NULL, NULL) != napi_ok) goto bad;
     if (create) {
         if (argc != 1) goto bad;
     } else {
-        if ((argc != 3 && argc != 5) || napi_get_array_length(e, args[2], &count) != napi_ok || count > 32766) goto bad;
-        if (argc == 5) {
+        if ((argc != 3 && argc != 5 && argc != 6) || napi_get_array_length(e, args[2], &count) != napi_ok || count > 32766) goto bad;
+        if (argc >= 5) {
             size_t len;
+            napi_valuetype kind;
             if (napi_get_value_string_utf8(e, args[3], NULL, 0, &len) != napi_ok || len ||
-                !integer(e, args[4], 7, &lane)) goto bad;
+                napi_typeof(e, args[4], &kind) != napi_ok) goto bad;
+            if (argc == 6 && napi_get_value_bool(e, args[5], &primary) != napi_ok) goto bad;
+            if ((argc == 5 || kind != napi_null) && !integer(e, args[4], 7, &lane)) goto bad;
         }
     }
     char *ns = string(e, args[0], &n);
@@ -195,7 +199,7 @@ static Value submit(Env e, napi_callback_info info, bool create) {
         free(sql);
         goto bad;
     }
-    Job *job = sql_new(e, ns, n, sql, m, lane);
+    Job *job = sql_new(e, ns, n, sql, m, lane, primary);
     free(ns);
     free(sql);
     if (!job) {

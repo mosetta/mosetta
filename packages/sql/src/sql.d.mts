@@ -14,7 +14,9 @@ export interface SqlDatabase extends SqlSession {
 }
 export interface SqlServer {
   readonly port: number;
-  database(name: string): SqlDatabase;
+  readonly role: 'primary' | 'replica';
+  readonly alive: boolean;
+  database(name: string, options?: { consistency?: 'local' | 'primary' }): SqlDatabase;
   createDatabase(name: string): Promise<SqlDatabase>;
   close(): Promise<void>;
 }
@@ -24,6 +26,14 @@ export interface SqlServerOptions {
   sha256?: string;
   listen?: boolean;
   primaryPort?: number;
+  replication?: {
+    role: 'primary' | 'replica';
+    host: string;
+    port: number;
+    tls: { ca: string; cert: string; key: string };
+  };
+  compatibility?: { httpPort: number; adminPort: number };
+  maxActiveNamespaces?: number;
   shutdownTimeoutMs?: number;
 }
 export function createServer(options: SqlServerOptions): Promise<SqlServer>;

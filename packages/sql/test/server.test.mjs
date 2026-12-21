@@ -36,6 +36,13 @@ native('checks integrity, isolates databases and preserves typed values', async 
     await assert.rejects(server.database('absent').execute('select 1'));
     const db = await server.createDatabase('alpha');
     const other = await server.createDatabase('beta');
+    assert.deepEqual((await db.execute('pragma foreign_keys')).rows, [[1n]]);
+    await db.withSession(async tx => {
+      assert.deepEqual((await tx.execute('pragma foreign_keys')).rows, [[1n]]);
+      await tx.execute('create table parent(id integer primary key)');
+      await tx.execute('create table child(id integer references parent(id))');
+      await assert.rejects(tx.execute('insert into child values(77)'), /FOREIGN KEY/i);
+    });
     await assert.rejects(server.createDatabase('alpha'), /already exists/);
     const args = [null, '雪 🌎\0', 2.25, 9223372036854775807n, -9223372036854775808n,
       Buffer.from([255, 0]), Buffer.alloc(0)];

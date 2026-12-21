@@ -14,6 +14,7 @@ pub struct Job {
     handle: Handle,
     sql: LocalSql,
     namespace: String,
+    force_primary: bool,
     stmt: Option<Stmt>,
     result: Option<anyhow::Result<Option<StmtResult>>>,
 }
@@ -32,6 +33,7 @@ pub unsafe extern "C" fn sql_new(
     sql: *const u8,
     m: usize,
     lane: u32,
+    force_primary: bool,
 ) -> *mut Job {
     guarded(ptr::null_mut(), || {
         let state = RUN.lock().unwrap();
@@ -55,6 +57,7 @@ pub unsafe extern "C" fn sql_new(
             handle: run.handle.clone(),
             sql: run.sql.clone(),
             namespace: string(ns, n),
+            force_primary,
             stmt: (!sql.is_null()).then(|| Stmt::new(string(sql, m), true)),
             result: None,
         }))
@@ -111,9 +114,11 @@ pub extern "C" fn sql_run(job: &mut Job) {
                     )
                 });
                 anyhow::ensure!(*ns == job.namespace, "session identity changed");
-                session.execute(stmt).await?
+                session.execute(stmt, job.force_primary).await?
             } else {
-                job.sql.execute(&job.namespace, None, stmt).await?
+                job.sql
+                    .execute(&job.namespace, None, stmt, job.force_primary)
+                    .await?
             };
             Ok(Some(result))
         })

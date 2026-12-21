@@ -39,7 +39,7 @@ node --test --test-concurrency=1 test/*.test.mjs
 
 By default release outputs go to `./out`, and the Rust target directory is
 temporary. Always use a trusted target cache. The build uses the addon's
-`Cargo.lock` with `--locked` and the upstream Tokio compiler setting. The macOS
+`Cargo.lock` with `--locked` and the upstream Tokio compiler setting. Network tests use the OpenSSL command-line tool to issue short-lived certificates. The macOS
 link step selects the vendored PCRE2 objects from Cargo's build messages for the
 current build. The addon must load in Node before its SHA-256 manifest is written.
 

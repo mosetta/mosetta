@@ -24,7 +24,7 @@ export function loadBinding(binary, sha256) {
     return loaded.binding;
   }
   const binding = load(path);
-  for (const name of ['start', 'stop', 'create', 'query', 'release']) {
+  for (const name of ['start', 'stop', 'create', 'query', 'release', 'health', 'fence']) {
     if (typeof binding[name] !== 'function') throw new Error('Unsupported SQL binding');
   }
   loaded = { digest, path, binding };

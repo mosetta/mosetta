@@ -9,7 +9,7 @@ There is no JavaScript fallback or second SQLite writer.
 process when the rest of the application must survive that failure. Never open
 the same directory concurrently with a standalone sqld or a different SQLite
 library. Test upgrades on a copy. Keep independent backups. This package does
-not configure remote backups, authentication or automatic primary failover.
+not configure remote backups, per-user permissions or automatic primary failover.
 
 ## Start here
 
@@ -65,6 +65,61 @@ coordinates instances of this addon only.
   shutdownTimeoutMs option defaults to 30000 and applies to the server shutdown
   phase. On failure, stop using this process as an owner. Reopen the data only
   after the process has exited. Use a fresh process for a different storage root.
+
+## Replication between machines
+
+Start one primary and one or more replicas with distinct local directories.
+Use a private network and a dedicated cluster CA. Every peer with a valid client
+certificate issued by this CA is a trusted SQL node. Keep the CA signing key off
+the nodes. Each node needs its own PEM certificate and unencrypted PKCS#8 private
+key. Use a server certificate with DNS SAN `sqld` and serverAuth on the primary,
+and clientAuth certificates on replicas. Restrict key file access to the service
+account. Restart the affected nodes to rotate credentials.
+
+```js
+// Each machine mounts its own credentials under /run/sql.
+const tls = { ca: '/run/sql/ca.pem', cert: '/run/sql/cert.pem', key: '/run/sql/key.pem' };
+const primary = await createServer({
+  path: '/data/owner',
+  replication: { role: 'primary', host: '10.0.0.1', port: 5001, tls },
+});
+await primary.createDatabase('shop');
+```
+
+```js
+// In a separate process, on another machine.
+const replica = await createServer({
+  path: '/data/replica',
+  replication: { role: 'replica', host: '10.0.0.1', port: 5001, tls },
+});
+const local = replica.database('shop');
+const strong = replica.database('shop', { consistency: 'primary' });
+```
+
+The primary binds the configured address. A replica verifies the primary over
+mutual TLS and requires a successful gRPC response at startup. Once connected,
+it follows the replication log. A local read can lag or be proxied until the
+replica catches up. Only already synchronized data can remain readable through
+an outage. Strong queries always go to the primary. A disconnected primary
+cannot be replaced by a local read. Writes on a replica are forwarded. A lost
+reply can mean an unknown commit outcome. The primary RPC limit is eight seconds.
+Discard interrupted sessions, check the operation's durable ID using a new
+strong session and decide whether a retry is safe. There is no automatic replay.
+
+`server.alive` checks the local server task only. To check a specific database,
+run a local query and a primary query. The two results have different meanings
+during a partition. Use `maxActiveNamespaces` to cap active namespaces.
+
+The role is persisted on first use. Register a fresh directory for a new replica.
+A replica cannot be started as a primary by changing a flag. Use the
+[offline handoff protocol](TRANSFER.md) to move the writer with verified data.
+There is no quorum or automatic promotion. An unavailable owner must be recovered
+or independently fenced before any disaster recovery procedure.
+
+For trusted container-local tools only, a primary can opt into standard Hrana and
+admin HTTP using `compatibility: { httpPort: 18080, adminPort: 18081 }`. Both bind
+to IPv4 loopback without authentication. Use an isolated network namespace.
+Use the Host name localhost or explicitly pass x-namespace for requests.
 
 ## Local replication
 

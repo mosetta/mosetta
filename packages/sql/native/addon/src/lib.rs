@@ -1,22 +1,19 @@
 // One server per loaded add-on. Never pass a Node handle to a Tokio task.
+mod network;
+mod ownership;
 mod query;
 
-use libsql_server::{
-    config::{RpcClientConfig, RpcServerConfig},
-    net::AddrIncoming,
-    LocalSession, LocalSql, Server,
-};
+use libsql_server::{LocalSession, LocalSql, Server};
 use std::{
     ffi::c_void,
     fs::{self, File},
-    os::fd::AsRawFd,
     panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
     sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
 };
-use tokio::{net::TcpListener, runtime::Handle, sync::Notify};
+use tokio::{runtime::Handle, sync::Notify};
 
 type NapiPtr = *mut c_void;
 type Slot = Arc<tokio::sync::Mutex<Option<(String, LocalSession)>>>;
@@ -50,6 +47,7 @@ struct Options {
     primary: u16,
     listen: bool,
     shutdown_ms: u32,
+    network: network::Network,
 }
 
 async fn serve(config: Options, tx: mpsc::Sender<Started>) -> anyhow::Result<()> {
@@ -58,23 +56,10 @@ async fn serve(config: Options, tx: mpsc::Sender<Started>) -> anyhow::Result<()>
     server.disable_namespaces = false;
     server.db_config.snapshot_at_shutdown = true;
     server.shutdown_timeout = Duration::from_millis(config.shutdown_ms.into());
-    let mut port = 0;
-    if config.primary != 0 {
-        let mut connector = hyper::client::HttpConnector::new();
-        connector.set_nodelay(true);
-        server.rpc_client_config = Some(RpcClientConfig {
-            remote_url: format!("http://127.0.0.1:{}", config.primary),
-            connector,
-            tls_config: None,
-        });
-    } else if config.listen {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        port = listener.local_addr()?.port();
-        server.rpc_server_config = Some(RpcServerConfig {
-            acceptor: AddrIncoming::new(listener),
-            tls_config: None,
-        });
-    }
+    let port = config
+        .network
+        .configure(&mut server, config.primary, config.listen)
+        .await?;
 
     let signal = server.shutdown.clone();
     let (ready, rx) = tokio::sync::oneshot::channel();
@@ -98,12 +83,12 @@ fn start(owner: usize, config: Options) -> i32 {
     if fs::create_dir_all(&config.directory).is_err() {
         return -1;
     }
-    // Lock the directory inode itself. No lockfile can be unlinked and replaced.
-    let Ok(directory) = File::open(&config.directory) else {
-        return -1;
+    let directory = match ownership::acquire(&config.directory) {
+        Ok(directory) => directory,
+        Err(error) => return error,
     };
-    if unsafe { libc::flock(directory.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return -3;
+    if let Err(error) = ownership::claim(&directory, &config.directory, config.primary != 0) {
+        return error;
     }
     let (tx, rx) = mpsc::channel();
     let Ok(thread) = thread::Builder::new()
@@ -147,9 +132,14 @@ pub unsafe extern "C" fn sql_start(
     primary: u16,
     listen: bool,
     shutdown_ms: u32,
+    json: *const u8,
+    json_len: usize,
 ) -> i32 {
     guarded(-1, || {
         let Ok(path) = std::str::from_utf8(std::slice::from_raw_parts(path, len)) else {
+            return -1;
+        };
+        let Ok(network) = serde_json::from_slice(std::slice::from_raw_parts(json, json_len)) else {
             return -1;
         };
         start(
@@ -159,8 +149,17 @@ pub unsafe extern "C" fn sql_start(
                 primary,
                 listen,
                 shutdown_ms,
+                network,
             },
         )
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sql_health(env: NapiPtr) -> bool {
+    guarded(false, || {
+        let state = RUN.lock().unwrap();
+        matches!(&*state,Instance::Online(run) if run.owner==env as usize && !run.thread.is_finished())
     })
 }
 

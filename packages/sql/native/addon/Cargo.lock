@@ -2437,8 +2437,11 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "hyper",
+ "hyper-rustls 0.24.1",
  "libc",
  "libsql-server",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

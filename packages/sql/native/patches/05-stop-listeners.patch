@@ -1,0 +1,100 @@
+diff --git a/libsql-server/src/http/admin/mod.rs b/libsql-server/src/http/admin/mod.rs
+index 6953696..d898617 100644
+--- a/libsql-server/src/http/admin/mod.rs
++++ b/libsql-server/src/http/admin/mod.rs
+@@ -16,9 +16,8 @@ use std::io::ErrorKind;
+ use std::path::PathBuf;
+ use std::sync::Arc;
+ use std::time::Duration;
+-use tokio::sync::Notify;
+ use tokio_util::io::{CopyToBytes, ReaderStream, SinkWriter};
+-use tokio_util::sync::PollSender;
++use tokio_util::sync::{CancellationToken, PollSender};
+ use tower_http::trace::DefaultOnResponse;
+ use url::Url;
+
+@@ -65,7 +64,7 @@ pub async fn run<A, C>(
+     namespaces: NamespaceStore,
+     connector: C,
+     disable_metrics: bool,
+-    shutdown: Arc<Notify>,
++    shutdown: CancellationToken,
+     auth: Option<Arc<str>>,
+     set_env_filter: Option<Box<dyn Fn(&str) -> anyhow::Result<()> + Sync + Send + 'static>>,
+ ) -> anyhow::Result<()>
+@@ -199,7 +198,7 @@ where
+
+     hyper::server::Server::builder(acceptor)
+         .serve(router.into_make_service())
+-        .with_graceful_shutdown(shutdown.notified())
++        .with_graceful_shutdown(shutdown.cancelled())
+         .await
+         .context("Could not bind admin HTTP API server")?;
+
+diff --git a/libsql-server/src/http/user/mod.rs b/libsql-server/src/http/user/mod.rs
+index 9a009a3..423e981 100644
+--- a/libsql-server/src/http/user/mod.rs
++++ b/libsql-server/src/http/user/mod.rs
+@@ -571,7 +571,7 @@ where
+             task_manager.spawn_with_shutdown_notify(|shutdown| async move {
+                 hyper::server::Server::builder(acceptor)
+                     .serve(h2c)
+-                    .with_graceful_shutdown(shutdown.notified())
++                    .with_graceful_shutdown(shutdown.cancelled())
+                     .await
+                     .context("http server")?;
+                 Ok(())
+diff --git a/libsql-server/src/lib.rs b/libsql-server/src/lib.rs
+index 1414026..9586936 100644
+--- a/libsql-server/src/lib.rs
++++ b/libsql-server/src/lib.rs
+@@ -46,6 +46,7 @@ use tokio::runtime::Runtime;
+ use tokio::sync::{mpsc, Notify, Semaphore};
+ use tokio::task::JoinSet;
+ use tokio::time::Duration;
++use tokio_util::sync::CancellationToken;
+ use tonic::transport::Channel;
+ use url::Url;
+ use utils::services::idle_shutdown::IdleShutdownKicker;
+@@ -204,14 +205,15 @@ struct Services<A, P, S, C> {
+
+ struct TaskManager {
+     join_set: JoinSet<anyhow::Result<()>>,
+-    shutdown: Arc<Notify>,
++    // Retain the stop signal even for listeners not polled yet.
++    shutdown: CancellationToken,
+ }
+
+ impl TaskManager {
+     /// pass a shutdown notifier to the task. The task must shutdown upon receiving a signal
+     pub fn spawn_with_shutdown_notify<F, Fut>(&mut self, f: F)
+     where
+-        F: FnOnce(Arc<Notify>) -> Fut,
++        F: FnOnce(CancellationToken) -> Fut,
+         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
+     {
+         let fut = f(self.shutdown.clone());
+@@ -235,7 +237,7 @@ impl TaskManager {
+         let shutdown = self.shutdown.clone();
+         self.join_set.spawn(async move {
+             tokio::select! {
+-                _ = shutdown.notified() => {
++                _ = shutdown.cancelled() => {
+                     let ret = teardown.await;
+                     if let Err(ref e) = ret {
+                         let caller = std::panic::Location::caller();
+@@ -251,12 +253,12 @@ impl TaskManager {
+     fn new() -> Self {
+         Self {
+             join_set: JoinSet::new(),
+-            shutdown: Arc::new(Notify::new()),
++            shutdown: CancellationToken::new(),
+         }
+     }
+
+     pub async fn shutdown(&mut self) -> anyhow::Result<()> {
+-        self.shutdown.notify_waiters();
++        self.shutdown.cancel();
+         while let Some(ret) = self.join_set.join_next().await {
+             ret??
+         }

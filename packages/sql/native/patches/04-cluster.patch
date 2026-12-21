@@ -1,0 +1,311 @@
+diff --git a/libsql-server/src/config.rs b/libsql-server/src/config.rs
+index 2c3c302..a878edd 100644
+--- a/libsql-server/src/config.rs
++++ b/libsql-server/src/config.rs
+@@ -38,8 +38,28 @@ impl<C: Connector> RpcClientConfig<C> {
+             builder = builder.tls_config(tls_config)?;
+         }
+
+-        let channel =
+-            builder.connect_with_connector_lazy(self.connector.clone().map_err(Into::into));
++        let connector = self.connector.clone().map_err(Into::into);
++        let channel = if self.tls_config.is_some() {
++            use libsql_replication::rpc::proxy::{proxy_client::ProxyClient, DisconnectMessage};
++            // TLS 1.3 may reject the client identity after its local handshake succeeds.
++            // Confirm a gRPC response using a fresh, unused client id, without opening a DB.
++            anyhow::ensure!(uri.scheme_str() == Some("https"), "TLS requires https");
++            let timeout = Duration::from_secs(5);
++            let channel = builder
++                .connect_timeout(timeout)
++                .connect_with_connector_lazy(connector);
++            let mut probe = ProxyClient::with_origin(channel.clone(), uri.clone());
++            tokio::time::timeout(
++                timeout,
++                probe.disconnect(DisconnectMessage {
++                    client_id: uuid::Uuid::new_v4().to_string(),
++                }),
++            )
++            .await??;
++            channel
++        } else {
++            builder.connect_with_connector_lazy(connector)
++        };
+
+         Ok((channel, uri))
+     }
+diff --git a/libsql-server/src/connection/mod.rs b/libsql-server/src/connection/mod.rs
+index 167a1a5..95a3390 100644
+--- a/libsql-server/src/connection/mod.rs
++++ b/libsql-server/src/connection/mod.rs
+@@ -45,6 +45,8 @@ pub struct RequestContext {
+     /// current namespace
+     namespace: NamespaceName,
+     meta_store: MetaStore,
++    // Only the trusted local API may request a primary read.
++    pub(crate) force_primary: bool,
+ }
+
+ impl RequestContext {
+@@ -53,6 +55,7 @@ impl RequestContext {
+             auth,
+             namespace,
+             meta_store,
++            force_primary: false,
+         }
+     }
+
+diff --git a/libsql-server/src/connection/write_proxy.rs b/libsql-server/src/connection/write_proxy.rs
+index 030920c..60ab203 100644
+--- a/libsql-server/src/connection/write_proxy.rs
++++ b/libsql-server/src/connection/write_proxy.rs
+@@ -175,11 +175,13 @@ impl<C: Connection> WriteProxyConnection<RpcStream, C> {
+     ) -> Result<B> {
+         self.stats.inc_write_requests_delegated();
+         *status = TxnStatus::Invalid;
+-        let res = self
+-            .with_remote_conn(ctx, self.builder_config.clone(), |conn| {
+-                Box::pin(conn.execute(pgm.clone(), builder))
+-            })
+-            .await;
++        let request = self.with_remote_conn(ctx, self.builder_config.clone(), |conn| {
++            Box::pin(conn.execute(pgm.clone(), builder))
++        });
++        // A dead transport must invalidate the stream, never switch to a stale local read.
++        let res = tokio::time::timeout(Duration::from_secs(8), request)
++            .await
++            .unwrap_or(Err(Error::PrimaryStreamDisconnect));
+
+         let (builder, new_status, new_frame_no) = match res {
+             Ok(res) => res,
+@@ -266,7 +268,8 @@ impl RemoteConnection {
+             let response_stream = match client.stream_exec(req).await {
+                 Ok(i) => i.into_inner(),
+                 Err(e) => {
+-                    if e.code() == Code::Unavailable {
++                    // Retry only connection setup, never an already submitted program.
++                    if e.code() == Code::Unavailable && retries < 2 {
+                         tracing::error!("retrying proxy connection: {}", e);
+                         tokio::time::sleep(Duration::from_millis(500) * 2u32.pow(retries)).await;
+                         retries += 1;
+@@ -457,7 +460,7 @@ impl<C: Connection> Connection for WriteProxyConnection<RpcStream, C> {
+     ) -> Result<B> {
+         let mut state = self.state.lock().await;
+
+-        if self.should_proxy() {
++        if ctx.force_primary || self.should_proxy() {
+             self.execute_remote(pgm, &mut state, ctx, builder).await
+         } else if *state == TxnStatus::Init && pgm.is_read_only() {
+             // set the state to invalid before doing anything, and set it to a valid state after.
+diff --git a/libsql-server/src/http/user/mod.rs b/libsql-server/src/http/user/mod.rs
+index d87b2b4..9a009a3 100644
+--- a/libsql-server/src/http/user/mod.rs
++++ b/libsql-server/src/http/user/mod.rs
+@@ -258,13 +258,18 @@ pub struct LocalSession {
+ }
+
+ impl LocalSession {
+-    pub async fn execute(&mut self, stmt: crate::Stmt) -> anyhow::Result<crate::StmtResult> {
++    pub async fn execute(
++        &mut self,
++        stmt: crate::Stmt,
++        force_primary: bool,
++    ) -> anyhow::Result<crate::StmtResult> {
+         self.host
+             .run(
+                 &self.namespace,
+                 self.authorization.as_deref(),
+                 stmt,
+                 &mut self.db,
++                force_primary,
+             )
+             .await
+     }
+@@ -300,8 +305,10 @@ impl LocalSql {
+         namespace: &str,
+         authorization: Option<&str>,
+         stmt: crate::Stmt,
++        force_primary: bool,
+     ) -> anyhow::Result<crate::StmtResult> {
+-        self.run(namespace, authorization, stmt, &mut None).await
++        self.run(namespace, authorization, stmt, &mut None, force_primary)
++            .await
+     }
+
+     async fn run(
+@@ -310,6 +317,7 @@ impl LocalSql {
+         authorization: Option<&str>,
+         stmt: crate::Stmt,
+         cached: &mut Option<(Arc<()>, crate::database::Connection)>,
++        force_primary: bool,
+     ) -> anyhow::Result<crate::StmtResult> {
+         anyhow::ensure!(
+             !self.state.disable_namespaces || namespace == "default",
+@@ -325,7 +333,8 @@ impl LocalSql {
+         if let Some(value) = authorization {
+             parts.headers.insert(header::AUTHORIZATION, value.parse()?);
+         }
+-        let ctx = RequestContext::from_request_parts(&mut parts, &self.state).await?;
++        let mut ctx = RequestContext::from_request_parts(&mut parts, &self.state).await?;
++        ctx.force_primary = force_primary;
+         let (factory, incarnation) = self
+             .state
+             .namespaces
+diff --git a/libsql-server/src/lib.rs b/libsql-server/src/lib.rs
+index 16a76a5..1414026 100644
+--- a/libsql-server/src/lib.rs
++++ b/libsql-server/src/lib.rs
+@@ -687,7 +687,7 @@ where
+             task_manager.spawn_until_shutdown(run_rpc_server(
+                 proxy_service,
+                 config.acceptor,
+-                config.tls_config,
++                config.tls_config.map(crate::rpc::server_tls).transpose()?,
+                 idle_shutdown_kicker.clone(),
+                 replication_service, // internal replicaton service
+             ));
+@@ -808,6 +808,7 @@ where
+             }
+             res = task_manager.join_next() => {
+                 res?;
++                anyhow::ensure!(!embedded, "embedded SQL task stopped unexpectedly");
+             },
+             else => (),
+         }
+diff --git a/libsql-server/src/namespace/name.rs b/libsql-server/src/namespace/name.rs
+index 51a3eb4..baec219 100644
+--- a/libsql-server/src/namespace/name.rs
++++ b/libsql-server/src/namespace/name.rs
+@@ -45,8 +45,14 @@ impl NamespaceName {
+     }
+
+     fn validate(s: &str) -> crate::Result<()> {
+-        if s.is_empty() {
+-            tracing::warn!("invalid namespace: empty namespace");
++        if s.is_empty()
++            || s.len() > 255
++            || s == "."
++            || s == ".."
++            || s.contains(['/', '\\'])
++            || s.chars().any(char::is_control)
++        {
++            tracing::warn!("invalid namespace path component");
+             return Err(crate::error::Error::InvalidNamespace);
+         }
+
+diff --git a/libsql-server/src/namespace/store.rs b/libsql-server/src/namespace/store.rs
+index 86e9438..a403c18 100644
+--- a/libsql-server/src/namespace/store.rs
++++ b/libsql-server/src/namespace/store.rs
+@@ -5,7 +5,6 @@ use async_lock::RwLock;
+ use chrono::NaiveDateTime;
+ use futures::TryFutureExt;
+ use moka::future::Cache;
+-use once_cell::sync::OnceCell;
+ use tokio::task::JoinSet;
+ use tokio::time::{Duration, Instant};
+ use tokio_stream::wrappers::BroadcastStream;
+@@ -349,17 +348,16 @@ impl NamespaceStore {
+     }
+
+     fn resolve_attach_fn(&self) -> ResolveNamespacePathFn {
+-        static FN: OnceCell<ResolveNamespacePathFn> = OnceCell::new();
+-        FN.get_or_init(|| {
+-            Arc::new({
+-                let store = self.clone();
+-                move |ns: &NamespaceName| {
+-                    tokio::runtime::Handle::current()
+-                        .block_on(store.with(ns.clone(), |ns| ns.path.clone()))
+-                }
+-            })
++        // A native host can close and reopen another root in the same process.
++        let inner = Arc::downgrade(&self.inner);
++        Arc::new(move |ns: &NamespaceName| {
++            let inner = inner.upgrade().ok_or(Error::NamespaceStoreShutdown)?;
++            if inner.has_shutdown.load(Ordering::Relaxed) {
++                return Err(Error::NamespaceStoreShutdown);
++            }
++            tokio::runtime::Handle::current()
++                .block_on(Self { inner }.with(ns.clone(), |ns| ns.path.clone()))
+         })
+-        .clone()
+     }
+
+     pub(crate) async fn make_namespace(
+diff --git a/libsql-server/src/rpc/mod.rs b/libsql-server/src/rpc/mod.rs
+index 2936a87..a220291 100644
+--- a/libsql-server/src/rpc/mod.rs
++++ b/libsql-server/src/rpc/mod.rs
+@@ -23,40 +23,45 @@ pub mod replica_proxy;
+ pub mod replication;
+ pub mod streaming_exec;
+
++// Parse the exact credentials used by the listener before publishing LocalSql.
++pub(crate) fn server_tls(tls: TlsConfig) -> anyhow::Result<rustls::ServerConfig> {
++    let parse_certs = |path| -> anyhow::Result<_> {
++        let pem = std::fs::read(path)?;
++        let certs = rustls_pemfile::certs(&mut pem.as_slice())?
++            .into_iter()
++            .map(rustls::Certificate)
++            .collect::<Vec<_>>();
++        anyhow::ensure!(!certs.is_empty(), "missing certificate chain");
++        Ok(certs)
++    };
++    let certs = parse_certs(tls.cert)?;
++    // Parse DER before accepting connections, without adding the leaf to trusted roots.
++    for cert in &certs {
++        RootCertStore::empty().add(cert)?;
++    }
++    let pem = std::fs::read(tls.key)?;
++    let mut keys = rustls_pemfile::pkcs8_private_keys(&mut pem.as_slice())?;
++    anyhow::ensure!(keys.len() == 1, "expected one PKCS#8 private key");
++    let key = rustls::PrivateKey(keys.remove(0));
++    let mut roots = RootCertStore::empty();
++    for cert in parse_certs(tls.ca_cert)? {
++        roots.add(&cert)?;
++    }
++    let verifier = AllowAnyAuthenticatedClient::new(roots);
++    Ok(rustls::server::ServerConfig::builder()
++        .with_safe_defaults()
++        .with_client_cert_verifier(Arc::new(verifier))
++        .with_single_cert(certs, key)?)
++}
++
+ pub async fn run_rpc_server<A: crate::net::Accept>(
+     proxy_service: ProxyService,
+     acceptor: A,
+-    maybe_tls: Option<TlsConfig>,
++    maybe_tls: Option<rustls::ServerConfig>,
+     idle_shutdown_layer: Option<IdleShutdownKicker>,
+     service: BoxReplicationService,
+ ) -> anyhow::Result<()> {
+-    if let Some(tls_config) = maybe_tls {
+-        let cert_pem = tokio::fs::read_to_string(&tls_config.cert).await?;
+-        let certs = rustls_pemfile::certs(&mut cert_pem.as_bytes())?;
+-        let certs = certs
+-            .into_iter()
+-            .map(rustls::Certificate)
+-            .collect::<Vec<_>>();
+-
+-        let key_pem = tokio::fs::read_to_string(&tls_config.key).await?;
+-        let keys = rustls_pemfile::pkcs8_private_keys(&mut key_pem.as_bytes())?;
+-        let key = rustls::PrivateKey(keys[0].clone());
+-
+-        let ca_cert_pem = std::fs::read_to_string(&tls_config.ca_cert)?;
+-        let ca_certs = rustls_pemfile::certs(&mut ca_cert_pem.as_bytes())?;
+-        let ca_certs = ca_certs
+-            .into_iter()
+-            .map(rustls::Certificate)
+-            .collect::<Vec<_>>();
+-
+-        let mut roots = RootCertStore::empty();
+-        ca_certs.iter().try_for_each(|c| roots.add(c))?;
+-        let verifier = AllowAnyAuthenticatedClient::new(roots);
+-        let config = rustls::server::ServerConfig::builder()
+-            .with_safe_defaults()
+-            .with_client_cert_verifier(Arc::new(verifier))
+-            .with_single_cert(certs, key)?;
+-
++    if let Some(config) = maybe_tls {
+         let acceptor = TlsAcceptor::builder()
+             .with_tls_config(config)
+             .with_all_versions_alpn()

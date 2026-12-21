@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve } from 'node:path';
+import { clusterOptions } from './cluster.mjs';
 import { loadBinding } from './binary.mjs';
 
 const scope = new AsyncLocalStorage();
@@ -11,16 +12,17 @@ function validateName(name) {
   }
 }
 
-function query(binding, name, sql, args, slot) {
+function query(binding, name, sql, args, slot, strong) {
   if (typeof sql !== 'string' || !sql.trim() || sql.includes('\0') || !Array.isArray(args)) {
     throw new TypeError('Expected one SQL statement and a positional argument array');
   }
+  if (strong) return binding.query(name, sql, args, '', slot ?? null, true);
   return slot === undefined ? binding.query(name, sql, args) : binding.query(name, sql, args, '', slot);
 }
 
 // A lease lasts for exactly one callback. A fresh connection prevents state
 // (temporary tables, PRAGMAs or a transaction) leaking to the next caller.
-async function useSession(binding, name, slot, callback) {
+async function useSession(binding, name, slot, callback, strong) {
   let open = true;
   let active;
   const session = Object.freeze({
@@ -28,7 +30,7 @@ async function useSession(binding, name, slot, callback) {
       if (!open) throw new Error('SQL session closed');
       if (active) throw new Error('Await the previous SQL statement before starting another');
       try {
-        active = query(binding, name, sql, args, slot);
+        active = query(binding, name, sql, args, slot, strong);
         return await active;
       } finally {
         active = undefined;
@@ -49,16 +51,18 @@ async function useSession(binding, name, slot, callback) {
 
 export async function createServer({
   path, binary = process.env.MOSETTA_SQL_BINARY, sha256 = process.env.MOSETTA_SQL_SHA256,
-  listen = false, primaryPort = 0, shutdownTimeoutMs = 30_000,
+  listen: legacyListen = false, primaryPort: legacyPrimary = 0, shutdownTimeoutMs = 30_000,
+  replication, compatibility, maxActiveNamespaces,
 } = {}) {
   if (typeof path !== 'string' || !path.trim() || path.includes('\0')) throw new TypeError('SQL path required');
-  if (typeof listen !== 'boolean' || !Number.isInteger(primaryPort) || primaryPort < 0 ||
-      primaryPort > 65535 || (primaryPort && listen)) throw new TypeError('Invalid replication configuration');
+  const { listen, primaryPort, options } = clusterOptions({
+    listen: legacyListen, primaryPort: legacyPrimary, replication, compatibility, maxActiveNamespaces,
+  });
   if (!Number.isInteger(shutdownTimeoutMs) || shutdownTimeoutMs < 0 || shutdownTimeoutMs > 0xffffffff) {
     throw new TypeError('Invalid shutdown timeout');
   }
   const binding = loadBinding(binary, sha256);
-  const port = binding.start(resolve(path), primaryPort, listen, shutdownTimeoutMs);
+  const port = binding.start(resolve(path), primaryPort, listen, shutdownTimeoutMs, options);
   const free = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
   const pending = new Set();
   const creating = new Set();
@@ -75,11 +79,13 @@ export async function createServer({
     return job;
   }
 
-  function database(name) {
+  function database(name, { consistency = 'local' } = {}) {
+    if (consistency !== 'local' && consistency !== 'primary') throw new TypeError('Invalid SQL consistency');
+    const strong = consistency === 'primary' && primaryPort !== 0;
     validateName(name);
     return Object.freeze({
       execute(sql, args = []) {
-        return submit(() => query(binding, name, sql, args));
+        return submit(() => query(binding, name, sql, args, undefined, strong));
       },
       withSession(callback) {
         return submit(async () => {
@@ -88,7 +94,7 @@ export async function createServer({
           if (slot === undefined) throw new Error('SQL session limit reached');
           free.delete(slot);
           try {
-            return await scope.run(pending, () => useSession(binding, name, slot, callback));
+            return await scope.run(pending, () => useSession(binding, name, slot, callback, strong));
           } finally {
             free.add(slot);
           }
@@ -99,6 +105,8 @@ export async function createServer({
 
   return Object.freeze({
     port,
+    role: primaryPort ? 'replica' : 'primary',
+    get alive() { return !closing && binding.health(); },
     database,
     createDatabase(name) {
       return submit(async () => {

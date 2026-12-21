@@ -46,7 +46,7 @@ jobs:
       - name: Check pinned revision and patch series for a cached build
         if: steps.addon.outputs.cache-hit == 'true'
         run: bash native/build.sh check
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         if: steps.addon.outputs.cache-hit != 'true'
       - name: Compile the Node-API addon on the target architecture
         if: steps.addon.outputs.cache-hit != 'true'
