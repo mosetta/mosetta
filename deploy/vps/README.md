@@ -263,7 +263,10 @@ Caddy with their DNS provider module (e.g. `caddy-dns/cloudflare`, `caddy-dns/he
 
 ## Horizontal Scaling (1 VPS → 2 VPS → 3+ VPS)
 
-Mosetta scales out without switching databases or re-architecting your stack:
+For an existing two-node installation, the [compact deployment](compact.md) moves object serving,
+telemetry and peer communication into Node, with a single authenticated build broker on the primary.
+The standard deployment below continues to support external services. Select one cluster profile
+and use the matching configuration on every node.
 
 - **1 VPS (default):** `docker compose -f deploy/vps/docker-compose.yml up -d` — everything on one box (~500 MiB RAM).
 - **2+ VPS (add compute & local read-replicas in minutes):**
@@ -277,7 +280,10 @@ Mosetta scales out without switching databases or re-architecting your stack:
      ```sh
      docker compose -f deploy/vps/docker-compose.worker.yml --env-file deploy/vps/.env.worker up -d
      ```
-     Each worker automatically runs its own stateless `edge-runtime` plus a local **`sqld` read-replica** (`SQLD_NODE=replica`, sub-millisecond local reads + transparent write forwarding to Primary over gRPC).
+     Compute nodes run the Node host and a local sqld read replica. Tenant namespaces go to the
+     primary with an explicit namespace header. Registry reads can use the replica. If builds are
+     enabled in this profile, configure an authenticated private broker with `BUILDER_URL` and
+     `MOSETTA_BUILDER_TOKEN`. Do not mount the Docker socket on a compute node.
   4. Register the worker in `deploy/vps/edge-upstreams.caddy` on the Primary VPS and reload Caddy with zero downtime:
      ```caddyfile
      to edge-runtime:9000 10.10.0.2:9000

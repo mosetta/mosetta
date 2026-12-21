@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { startClusterStorage } from './cluster-storage.mjs';
 import { startEmbeddedTelemetry } from './telemetry.mjs';
@@ -141,7 +141,11 @@ export async function startWorkerdHost(env, loader, {
   try {
     if (env.MOSETTA_STORAGE_ROOT) {
       // Refuse to silently initialize a missing or unverified production volume.
-      if (env.MOSETTA_CLUSTER_ROLE !== 'primary' || !existsSync(join(env.MOSETTA_STORAGE_ROOT, '.sealed.json'))) {
+      const ready = ['.sealed.json', '.objects.sqlite'].every(name => {
+        const file = lstatSync(join(env.MOSETTA_STORAGE_ROOT, name), { throwIfNoEntry: false });
+        return file?.isFile() && file.size > 0;
+      });
+      if (env.MOSETTA_CLUSTER_ROLE !== 'primary' || !ready) {
         throw Error('A sealed primary storage volume is required');
       }
       storage = await startClusterStorage(env, { host: bind });

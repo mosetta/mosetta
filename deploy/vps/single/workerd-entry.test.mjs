@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { Agent, request } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -349,4 +349,11 @@ test('missing filesystem mount stops startup instead of serving empty buckets', 
   await assert.rejects(startWorkerdHost({ MOSETTA_CLUSTER_ROLE: 'primary', MOSETTA_STORAGE_ROOT: dir },
     { async dispose() { disposed = true; } }, { port: 0, clusterPort: 0 }), /sealed/);
   assert.equal(disposed, true);
+});
+
+test('a remaining import receipt cannot recreate a missing live object index', async () => {
+  const root = await mkdtemp(join(dir, 'lost-index-'));
+  await writeFile(join(root, '.sealed.json'), '{}');
+  await assert.rejects(startWorkerdHost({ MOSETTA_CLUSTER_ROLE: 'primary', MOSETTA_STORAGE_ROOT: root },
+    { async dispose() {} }, { port: 0, clusterPort: 0 }), /sealed/);
 });

@@ -5,6 +5,11 @@ services:
     profiles: [offline-source]
     ports: !reset []
   edge-runtime:
+    user: node
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     depends_on: !override [sqld]
     environment:
       MOSETTA_CLUSTER_ROLE: primary

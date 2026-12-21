@@ -270,7 +270,6 @@ cmd_add_worker() {
   info "Then download and start docker-compose.worker.yml:"
   info "  mkdir -p /opt/mosetta-worker && cd /opt/mosetta-worker"
   info "  curl -fsSL ${MOSETTA_RAW_BASE}/docker-compose.worker.yml -o docker-compose.worker.yml"
-  info "  curl -fsSL ${MOSETTA_RAW_BASE}/Caddyfile.worker -o Caddyfile.worker"
   info "  docker compose -p mosetta-worker -f docker-compose.worker.yml --env-file .env.worker up -d"
   info ""
   info "=== Step 3: Add worker to Caddy round-robin on Primary VPS ==="

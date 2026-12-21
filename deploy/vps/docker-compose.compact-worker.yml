@@ -1,6 +1,11 @@
 # Add to docker-compose.worker.yml. No Docker socket or object volume on compute nodes.
 services:
   edge-runtime:
+    user: node
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     extra_hosts:
       - "mosetta-primary:${PRIMARY_HOST:?Private primary address required}"
     environment:

@@ -55,7 +55,7 @@ async function testCluster(Coordinator, startWorkerdHost) {
 
 async function testSql(Registry, resolveConfig) {
   const id = docker('run', '-d', '-p', '127.0.0.1::8080', '-p', '127.0.0.1::8081',
-    '--entrypoint', '/bin/sqld', 'ghcr.io/tursodatabase/libsql-server:latest',
+    '--entrypoint', '/bin/sqld', 'ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67',
     '--db-path', '/tmp/cluster.sqld', '--http-listen-addr', '0.0.0.0:8080', '--admin-listen-addr', '0.0.0.0:8081',
     '--enable-namespaces');
   try {

@@ -87,6 +87,9 @@ describe('stage data preparation', () => {
       expect(raw.prepare('SELECT * FROM projects').all()).toEqual([]);
       expect(raw.prepare('SELECT name FROM _mosetta_migrations ORDER BY name').all().map((r) => r.name)).toEqual(REGISTRY_MIGRATIONS.map((r) => r.name));
       const before = garage.info();
+      await prepareStageData('primary', { ...env, GARAGE_ADMIN_TOKEN: '', MOSETTA_STORAGE_BACKEND: 'filesystem' }, options);
+      expect(garage.info()).toEqual(before);
+      expect(garage.reads.slice(-4)).toEqual(['mosetta-code', 'mosetta-cdn', 'mosetta-projects', 'mosetta-code-private']);
       const states: string[] = [];
       await prepareStageData('worker', { ...env, GARAGE_ADMIN_TOKEN: '', SQLD_URL: 'http://local' }, {
         ...options, database: (url: string) => {

@@ -105,14 +105,15 @@ export async function migrate(env, mode) {
   const state = join(root, '.import.json');
   const sealed = join(root, '.sealed.json');
   const origin = JSON.stringify([env.S3_INTERNAL_ENDPOINT, buckets]);
-  let store;
+  let store, previousState;
   if (mode !== 'survey') {
     check(!existsSync(sealed), 'Cannot reimport over a sealed volume');
     if (!existsSync(state)) {
       check(!readdirSync(root).length, 'Import requires an empty storage volume');
       writeFileSync(state, JSON.stringify({ origin, manifest: {} }), { flag: 'wx', mode: 0o600 });
     }
-    check(JSON.parse(readFileSync(state)).origin === origin, 'Import source changed');
+    previousState = JSON.parse(readFileSync(state));
+    check(previousState.origin === origin, 'Import source changed');
     store = await openClusterStore(env);
   }
   const manifest = {};
@@ -123,7 +124,7 @@ export async function migrate(env, mode) {
       const bytes = rows.reduce((total, entry) => total + entry.size, 0);
       console.log(bucket, 'objects', rows.length, 'bytes', bytes);
       if (!store) continue;
-      const previous = new Map((JSON.parse(readFileSync(state)).manifest[bucket] ?? []).map(row => [row.key, row]));
+      const previous = new Map((previousState.manifest[bucket] ?? []).map(row => [row.key, row]));
       let next = 0, copied = 0;
       const complete = [];
       const tasks = Array.from({ length: 6 }, async () => {
@@ -160,7 +161,7 @@ export async function migrate(env, mode) {
     }
     if (store) {
       const output = mode === 'seal' ? sealed : state;
-      writeFileSync(output + '.tmp', JSON.stringify({ origin, manifest }), { mode: 0o600 });
+      writeFileSync(output + '.tmp', JSON.stringify({ origin, manifest }), { mode: 0o600, flush: true });
       renameSync(output + '.tmp', output);
     }
   } finally {
