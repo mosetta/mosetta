@@ -185,6 +185,7 @@ export class DevIsolateError extends DevRuntimeError {
 
 export type TDevServerConfigErrorCode
   = | 'INVALID_CONTENT_PROFILE'
+    | 'INVALID_PROVIDER_ORIGIN'
     | 'MISSING_STATIC_SOURCE'
     | 'PORT_BIND_FAILED';
 

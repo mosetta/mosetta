@@ -10,14 +10,22 @@ export function connect(file, initialize = false) {
   try {
     db.exec('PRAGMA foreign_keys=ON');
     if (initialize) db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL');
-    const counter = db.prepare('SELECT total_changes(), changes(), last_insert_rowid()');
-    counter.setReadBigInts(true);
-    counters.set(db, counter);
     return db;
   } catch (error) {
     db.close();
     throw error;
   }
+}
+
+function changesFor(db) {
+  let counter = counters.get(db);
+  if (!counter) {
+    counter = db.prepare('SELECT total_changes(), changes(), last_insert_rowid()');
+    counter.setReturnArrays(true);
+    counter.setReadBigInts(true);
+    counters.set(db, counter);
+  }
+  return counter;
 }
 
 function typed(db, value) {
@@ -44,12 +52,14 @@ export function execute(db, sql, params, strict) {
   }
   const insert = strict && statementInfo(stmt.sourceSQL, params.length);
   const columns = stmt.columns().map(column => column.name);
+  // The host may also prepare statements on a connection that returns objects.
+  stmt.setReturnArrays(true);
   stmt.setReadBigInts(strict);
   const bound = params.map(input => {
     const value = strict ? typed(db, input) : input;
     return value instanceof Uint8Array && !value.length ? emptyBlob : value;
   });
-  const counter = counters.get(db);
+  const counter = changesFor(db);
   const before = counter.get()[0];
   const rows = stmt.all(...bound);
   const [after, changes, id] = counter.get();

@@ -1,7 +1,3 @@
-// Ergonomic pure in-RAM build + runtime JS API for tests and local sandboxes.
-// Builds inline project source maps via `@mosetta/build` + `OverlayMemoryFileSystem` (zero writes
-// to disk) and serves them via `@mosetta/dev-runtime`'s `createMemoryDevRuntime` (zero TCP ports,
-// zero temp directories, `:memory:` SQLite, in-RAM `NodeWorkerLoader`).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FileSystem } from '../../../build/src/fileSystem.mjs';
@@ -10,7 +6,6 @@ import { build } from '../../../build/src/build.mjs';
 import { loadLockEdges } from '../../../build/src/scanner.mjs';
 import { PackagesResolver } from '../../../build/src/packagesResolver.mjs';
 import { frameworkResolutions } from '@mosetta/build/node';
-import { createMemoryDevRuntime } from '../../../dev-runtime/src/dev-runtime.ts';
 import { nodeBinding } from './buildBinding.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -200,29 +195,10 @@ export async function buildInMemory(files, {
   };
 }
 
-/**
- * Builds an inline Mosetta app in RAM and starts a pure in-RAM, zero-port `createMemoryDevRuntime`.
- *
- * Returns `{ origin, fetch, built, files, content, close }`:
- * - Zero fixture directories on disk
- * - Zero `dist/` or temp directories on disk
- * - Zero `.sqlite` files (`:memory:` SQLite)
- * - Zero TCP ports (`Request -> Response` in memory)
- */
-export async function createMemoryApp(files, {
-  brand = 'memapp',
-  version = '0.0.1',
-  mode = 'development',
-  buildConfig,
-  origin,
-  limits,
-  loader,
-  contentProfile,
-  quiet = true,
-} = {}) {
+// Build once, then start independent hosts with fresh application state.
+export async function buildTestApp(files, options) {
   const normalized = normalizeEntries(files);
-  const built = await buildInMemory(normalized, { brand, version, mode, buildConfig, quiet });
-
+  const built = await buildInMemory(normalized, options);
   const content = new Map();
   for (const [key, value] of normalized) {
     if (
@@ -239,21 +215,5 @@ export async function createMemoryApp(files, {
     content.set('config.json', JSON.stringify({ namespace: built.brand }));
   }
 
-  const runtime = await createMemoryDevRuntime({
-    files: built.fs.files,
-    content,
-    origin,
-    limits,
-    loader,
-    contentProfile,
-  });
-
-  return {
-    origin: runtime.origin,
-    fetch: runtime.fetch,
-    built,
-    files: runtime.files,
-    content: runtime.content,
-    close: runtime.close,
-  };
+  return { built, content };
 }

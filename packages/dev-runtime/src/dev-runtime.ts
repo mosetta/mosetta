@@ -1,5 +1,4 @@
-import { createMosettaLoader, createPublicFetch, resolveEngine } from '@mosetta/node-host';
-import type { TIsolateEngine } from '@mosetta/node-host';
+import { createPublicFetch } from '@mosetta/node-host';
 import net from 'node:net';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import {
@@ -17,11 +16,8 @@ import type {
   IMemoryDevRuntimeOptions,
 } from './devServer';
 import { addOriginSafely } from './devUtils';
-import { devLoaderSettings, resolveServerLimits } from './devServerLoader';
-import type { IDevLoaderSettings, IManagedDevLoader } from './devServerLoader';
+import { createDevLoader, resolveServerLimits } from './devServerLoader';
 import type { IIntersectionLimits, IntersectionLimitError } from './errors';
-import { NodeWorkerLoader } from './isolateLoader';
-import type { INodeWorkerLoaderOptions } from './isolateLoader';
 import { formatLimitDiagnostic } from './limits';
 import { createMemoryBuildStore } from './memoryBuildStore';
 import type { IMemoryBuildStore } from './memoryBuildStore';
@@ -58,7 +54,8 @@ export {
 export type { IIntersectionLimits, TIntersectionLimitCode } from './limits';
 export { NodeWorkerLoader } from './isolateLoader';
 export type { INodeWorkerLoaderOptions } from './isolateLoader';
-export type { IDevLoaderSettings, IManagedDevLoader } from './devServerLoader';
+export { createDevLoader } from './devServerLoader';
+export type { IDevLoaderOptions, IDevLoaderSettings, IManagedDevLoader } from './devServerLoader';
 export { openLocalDevProfile } from './devProfile';
 export { resolveEngine as resolveDevEngine } from '@mosetta/node-host';
 export { NodeProjectDatabase, openNodeSqlStorage, splitSqlStatements } from './nodeSqlStorage';
@@ -91,20 +88,10 @@ export type {
   IMemoryDevRuntimeOptions,
 } from './devServer';
 
-export interface ICreateDevRuntimeOptions extends Omit<IDevRuntimeOptions, 'loader'> {
-  readonly loader?: IWorkerLoader;
-  readonly limits?: Partial<IIntersectionLimits>;
-  readonly loaderOptions?: Omit<INodeWorkerLoaderOptions, 'limits'>;
-}
+export type { IDevRuntimeOptions as ICreateDevRuntimeOptions };
 
 export interface IStartDevServerOptions extends Omit<IDevServerOptions, 'loader'> {
   readonly loader?: IWorkerLoader;
-  /** Omit for the programmatic Node default. An injected loader takes precedence. */
-  readonly engine?: TIsolateEngine;
-  /** The server owns a loader returned by this factory. A supplied loader remains caller-owned. */
-  readonly createLoader?: (settings: IDevLoaderSettings) => IManagedDevLoader;
-  readonly limits?: Partial<IIntersectionLimits>;
-  readonly loaderOptions?: Omit<INodeWorkerLoaderOptions, 'limits'>;
 }
 
 interface ILimitCallbackConfig {
@@ -135,106 +122,32 @@ function buildEffectiveLimits(
   return { ...limits, allowedFetchOrigins: [...expectedOrigins] };
 }
 
-async function disposeOwnedLoader(ownsLoader: boolean, loader: IWorkerLoader): Promise<void> {
-  if (ownsLoader && loader instanceof NodeWorkerLoader) {
-    await loader.dispose();
-  }
-}
-
-/**
- * Creates a completely portless pure-JS Node dev runtime (`Request -> Response`, zero bound TCP
- * ports) with a `NodeWorkerLoader` enforcing strict Cloudflare Workers ∩ VPS intersection limits.
- */
-export async function createDevRuntime(options: ICreateDevRuntimeOptions): Promise<IDevRuntimeHandle> {
+function runtimeSettings(options: IDevRuntimeOptions | IMemoryDevRuntimeOptions) {
   const origin = new URL(options.origin ?? DEFAULT_DEV_RUNTIME_ORIGIN).origin;
-  const effectiveLimits = buildEffectiveLimits(options.limits, [origin, options.providerOrigin]);
-  const handleLimitViolation = createLimitViolationHandler({
-    buildStore: options.buildStore,
-    loaderOnLimitViolation: options.loaderOptions?.onLimitViolation,
-    onLimitViolation: options.onLimitViolation,
-    log: options.log,
-  });
-
-  const ownsLoader = !options.loader;
-  const loader = options.loader ?? new NodeWorkerLoader({
-    ...options.loaderOptions,
-    limits: effectiveLimits,
-    onLimitViolation: handleLimitViolation,
-  });
-
-  try {
-    const runtime = await createNodeDevRuntime({
-      ...options,
-      origin,
-      loader,
-      limits: effectiveLimits,
-      onLimitViolation: handleLimitViolation,
-    });
-    return {
-      origin: runtime.origin,
-      fetch: (input, init) => runtime.fetch(input, init),
-      async close(): Promise<void> {
-        await runtime.close();
-        await disposeOwnedLoader(ownsLoader, loader);
-      },
-    };
-  } catch (error) {
-    await disposeOwnedLoader(ownsLoader, loader);
-    throw error;
-  }
+  const limits = buildEffectiveLimits(options.limits, [origin, options.providerOrigin]);
+  return {
+    origin,
+    limits: options.engine ? resolveServerLimits(limits) : limits,
+    onLimitViolation: createLimitViolationHandler({
+      buildStore: options.buildStore,
+      loaderOnLimitViolation: options.loaderOptions?.onLimitViolation,
+      onLimitViolation: options.onLimitViolation,
+      log: options.log,
+    }),
+  };
 }
 
-/**
- * Creates a pure in-RAM, portless Node dev runtime (`Request -> Response`, zero disk I/O, zero
- * bound TCP ports) with a `NodeWorkerLoader` enforcing strict Cloudflare Workers ∩ VPS limits.
- */
+/** Run the development request pipeline without an HTTP listener. */
+export async function createDevRuntime(options: IDevRuntimeOptions): Promise<IDevRuntimeHandle> {
+  return createNodeDevRuntime({ ...options, ...runtimeSettings(options) });
+}
+
+/** Run the same pipeline with in-memory build files, content and SQLite. */
 export async function createMemoryDevRuntime(
   options: IMemoryDevRuntimeOptions = {},
 ): Promise<IMemoryDevRuntimeHandle> {
-  const origin = new URL(options.origin ?? DEFAULT_DEV_RUNTIME_ORIGIN).origin;
   const buildStore = options.buildStore ?? createMemoryBuildStore(options.files);
-  const effectiveLimits = buildEffectiveLimits(options.limits, [origin, options.providerOrigin]);
-  const handleLimitViolation = createLimitViolationHandler({
-    buildStore,
-    loaderOnLimitViolation: options.loaderOptions?.onLimitViolation,
-    onLimitViolation: options.onLimitViolation,
-    log: options.log,
-  });
-
-  const ownsLoader = !options.loader;
-  const loader = options.loader ?? new NodeWorkerLoader({
-    ...options.loaderOptions,
-    maxWarmIsolates: options.maxWarmIsolates ?? options.loaderOptions?.maxWarmIsolates,
-    limits: effectiveLimits,
-    onLimitViolation: handleLimitViolation,
-  });
-
-  try {
-    const runtime = await createNodeMemoryDevRuntime({
-      ...options,
-      buildStore,
-      origin,
-      loader,
-      limits: effectiveLimits,
-      onLimitViolation: handleLimitViolation,
-    });
-    return {
-      origin: runtime.origin,
-      buildStore: runtime.buildStore,
-      get files(): ReadonlyMap<string, Uint8Array> {
-        return runtime.files;
-      },
-      content: runtime.content,
-      fetch: (input, init) => runtime.fetch(input, init),
-      async close(): Promise<void> {
-        await runtime.close();
-        await disposeOwnedLoader(ownsLoader, loader);
-      },
-    };
-  } catch (error) {
-    await disposeOwnedLoader(ownsLoader, loader);
-    throw error;
-  }
+  return createNodeMemoryDevRuntime({ ...options, buildStore, ...runtimeSettings({ ...options, buildStore }) });
 }
 
 /** Checks whether a TCP port on `host` is currently accepting connections. */
@@ -249,20 +162,6 @@ export function probePort(port: number, host = '127.0.0.1'): Promise<boolean> {
     socket.once('error', () => done(false));
     socket.setTimeout(500, () => done(false));
   });
-}
-
-function createServerLoader(
-  options: IStartDevServerOptions,
-  effectiveLimits: Partial<IIntersectionLimits>,
-  handleLimitViolation: ReturnType<typeof createLimitViolationHandler>,
-) {
-  const engine = options.createLoader ? undefined : resolveEngine(options.engine ?? 'node');
-  const createLoader = options.createLoader ?? (engine === 'workerd' ? createMosettaLoader : undefined);
-  const loader: IManagedDevLoader = createLoader
-    ? createLoader(devLoaderSettings(effectiveLimits, options.loaderOptions?.maxWarmIsolates, handleLimitViolation))
-    : new NodeWorkerLoader({ ...options.loaderOptions, limits: effectiveLimits, onLimitViolation: handleLimitViolation });
-  const publicFetch = options.publicFetch ?? (options.engine && engine ? createPublicFetch() : undefined);
-  return { loader, publicFetch };
 }
 
 /** Starts the Node HTTP host. Explicit engine selection uses the same public network transport on all hosts. */
@@ -281,7 +180,14 @@ export async function startDevServer(options: IStartDevServerOptions): Promise<I
   });
   const settings = { ...options, limits: effectiveLimits, onLimitViolation: handleLimitViolation };
   if (options.loader) return startNodeDevServer({ ...settings, loader: options.loader });
-  const { loader, publicFetch } = createServerLoader(options, effectiveLimits, handleLimitViolation);
+  const publicFetch = options.publicFetch ?? (options.engine && !options.createLoader ? createPublicFetch() : undefined);
+  const loader = createDevLoader({
+    ...options.loaderOptions,
+    engine: options.engine,
+    createLoader: options.createLoader,
+    limits: effectiveLimits,
+    onLimitViolation: handleLimitViolation,
+  });
   try {
     await loader.ready?.();
     const handle = await startNodeDevServer({ ...settings, loader, publicFetch });

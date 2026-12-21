@@ -1,4 +1,4 @@
-// Portless pure-JS dev runtime builders (disk-backed and pure in-RAM) sharing one runtime core.
+// Portless dev runtime builders (disk-backed and pure in-RAM) sharing one runtime core.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IWorkerLoader } from '@mosetta/server/types';
@@ -23,14 +23,15 @@ import { addOriginSafely } from './devUtils';
 import { createDiskFetcher } from './diskFetcher';
 import { DevServerConfigError } from './errors';
 import type { IIntersectionLimits, IntersectionLimitError } from './errors';
-import { NodeWorkerLoader } from './isolateLoader';
+import { createDevLoader } from './devServerLoader';
 import { resolveIntersectionLimits } from './limits';
 import { createMemoryBuildStore } from './memoryBuildStore';
 import type { IMemoryBuildStore } from './memoryBuildStore';
 import { createMemoryFetcher, createPrefixedMemoryFetcher, toMemoryFileMap } from './memoryFetcher';
 import { NodeProjectDatabase, openNodeSqlStorage } from './nodeSqlStorage';
 
-interface IInternalDevRuntimeOptions {
+interface IInternalDevRuntimeOptions extends Pick<IMemoryDevRuntimeOptions,
+  'engine' | 'createLoader' | 'loaderOptions' | 'maxWarmIsolates' | 'providerFetch'> {
   readonly origin?: string;
   readonly providerOrigin?: string;
   readonly providersJson?: string;
@@ -38,7 +39,6 @@ interface IInternalDevRuntimeOptions {
   readonly contentProfile?: IDevContentProfileConfig | null;
   readonly archiveBindings?: Pick<IDevEnv, 'DEV_ARCHIVE' | 'DEV_ARCHIVE_MEDIA'>;
   readonly loader?: IWorkerLoader;
-  readonly ownsLoader?: boolean;
   readonly publicFetch?: (request: Request) => Promise<Response>;
   readonly limits?: Partial<IIntersectionLimits>;
   readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
@@ -86,6 +86,7 @@ function buildBaseDevEnv(
   return {
     DEFAULT_PROVIDER_ORIGIN: providerOrigin,
     PROVIDERS: options.providersJson,
+    PROVIDER: options.providerFetch ? { origin: new URL(providerOrigin).origin, fetch: options.providerFetch } : undefined,
     LOADER: effectiveLoader,
     FILES: files,
     ...(options.buildStore ? { BUILD_STORE: options.buildStore } : {}),
@@ -120,18 +121,28 @@ async function closeLocalProjects(resources: {
   }
 }
 
+function runtimeLoader(options: IInternalDevRuntimeOptions, origin: string, providerOrigin: string) {
+  if (options.providerFetch && (!URL.canParse(providerOrigin) || new URL(providerOrigin).origin === origin)) {
+    throw new DevServerConfigError('INVALID_PROVIDER_ORIGIN', 'providerFetch requires a providerOrigin distinct from the application origin');
+  }
+  if (options.loader) return { loader: options.loader };
+  const loader = createDevLoader({
+    engine: options.engine,
+    createLoader: options.createLoader,
+    maxWarmIsolates: options.maxWarmIsolates ?? options.loaderOptions?.maxWarmIsolates,
+    limits: options.limits,
+    onLimitViolation: options.onLimitViolation ?? options.loaderOptions?.onLimitViolation,
+  });
+  return { loader, owned: loader };
+}
+
 async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promise<IDevRuntimeHandle> {
   const origin = new URL(options.origin ?? DEFAULT_DEV_RUNTIME_ORIGIN).origin;
   const providerOrigin = options.providerOrigin ?? `${origin}/`;
   const contentProfile = options.contentProfile ?? null;
   validateContentProfile(contentProfile);
 
-  const ownsLoader = options.ownsLoader ?? !options.loader;
-  const loader = options.loader ?? new NodeWorkerLoader({
-    limits: { enforceSsrf: false, ...options.limits },
-    onLimitViolation: options.onLimitViolation,
-  });
-
+  const { loader, owned } = runtimeLoader(options, origin, providerOrigin);
   const localOrigins = new Set<string>([origin]);
   addOriginSafely(localOrigins, providerOrigin);
 
@@ -149,7 +160,17 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
   let devContentProject: DevContentProject | null = null;
   let devPalettes: Awaited<ReturnType<typeof openDevPaletteWorkspace>> | null = null;
 
+  const shutdown = async (): Promise<void> => {
+    shutdownController.abort();
+    try {
+      await closeLocalProjects({ content: devContentProject, palettes: devPalettes, database: projectDatabase });
+    } finally {
+      await owned?.dispose();
+    }
+  };
+
   try {
+    await owned?.ready?.();
     projectDatabase = new NodeProjectDatabase(options.databaseDir, { businessOnly: Boolean(contentProfile) });
     devPalettes = contentProfile ? await openDevPaletteWorkspace(contentProfile, options.archiveBindings?.DEV_ARCHIVE?.disabledDistributions) : null;
     const baseEnv = { ...buildBaseDevEnv(options, providerOrigin, effectiveLoader), DEV_PALETTES: devPalettes?.palette };
@@ -159,9 +180,8 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
     stateRef = state;
     state.dispatch = (req) => serveDev(req, env, state.ctx, undefined, state.shutdownSignal).catch(devContentFailure);
 
-    const db = projectDatabase;
     const ctx = buildDevHostContext(env, state, {
-      db,
+      db: projectDatabase,
       databaseDir: options.databaseDir,
       secrets: options.fetchers.secrets,
       shutdownSignal: shutdownController.signal,
@@ -169,29 +189,17 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
     state.ctx = ctx;
     state.shutdownSignal = shutdownController.signal;
 
-    let closePromise: Promise<void> | null = null;
-    const close = (): Promise<void> => {
-      if (closePromise) return closePromise;
-      closePromise = (async () => {
-        shutdownController.abort();
-        await closeLocalProjects({ content: devContentProject, palettes: devPalettes, database: db });
-        if (ownsLoader && loader instanceof NodeWorkerLoader) await loader.dispose();
-      })();
-      return closePromise;
-    };
-
+    let closePromise: Promise<void> | undefined;
     return {
       origin,
       fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         const webReq = toRuntimeRequest(input, init, origin);
         return serveDev(webReq, env, ctx, undefined, shutdownController.signal).catch(devContentFailure);
       },
-      close,
+      close: () => closePromise ??= shutdown(),
     };
   } catch (error) {
-    shutdownController.abort();
-    await closeLocalProjects({ content: devContentProject, palettes: devPalettes, database: projectDatabase });
-    if (ownsLoader && loader instanceof NodeWorkerLoader) await loader.dispose();
+    await shutdown();
     throw error;
   }
 }
@@ -207,17 +215,8 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
     : createDiskFetcher(options.staticDir!, { writable: false });
 
   return createDevRuntimeCore({
+    ...options,
     ...backing,
-    origin: options.origin,
-    providerOrigin: options.providerOrigin,
-    providersJson: options.providersJson,
-    appRoot: options.appRoot,
-    loader: options.loader,
-    publicFetch: options.publicFetch,
-    limits: options.limits,
-    onLimitViolation: options.onLimitViolation,
-    buildStore: options.buildStore,
-    log: options.log,
     fetchers: {
       files: filesFetcher,
       pages: createDiskFetcher(path.join(contentBase, 'pages'), { writable: true }),
@@ -230,7 +229,7 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
 }
 
 /**
- * Creates a pure in-RAM, portless Node dev runtime (`Request -> Response`, zero disk I/O, zero bound TCP ports).
+ * Use in-memory project storage without binding a TCP port.
  */
 export async function createMemoryDevRuntime(
   options: IMemoryDevRuntimeOptions = {},
@@ -241,27 +240,12 @@ export async function createMemoryDevRuntime(
     ? { ...options.contentProfile, stateDir: options.contentProfile.stateDir ?? ':memory:' }
     : null;
 
-  const ownsLoader = !options.loader;
-  const loader = options.loader ?? new NodeWorkerLoader({
-    ...options.loaderOptions,
-    maxWarmIsolates: options.maxWarmIsolates ?? options.loaderOptions?.maxWarmIsolates,
-    limits: { enforceSsrf: false, ...options.limits },
-    onLimitViolation: options.onLimitViolation ?? options.loaderOptions?.onLimitViolation,
-  });
-
   const handle = await createDevRuntimeCore({
-    origin: options.origin,
-    providerOrigin: options.providerOrigin,
-    providersJson: options.providersJson,
-    appRoot: options.appRoot,
+    ...options,
     contentProfile,
-    loader,
-    ownsLoader,
-    limits: options.limits,
     onLimitViolation: options.onLimitViolation ?? options.loaderOptions?.onLimitViolation,
     databaseDir: ':memory:',
     buildStore,
-    log: options.log,
     fetchers: {
       files: buildStore.fetcher,
       pages: createPrefixedMemoryFetcher(content, 'pages', { writable: true }),

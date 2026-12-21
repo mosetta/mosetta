@@ -22,6 +22,7 @@
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server-action": "workspace:*",
+    "@mosetta/sql": "workspace:*",
     "@mosetta/telemetry-core": "workspace:*",
     "@types/jsdom": "^27.0.0",
     "@types/node": ">=22.13.0",

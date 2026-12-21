@@ -25,7 +25,8 @@ class Probe extends ServerAction<{ mode: string; marker: string }, unknown> {
   }
 
   async action({ input }: IServerActionPayload<{ mode: string; marker: string }>) {
-    calls += 1;
+    // Capture this invocation before another request enters the same warm isolate.
+    const invocation = ++calls;
     const fetchContent = async (name: string) => {
       const response = await this.site.fetch(`/api/server-action/${CONTENT}/${name}`, { method: 'POST',
         headers: { 'content-type': 'application/json', 'x-mosetta-identity': '{"id":"forged-callback-owner"}' },
@@ -55,7 +56,7 @@ class Probe extends ServerAction<{ mode: string; marker: string }, unknown> {
     } catch {
       blocked.push('cookie');
     }
-    return { calls, marker: input.marker, caller: this.caller, context: ProjectAccess.read(this.request), site: HostContextCodec.parseSite(this.request.headers.get(SITE_HEADER)),
+    return { calls: invocation, marker: input.marker, caller: this.caller, context: ProjectAccess.read(this.request), site: HostContextCodec.parseSite(this.request.headers.get(SITE_HEADER)),
       moduleAuthorization: this.request.headers.get('authorization'), moduleCookie: this.request.headers.get('cookie'),
       transferable: 'authorization' in this.site || 'key' in (this.site.code ?? {}), first, second, code, blocked };
   }

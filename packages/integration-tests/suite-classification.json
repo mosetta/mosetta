@@ -1,14 +1,24 @@
 {
-  "generatedAt": "2026-12-08T16:19:14.898Z",
-  "totalFiles": 97,
+  "generatedAt": "2026-12-21T21:12:00.000Z",
+  "totalFiles": 103,
   "summary": {
     "local-build": 28,
-    "local-runtime": 33,
-    "local-server": 24,
+    "local-runtime": 32,
+    "local-server": 31,
     "stage-parity-candidate": 12,
     "exclusive": 7
   },
   "files": [
+    {
+      "file": "test/assistantCodeCycleE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Build, preview and release a draft through the local developer host."
+    },
     {
       "file": "test/assistantFeedUi.test.mjs",
       "exclusive": false,
@@ -45,9 +55,9 @@
       "category": "local-server",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 5,
+      "testCount": 4,
       "prGate": true,
-      "stageParityNote": "Server build action executing via Node runner; stays in PR-gate."
+      "stageParityNote": "Run the trusted multi-engine WASM compiler fixture in a Node worker thread."
     },
     {
       "file": "test/buildArchive.test.mjs",
@@ -80,16 +90,6 @@
       "stageParityNote": "Incremental build against pre-released catalog versions; stays in PR-gate."
     },
     {
-      "file": "test/cabinetHeaderUi.test.mjs",
-      "exclusive": false,
-      "category": "local-runtime",
-      "usesWorkerd": false,
-      "usesJsdom": true,
-      "testCount": 1,
-      "prGate": true,
-      "stageParityNote": "Pure jsdom Cabinet TopBar auth-state UI verification; stays in PR-gate."
-    },
-    {
       "file": "test/clientNavigationE2E.test.mjs",
       "exclusive": false,
       "category": "local-runtime",
@@ -120,6 +120,16 @@
       "stageParityNote": "@mosetta/content zod schemas and revision state machine; stays in PR-gate."
     },
     {
+      "file": "test/crossPaletteExtensionsE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Exercise extension SSR and revocation across providers and the trusted host boundary."
+    },
+    {
       "file": "test/cssMinify.test.mjs",
       "exclusive": false,
       "category": "local-build",
@@ -145,7 +155,7 @@
       "category": "local-build",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 27,
+      "testCount": 28,
       "prGate": true,
       "stageParityNote": "CLI deploy upload ordering, release plan, and atomic release store; stays in PR-gate."
     },
@@ -160,6 +170,16 @@
       "stageParityNote": "Prod closure devDependencies isolation policy; stays in PR-gate."
     },
     {
+      "file": "test/devLocalArchiveCli.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Exercise archive import through the CLI."
+    },
+    {
       "file": "test/devProjectMemoryNative.test.mjs",
       "exclusive": false,
       "category": "local-server",
@@ -168,6 +188,16 @@
       "testCount": 5,
       "prGate": true,
       "stageParityNote": "Native local dev-runtime project metadata and persistent actor; stays in PR-gate."
+    },
+    {
+      "file": "test/devSiteArchiveRoundTrip.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Round-trip a site archive on the local host."
     },
     {
       "file": "test/devSiteIconE2E.test.mjs",
@@ -185,7 +215,7 @@
       "category": "stage-parity-candidate",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 5,
+      "testCount": 7,
       "prGate": true,
       "stageParityNote": "Keep in PR-gate as fast hermetic CLI/MCP/Cabinet onboarding guard; track stage-parity counterpart for live Cloud/MCP/Cabinet flows (PM-0032)."
     },
@@ -245,7 +275,7 @@
       "category": "local-build",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 7,
+      "testCount": 6,
       "prGate": true,
       "stageParityNote": "Exclusive on-disk fixture test for incremental dev build cache; stays in PR-gate."
     },
@@ -265,7 +295,7 @@
       "category": "local-server",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 11,
+      "testCount": 13,
       "prGate": true,
       "stageParityNote": "Exclusive single-port dev server contract (static, render, SigV4 ACL, lockfile, SSE); stays in PR-gate."
     },
@@ -295,7 +325,7 @@
       "category": "stage-parity-candidate",
       "usesWorkerd": false,
       "usesJsdom": true,
-      "testCount": 49,
+      "testCount": 51,
       "prGate": true,
       "stageParityNote": "Keep in PR-gate as hermetic 52-case workbench guard; overlaps with PM-0032/e2e-canary live workbench editing flow."
     },
@@ -325,7 +355,7 @@
       "category": "local-server",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 35,
+      "testCount": 39,
       "prGate": true,
       "stageParityNote": "FactoryGate request routing and isolate dispatch contract; stays in PR-gate."
     },
@@ -335,7 +365,7 @@
       "category": "local-server",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 5,
+      "testCount": 4,
       "prGate": true,
       "stageParityNote": "FactoryGate private tile host descriptor and SRI integrity; stays in PR-gate."
     },
@@ -463,11 +493,11 @@
       "file": "test/memoryAppE2E.test.mjs",
       "exclusive": false,
       "category": "local-server",
-      "usesWorkerd": false,
+      "usesWorkerd": true,
       "usesJsdom": false,
-      "testCount": 5,
+      "testCount": 11,
       "prGate": true,
-      "stageParityNote": "Pure in-RAM build + dev-runtime E2E (0 disk, 0 ports, 0 workerd); stays in PR-gate."
+      "stageParityNote": "Build once and exercise the same SSR, actions and SQLite contract on Node and supported workerd hosts."
     },
     {
       "file": "test/monolithPortParity.test.mjs",
@@ -535,7 +565,7 @@
       "category": "stage-parity-candidate",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 3,
+      "testCount": 2,
       "prGate": true,
       "stageParityNote": "Keep in PR-gate as packed npm tarball smoke guard; overlaps with release/stage packaging smoke."
     },
@@ -555,7 +585,7 @@
       "category": "local-build",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 30,
+      "testCount": 26,
       "prGate": true,
       "stageParityNote": "Package manifest invariants, @mosetta/docs rename, and checkPackages rules; stays in PR-gate."
     },
@@ -595,7 +625,7 @@
       "category": "local-server",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 45,
+      "testCount": 43,
       "prGate": true,
       "stageParityNote": "Server SSR closure, version alignment, routes, boundaries, and secrets; stays in PR-gate."
     },
@@ -638,6 +668,16 @@
       "testCount": 3,
       "prGate": true,
       "stageParityNote": "Private catalog descriptors emitted for server/ssr entities; stays in PR-gate."
+    },
+    {
+      "file": "test/projectPurge.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Exercise project storage and SQLite cleanup."
     },
     {
       "file": "test/projectRetirementWorkerd.test.mjs",
@@ -755,7 +795,7 @@
       "category": "local-build",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 1,
+      "testCount": 3,
       "prGate": true,
       "stageParityNote": "@mosetta/server-action/server DI/decorator/Zod bundling; stays in PR-gate."
     },
@@ -765,7 +805,7 @@
       "category": "local-runtime",
       "usesWorkerd": false,
       "usesJsdom": true,
-      "testCount": 6,
+      "testCount": 7,
       "prGate": true,
       "stageParityNote": "jsdom scope screens and Composer against real auth/controller/storage; stays in PR-gate."
     },
@@ -775,7 +815,7 @@
       "category": "local-runtime",
       "usesWorkerd": false,
       "usesJsdom": true,
-      "testCount": 2,
+      "testCount": 3,
       "prGate": true,
       "stageParityNote": "jsdom Workbench SecretsView against real handleHostSecrets and AES-GCM; stays in PR-gate."
     },
@@ -790,6 +830,16 @@
       "stageParityNote": "jsdom @mosetta/ui Select keyboard/typeahead/portal behavior; stays in PR-gate."
     },
     {
+      "file": "test/serverActionCachingE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Exercise action response caching and authentication changes in jsdom."
+    },
+    {
       "file": "test/serverActionE2E.test.mjs",
       "exclusive": false,
       "category": "local-server",
@@ -797,7 +847,17 @@
       "usesJsdom": false,
       "testCount": 8,
       "prGate": true,
-      "stageParityNote": "Server action E2E through Node worker runner (@mosetta/dev-runtime); stays in PR-gate."
+      "stageParityNote": "Exercise browser and trusted service requests through the shared development pipeline."
+    },
+    {
+      "file": "test/serverActionVersionLifecycle.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "Verify action version selection, retirement and restoration."
     },
     {
       "file": "test/serverActionWrite.test.mjs",
@@ -857,7 +917,7 @@
       "usesJsdom": false,
       "testCount": 3,
       "prGate": true,
-      "stageParityNote": "SSR E2E through Node worker runner and FactoryGate; stays in PR-gate."
+      "stageParityNote": "Render through the shared development host with an in-process provider."
     },
     {
       "file": "test/ssrHead.test.mjs",
@@ -885,7 +945,7 @@
       "category": "local-runtime",
       "usesWorkerd": false,
       "usesJsdom": false,
-      "testCount": 6,
+      "testCount": 8,
       "prGate": true,
       "stageParityNote": "Real server render into #root with CLI-built SSR grain; stays in PR-gate."
     },

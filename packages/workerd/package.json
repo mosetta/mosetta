@@ -7,30 +7,20 @@
     "url": "git+https://github.com/mosetta/mosetta.git",
     "directory": "packages/workerd"
   },
-  "description": "Cloudflare workerd runtime adapter for mosetta: DurableObject and WorkerEntrypoint shells for project databases, store capabilities, and the local development worker. Consumed as TS source.",
+  "description": "Cloudflare workerd adapter for Mosetta. Durable Object and WorkerEntrypoint bindings for project databases and store capabilities. Consumed as TypeScript source.",
   "type": "module",
   "files": [
     "src"
   ],
   "exports": {
     "./worker": "./src/worker.ts",
-    "./devWorker": "./src/devWorker.ts",
     "./storeCapability": "./src/storeCapability.ts",
-    "./database": "./src/database.ts",
-    "./devContentCommands": "./src/devContentCommands.ts",
-    "./devProjectDatabase": "./src/devProjectDatabase.ts",
-    "./devProjectMemory": "./src/devProjectMemory.ts",
-    "./devProjectMemoryRoute": "./src/devProjectMemoryRoute.ts",
-    "./devIconObjects": "./src/devIconObjects.ts",
-    "./devSecrets": "./src/devSecrets.ts",
-    "./devStoreReads": "./src/devStoreReads.ts"
+    "./database": "./src/database.ts"
   },
   "dependencies": {
-    "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
-    "@mosetta/settings": "workspace:*",
     "@mosetta/stores": "workspace:*"
   },
   "scripts": {

@@ -22,7 +22,7 @@
  * @topic Testing ServerActions with SQLite
  *
  * `createActionTestEnv(serverSide, options)` wires an isolated in-memory SQLite database
- * (`SqliteMemoryDatabase` over Node 22+ `node:sqlite`) into `DATABASE_TOKEN`, along with
+ * (`SqliteMemoryDatabase` over `@mosetta/sql/sqlite` on Node 22.18+) into `DATABASE_TOKEN`, along with
  * `SECRETS_TOKEN`, `CALLER_TOKEN`, and `BLOCK_TOKEN`. Every `env.invoke(token, input)` runs the
  * real schema validation (`400`), authorization (`401`/`403`), SQL migrations, transactions, and
  * queries so tests catch real SQL and access-control regressions.

@@ -96,6 +96,10 @@ try {
 }
 ```
 
+If the host already owns a `DatabaseSync` connection, use `bindSqlite(db)` from the same
+entry point. It exposes `sql` and `transaction`, preserves the connection's pragmas and
+leaves closing the database to the host. An existing transaction uses a savepoint.
+
 Transactions use synchronous callbacks and nested savepoints. Scripts without
 parameters return the last cursor. `splitSqlStatements` handles quotes, comments
 and trigger bodies. `restoreSqliteDump(file, bytes)` accepts a UTF-8 dump for

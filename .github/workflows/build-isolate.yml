@@ -110,7 +110,7 @@ jobs:
           node --test deploy/vps/single/{workerd-entry,cluster-storage,telemetry,import-objects}.test.mjs
           node deploy/vps/test-direct-cluster.mjs
           node tools/e2e-canary/scripts/adapterParity.mjs --adapter dev-runtime --out "$RUNNER_TEMP/parity-workerd.json"
-          pnpm exec vitest run --project integration --no-file-parallelism publicEgress memoryAppE2E packageNativePalettes.pairwiseAndScenarios
+          pnpm exec vitest run --project integration --no-file-parallelism publicEgress memoryAppE2E ssrE2E.test serverActionE2E.test crossPaletteExtensionsE2E.test packageNativePalettes.pairwiseAndScenarios
           pnpm exec vitest run --project integration-exclusive devSinglePort
       - uses: actions/upload-artifact@v7
         with:

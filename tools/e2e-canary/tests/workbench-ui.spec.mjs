@@ -920,20 +920,22 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await ownerPage.getByTestId('workbench-nav-people').click();
         const invitesBox = ownerPage.getByTestId('project-invitations');
         await expect(invitesBox).toBeVisible({ timeout: 30_000 });
+        const pendingWriter = invitesBox.locator('[data-test-id="invitation-row"][data-state="pending"]')
+          .filter({ hasText: 'Editorial Writer' });
+        const revokedWriter = invitesBox.locator('[data-test-id="invitation-row"][data-state="revoked"]')
+          .filter({ hasText: 'Editorial Writer' });
+        const revokeNewInvitation = pendingWriter.getByTestId('invitation-revoke');
         const createWriterInvitation = async () => {
           await pickSelectOption(ownerPage, invitesBox.getByLabel('Roles to offer'), 'Editorial Writer');
           await ownerPage.keyboard.press('Escape');
           await invitesBox.getByRole('button', { name: 'Create invitation' }).click();
           await expect(ownerPage.getByTestId('invitation-created')).toBeVisible();
+          // The notice precedes the refresh. Actions unlock only when members and invitations agree on the revision.
+          await expect(pendingWriter).toHaveCount(1);
+          await expect(revokeNewInvitation).toBeEnabled();
+          await expect(invitesBox.getByText('Reload people and invitations before changing access.')).toHaveCount(0);
         };
-        const pendingWriter = invitesBox.locator('[data-test-id="invitation-row"][data-state="pending"]')
-          .filter({ hasText: 'Editorial Writer' });
-        const revokedWriter = invitesBox.locator('[data-test-id="invitation-row"][data-state="revoked"]')
-          .filter({ hasText: 'Editorial Writer' });
         await createWriterInvitation();
-        const revokeNewInvitation = pendingWriter.getByTestId('invitation-revoke');
-        await expect(revokeNewInvitation).toBeEnabled();
-        await expect(invitesBox.getByText('Reload people and invitations before changing access.')).toHaveCount(0);
         await revokeNewInvitation.click();
         await ownerPage.getByTestId('invitation-revoke-dialog-confirm').click();
         await expect(revokedWriter).toHaveCount(1);
@@ -948,7 +950,12 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await ownerPage.locator('tr[data-test-id="role-row"]').filter({ hasText: 'Editorial Writer' }).getByTestId('role-settings').click();
         await expect(ownerPage.getByTestId('workbench-role-page')).toBeVisible({ timeout: 20_000 });
         await ownerPage.getByRole('button', { name: 'Delete role' }).click();
+        const deletion = ownerPage.waitForResponse((response) =>
+          new URL(response.url()).pathname === '/__mosetta__/members' && response.request().method() === 'POST');
         await ownerPage.getByTestId('role-delete-dialog-confirm').click();
+        const blocked = await deletion;
+        expect(blocked.status()).toBe(409);
+        expect((await blocked.json()).error.code).toBe('ROLE_IN_USE');
         await expect(ownerPage.locator('p.wb-problem[role="alert"]')).toContainText(/Remove the listed assignments, role inclusions and invitations/i, { timeout: 20_000 });
         await expect(ownerPage.locator('.wb-access__references')).toBeVisible();
 

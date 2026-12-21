@@ -35,6 +35,8 @@ E2E_TARGET=prod pnpm run auth:capture
 
 Stage canaries run one at a time per stage (`e2e-canary-stage-cf`, `e2e-canary-stage-vps`): the test owner holds a single site on each stage, and two runs at once compete for it. Each stage job records the code the stage serves before and after the suites (`scripts/stageCode.mjs`) and warns in the job log when a redeploy or a palette release changed it in between.
 
+The stage job runs the API latency probe alone, then runs the anonymous public browser alongside the adapter API checks. All suites using the shared owner still run sequentially. The job records wall time and per-suite `durationMs` in `reports/stage-summary.json`. Overlapping durations count only once toward wall time. Look for `[stage-step]` in the job log to find slow Playwright `test.step` blocks by source file and line. API-only jobs need only Node.js.
+
 ## Local Run
 
 ```bash

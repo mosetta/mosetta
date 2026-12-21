@@ -4,7 +4,7 @@ import fs from 'node:fs';
 /** The real local developer bootstrap, scoped to one dev origin; no fixture identity headers. */
 export async function devEditorSession(dev, fetcher = globalThis.fetch.bind(globalThis)) {
   const origin = new URL(dev.origin).origin;
-  const login = new URL(fs.readFileSync(dev.browserLinkPath, 'utf8').trim());
+  const login = new URL(dev.browserLink ?? fs.readFileSync(dev.browserLinkPath, 'utf8').trim());
   assert.equal(login.origin, origin, 'the private developer login belongs to this dev host');
   assert.equal(login.pathname, '/__mosetta__/dev/session');
   const opened = await fetcher(login, { redirect: 'manual' });

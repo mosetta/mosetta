@@ -5,7 +5,7 @@ import esbuild from 'esbuild';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, IdentityClient, IdentityHttpTransport, RemoteAccessKeys } from '../../identity/src/identity.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { NodeWorkerLoader } from '../../dev-runtime/src/dev-runtime.ts';
+import { createDevLoader } from '../../dev-runtime/src/dev-runtime.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -156,7 +156,7 @@ export default { async fetch(request) {
 }};`;
     const { outputFiles } = await esbuild.build({ stdin: { contents: source, resolveDir: root, sourcefile: 'oidc-worker.ts', loader: 'ts' },
       bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022', logLevel: 'silent' });
-    loader = new NodeWorkerLoader({ limits: { enforceSsrf: false, maxCpuMs: 5_000 } });
+    loader = createDevLoader({ limits: { enforceSsrf: false, maxCpuMs: 5_000 } });
     entry = loader.get('oidc-worker', () => ({
       mainModule: 'index.js',
       modules: { 'index.js': outputFiles[0].text },

@@ -112,7 +112,7 @@ import { artifactKeyOf } from '../../../build/src/moduleName.mjs';
 import { SqlSecrets } from '../../../server/src/secrets/sqlSecrets.ts';
 import { createStoreCapability } from '../../../server/src/storeGrant.ts';
 import { ConnectorHandle, StoreCapabilityCore, tileHostOf } from '../../../stores/src/stores.ts';
-import { NodeWorkerLoader } from '../../../dev-runtime/src/isolateLoader.ts';
+import { createDevLoader } from '../../../dev-runtime/src/devServerLoader.ts';
 import { DEFAULT_ALLOWED_NODE_BUILTINS } from '../../../dev-runtime/src/limits.ts';
 import { NodeProjectDatabase } from '../../../dev-runtime/src/nodeSqlStorage.ts';
 import { NodeProjectDatabaseRegistry } from '../../../dev-runtime/src/nodeProjectDatabaseRegistry.ts';
@@ -362,7 +362,7 @@ async function authorityReply(run) {
 
 /**
  * Starts a pure-Node multi-site host + Root identity + services test cluster over `node:http`,
- * `NodeProjectDatabase` (`node:sqlite`), and `NodeWorkerLoader` (`node:worker_threads`).
+ * `NodeProjectDatabase` (`node:sqlite`), and `createDevLoader` (`node:worker_threads`).
  */
 export async function startNodeIdentityHosts({ sites, people, shared = false }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-node-identity-hosts-'));
@@ -967,7 +967,7 @@ export async function startNodeIdentityHosts({ sites, people, shared = false }) 
 
     // ---- Per-Site Loaders, Configs, Runners, and HTTP Servers ----
     const createLoader = () => {
-      const loader = new NodeWorkerLoader({
+      const loader = createDevLoader({
         limits: {
           enforceSsrf: false,
           enforceProcessEnv: false,
