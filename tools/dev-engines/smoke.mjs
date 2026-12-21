@@ -28,6 +28,12 @@ for (const [name, version] of Object.entries(lock.packages[''].dependencies)) {
   }
 }
 
+// In npm's tree two versions of DI produce distinct scope identities during SSR.
+const di = new Set(Object.entries(lock.packages)
+  .filter(([path]) => path.endsWith('node_modules/@mosetta/di'))
+  .map(([, item]) => item.version));
+assert.equal(di.size, 1, 'Expected one DI version in the development project: ' + [...di].join(', '));
+
 if (fs.existsSync('expected.json')) {
   for (const [name, version] of Object.entries(JSON.parse(fs.readFileSync('expected.json', 'utf8')))) {
     assert.equal(lock.packages['node_modules/' + name].version, version, name + ' latest release');
