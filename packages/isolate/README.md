@@ -4,13 +4,13 @@ Run JavaScript modules from a Node.js process. Supply source text, choose resour
 
 ## Try it locally
 
-Use Node.js 22.18 or later on Linux x64 or arm64 with glibc, or macOS 14+ arm64. On Windows, install Linux Node.js inside WSL2 and install dependencies there. For Docker, use a glibc-based image such as `node:24-slim`.
+Use Node.js 22.18 or later on Linux x64 or arm64 with glibc 2.34+, or macOS 14+ arm64. On Windows, install Linux Node.js inside WSL2 and install dependencies there. For Docker, use a glibc-based image such as `node:24-slim`.
 
 ```sh
 npm install @mosetta/isolate
 ```
 
-npm selects the matching optional package with a patched workerd. Installation works with `--ignore-scripts`. Keep optional dependencies enabled and install on the target platform. Both APIs resolve the package automatically.
+npm selects the matching optional package with a patched workerd. Installation works with `--ignore-scripts`. Keep optional dependencies enabled and install on the target platform. Both APIs resolve the package automatically. The installation directory must allow execution. On minimal Linux images without a system CA store, the child uses the root certificates bundled with Node.js.
 
 ```js
 import { IsolatePool } from '@mosetta/isolate';

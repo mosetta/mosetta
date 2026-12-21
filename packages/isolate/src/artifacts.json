@@ -1,0 +1,25 @@
+{
+  "linux-x64": {
+    "name": "@mosetta/isolate-linux-x64",
+    "version": "0.0.1",
+    "files": {
+      "workerd.guard": "c642ef177747a46e607ad22af473358dae2aabc1189ee5210cdad347e3d92cb2",
+      "workerd": "85c1ab75a052f7b84964b54e90ec846ff8c5d310795413671823c454c25429f5"
+    }
+  },
+  "linux-arm64": {
+    "name": "@mosetta/isolate-linux-arm64",
+    "version": "0.0.1",
+    "files": {
+      "workerd.guard": "d8ab47df10aeab13f5471a0459c48cdb19baca61d05fa397865b9f32f74b8d63",
+      "workerd": "fed668cb64821f2db5ff2a9775406f06d32aaa2a60d8663ab5b2bfa930fb9c46"
+    }
+  },
+  "darwin-arm64": {
+    "name": "@mosetta/isolate-darwin-arm64",
+    "version": "0.0.1",
+    "files": {
+      "workerd": "97953b77789a2c5953e364528e8a5b14cf54830d7c127c2b9ce521f8c300e09f"
+    }
+  }
+}

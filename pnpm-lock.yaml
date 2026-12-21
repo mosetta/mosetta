@@ -567,7 +567,17 @@ importers:
         specifier: ^1.20261125.1
         version: 1.20261125.1
 
-  packages/isolate: {}
+  packages/isolate:
+    optionalDependencies:
+      '@mosetta/isolate-darwin-arm64':
+        specifier: 0.0.1
+        version: 0.0.1
+      '@mosetta/isolate-linux-arm64':
+        specifier: 0.0.1
+        version: 0.0.1
+      '@mosetta/isolate-linux-x64':
+        specifier: 0.0.1
+        version: 0.0.1
 
   packages/node-host:
     dependencies:
@@ -842,7 +852,17 @@ importers:
         specifier: '*'
         version: 5.9.3
 
-  packages/sql: {}
+  packages/sql:
+    optionalDependencies:
+      '@mosetta/sql-darwin-arm64':
+        specifier: 0.0.1
+        version: 0.0.1
+      '@mosetta/sql-linux-arm64':
+        specifier: 0.0.1
+        version: 0.0.1
+      '@mosetta/sql-linux-x64':
+        specifier: 0.0.1
+        version: 0.0.1
 
   packages/sqlite-http:
     dependencies:
@@ -1773,6 +1793,21 @@ packages:
   '@mosetta/identity@0.0.61-stage.20261215195731':
     resolution: {integrity: sha512-CEyx0ZSPa5rKyoHroJSa37pV/6Klvp+4wnvfPC+kmL8dywMZil45luoTF0uiQF8mMSKcDi7/rv8zhmM4CDMocA==}
 
+  '@mosetta/isolate-darwin-arm64@0.0.1':
+    resolution: {integrity: sha512-su5c7nlpZJW/jiDbq3Df01P2468L9yTK3JTa3KYYaJi0B4PZ6VkdBFzQqq29DUP2raBsTZ97B7VJNpzJaVGUiw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@mosetta/isolate-linux-arm64@0.0.1':
+    resolution: {integrity: sha512-UrRyFk0gZSc3XQqcY5wQh5qwpt5YHRwTGHNj+Zp2wwK/vB66LC4F5OoQpP+ih4s6ywDKpTqTysz2hhtVfQWHeQ==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@mosetta/isolate-linux-x64@0.0.1':
+    resolution: {integrity: sha512-Qij8srgWRlLhIc6yjllLCIRIB1+sPQbptUMnj5Hc6nuhWCQWu6LUepyk1/hd7bez+PGvxQkOhpTxQw0FYORudQ==}
+    cpu: [x64]
+    os: [linux]
+
   '@mosetta/react@0.0.59':
     resolution: {integrity: sha512-V80yRsXhauHo4KszqEt1ZVOwI045hoX5ZtfsrDybaR0H4WZLVfXP+q5uJrQVLG8tYqIxAb73lCspM2WwcBaWWQ==}
 
@@ -1814,6 +1849,21 @@ packages:
 
   '@mosetta/stores@0.0.61-stage.20261215195731':
     resolution: {integrity: sha512-9EwZuPRMIeYR8R31VjZ+bmpzWPn9K3Ax/ER2qhqKC/MTNBLrc/JhVa+PAH0SI2qG34lDFx2N+v0x5HzPfMYVrA==}
+
+  '@mosetta/sql-darwin-arm64@0.0.1':
+    resolution: {integrity: sha512-VazLw1VsKKJF7WUJh9dnS/SljYNRSxiYvmye8NfRGUK959N9ZhpEWa10qEQTJ9kPRpaLkGx4i75P1xcyeODc6Q==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@mosetta/sql-linux-arm64@0.0.1':
+    resolution: {integrity: sha512-zP+ZA3Ilr3tEci4XsIv9IUjnLiiTzwe3c9UZXtCrmdDOEbyU2/JGebxzLDME90SO47uubAY0/lntz7+Rg8Q9zw==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@mosetta/sql-linux-x64@0.0.1':
+    resolution: {integrity: sha512-kFOuSlD84i+VHLPy2vBD2MY6s/IW9jqM7Y477jxspqOLGn+B8LuA2AMEOWP1jD9DuNDGZVDTx9PXGPuLa8CAKQ==}
+    cpu: [x64]
+    os: [linux]
 
   '@mosetta/tar@0.0.59':
     resolution: {integrity: sha512-dYvhuehEFzg2QrAcg6/kuTYPiUDtEgzvXf0cjeEEpewexyEizh4AzIQotA1KjdAZmY60wtLxHSmg3ocKsDgkDw==}
@@ -4236,6 +4286,15 @@ snapshots:
       jose: 6.2.18
       oauth4webapi: 3.8.9
 
+  '@mosetta/isolate-darwin-arm64@0.0.1':
+    optional: true
+
+  '@mosetta/isolate-linux-arm64@0.0.1':
+    optional: true
+
+  '@mosetta/isolate-linux-x64@0.0.1':
+    optional: true
+
   '@mosetta/react@0.0.59':
     dependencies:
       '@mosetta/core': 0.0.59
@@ -4343,6 +4402,15 @@ snapshots:
   '@mosetta/stores@0.0.61-stage.20261215195731':
     dependencies:
       '@mosetta/core': 0.0.61-stage.20261215195731
+
+  '@mosetta/sql-darwin-arm64@0.0.1':
+    optional: true
+
+  '@mosetta/sql-linux-arm64@0.0.1':
+    optional: true
+
+  '@mosetta/sql-linux-x64@0.0.1':
+    optional: true
 
   '@mosetta/tar@0.0.59': {}
 

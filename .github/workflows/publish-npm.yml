@@ -126,6 +126,11 @@ jobs:
           node -e "require('node:assert/strict').equal(require('./node_modules/@mosetta/sql/package.json').version, process.argv[1])" "$sql"
           node smoke.mjs ${{ matrix.target }}
           npm audit signatures
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker run --rm --init --network none --read-only --cap-drop ALL \
+              --user "$(id -u):$(id -g)" -v "$app:/test:ro" --tmpfs /tmp:rw,mode=1777,size=256m \
+              --workdir /tmp node:24-slim node /test/smoke.mjs ${{ matrix.target }}
+          fi
 
   release:
     if: inputs.channel != 'native' && inputs.channel != 'verify-native'

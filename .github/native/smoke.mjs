@@ -9,7 +9,7 @@ const target = process.platform + '-' + process.arch;
 assert.equal(target, process.argv[2]);
 for (const key of ['MOSETTA_SQL_BINARY', 'MOSETTA_SQL_SHA256', 'MOSETTA_WORKERD_BINARY', 'MOSETTA_WORKERD_SHA256'])
   assert.equal(process.env[key], undefined);
-const packages = readdirSync('node_modules/@mosetta').sort();
+const packages = readdirSync(new URL('./node_modules/@mosetta', import.meta.url)).sort();
 console.log(process.version, target, packages);
 assert.equal(typeof WorkerdLoader, 'function');
 if (process.platform === 'win32') {

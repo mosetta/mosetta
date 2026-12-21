@@ -1,0 +1,23 @@
+{
+  "linux-x64": {
+    "name": "@mosetta/sql-linux-x64",
+    "version": "0.0.1",
+    "files": {
+      "sqld.node": "b97b8dd119d8a6a7fa8f18cde9db6d39d4233291a0d1dd8d5947fc3ff0772f63"
+    }
+  },
+  "linux-arm64": {
+    "name": "@mosetta/sql-linux-arm64",
+    "version": "0.0.1",
+    "files": {
+      "sqld.node": "d5864824f630d5ba3e268cfd9927d7030450bc0922dbb7c327a99de6e6ce8f29"
+    }
+  },
+  "darwin-arm64": {
+    "name": "@mosetta/sql-darwin-arm64",
+    "version": "0.0.1",
+    "files": {
+      "sqld.node": "859ce053154532cbf241d1211560dfdbde4b9fb1bbd8418832ab7a613d32d48a"
+    }
+  }
+}

@@ -25,7 +25,7 @@ npm installs the matching optional package with a prebuilt `sqld.node`.
 No install scripts or compiler are required. The wrapper checks the package
 name, exact version and SHA-256 digest before loading the addon. If optional
 dependencies were omitted, rerun `npm install --include=optional` on the target
-machine. When bundling, keep `@mosetta/sql` external so Node can resolve its files.
+machine. Install on a filesystem that allows loading native code. When bundling, keep `@mosetta/sql` external so Node can resolve its files.
 
 For a new, empty storage directory:
 
