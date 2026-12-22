@@ -57,4 +57,68 @@ COMMIT;`);
     const wrongRoute = new SqldDumpClient({ url: 'http://registry', shardRouter, fetch: () => Promise.resolve(new Response('Not found', { status: 404 })) });
     await expect(wrongRoute.dumpNamespace('internal-site2')).rejects.toThrow('did not confirm');
   });
+
+  it('drops pre-existing triggers before replaying a registry dump so embedded-SQL startup triggers do not collide with restored rows', async () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS vps_mutable_objects (bucket TEXT NOT NULL, object_key TEXT NOT NULL, body TEXT, PRIMARY KEY(bucket, object_key));
+        CREATE TABLE IF NOT EXISTS vps_binding_clock (bucket TEXT NOT NULL, object_key TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(bucket, object_key)) WITHOUT ROWID;
+        CREATE TRIGGER IF NOT EXISTS vps_binding_clock_INSERT AFTER INSERT ON vps_mutable_objects
+          WHEN NEW.object_key GLOB 'projects/*/releases/bindings/*'
+          BEGIN
+            INSERT INTO vps_binding_clock(bucket, object_key, generation) VALUES(NEW.bucket, NEW.object_key, 'auto-gen');
+          END;
+      `);
+
+      const dumpSql = encoder.encode(`BEGIN TRANSACTION;
+CREATE TABLE IF NOT EXISTS vps_mutable_objects (bucket TEXT NOT NULL, object_key TEXT NOT NULL, body TEXT, PRIMARY KEY(bucket, object_key));
+INSERT INTO vps_mutable_objects VALUES('mosetta-code','projects/platform/releases/bindings/abc','{}');
+CREATE TABLE IF NOT EXISTS vps_binding_clock (bucket TEXT NOT NULL, object_key TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(bucket, object_key)) WITHOUT ROWID;
+INSERT INTO vps_binding_clock VALUES('mosetta-code','projects/platform/releases/bindings/abc','original-gen');
+CREATE TRIGGER IF NOT EXISTS vps_binding_clock_INSERT AFTER INSERT ON vps_mutable_objects
+  WHEN NEW.object_key GLOB 'projects/*/releases/bindings/*'
+  BEGIN
+    INSERT INTO vps_binding_clock(bucket, object_key, generation) VALUES(NEW.bucket, NEW.object_key, 'auto-gen');
+  END;
+COMMIT;`);
+
+      const encodeCell = (v: unknown) => (v === null || v === undefined ? { type: 'null' } : { type: 'text', value: typeof v === 'string' ? v : JSON.stringify(v) });
+      const encodeRows = (rows: Array<Record<string, unknown>>, cols: Array<{ name: string }>) => rows.map((r) => cols.map((c) => encodeCell(r[c.name])));
+      const hranaFetch: typeof fetch = (_input, init) => {
+        const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+        const body = JSON.parse(rawBody) as {
+          requests: Array<{
+            type: string;
+            sql?: string;
+            stmt?: { sql: string; want_rows?: boolean };
+          }>;
+        };
+        const results = body.requests.map((req) => {
+          if (req.type === 'close') return { type: 'ok', response: { type: 'close' } };
+          if (req.type === 'sequence' && req.sql) {
+            db.exec(req.sql);
+            return { type: 'ok', response: { type: 'sequence' } };
+          }
+          const sql = req.stmt?.sql ?? '';
+          if (req.stmt?.want_rows) {
+            const rows = db.prepare(sql).all() as Array<Record<string, unknown>>;
+            const cols = rows.length ? Object.keys(rows[0]).map((name) => ({ name })) : [];
+            return { type: 'ok', response: { type: 'execute', result: { cols, rows: encodeRows(rows, cols) } } };
+          }
+          db.exec(sql);
+          return { type: 'ok', response: { type: 'execute', result: { cols: [], rows: [] } } };
+        });
+        return Promise.resolve(new Response(JSON.stringify({ results }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      };
+
+      const client = new SqldDumpClient({ url: 'http://sqld:8080', fetch: hranaFetch });
+      await client.restoreNamespace('default', dumpSql);
+
+      expect(db.prepare('SELECT generation FROM vps_binding_clock').all()).toEqual([{ generation: 'original-gen' }]);
+      expect(db.prepare('SELECT name FROM sqlite_master WHERE type = \'trigger\'').all()).toEqual([{ name: 'vps_binding_clock_INSERT' }]);
+    } finally {
+      db.close();
+    }
+  });
 });

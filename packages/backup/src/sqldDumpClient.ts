@@ -160,6 +160,19 @@ export class SqldDumpClient {
       fetchImpl: this.fetchImpl,
     });
 
+    // Embedded-SQL hosts may initialize readiness tables and triggers (such as
+    // `vps_binding_clock_INSERT`) on a fresh database before `restore` runs.
+    // Drop pre-existing triggers before replaying the dump so they cannot fire
+    // mid-restore and collide with dumped rows; the dump recreates all triggers.
+    const preTriggers = await client
+      .executeOne('SELECT name FROM sqlite_master WHERE type = \'trigger\'', [])
+      .catch(() => ({ rows: [] as unknown[][] }));
+    for (const row of preTriggers.rows) {
+      const triggerName = typeof row[0] === 'string' ? row[0] : '';
+      if (!triggerName) continue;
+      await client.executeOne(`DROP TRIGGER IF EXISTS "${triggerName.replace(/"/g, '""')}"`, []);
+    }
+
     const sql = DECODER.decode(sqlBytes);
     await client.executeSequence(sql);
 

@@ -34,8 +34,11 @@
     "action-registry:check": "node tools/action-registry/cli.mjs check --mode mosetta",
     "action-registry:report": "node tools/action-registry/cli.mjs report --mode mosetta",
     "docs:export": "node tools/docs/docs.mjs export",
+    "perf": "node tools/performance/cli.mjs",
+    "test:perf": "node --test tools/performance/test/*.test.mjs",
     "db:stress": "node tools/db-stress/cli.mjs",
-    "test:db-stress": "node --test tools/db-stress/test/*.test.mjs"
+    "test:db-stress": "node --test tools/db-stress/test/*.test.mjs",
+    "test:vps-dr": "node tools/vps-dr-test/run.mjs"
   },
   "pnpm": {
     "overrides": {
