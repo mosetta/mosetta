@@ -16,7 +16,7 @@ export function forget(slot, name) {
 export function generation(slot, name, factory, fresh) {
   let entry = !fresh && slot.cache.get(name);
   if (!entry) {
-    entry = { source: Promise.resolve().then(factory), primary: null, spares: new Set(), active: 0 };
+    entry = { source: Promise.resolve().then(factory), primary: null, pooled: false, spares: new Set(), active: 0 };
     if (!fresh) {
       slot.cache.set(name, entry);
       entry.source.catch(() => {

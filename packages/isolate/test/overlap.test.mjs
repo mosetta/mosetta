@@ -282,3 +282,15 @@ native('sequential cold project keys use both available CPUs and keep affinity',
   assert.deepEqual(pool.snapshot().workers.map(s => s.keys), [1, 1]);
   assert.equal((await (await send('again', undefined, { name: 'project-a' })).json()).id, first.id);
 });
+
+native('a named worker outside the copy pool keeps state when its reader leaves', async t => {
+  const { pool, send } = setup(t, { policy: () => ({}) });
+  const first = await (await send('first')).json();
+  const response = await send('abandon');
+  await response.body.cancel();
+  assert.equal(pool.activeCapabilityCount, 0);
+  const next = await (await send('next')).json();
+  assert.equal(next.id, first.id);
+  assert.equal(next.prior, 'revoked');
+  assert.deepEqual(next.calls, ['/next', 'denied']);
+});
