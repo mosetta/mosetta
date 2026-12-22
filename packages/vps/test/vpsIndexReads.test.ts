@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NodeSqliteDatabase, NodeSqliteStatement } from '@mosetta/sqlite-http/node';
 import { signRequest } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
+import { VpsPermissionIndexes } from '../src/vpsPermissionIndexes';
 import { resolveVpsConfig } from '../src/vpsEnvConfig';
 import { VpsMutableObjects } from '../src/vpsMutableObjects';
 
@@ -136,5 +138,112 @@ describe('VPS code index revalidation', () => {
     expect((await f.signed(config.codePrivateBucket, {}))?.status).toBe(503);
     expect(f.primary).toHaveBeenCalledTimes(1);
     expect(f.legacy).not.toHaveBeenCalled();
+  });
+});
+
+describe('grouped primary permission index validation', () => {
+  const cfg = resolveVpsConfig({
+    S3_INTERNAL_ENDPOINT: 'http://garage:3900', S3_MUTABLE_OBJECTS_SQL: '1',
+    S3_ACCESS_KEY_ID: credentials.accessKeyId, S3_SECRET_ACCESS_KEY: credentials.secretAccessKey,
+  });
+  const source: IStoreConnector = {
+    name: 'own', intent: 'read', store: 'public-code',
+    connector: { transport: 'web', url: cfg.codeOrigin + '/projects/site-a/' },
+  };
+  const privateSource = (secret = credentials.secretAccessKey): IStoreConnector => ({
+    name: 'private', intent: 'read', store: 'private-code', connector: {
+      transport: 's3', endpoint: cfg.s3ProviderEndpoint + '/', bucket: cfg.codePrivateBucket,
+      prefix: 'projects/site-a/', credentials: { ...credentials, secretAccessKey: secret },
+    },
+  });
+  const body = { version: 1, palettes: {} };
+
+  it('checks both validators in one primary read and re-enters the store on change, deletion and credential rotation', async () => {
+    const f = await fixture();
+    const stores = [source, privateSource()];
+    const get = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(body, { headers: { ETag: '"v1"' } })));
+    const reader = new VpsPermissionIndexes(cfg, f.indexDatabase, get);
+    f.seed(cfg.codeBucket, '{}', '"v1"');
+    f.seed(cfg.codePrivateBucket, '{}', '"v1"');
+    const expected = await reader.snapshot(stores, [], true);
+    expect(get).toHaveBeenCalledTimes(2);
+    const notify = vi.fn();
+    expect((await reader.snapshot(stores, [], true, notify)).entries).toEqual(expected.entries);
+    expect(f.select).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(notify.mock.calls).toEqual([[304, true], [304, true]]);
+    get.mockImplementation(() => Promise.resolve(new Response(null, { status: 403 })));
+    await expect(reader.snapshot([source, privateSource('rotated')], [], true)).rejects.toMatchObject({ name: 'ProjectPermissionsUnavailable' });
+    f.seed(cfg.codePrivateBucket, '{}', '"v2"');
+    await expect(reader.snapshot(stores, [], true)).rejects.toMatchObject({ name: 'ProjectPermissionsUnavailable' });
+    f.seed(cfg.codePrivateBucket, null, null);
+    await expect(reader.snapshot(stores, [], true)).rejects.toMatchObject({ name: 'ProjectPermissionsUnavailable' });
+  });
+
+  it('keeps probing a missing private index when the public one matches', async () => {
+    const f = await fixture();
+    f.seed(cfg.codeBucket, '{}', '"v1"');
+    const get = vi.fn<typeof fetch>((input) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      return Promise.resolve(url.startsWith(cfg.codeOrigin + '/')
+        ? Response.json(body, { headers: { ETag: '"v1"' } })
+        : new Response(null, { status: 404 }));
+    });
+    const reader = new VpsPermissionIndexes(cfg, f.indexDatabase, get);
+    const sources = [source, privateSource()];
+    await reader.snapshot(sources, [], true);
+    const notify = vi.fn();
+    await reader.snapshot(sources, [], true, notify);
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(notify.mock.calls).toContainEqual([304, true]);
+    expect(notify.mock.calls).toContainEqual([404]);
+  });
+
+  it('uses the exact parsed index that matched even when another refresh wins during validation', async () => {
+    const entered = Promise.withResolvers<void>();
+    const resumed = Promise.withResolvers<void>();
+    let validating = false;
+    class RacingReader extends VpsPermissionIndexes {
+      protected override async validateIndexes(): Promise<boolean> {
+        if (validating) return false;
+        validating = true;
+        entered.resolve();
+        await resumed.promise;
+        return true;
+      }
+    }
+    const changed = { version: 1, palettes: { '@site/demo': { latest: '1.0.0', versions: ['1.0.0'] } } };
+    const get = vi.fn<typeof fetch>(() => Promise.resolve(new Response(null, { status: 404 })));
+    get.mockResolvedValueOnce(Response.json(body, { headers: { ETag: '"v1"' } }));
+    get.mockResolvedValueOnce(Response.json(changed, { headers: { ETag: '"v2"' } }));
+    const reader = new RacingReader(cfg, () => undefined, get);
+    const pending = await reader.snapshot([source], [], true);
+    const first = reader.snapshot([source], [], true);
+    await entered.promise;
+    await reader.snapshot([source], [], true);
+    expect(get).toHaveBeenCalledTimes(3);
+    resumed.resolve();
+    expect((await first).entries).toEqual(pending.entries);
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it('never validates an external source, unavailable primary, or missing lease against local data', async () => {
+    const f = await fixture();
+    const get = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(body, { headers: { ETag: '"v1"' } })));
+    const reader = new VpsPermissionIndexes(cfg, f.indexDatabase, get);
+    f.seed(cfg.codeBucket, '{}', '"v1"');
+    const external = [{ ...source, connector: { transport: 'web' as const, url: 'https://external.test/projects/site-a/' } }];
+    await reader.snapshot(external, [], true);
+    await reader.snapshot(external, [], true);
+    await reader.snapshot([source], [], true);
+    f.indexDatabase.mockReturnValueOnce(undefined);
+    await reader.snapshot([source], [], true);
+    expect(get).toHaveBeenCalledTimes(4);
+    expect(f.select).not.toHaveBeenCalled();
+    f.select.mockImplementationOnce(() => {
+      throw new Error('no database');
+    });
+    await expect(reader.snapshot([source], [], true)).rejects.toMatchObject({ name: 'ProjectPermissionsUnavailable' });
+    expect(get).toHaveBeenCalledTimes(4);
   });
 });

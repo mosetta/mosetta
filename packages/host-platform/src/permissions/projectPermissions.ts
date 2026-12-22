@@ -4,7 +4,7 @@ import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IPermissionDefinition } from '@mosetta/content/access';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
-import type { IStoreConnector } from '@mosetta/stores';
+import type { ConnectorHandle, IStoreConnector } from '@mosetta/stores';
 import { ProjectLookupCoalescer } from '@mosetta/tenancy';
 import { HostPlatformValidationError } from '../errors';
 import { allowedPalettesOf, readStoreCatalog } from '../palettes/storeCatalogReader';
@@ -58,17 +58,43 @@ export class ProjectPermissionCatalogues {
     return { entries: held.entries.map((entry) => ({ ...entry })), checkedAtMs: held.at, expiresAtMs: this.ttlMs > 0 ? held.at + this.ttlMs : null };
   }
 
-  private async fetchEntries(sources: readonly IStoreConnector[], disabled: readonly string[], onIndex?: (status: number) => void): Promise<readonly IPermissionDefinition[]> {
+  protected validateIndexes?(items: readonly { provider: IStoreConnector; etag: string }[]): Promise<boolean>;
+
+  private async validated(stores: readonly (ConnectorHandle | null)[]): Promise<Map<IStoreConnector, IStoreIndexCacheEntry> | undefined> {
+    if (!this.validateIndexes || !this.ttlMs) return undefined;
+    const captured = new Map<IStoreConnector, IStoreIndexCacheEntry>();
+    for (const store of stores) {
+      if (!store) continue;
+      const entry = this.indexCache.get(store.urlFor('index.json'));
+      if (entry) captured.set(store.provider, entry);
+    }
+    if (!captured.size) return undefined;
+    // Keep the captured object across the await. An overlapping refresh may replace the shared cache.
+    const items = Array.from(captured, ([provider, { etag }]) => ({ provider, etag }));
+    return await this.validateIndexes(items) ? captured : undefined;
+  }
+
+  private async fetchEntries(sources: readonly IStoreConnector[], disabled: readonly string[], onIndex?: (status: number, grouped?: boolean) => void): Promise<readonly IPermissionDefinition[]> {
     const hosts = tileHostsOf(sources);
     if (!hosts.length) throw new ProjectPermissionsUnavailable();
     const stores = new StoreConnectors(sources, this.fetchImpl);
-    const parts = await Promise.all(hosts.map(async (host, index) => {
+    const selected = hosts.map(host => {
+      const pick = (kind: 'public-code' | 'private-code') => stores.pickIn(host, kind, 'conditionalGet') ?? stores.pickIn(host, kind, 'get');
+      return { host, 'public-code': pick('public-code'), 'private-code': pick('private-code') };
+    });
+    const validated = this.validateIndexes
+      ? await this.validated(selected.flatMap(pair => [pair['public-code'], pair['private-code']]))
+      : undefined;
+    const parts = await Promise.all(selected.map(async (pair, index) => {
+      const { host } = pair;
       const read = async (kind: 'public-code' | 'private-code'): Promise<ITileDescriptorLike[]> => {
-        const store = stores.pickIn(host, kind, 'conditionalGet') ?? stores.pickIn(host, kind, 'get');
+        const store = pair[kind];
         if (!store && kind === 'private-code') return [];
         if (!store) throw new ProjectPermissionsUnavailable();
+        const validatedIndex = validated?.get(store.provider);
+        if (validatedIndex) onIndex?.(304, true);
         const list = await readStoreCatalog(store, {
-          onIndex,
+          onIndex, validatedIndex,
           allowedPalettes: allowedPalettesOf(sources, host, kind),
           neededVersions: new Map(),
           allowMissing: index > 0 || kind === 'private-code',
@@ -84,7 +110,7 @@ export class ProjectPermissionCatalogues {
   }
 
   async snapshot(
-    ...args: [providers: readonly IStoreConnector[], disabled?: readonly string[], fresh?: boolean, onIndex?: (status: number) => void]
+    ...args: [providers: readonly IStoreConnector[], disabled?: readonly string[], fresh?: boolean, onIndex?: (status: number, grouped?: boolean) => void]
   ): Promise<IPermissionCatalogueSnapshot> {
     const [providers, disabled = [], fresh = false, onIndex] = args;
     const sources = providers.filter((provider) => provider.store === 'public-code' || provider.store === 'private-code');

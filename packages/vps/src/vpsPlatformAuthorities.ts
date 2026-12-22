@@ -50,6 +50,7 @@ import type { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
 import { optStr, strOr } from './vpsEnvConfig';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
 import type { IVpsProviderStrings } from './vpsProviders';
+import { VpsPermissionIndexes } from './vpsPermissionIndexes';
 import { createVpsSitePortabilityFor } from './vpsSitePortability';
 
 export interface IVpsPlatformAuthoritiesOptions {
@@ -72,11 +73,13 @@ export interface IVpsPlatformAuthoritiesOptions {
 export class VpsPlatformAuthorities {
   readonly projectPurge: IProjectPurgePorts;
 
-  private readonly opts: IVpsPlatformAuthoritiesOptions;
+  private readonly readPermissions: typeof projectPermissions;
 
-  constructor(options: IVpsPlatformAuthoritiesOptions) {
-    this.opts = options;
-    this.projectPurge = options.projectPurge;
+  constructor(private readonly opts: IVpsPlatformAuthoritiesOptions) {
+    this.readPermissions = opts.config.env.S3_MUTABLE_OBJECTS_SQL === '1' && opts.db.withResourceDatabase
+      ? new VpsPermissionIndexes(opts.config, opts.db.indexDatabase, opts.fetchImpl)
+      : projectPermissions;
+    this.projectPurge = opts.projectPurge;
   }
 
   readonly platformEnvOf = (): IPortablePlatformEnv => {
@@ -213,6 +216,8 @@ export class VpsPlatformAuthorities {
   readonly resourceReadConfigOf = (): ReturnType<typeof portablePlatformResourceReadConfig> => ({
     ...portablePlatformResourceReadConfig(this.authorityCtx(this.platformConfigOf())),
     withReadDatabase: this.opts.db.withResourceDatabase,
+    permissions: this.readPermissions,
+    primaryReadLease: this.opts.db.withResourceDatabase !== undefined,
   });
 
   readonly previewConfigOf = (): ReturnType<typeof portablePlatformPreviewConfigOf> => (

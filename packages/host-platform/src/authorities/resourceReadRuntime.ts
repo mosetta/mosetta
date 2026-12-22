@@ -59,7 +59,8 @@ function readScope<T>(
   return withReadDatabase(database => {
     const connection = database === config.database ? 'independent' : 'leased';
     admitted?.(connection);
-    return withReadTimings({ ...config, database }, context, stage, run, connection);
+    const primaryReadLease = config.primaryReadLease && connection === 'leased';
+    return withReadTimings({ ...config, database, primaryReadLease }, context, stage, run, connection);
   }, signal).finally(() => admitted?.('rejected'));
 }
 

@@ -226,6 +226,7 @@ describe('action-private resource store reads', () => {
     } };
     const config = {
       ...f.runtimeConfig,
+      primaryReadLease: true,
       withReadDatabase: <T>(work: (db: ISqlDatabase) => Promise<T>) => work(sqlOf(f.db)),
       telemetry: { sink },
     };
@@ -244,8 +245,8 @@ describe('action-private resource store reads', () => {
     expect(events).toEqual([]);
     expect(await list(context)).toEqual(expected);
     expect(events.map(event => event.attrs.phase)).toEqual(expect.arrayContaining([
-      'bind.admission', 'read.admission', 'bind.permissions', 'bind.sql.catalogue', 'bind.sql.source', 'bind.sql.session', 'bind.sql.roles',
-      'read.permissions', 'read.sql.catalogue', 'read.sql.entities', 'read.sql.versions', 'read.sql.drafts', 'read.sql.access',
+      'bind.admission', 'read.admission', 'bind.permissions', 'bind.sql.catalogueCheck', 'bind.sql.source', 'bind.sql.session', 'bind.sql.roles',
+      'read.permissions', 'read.sql.catalogueCheck', 'read.sql.entities', 'read.sql.versions', 'read.sql.drafts', 'read.sql.access',
     ]));
     expect(events.every(e => e.name === 'workbench.action.phase' && e.stage === 'action' && e.attrs.actionName === 'listPages'
       && e.traceId === context.traceId && e.projectId === f.projectId && e.durationMs >= 0 && Number(e.attrs.offsetMs) >= 0)).toBe(true);
@@ -278,12 +279,54 @@ describe('action-private resource store reads', () => {
     await expect(list(context)).rejects.toMatchObject({ name: 'ProjectPermissionsUnavailable' });
   });
 
-  it('scans only pending catalogue transitions and still blocks both pending and uncertain releases', async () => {
+  it('requires an unchanged live primary catalogue and never extends its stored deadline on read', async () => {
     const f = await fixture();
+    const primary = new SqlProjectResourceCatalogues(f.sql, true);
+    const now = Date.now();
+    const load = () => primary.source(f.projectId);
+    const update = (source: Awaited<ReturnType<typeof load>>, time = now) => (
+      primary.materialize(source, f.sourceKey, [], time, time + 60_000)
+    );
+    const first = await update(await load());
+    const changes = () => f.db.prepare('SELECT total_changes() AS n').get()!.n;
+    const before = changes();
+    const repeated = await update(await load(), now + 100);
+    expect(repeated.witness).toEqual(first.witness);
+    expect(repeated.expiresAtMs).toBe(first.expiresAtMs);
+    expect(changes()).toBe(before);
+    const stale = await load();
+    await expect(update(stale, now + 60_000)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    await expect(update(stale, now - 120_000)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    const changed = await primary.materialize(stale, f.sourceKey, [{ name: 'test.read', target: 'project' }], now, now + 60_000);
+    expect(changed.witness.revision).toBe(first.witness.revision + 1);
+    await expect(update(stale)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    const latest = await load();
+    expect(await primary.invalidate(f.projectId, latest.sourceGeneration)).toBe(true);
+    await expect(update(latest)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+  });
+
+  it('refreshes a near-expiry witness and rejects a suspended project even with identical operations', async () => {
+    const f = await fixture();
+    const primary = new SqlProjectResourceCatalogues(f.sql, true);
+    const now = Date.now();
+    await primary.materialize(await primary.source(f.projectId), f.sourceKey, [], now, now + 10_000);
+    const source = await primary.source(f.projectId);
+    // A fast caller clock must not inherit an expiration earlier than half its requested lifetime.
+    const ahead = await primary.materialize(source, f.sourceKey, [], now + 4_000, now + 20_000);
+    expect(ahead.expiresAtMs).toBe(now + 20_000);
+    const refresh = () => primary.materialize(source, f.sourceKey, [], now, now + 60_000);
+    expect((await refresh()).expiresAtMs).toBe(now + 60_000);
+    f.db.prepare('UPDATE projects SET status=? WHERE id=?').run('deleting', f.projectId);
+    await expect(refresh()).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+  });
+
+  it.each([false, true])('checks pending and uncertain catalogue releases with primary lease %s', async primaryReadLease => {
+    const f = await fixture();
+    const config = { ...f.runtimeConfig, primaryReadLease };
     const plans: string[] = [];
     const prepare = f.sql.prepare;
     vi.spyOn(f.sql, 'prepare').mockImplementation(sql => {
-      if (sql.includes('json_each(i.intent) e') || sql.startsWith('UPDATE project_resource_catalogues')) {
+      if (sql.includes('json_each(i.intent) e') || sql.startsWith('UPDATE project_resource_catalogues') || sql.includes('FROM project_resource_catalogues c JOIN projects p')) {
         const args = Array.from(sql.matchAll(/\?/g), () => null);
         const rows = f.db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args);
         plans.push(rows.map(row => row.detail).join(' '));
@@ -291,8 +334,8 @@ describe('action-private resource store reads', () => {
       return prepare(sql);
     });
     const list = async () => {
-      const props = await captureResourceRead(f.runtimeConfig, f.projectId, f.session.accessToken);
-      const response = await resourceReadFetch(f.runtimeConfig, props, new Request('https://managed-store.internal/get', {
+      const props = await captureResourceRead(config, f.projectId, f.session.accessToken);
+      const response = await resourceReadFetch(config, props, new Request('https://managed-store.internal/get', {
         method: 'POST', body: JSON.stringify({ providerKey: tileHostOf(f.grant.provider), key: '_workbench/pages.json', etag: null }),
       }), f.fetchImpl);
       return response.json();

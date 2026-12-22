@@ -5,7 +5,7 @@ import { hostWorkbenchActionPhase } from '../host/workbenchEvents';
 import type { IRootResourceRuntimeConfig } from './resourceRuntime';
 
 type TMeasure = <T>(label: string, work: () => Promise<T>, counts?: {
-  indexChecks: number; notModified: number; connection?: 'leased' | 'independent';
+  indexChecks: number; notModified: number; groupedChecks?: number; connection?: 'leased' | 'independent';
 }) => Promise<T>;
 
 /** Only the trusted host binding supplies correlation. Never copy a request or arbitrary props to a trace. */
@@ -21,6 +21,7 @@ export function listTraceOf(value: unknown): IListTrace | undefined {
 // Classify only statements in the trusted content read path. Never export text, argument values or errors.
 function sqlPhase(sql: string): string {
   if (sql.includes('json_each(i.intent) e')) return 'sql.access';
+  if (sql.includes('FROM project_resource_catalogues c JOIN projects p')) return 'sql.catalogueCheck';
   if (sql.includes('UPDATE project_resource_catalogues')) return 'sql.catalogue';
   if (sql.includes('JOIN project_resource_catalogues')) return 'sql.source';
   if (sql.includes('FROM project_access_versions')) return 'sql.roles';
@@ -119,10 +120,11 @@ export async function withReadTimings<T>(
       permissions: {
         read: (...params) => config.permissions.read(...params),
         snapshot: (providers, disabled, fresh) => {
-          const counts = { indexChecks: 0, notModified: 0, ...(connection ? { connection } : {}) };
-          return measure('permissions', () => config.permissions.snapshot(providers, disabled, fresh, status => {
+          const counts = { indexChecks: 0, notModified: 0, groupedChecks: 0, ...(connection ? { connection } : {}) };
+          return measure('permissions', () => config.permissions.snapshot(providers, disabled, fresh, (status, grouped) => {
             counts.indexChecks++;
-            if (status === 304) counts.notModified++;
+            if (grouped) counts.groupedChecks++;
+            else if (status === 304) counts.notModified++;
           }), counts);
         },
       },

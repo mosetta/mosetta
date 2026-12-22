@@ -10,6 +10,8 @@ import type { ProjectPermissionCatalogues } from '../permissions/projectPermissi
 export interface IRootResourceRuntimeConfig {
   /** Optional host-owned connection for one resource operation. No transaction or snapshot across checks. */
   readonly withReadDatabase?: <T>(work: (database: ISqlDatabase) => Promise<T>, signal?: AbortSignal) => Promise<T>;
+  /** Only set by a host that guarantees current primary reads in autocommit mode. */
+  readonly primaryReadLease?: boolean;
   readonly telemetry?: Pick<IHostTelemetry, 'sink'> | null;
   readonly database: ISqlDatabase;
   readonly ttlMs: number;
@@ -99,7 +101,7 @@ export async function rootResourceRuntime(
 ): Promise<IRootResourceRuntime> {
   const [config, projectId, originalPass, options = {}] = args;
   const proof = await config.verifier.verify(originalPass);
-  const catalogues = new SqlProjectResourceCatalogues(config.database);
+  const catalogues = new SqlProjectResourceCatalogues(config.database, config.primaryReadLease);
   const reuseHorizonMs = Math.min(2_000, Math.floor(config.ttlMs / 4));
   const source = await loadResourceSource(catalogues, projectId, { reuseHorizonMs, sourceSlot: options.sourceSlot });
   if (source.project.status !== 'active' || !source.sourceKey) throw new IdentityError('IDENTITY_UNAVAILABLE');

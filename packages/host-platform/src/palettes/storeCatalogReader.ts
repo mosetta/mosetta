@@ -24,6 +24,7 @@ export type { IStoreCatalogCaches, IStoreGetHandle, IStoreIndexCacheEntry };
 export interface IReadStoreCatalogOptions extends IStoreCatalogCaches {
   readonly allowedPalettes?: ReadonlySet<string> | null;
   readonly neededVersions?: ReadonlyMap<string, ReadonlySet<string>> | null;
+  readonly validatedIndex?: IStoreIndexCacheEntry;
   readonly includePrefabs?: boolean;
   readonly allowMissing?: boolean;
 }
@@ -96,7 +97,7 @@ export async function readStoreCatalog<T extends ITileDescriptorLike = ITileDesc
   handle: IStoreGetHandle,
   options: IReadStoreCatalogOptions = {},
 ): Promise<T[] | null> {
-  const loaded = await readStoreIndexCached(handle, options);
+  const loaded: Awaited<ReturnType<typeof readStoreIndexCached>> = options.validatedIndex ?? await readStoreIndexCached(handle, options);
   if (!loaded.index) return loaded.missing && options.allowMissing ? [] : null;
   const manifestKeys = collectStoreManifestKeys(loaded.index, options);
   // Only consult/populate immutable release manifest cache when the store itself signals ETag-backed versioning.
