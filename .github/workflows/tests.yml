@@ -45,16 +45,34 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Keep the first wave at 16 jobs, leaving capacity for concurrent workflows.
   types:
-    name: TypeScript
+    name: TypeScript ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
-      - run: pnpm typecheck
+      - name: Typecheck this share of the workspace
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          COUNT: ${{ strategy.job-total }}
+        run: |
+          # Match pnpm -r: omit the root and include new workspace projects automatically.
+          pnpm -r list --depth -1 --json | jq -r '
+            map(select(.path != env.PWD)) | sort_by(.path) | to_entries[]
+            | select(.key % (env.COUNT | tonumber) == (env.SHARD | tonumber) - 1)
+            | "--filter=." + (.value.path | ltrimstr(env.PWD))
+          ' > "$RUNNER_TEMP/type-filters"
+          mapfile -t filters < "$RUNNER_TEMP/type-filters"
+          test "${#filters[@]}" -gt 0
+          pnpm -r --fail-if-no-match "${filters[@]}" run typecheck
 
-  # Keep the first wave at 16 jobs so the coverage merge does not wait on a second wave.
   unit-shards:
     outputs:
       count: ${{ steps.matrix.outputs.count }}
@@ -64,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
@@ -74,47 +92,22 @@ jobs:
           pnpm test:coverage --shard=${{ matrix.shard }}/${{ strategy.job-total }}
           --reporter=default --reporter=blob --coverage.reporter=none
           --outputFile=reports/unit-${{ matrix.shard }}.json
+      # One shard supplies the exact locked Vitest runtime. Compress once before upload.
+      - name: Pack report and merge tools
+        shell: bash
+        run: |
+          mkdir -p reports/packed
+          zstd -1 reports/unit-${{ matrix.shard }}.json -o reports/packed/unit-${{ matrix.shard }}.json.zst
+          if [[ "${{ matrix.shard }}" == "${{ strategy.job-total }}" ]]; then
+            node tools/lint/coverageRuntime.mjs | tar -cf - -T - | zstd -1 -o reports/packed/runtime.tar.zst
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: unit-blob-${{ matrix.shard }}
-          path: reports/unit-${{ matrix.shard }}.json
+          path: reports/packed/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
-
-  unit:
-    name: Unit tests
-    needs: unit-shards
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-tests
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: unit-blob-*
-          path: reports/blobs
-          merge-multiple: true
-      # Merge raw V8 results before enforcing the existing per-package and global floors.
-      - run: |
-          test "$(find reports/blobs -name 'unit-*.json' -size +0c | wc -l)" -eq "${{ needs.unit-shards.outputs.count }}"
-          pnpm test:coverage --mergeReports=reports/blobs --coverage.reporter=json-summary --reporter=json --outputFile=reports/unit.json
-      - run: pnpm coverage:check
-      - name: Unit report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: unit-report
-          path: reports/unit.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Unit coverage summary
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: unit-coverage
-          path: coverage/coverage-summary.json
-          if-no-files-found: error
-          retention-days: 14
 
   integration:
     name: Integration ${{ matrix.shard }}/${{ strategy.job-total }}
@@ -123,7 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
@@ -160,21 +153,69 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Merge inside the required check so a separate final runner cannot queue behind other workflows.
   gate:
     name: Test gate
     if: always()
-    needs: [checks, types, unit-shards, unit, integration, exclusive]
+    needs: [checks, types, unit-shards, integration, exclusive]
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 10
     env:
       CHECKS_RESULT: ${{ needs.checks.result }}
       TYPES_RESULT: ${{ needs.types.result }}
       SHARDS_RESULT: ${{ needs.unit-shards.result }}
-      UNIT_RESULT: ${{ needs.unit.result }}
       INTEGRATION_RESULT: ${{ needs.integration.result }}
       EXCLUSIVE_RESULT: ${{ needs.exclusive.result }}
     steps:
+      - name: Require successful unit shards before downloading reports
+        run: test "$SHARDS_RESULT" = success
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: unit-blob-*
+          path: reports/packed
+          merge-multiple: true
+      - name: Restore merge tools and require every shard
+        shell: bash
+        env:
+          SHARDS: ${{ needs.unit-shards.outputs.count }}
+        run: |
+          tar --zstd -xf reports/packed/runtime.tar.zst
+          mkdir -p reports/blobs
+          for i in $(seq 1 "$SHARDS"); do
+            zstd -d "reports/packed/unit-$i.json.zst" -o "reports/blobs/unit-$i.json"
+            test -s "reports/blobs/unit-$i.json"
+          done
+          test "$(find reports/packed -name 'unit-*.json.zst' | wc -l)" -eq "$SHARDS"
+      - name: Merge coverage and enforce global and package floors
+        id: coverage
+        run: |
+          node node_modules/vitest/vitest.mjs run --config vitest.unit.config.mjs --project unit --coverage --mergeReports=reports/blobs --coverage.reporter=json-summary --reporter=json --outputFile=reports/unit.json
+          node tools/lint/checkQualityBudget.mjs --check-coverage coverage/coverage-summary.json
+      - name: Unit report
+        if: always() && needs.unit-shards.result == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-report
+          path: reports/unit.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Unit coverage summary
+        if: always() && needs.unit-shards.result == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-coverage
+          path: coverage/coverage-summary.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Require every part
+        if: always()
+        env:
+          UNIT_RESULT: ${{ steps.coverage.outcome }}
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
