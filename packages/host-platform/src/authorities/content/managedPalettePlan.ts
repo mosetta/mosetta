@@ -1,6 +1,7 @@
 import type { IPageDoc, IPrefabDoc, TContentKind } from '@mosetta/content';
 import { contentBlobOf } from '@mosetta/content/manifest';
 import { formatPrefabRef, parsePrefabRef } from '@mosetta/core/naming';
+import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import type { IContentEntityRecord, IContentPaletteOrigin } from '@mosetta/tenancy';
 import { managedRouteConflicts, managedRouteKey } from './managedRoutes';
 import { SystemPageError } from './systemPageArtifacts';
@@ -32,9 +33,35 @@ export interface IManagedPageSelection {
 export const managedEntryKey = ({ kind, name }: { readonly kind: TContentKind; readonly name: string }): string => `${kind}/${name}`;
 export const managedEntryPattern = (entry: ISystemPageEntry): string | null => entry.kind === 'pages' ? (entry.document as IPageDoc).pattern : null;
 
-function originsOf(entities: readonly IContentEntityRecord[], palette: string): Map<string, IContentEntityRecord> {
-  const managed = entities.filter((entity) => entity.paletteOrigin?.palette === palette);
-  return new Map(managed.map((entity) => [managedEntryKey({ kind: entity.kind, name: entity.paletteOrigin!.entry }), entity]));
+/** Legacy locked Workbench slots handed off from `@mosetta/editor` to dedicated system palettes. */
+export function isLegacySlotHandoff(
+  entity: IContentEntityRecord,
+  release: { readonly source?: string; readonly palette: string },
+): boolean {
+  if (release.source !== PRIMARY_TILE_HOST || release.palette !== '@mosetta/media-library') return false;
+  if (entity.kind !== 'pages' || entity.name !== 'workbenchMedia' || !entity.locked) return false;
+  if (entity.paletteOrigin?.palette !== '@mosetta/editor' || entity.paletteOrigin.entry !== 'workbenchMedia'
+    || entity.paletteOrigin.routeOverride) return false;
+  const live = entity.versions.find((record) => record.rev === entity.liveRev);
+  return live?.pattern === '/workbench/media';
+}
+
+function originsOf(
+  entities: readonly IContentEntityRecord[],
+  release: { readonly source?: string; readonly palette: string },
+): Map<string, IContentEntityRecord> {
+  const result = new Map<string, IContentEntityRecord>();
+  for (const entity of entities) {
+    if (isLegacySlotHandoff(entity, release)) {
+      result.set(managedEntryKey({ kind: entity.kind, name: entity.paletteOrigin!.entry }), entity);
+    }
+  }
+  for (const entity of entities) {
+    if (entity.paletteOrigin?.palette === release.palette) {
+      result.set(managedEntryKey({ kind: entity.kind, name: entity.paletteOrigin.entry }), entity);
+    }
+  }
+  return result;
 }
 
 function rebindPrefabs(entry: ISystemPageEntry, input: {
@@ -76,6 +103,20 @@ interface IPlacement {
   readonly pattern: string | null;
 }
 
+function isConflictingRetry(options: {
+  readonly item: IManagedEntrySelection;
+  readonly existing?: IContentEntityRecord;
+  readonly release: IManagedPaletteRelease;
+  readonly name: string;
+}): boolean {
+  const { item, existing, release, name } = options;
+  const origin = existing?.paletteOrigin;
+  if (!origin || isLegacySlotHandoff(existing, release)) return false;
+  return origin.version !== release.version
+    || (item.newName !== undefined && item.newName !== name)
+    || (item.pattern !== undefined && item.pattern !== origin.routeOverride);
+}
+
 function reservePlacement(options: {
   readonly item: IManagedEntrySelection;
   readonly declared: ISystemPageEntry;
@@ -84,12 +125,9 @@ function reservePlacement(options: {
   readonly retry: boolean;
 }): IPlacement {
   const { item, declared, existing, release, retry } = options;
-  const origin = existing?.paletteOrigin;
   const name = existing?.name ?? item.newName ?? declared.name;
-  const override = origin?.routeOverride ?? item.pattern;
-  if (retry && origin && (origin.version !== release.version
-    || (item.newName !== undefined && item.newName !== name)
-    || (item.pattern !== undefined && item.pattern !== origin.routeOverride))) {
+  const override = existing?.paletteOrigin?.routeOverride ?? item.pattern;
+  if (retry && isConflictingRetry({ item, existing, release, name })) {
     throw new SystemPageError('NAME_IN_USE', `Managed document ${managedEntryKey(item)} is already installed`);
   }
   const pattern = override ?? managedEntryPattern(declared);
@@ -142,7 +180,7 @@ export function makeManagedPaletteChanges(input: {
 }): ISystemPageChange[] {
   const { entries, entities, namespace, release, selection } = input;
   const byKey = new Map(entries.map((entry) => [managedEntryKey(entry), entry]));
-  const origins = originsOf(entities, release.palette);
+  const origins = originsOf(entities, release);
   const chosen = chooseEntries({ declared: entries, origins, selection });
   const placements = chosen.map((item) => {
     const key = managedEntryKey(item);

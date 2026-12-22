@@ -36,6 +36,7 @@ const WORKBENCH_SLOTS = new Map([
   ...[...WORKBENCH_EDITOR_SLOTS.values()]
     .filter((pattern) => pattern !== '/workbench/{...rest}')
     .map((pattern) => [pattern, '@mosetta/editor'] as const),
+  ['/workbench/media', '@mosetta/media-library'],
   ['/workbench/experiments', '@mosetta/experiments'],
   ['/workbench/forge', '@mosetta/forge'],
   ...['', '/events', '/metrics', '/catalog'].map((suffix) => [`/workbench/telemetry${suffix}`, '@mosetta/telemetry'] as const),

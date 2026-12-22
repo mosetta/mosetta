@@ -25,7 +25,6 @@ export const WORKBENCH_EDITOR_SLOTS: ReadonlyMap<string, string> = new Map([
   ['workbench', '/workbench/{...rest}'],
   ['workbenchList', '/workbench/{kind}'],
   ['workbenchEditor', '/workbench/{kind}/{name}'],
-  ['workbenchMedia', '/workbench/media'],
   ['workbenchPalettes', '/workbench/palettes/{...name}'],
   ['workbenchApi', '/workbench/api/{...rest}'],
   ['workbenchDomains', '/workbench/domains'],
@@ -43,12 +42,26 @@ export const WORKBENCH_ADDED_SLOTS: ReadonlySet<string> = new Set(
 );
 
 /** Optional template pages copied into new `mosetta-template-v1` projects once present on the template. */
-export const WORKBENCH_OPTIONAL_TEMPLATE_PAGES: readonly IProjectTemplateEntry[] = [...WORKBENCH_ADDED_SLOTS]
-  .map((name) => ({ kind: 'pages' as const, name, locked: true }));
+export const WORKBENCH_OPTIONAL_TEMPLATE_PAGES: readonly IProjectTemplateEntry[] = [
+  ...WORKBENCH_ADDED_SLOTS,
+  'workbenchMedia',
+].map((name) => ({ kind: 'pages' as const, name, locked: true }));
 
-/** Carry the editor release into the same seed transaction as the authenticated template. */
+function mediaLibraryOrigin(entity: Pick<IProjectTemplateEntity, 'name'>, document: unknown): IContentPaletteOrigin | undefined {
+  const doc = document as { pattern?: string; children?: Array<{ children?: Array<{ reference?: string }> }> };
+  if (entity.name !== 'workbenchMedia' || doc.pattern !== '/workbench/media') return undefined;
+  const leaf = doc.children?.[0]?.children?.[0]?.reference;
+  const parsed = leaf ? parseBlueprintRef(leaf) : null;
+  if (parsed?.pkg !== '@mosetta/media-library' || !/^\d+\.\d+\.\d+$/.test(parsed.version)) return undefined;
+  return { palette: parsed.pkg, version: parsed.version, entry: entity.name };
+}
+
+/** Carry the Workbench page release into the same seed transaction as the authenticated template. */
 export function workbenchOrigin(entity: Pick<IProjectTemplateEntity, 'kind' | 'name' | 'locked'>, document: unknown): IContentPaletteOrigin | undefined {
-  if (entity.kind !== 'pages' || !entity.locked || !WORKBENCH_EDITOR_SLOTS.has(entity.name)) return undefined;
+  if (entity.kind !== 'pages' || !entity.locked) return undefined;
+  const mediaOrigin = mediaLibraryOrigin(entity, document);
+  if (mediaOrigin) return mediaOrigin;
+  if (!WORKBENCH_EDITOR_SLOTS.has(entity.name)) return undefined;
   const { reference, pattern } = document as { reference?: string; pattern?: string };
   const root = reference ? parseBlueprintRef(reference) : null;
   if (root?.pkg !== '@mosetta/editor' || root.facet !== 'component' || root.tile !== 'page'

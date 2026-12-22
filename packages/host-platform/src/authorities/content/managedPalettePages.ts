@@ -13,7 +13,7 @@ import { availableCatalogs, checkPageArtifact, pageArtifacts, SystemPageError } 
 import { parsePalettePageBundle, preparePageBundleEntry } from './systemPageBundle';
 import type { ISystemPageEntry } from './systemPageBundle';
 import { commitPageBundleChanges } from './systemPageRelease';
-import { makeManagedPaletteChanges, managedEntryKey, managedEntryPattern } from './managedPalettePlan';
+import { isLegacySlotHandoff, makeManagedPaletteChanges, managedEntryKey, managedEntryPattern } from './managedPalettePlan';
 import type { IManagedEntrySelection, IManagedPageSelection, IManagedPaletteRelease } from './managedPalettePlan';
 
 export type { IManagedPageSelection };
@@ -119,8 +119,9 @@ export async function readManagedPaletteRelease(release: IManagedPaletteRelease,
 export function managedPageOffers(
   bundle: Awaited<ReturnType<typeof readManagedPaletteRelease>>, entities: readonly IContentEntityRecord[],
 ): IManagedPageOffer {
-  const occupiedNames = new Set(entities.map(managedEntryKey));
-  const routeConflicts = managedRouteConflicts(entities, bundle);
+  const remaining = entities.filter((entity) => !isLegacySlotHandoff(entity, bundle));
+  const occupiedNames = new Set(remaining.map(managedEntryKey));
+  const routeConflicts = managedRouteConflicts(remaining, bundle);
   return {
     digest: bundle.digest,
     entries: bundle.entries.map((entry) => {
