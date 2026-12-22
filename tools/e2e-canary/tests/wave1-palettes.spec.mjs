@@ -39,8 +39,10 @@ function itemRow(page, name) {
 async function openManagedControls(page, name) {
   const row = itemRow(page, name);
   await expect(row).toHaveAttribute('data-managed-palette', /./);
-  await row.getByRole('button', { name: 'Show versions', exact: true }).click();
-  const controls = row.getByTestId('pages-managed-controls');
+  await row.getByTestId('pages-route-versions').click();
+  const modal = page.getByTestId('pages-versions-modal');
+  await expect(modal).toBeVisible();
+  const controls = modal.getByTestId('pages-managed-controls');
   await expect(controls).toBeVisible();
   return controls;
 }
@@ -81,6 +83,11 @@ async function unlockManaged(page, name) {
   await expect(dialog).toContainText('stop receiving updates');
   await dialog.getByTestId('pages-managed-detach-confirm').click();
   await expect(dialog).toBeHidden();
+  const versionsModal = page.getByTestId('pages-versions-modal');
+  if (await versionsModal.isVisible().catch(() => false)) {
+    await page.keyboard.press('Escape');
+    await expect(versionsModal).toBeHidden();
+  }
   await expect(itemRow(page, name)).not.toHaveAttribute('data-managed-palette', /./);
   await expect(itemRow(page, name).getByTestId('pages-route-move')).toBeVisible();
 }
