@@ -73,10 +73,20 @@ jobs:
           pnpm test:coverage --shard=${{ matrix.shard }}/${{ strategy.job-total }}
           --reporter=default --reporter=blob --coverage.reporter=none
           --outputFile=reports/unit-${{ matrix.shard }}.json
+      # One shard supplies the exact locked Vitest runtime. Compress once before upload.
+      - name: Pack report and merge tools
+        shell: bash
+        run: |
+          mkdir -p reports/packed
+          zstd -1 reports/unit-${{ matrix.shard }}.json -o reports/packed/unit-${{ matrix.shard }}.json.zst
+          if [[ "${{ matrix.shard }}" == "4" ]]; then
+            node tools/lint/coverageRuntime.mjs | tar -cf - -T - | zstd -1 -o reports/packed/runtime.tar.zst
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: unit-blob-${{ matrix.shard }}
-          path: reports/unit-${{ matrix.shard }}.json
+          path: reports/packed/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
 
@@ -87,17 +97,31 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-tests
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
       - uses: actions/download-artifact@v7
         with:
           pattern: unit-blob-*
-          path: reports/blobs
+          path: reports/packed
           merge-multiple: true
-      # Merge raw V8 results before enforcing the existing per-package and global floors.
-      - run: |
-          test "$(find reports/blobs -name 'unit-*.json' -size +0c | wc -l)" -eq "${{ needs.unit-shards.outputs.count }}"
-          pnpm test:coverage --mergeReports=reports/blobs --coverage.reporter=json-summary --reporter=json --outputFile=reports/unit.json
-      - run: pnpm coverage:check
+      - name: Restore merge tools and require every shard
+        shell: bash
+        env:
+          SHARDS: ${{ needs.unit-shards.outputs.count }}
+        run: |
+          tar --zstd -xf reports/packed/runtime.tar.zst
+          mkdir -p reports/blobs
+          for i in $(seq 1 "$SHARDS"); do
+            zstd -d "reports/packed/unit-$i.json.zst" -o "reports/blobs/unit-$i.json"
+            test -s "reports/blobs/unit-$i.json"
+          done
+          test "$(find reports/packed -name 'unit-*.json.zst' | wc -l)" -eq "$SHARDS"
+      - name: Merge coverage and enforce global and package floors
+        run: |
+          node node_modules/vitest/vitest.mjs run --config vitest.unit.config.mjs --project unit --coverage --mergeReports=reports/blobs --coverage.reporter=json-summary --reporter=json --outputFile=reports/unit.json
+          node tools/lint/checkQualityBudget.mjs --check-coverage coverage/coverage-summary.json
       - name: Unit report
         if: always()
         uses: actions/upload-artifact@v7
@@ -163,7 +187,7 @@ jobs:
     name: Test gate
     if: always()
     needs: [checks, types, unit-shards, unit, integration, exclusive]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 2
     env:
       CHECKS_RESULT: ${{ needs.checks.result }}
@@ -174,19 +198,17 @@ jobs:
       EXCLUSIVE_RESULT: ${{ needs.exclusive.result }}
     steps:
       - name: Require every part
+        shell: bash
         run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const jobs = {
-            checks: process.env.CHECKS_RESULT,
-            types: process.env.TYPES_RESULT,
-            shards: process.env.SHARDS_RESULT,
-            unit: process.env.UNIT_RESULT,
-            integration: process.env.INTEGRATION_RESULT,
-            exclusive: process.env.EXCLUSIVE_RESULT,
-          };
-          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-            '| Part | Result |\n| --- | --- |\n' + Object.entries(jobs).map(([name, result]) => `| ${name} | ${result} |\n`).join(''));
-          const failed = Object.entries(jobs).filter(([, result]) => result !== 'success');
-          if (failed.length) throw new Error(failed.map(([name, result]) => `${name}: ${result}`).join(', '));
-          JS
+          echo '| Part | Result |' >> "$GITHUB_STEP_SUMMARY"
+          echo '| --- | --- |' >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          for part in CHECKS TYPES SHARDS UNIT INTEGRATION EXCLUSIVE; do
+            key="${part}_RESULT"
+            printf '| %s | %s |\n' "$part" "${!key}" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "${!key}" != success ]]; then
+              echo "::error::$part returned ${!key}"
+              failed=1
+            fi
+          done
+          exit "$failed"
