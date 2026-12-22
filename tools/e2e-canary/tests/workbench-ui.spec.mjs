@@ -908,10 +908,12 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         // Create role "Editorial Writer", edit it to add content.edit.
         await ownerPage.getByTestId('workbench-nav-roles').click();
         const roleCreateBtn = ownerPage.getByTestId('role-create');
+        const roleCreateLink = ownerPage.getByRole('link', { name: 'Create role' });
+        await roleCreateBtn.or(roleCreateLink).waitFor({ state: 'visible', timeout: 30_000 });
         const usesRoleModal = await roleCreateBtn.isVisible().catch(() => false);
         const openRoleCreate = async () => {
           if (usesRoleModal) await roleCreateBtn.click();
-          else await ownerPage.getByRole('link', { name: 'Create role' }).click();
+          else await roleCreateLink.click();
         };
         await openRoleCreate();
         await expect(ownerPage.getByTestId('workbench-role-page')).toBeVisible({ timeout: 20_000 });
