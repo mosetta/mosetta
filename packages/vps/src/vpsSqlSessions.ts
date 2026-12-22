@@ -21,6 +21,10 @@ export class VpsSqlSessions {
 
   private readonly waiting: IWaiter[] = [];
 
+  get readCapacityReached(): boolean {
+    return !this.available();
+  }
+
   private available(name?: string): boolean {
     if (this.writers.size + this.readers >= SESSION_LIMIT) return false;
     return name === undefined ? this.readers < READ_LIMIT : !this.writers.has(name);

@@ -1,3 +1,6 @@
+import { SqlBrowserSessionStore } from '@mosetta/auth-service';
+import { SqlRegistry } from '@mosetta/tenancy';
+import { VpsRegistryLookups } from './vpsRegistryLookups';
 import { Errors } from '@mosetta/core';
 import {
   EMPTY_DATABASE_QUERY, HranaValueCodec, SqliteValidationError, SqlMigrationRunner, SqlScriptSplitter,
@@ -6,6 +9,8 @@ import type { IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration } fro
 import type { ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 import { VpsStorageError } from './errors';
 import { VpsSqlSessions } from './vpsSqlSessions';
+
+const HOST_READS = new Set([...SqlRegistry.lookupStatements, SqlBrowserSessionStore.lookupStatement]);
 
 type TValue = null | string | number | bigint | Uint8Array;
 
@@ -134,16 +139,20 @@ class VpsEmbeddedRpc implements IDatabaseRpc {
   constructor(
     private readonly handle: IHandle,
     private readonly schedule: <T>(operation: () => Promise<T>) => Promise<T>,
+    private readonly lookups?: VpsRegistryLookups<IResult>,
   ) {}
 
   async single(sql: string, params: readonly TValue[]): Promise<IDatabaseQuery> {
     // The pinned libSQL build sets SQLITE_DEFAULT_FOREIGN_KEYS=1. A standalone
     // PRAGMA would use another connection and would force a primary RPC on replicas.
+    if (this.lookups && params.length === 1 && typeof params[0] === 'string' && HOST_READS.has(sql)) {
+      return result(await this.lookups.execute(sql, params[0]));
+    }
     return result(await this.handle.execute(sql, params));
   }
 
   async query(sql: string, params: readonly unknown[]): Promise<IDatabaseQuery> {
-    if (params.length) return this.single(sql, params.map(bind));
+    if (params.length) return result(await this.handle.execute(sql, params.map(bind)));
     const commands = SqlScriptSplitter.split(sql);
     if (!commands.length) return EMPTY_DATABASE_QUERY;
     if (commands.length === 1) return this.single(commands[0], []);
@@ -190,16 +199,28 @@ class VpsEmbeddedRpc implements IDatabaseRpc {
 export class VpsEmbeddedSql {
   private readonly sessions = new VpsSqlSessions();
 
-  constructor(private readonly server: IVpsEmbeddedSql) {}
+  private readonly lookups?: VpsRegistryLookups<IResult>;
+
+  constructor(private readonly server: IVpsEmbeddedSql) {
+    if (server.role === 'primary') {
+      this.lookups = new VpsRegistryLookups(run => this.sessions.run(undefined, () => (
+        server.database('default', { consistency: 'primary' }).withSession(session => (
+          run((sql, key) => session.execute(sql, [key]))
+        ))
+      )));
+    }
+  }
 
   open(name: string, primary = false): VpsEmbeddedRpc {
     const handle = primary ? this.server.database(name, { consistency: 'primary' }) : this.server.database(name);
-    return new VpsEmbeddedRpc(handle, operation => this.sessions.run(name, operation));
+    return new VpsEmbeddedRpc(handle, operation => this.sessions.run(name, operation),
+      name === 'default' ? this.lookups : undefined);
   }
 
   /** One connection per phase, never a snapshot or a transaction across guards. */
   withResourceDatabase<T>(fallback: ISqlDatabase, work: (db: ISqlDatabase) => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (this.server.role !== 'primary') return work(fallback);
+    if (this.sessions.readCapacityReached) this.lookups?.yieldSlot();
     return this.sessions.run(undefined, () => this.server.database('default', { consistency: 'primary' })
       .withSession(session => useRegistryConnection(session, work)), signal);
   }

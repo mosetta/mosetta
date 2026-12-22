@@ -15,7 +15,7 @@ import { SqlProjectRoleStore, OWNED_PROJECT_COUNT } from './sqlRoles';
 import type { IProjectScope, IScopeFields, TScopeDeleteResult, TScopeWriteResult } from './scopes';
 import { SqlHelpers } from './sql/database';
 import type { ISqlDatabase, ISqlStatement } from './sql/database';
-import { PROJECT_COLUMNS, PROJECT_WITH_PALETTES, SqlRegistryMappers } from './sql/mappers';
+import { PROJECT_COLUMNS, PROJECT_LOOKUPS, SqlRegistryMappers } from './sql/mappers';
 import type { IProjectRow, IProjectSnapshotRow } from './sql/mappers';
 import { SqlExternalTileHostsStore } from './externalTileHosts';
 import { SqlPaletteCapabilityStore } from './paletteCapabilities';
@@ -28,6 +28,9 @@ import { ProjectLookupCoalescer } from './sql/projectLookupCoalescer';
 export type { ISqlDatabase, ISqlStatement };
 
 export class SqlRegistry implements IProjectRegistry {
+  /** @internal Only these complete, read-only statements can share a primary host connection. */
+  static readonly lookupStatements = Object.freeze(Object.values(PROJECT_LOOKUPS));
+
   private readonly now: () => string;
 
   private readonly newId: () => string;
@@ -58,13 +61,13 @@ export class SqlRegistry implements IProjectRegistry {
     this.userAndScopeStore = new SqlUserAndScopeStore({ db: this.db, now: this.now, newId: this.newId, byId: (id) => this.byId(id), roleState: (projectId) => this.roleState(projectId) });
   }
 
-  private async lookupProject(column: 'p.subdomain' | 'p.id' | 'COALESCE(p.namespace, p.subdomain)', value: string): Promise<IProjectRecord | null> {
-    const { results } = await this.db.prepare(`${PROJECT_WITH_PALETTES} WHERE ${column} = ?`).bind(value).all<IProjectSnapshotRow>();
+  private async lookupProject(column: keyof typeof PROJECT_LOOKUPS, value: string): Promise<IProjectRecord | null> {
+    const { results } = await this.db.prepare(PROJECT_LOOKUPS[column]).bind(value).all<IProjectSnapshotRow>();
     return SqlRegistryMappers.projectWithPalettes(results);
   }
 
   bySubdomain(subdomain: string): Promise<IProjectRecord | null> {
-    return this.coalescer.run(`sub:${subdomain}`, () => this.lookupProject('p.subdomain', subdomain));
+    return this.coalescer.run(`sub:${subdomain}`, () => this.lookupProject('subdomain', subdomain));
   }
 
   byCustomDomain(domain: string): Promise<IProjectRecord | null> {
@@ -76,11 +79,11 @@ export class SqlRegistry implements IProjectRegistry {
   }
 
   byId(id: string): Promise<IProjectRecord | null> {
-    return this.coalescer.run(`id:${id}`, () => this.lookupProject('p.id', id));
+    return this.coalescer.run(`id:${id}`, () => this.lookupProject('id', id));
   }
 
   byNamespace(namespace: string): Promise<IProjectRecord | null> {
-    return this.lookupProject('COALESCE(p.namespace, p.subdomain)', namespace);
+    return this.lookupProject('namespace', namespace);
   }
 
   async create(input: ICreateProjectInput): Promise<TCreateProjectResult> {

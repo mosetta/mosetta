@@ -94,6 +94,12 @@ const ATTACHMENTS_SQL = `(SELECT json_group_array(json_object(
 /** One snapshot per project. Compute and transfer the project policies once regardless of palette count. */
 export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, ${ATTACHMENTS_SQL}, ${EXTERNAL_HOSTS_SQL}, ${PALETTE_POLICIES_SQL}, ${DISABLED_EXTENSIONS_SQL} FROM projects p`;
 
+export const PROJECT_LOOKUPS = Object.freeze({
+  subdomain: PROJECT_WITH_PALETTES + ' WHERE p.subdomain = ?',
+  id: PROJECT_WITH_PALETTES + ' WHERE p.id = ?',
+  namespace: PROJECT_WITH_PALETTES + ' WHERE COALESCE(p.namespace, p.subdomain) = ?',
+});
+
 /** Pure row-to-domain mappers for `SqlRegistry`. */
 export class SqlRegistryMappers {
   static scopeOf(row: IScopeRow): IProjectScope {

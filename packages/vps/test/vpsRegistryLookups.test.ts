@@ -1,0 +1,125 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SqlBrowserSessionStore } from '@mosetta/auth-service';
+import { SqlRegistry } from '@mosetta/tenancy';
+import { VpsEmbeddedSql } from '../src/vpsEmbeddedSql';
+import type { IVpsEmbeddedSql } from '../src/vpsEmbeddedSql';
+import { VpsRegistryLookups } from '../src/vpsRegistryLookups';
+
+function server(role: IVpsEmbeddedSql['role'] = 'primary') {
+  let version = 0;
+  const execute = vi.fn(() => Promise.resolve({
+    columns: ['value'], rows: [[++version]], affected: 0n, lastInsertId: null,
+  }));
+  let slots = 0;
+  const sessions: string[] = [];
+  const backend: IVpsEmbeddedSql = {
+    role,
+    database: name => ({
+      execute,
+      async withSession(callback) {
+        slots++;
+        sessions.push(name);
+        try {
+          return await callback({ execute });
+        } finally {
+          slots--;
+        }
+      },
+    }),
+  };
+  return { sql: new VpsEmbeddedSql(backend), sessions, execute, active: () => slots };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('short primary registry lookup series', () => {
+  it('shares only the connection, always executes the latest lookup and releases after idle', async () => {
+    vi.useFakeTimers();
+    const { sql, active, sessions, execute } = server();
+    const local = sql.open('default').database;
+    const strong = sql.open('default', true).database;
+    const session = strong.prepare(SqlBrowserSessionStore.lookupStatement).bind('slot-a');
+    expect(await session.first()).toEqual({ value: 1 });
+    await local.prepare('UPDATE browser_session SET status = ?').bind('uncertain').run();
+    expect(await session.first()).toEqual({ value: 3 });
+    for (const lookup of SqlRegistry.lookupStatements) await local.prepare(lookup).bind('site').all();
+    expect(sessions).toEqual(['default']);
+    expect(execute).toHaveBeenCalledTimes(6);
+    expect(active()).toBe(1);
+    await vi.advanceTimersByTimeAsync(51);
+    expect(active()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('excludes other namespaces, replicas, SQL scripts, arbitrary queries and lookalikes', async () => {
+    const { sql, sessions } = server();
+    const replica = server('replica');
+    const select = SqlBrowserSessionStore.lookupStatement;
+    const root = sql.open('default', true);
+    await sql.open('app-shop').database.prepare(select).bind('id').first();
+    await replica.sql.open('default', true).database.prepare(select).bind('id').first();
+    await root.query(select, ['id']);
+    await root.database.prepare(select + ' LIMIT 1').bind('id').all();
+    await root.database.prepare('PRAGMA temp_store').first();
+    expect(sessions).toEqual([]);
+    expect(replica.sessions).toEqual([]);
+    await root.query('SELECT 1; SELECT 2', []);
+    await root.batch([{ sql: select, params: ['id'] }]);
+    expect(sessions).toEqual(['default', 'default']);
+  });
+
+  it('starts a new series after failure, never replays a read, and preserves result ownership', async () => {
+    vi.useFakeTimers();
+    const keys: string[] = [];
+    let leases = 0;
+    const queue = new VpsRegistryLookups<string>(run => {
+      leases++;
+      return run((_sql, key) => {
+        keys.push(key);
+        return key === 'a' ? Promise.reject(new Error('expired')) : Promise.resolve(key);
+      });
+    });
+    const first = queue.execute('trusted', 'a');
+    const rest = ['b', 'c'].map(key => queue.execute('trusted', key));
+    await expect(first).rejects.toThrow('expired');
+    expect(await Promise.all(rest)).toEqual(['b', 'c']);
+    expect(keys).toEqual(['a', 'b', 'c']);
+    expect(leases).toBe(2);
+    await vi.advanceTimersByTimeAsync(51);
+  });
+
+  it('surrenders an idle lookup slot immediately when the fourth guard needs it', async () => {
+    vi.useFakeTimers();
+    const { sql, active } = server();
+    const strong = sql.open('default', true).database;
+    await strong.prepare(SqlBrowserSessionStore.lookupStatement).bind('id').first();
+    const wait = Promise.withResolvers<void>();
+    const readers = Array.from({ length: 3 }, () => sql.withResourceDatabase(strong, () => wait.promise));
+    expect(active()).toBe(4);
+    await expect(sql.withResourceDatabase(strong, () => Promise.resolve(42))).resolves.toBe(42);
+    expect(active()).toBe(3);
+    wait.resolve();
+    await Promise.all(readers);
+    expect(active()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('bounds pending requests and rejects overdue lookups before executing them', async () => {
+    vi.useFakeTimers();
+    const block = Promise.withResolvers<void>();
+    const read = vi.fn(() => Promise.resolve('ok'));
+    const queue = new VpsRegistryLookups<string>(async run => {
+      await block.promise;
+      await run(read);
+    });
+    const pending = Promise.allSettled(Array.from({ length: 64 }, () => queue.execute('trusted', 'x')));
+    await expect(queue.execute('trusted', 'x')).rejects.toThrow(/queue full/);
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect((await pending).every(r => r.status === 'rejected')).toBe(true);
+    block.resolve();
+    await vi.advanceTimersByTimeAsync(51);
+    expect(read).not.toHaveBeenCalled();
+  });
+});

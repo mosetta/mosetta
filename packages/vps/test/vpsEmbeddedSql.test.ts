@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SqlBrowserSessionStore } from '@mosetta/auth-service';
 import { VpsDatabaseRegistry } from '../src/vpsDatabaseRegistry';
 import { VpsEmbeddedSql } from '../src/vpsEmbeddedSql';
 import type { IVpsEmbeddedSql } from '../src/vpsEmbeddedSql';
@@ -98,6 +99,22 @@ describe('embedded VPS registry and tenant databases', () => {
     await expect(run(db => db.prepare('SELECT * FROM local_state').all())).rejects.toThrow(/no such table/);
     await expect(run(db => db.batch([]))).rejects.toThrow(/Unexpected transaction/);
     await expect(run(db => db.prepare('SELECT revision FROM rights').first())).resolves.toEqual({ revision: 2 });
+  });
+
+  it('sees committed session revocations across short lookups and never reuses temporary RPC state', async () => {
+    const { registry } = setup();
+    const strong = registry.strongRegistryDb!;
+    const rpc = registry.registryRpc!;
+    await rpc.query(`CREATE TABLE browser_session(slot_id TEXT PRIMARY KEY, revision INTEGER);
+      INSERT INTO browser_session VALUES ('a',1),('b',5)`, []);
+    const lookup = (slot: string) => strong.prepare(SqlBrowserSessionStore.lookupStatement).bind(slot).first();
+    const first = await Promise.all([lookup('a'), lookup('b')]);
+    expect(first).toEqual([{ slot_id: 'a', revision: 1 }, { slot_id: 'b', revision: 5 }]);
+    await strong.batch([strong.prepare('DELETE FROM browser_session WHERE slot_id=?').bind('a')]);
+    await rpc.query(`CREATE TEMP TABLE browser_session(slot_id TEXT PRIMARY KEY, revision INTEGER);
+      INSERT INTO browser_session VALUES ('a',7)`, []);
+    expect(await lookup('a')).toBeNull();
+    expect(await lookup('b')).toEqual({ slot_id: 'b', revision: 5 });
   });
 
   it('scopes index reads to the current resource operation and clears detached continuations', async () => {
