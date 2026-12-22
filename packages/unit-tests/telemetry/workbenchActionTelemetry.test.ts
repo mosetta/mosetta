@@ -27,7 +27,7 @@ async function fixture(host: 'project' | 'cabinet' = 'project') {
   const secret = 'local-workbench-telemetry-fixture';
   const events: ITelemetryEvent[] = [];
   const traces: TActionMeasure['listTrace'][] = [];
-  const action = { status: 200, provider: 'host', name: '' };
+  const action = { status: 200, provider: 'host', name: '', decision: '' };
   const sink = { emit: (batch: readonly ITelemetryEvent[]) => {
     events.push(...batch);
   } };
@@ -58,6 +58,7 @@ async function fixture(host: 'project' | 'cabinet' = 'project') {
     });
     if (routed instanceof Response) return routed;
     expect(args[9]?.clientConfigFor).toBeUndefined();
+    args[9]?.onWorkerDecision?.(action.decision);
     const grant = createTelemetryGrant(args[9])?.({ side: 'server' });
     const checkpoint = {
       name: 'workbench.list.phase', durationMs: 4.5, attrs: { phase: 'read', extra: 'editor-secret' },
@@ -154,6 +155,22 @@ describe('protected server-action telemetry through the host and sink', () => {
     ]);
     expect(events.every(e => e.name.startsWith(tracePrefix))).toBe(true);
     expect(JSON.stringify(events)).not.toMatch(/request-(body|query)-marker|timing-description-marker|octocat|mosetta-session|editor-secret|spoofed/);
+  });
+
+  it('counts only fixed worker decisions for an authorized list and does not expose them in response headers', async () => {
+    const held = await fixture();
+    held.action.status = 503;
+    held.action.decision = 'system-busy';
+    const response = await held.serve(call('listPages', firstParty(held.cookie)));
+    expect(response.status).toBe(503);
+    expect([...response.headers.values()].join(' ')).not.toContain('system-busy');
+    held.action.decision = 'private-worker-key';
+    await held.serve(call('listPages', firstParty(held.cookie)));
+    expect(held.events.filter(event => event.name === 'worker.admission')).toMatchObject([{
+      projectId: held.projectId, traceId: response.headers.get(TRACE_ID_HEADER),
+      stage: 'action', attrs: { reason: 'system-busy' }, durationMs: 0,
+    }]);
+    expect(JSON.stringify(held.events)).not.toContain('private-worker-key');
   });
 
   it('leaves guest and neighboring action behavior intact and emits no events', async () => {

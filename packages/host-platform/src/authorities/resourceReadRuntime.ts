@@ -54,7 +54,8 @@ function readScope<T>(
 ): Promise<T> {
   const [{ withReadDatabase, ...config }, context, stage, run] = args;
   return withReadDatabase
-    ? withReadDatabase(database => withReadTimings({ ...config, database }, context, stage, run))
+    ? withReadDatabase(database => withReadTimings({ ...config, database }, context, stage, run,
+      database === config.database ? 'independent' : 'leased'))
     : withReadTimings(config, context, stage, run);
 }
 

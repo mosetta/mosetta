@@ -180,6 +180,9 @@ export async function startWorkerdHost(env, loader, {
 export function workerPolicy(options) {
   return (_site, name, request) => {
     const limits = isolateLimitsFor(name, options.timeoutMs ?? 60_000);
+    // Only the immutable, trusted editor bundle can reuse a second metered instance.
+    // All project-specific state is supplied through invocation-scoped bindings.
+    if (/^sys:@mosetta\/editor@\d+\.\d+\.\d+:[A-Za-z0-9_-]{22}$/.test(name)) return { warmOverlap: true };
     if (!limits.cpuTimeHardLimitMs) return {};
     return {
       group: 'trusted',

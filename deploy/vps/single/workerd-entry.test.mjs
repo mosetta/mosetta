@@ -279,6 +279,12 @@ test('retains the platform budgets and isolates trusted assistant streams within
     group: 'trusted', cpuMs: 100, timeoutMs: 2000, fresh: true,
   });
   assert.deepEqual(workerPolicy({})('site', 'prj:site:app:abcd', request), {});
+  const editor = '@mosetta/editor@0.0.177:' + 'a'.repeat(22);
+  const policy = workerPolicy({});
+  assert.deepEqual(policy('sys', 'sys:' + editor, request), { warmOverlap: true });
+  for (const other of ['sys:' + editor + ':extra', 'prj:site:sa:' + editor, 'sys:telemetry:normalize']) {
+    assert.deepEqual(policy('sys', other, request), {});
+  }
 });
 
 test('dynamic worker can only reach the public network through the VPS host', {

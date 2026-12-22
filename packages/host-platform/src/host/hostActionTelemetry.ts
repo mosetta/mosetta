@@ -11,7 +11,7 @@ import {
 } from './workbenchEvents';
 import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
 import { asShared } from './hostPreviewDoors';
-import { runnerPhases } from './hostTelemetry';
+import { runnerPhases, workerDecision } from './hostTelemetry';
 import type { IHostRequestTraceSession } from './hostTelemetry';
 
 const ACTION_PREFIX = '/api/server-action/';
@@ -60,6 +60,9 @@ export class HostActionTrace {
       // the protected envelope and rebuild only the editor's bounded checkpoints.
       const seen = new Set<string>();
       this.factoryTelemetry = {
+        onWorkerDecision: reason => {
+          if (this.admitted) workerDecision(this.trace, 'action', reason);
+        },
         trace: new RequestTrace({ ...context, traceId: this.trace.traceId, stage: 'action' }),
         projectId: context.projectId,
         emitEvents: (events) => {

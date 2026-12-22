@@ -13,12 +13,14 @@ import type { IVpsResolvedConfig } from './vpsTypes';
 
 const JSON_TYPE = 'application/json; charset=utf-8';
 const READ_METHODS = new Set(['GET', 'HEAD']);
+const PROJECT_INDEX = /^projects\/[a-z0-9][a-z0-9-]*\/index\.json$/;
 
 const unavailable = (): Response => new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } });
 
 interface INetwork {
   readonly fetch: typeof fetch;
   readonly now: () => number;
+  readonly indexDatabase?: () => ISqlDatabase | undefined;
 }
 
 function manifestVersionOf(object: IMutableObject): { revision: number; generation: string } | null {
@@ -126,9 +128,34 @@ export class VpsMutableObjects {
 
   publicIndex(key: string, request: Request, legacy: TReadLegacyObject): Promise<Response> | null {
     if (!isCodePointer(key) || !READ_METHODS.has(request.method)) return null;
+    if (request.method === 'GET' && PROJECT_INDEX.test(key)) {
+      return this.readIndex(request, this.cfg.codeBucket, key, legacy).catch(() => unavailable());
+    }
     return this.objects.read(this.cfg.codeBucket, key, legacy)
       .then((object) => mutableObjectResponse(object, request))
       .catch(() => unavailable());
+  }
+
+  /** Keep validators and bytes in one snapshot. Only the initial lookup can borrow the request's connection. */
+  private async readIndex(...[request, bucket, key, legacy]: [Request, string, string, TReadLegacyObject]): Promise<Response> {
+    await this.objects.ready();
+    const db = this.network.indexDatabase?.() ?? this.db;
+    const condition = request.headers.get('if-none-match');
+    const tags = condition?.split(',').map((value) => value.trim().replace(/^W\//, '')) ?? [];
+    const row = await db.prepare(`
+      SELECT CASE WHEN etag IS NOT NULL AND (? OR etag IN (SELECT value FROM json_each(?)))
+                  THEN NULL ELSE body END AS body, body IS NOT NULL AS present,
+             etag, content_type AS contentType, cache_control AS cacheControl
+      FROM vps_mutable_objects WHERE bucket = ? AND object_key = ?
+    `).bind(Number(condition === '*'), JSON.stringify(tags), bucket, key).first<IMutableObject & { present: number }>();
+    // An omitted body is distinct from a tombstone. Preserve If-Match precedence and the usual headers.
+    if (row) {
+      if (!row.present || row.body !== null) return mutableObjectResponse(row, request);
+      const validated = mutableObjectResponse({ ...row, body: new Uint8Array() }, request);
+      if (validated.status === 304 || validated.status === 412) return validated;
+    }
+    // On a missing row or changed validator, read actual bytes through the normal primary/legacy path.
+    return mutableObjectResponse(await this.objects.read(bucket, key, legacy), request);
   }
 
   async tryFetch(req: Request): Promise<Response | null> {
@@ -155,6 +182,9 @@ export class VpsMutableObjects {
   private async respond(req: Request, bucket: string, key: string): Promise<Response> {
     const legacy = () => this.raw.get(bucket, key);
     if (READ_METHODS.has(req.method)) {
+      if (bucket === this.cfg.codePrivateBucket && req.method === 'GET' && PROJECT_INDEX.test(key)) {
+        return this.readIndex(req, bucket, key, legacy);
+      }
       const object = bucket === this.cfg.projectsBucket
         ? await this.readManifest(bucket, key, legacy)
         : await this.objects.read(bucket, key, legacy);

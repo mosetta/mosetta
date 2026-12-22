@@ -224,7 +224,11 @@ describe('action-private resource store reads', () => {
     const sink = { emit: (batch: readonly ITelemetryEvent[]) => {
       events.push(...batch);
     } };
-    const config = { ...f.runtimeConfig, telemetry: { sink } };
+    const config = {
+      ...f.runtimeConfig,
+      withReadDatabase: <T>(work: (db: ISqlDatabase) => Promise<T>) => work(sqlOf(f.db)),
+      telemetry: { sink },
+    };
     const list = async (trace?: IListTrace) => {
       const props = await captureResourceRead(config, f.projectId, f.program.accessToken, trace);
       const response = await resourceReadFetch(config, props, new Request('https://managed-store.internal/get', {
@@ -245,6 +249,8 @@ describe('action-private resource store reads', () => {
     ]));
     expect(events.every(e => e.name === 'workbench.action.phase' && e.stage === 'action' && e.attrs.actionName === 'listPages'
       && e.traceId === context.traceId && e.projectId === f.projectId && e.durationMs >= 0 && Number(e.attrs.offsetMs) >= 0)).toBe(true);
+    expect(events.filter(event => String(event.attrs.phase).endsWith('.permissions')).map(event => event.attrs))
+      .toMatchObject([1, 2].map(() => ({ connection: 'leased', indexChecks: 1, notModified: 0 })));
     expect(JSON.stringify(events)).not.toMatch(/SELECT |UPDATE |fixture-secret|hidden|article|read only|resource-blog|identity_sessions/i);
     expect(JSON.stringify(events)).not.toContain(f.program.accessToken);
     expect(JSON.stringify(events)).not.toContain(f.person.id);

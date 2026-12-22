@@ -23,6 +23,16 @@ export function runnerPhases(response: Response, record: (name: string, duration
   }
 }
 
+const WORKER_DECISIONS = new Set([
+  'site-busy', 'system-busy', 'cooldown', 'warm-busy', 'pool-busy', 'crash',
+  'overlap-new', 'overlap-reuse', 'overlap-fresh',
+]);
+
+/** Count only exceptional admission paths. This is a decision, not a wait interval. */
+export function workerDecision(trace: RequestTrace, stage: 'action' | 'ssr', reason: string): void {
+  if (WORKER_DECISIONS.has(reason)) trace.step('worker.admission', stage, { durationMs: 0, attrs: { reason } });
+}
+
 export interface ITelemetryEnv {
   readonly TELEMETRY_INGEST_URL?: string;
   readonly TELEMETRY_INGEST_SECRET?: string;
@@ -112,6 +122,7 @@ export async function startHostRequestTrace(
     }
   };
   const factoryTelemetry: IFactoryTelemetry = {
+    onWorkerDecision: reason => workerDecision(trace, options.isAction ? 'action' : 'ssr', reason),
     trace,
     projectId,
     emitEvents: (events) => {

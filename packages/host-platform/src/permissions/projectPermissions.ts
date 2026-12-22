@@ -58,7 +58,7 @@ export class ProjectPermissionCatalogues {
     return { entries: held.entries.map((entry) => ({ ...entry })), checkedAtMs: held.at, expiresAtMs: this.ttlMs > 0 ? held.at + this.ttlMs : null };
   }
 
-  private async fetchEntries(sources: readonly IStoreConnector[], disabled: readonly string[]): Promise<readonly IPermissionDefinition[]> {
+  private async fetchEntries(sources: readonly IStoreConnector[], disabled: readonly string[], onIndex?: (status: number) => void): Promise<readonly IPermissionDefinition[]> {
     const hosts = tileHostsOf(sources);
     if (!hosts.length) throw new ProjectPermissionsUnavailable();
     const stores = new StoreConnectors(sources, this.fetchImpl);
@@ -68,6 +68,7 @@ export class ProjectPermissionCatalogues {
         if (!store && kind === 'private-code') return [];
         if (!store) throw new ProjectPermissionsUnavailable();
         const list = await readStoreCatalog(store, {
+          onIndex,
           allowedPalettes: allowedPalettesOf(sources, host, kind),
           neededVersions: new Map(),
           allowMissing: index > 0 || kind === 'private-code',
@@ -82,7 +83,10 @@ export class ProjectPermissionCatalogues {
     return PermissionCatalogue.fromDescriptors(mergeTileHosts(parts).public.entities, disabled).entries();
   }
 
-  async snapshot(providers: readonly IStoreConnector[], disabled: readonly string[] = [], fresh = false): Promise<IPermissionCatalogueSnapshot> {
+  async snapshot(
+    ...args: [providers: readonly IStoreConnector[], disabled?: readonly string[], fresh?: boolean, onIndex?: (status: number) => void]
+  ): Promise<IPermissionCatalogueSnapshot> {
+    const [providers, disabled = [], fresh = false, onIndex] = args;
     const sources = providers.filter((provider) => provider.store === 'public-code' || provider.store === 'private-code');
     const key = JSON.stringify([sources, [...new Set(disabled)].sort()]);
     const started = this.now();
@@ -92,7 +96,7 @@ export class ProjectPermissionCatalogues {
     this.kept.delete(key);
     try {
       const load = async (): Promise<readonly IPermissionDefinition[]> => {
-        const loaded = await this.fetchEntries(sources, disabled);
+        const loaded = await this.fetchEntries(sources, disabled, onIndex);
         if (this.warmKeys.size >= 128 && !this.warmKeys.has(key)) this.warmKeys.delete(this.warmKeys.values().next().value!);
         this.warmKeys.add(key);
         return loaded;

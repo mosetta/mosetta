@@ -22,6 +22,14 @@ export function createLoader(options = {}) {
   return engine === 'node' ? new NodeWorkerLoader(options) : new WorkerdLoader(options);
 }
 
+function codeRecord(source) {
+  return { source, id: uid(), users: 0, scope: new Set() };
+}
+
+function warmCount(slot) {
+  return slot.cache.size + slot.overlaps.size;
+}
+
 export class WorkerdLoader extends Loader {
   #executable;
   slots = [];
@@ -40,10 +48,10 @@ export class WorkerdLoader extends Loader {
     return this.slots.reduce((n, s) => n + s.runtime.broker.grants.size, 0);
   }
   get warmIsolateCount() {
-    return this.slots.reduce((n, s) => n + s.cache.size, 0);
+    return this.slots.reduce((n, s) => n + warmCount(s), 0);
   }
   warmIsolateKeys() {
-    return this.slots.flatMap((s) => Array.from(s.cache.keys()));
+    return this.slots.flatMap((s) => [...s.cache.keys(), ...s.overlaps.keys()]);
   }
   snapshot() {
     return {
@@ -54,7 +62,7 @@ export class WorkerdLoader extends Loader {
       workers: this.slots.map((s) => ({
         pid: s.runtime.child?.pid,
         active: s.active,
-        keys: s.cache.size,
+        keys: warmCount(s),
         cpuMs: s.cpuMs,
         startupCpuMs: s.runtime.options.startupCpuMs,
         memoryMb: s.memoryMb,
@@ -64,11 +72,14 @@ export class WorkerdLoader extends Loader {
   forget(name) {
     // Drop host references immediately. Count retired guest keys until the
     // process rotates, since Worker Loader has no per-key eviction primitive.
-    for (const slot of this.slots) if (slot.cache.delete(name)) slot.retired++;
+    for (const slot of this.slots) {
+      if (slot.cache.delete(name)) slot.retired++;
+      if (slot.overlaps.delete(name)) slot.retired++;
+    }
   }
   // The runtime has no public named-worker eviction API. Replace only idle
   // processes, and never retry a request that could have committed an action.
-  acquire(name, fresh, p) {
+  acquire(name, fresh, p, req) {
     const cpuMs = integer(p.cpuMs ?? this.cpuMs, 1, 3600000);
     const memoryMb = integer(p.memoryMb ?? this.memoryMb, 8, 3584);
     const startupCpuMs = integer(p.startupCpuMs ?? this.startupCpuMs, 1, 3600000);
@@ -77,15 +88,22 @@ export class WorkerdLoader extends Loader {
     const retired = (s) => s.runtime.dead || s.admitted >= this.maxRequestsPerProcess;
     const live = this.slots.filter((s) => !retired(s) && s.group === group);
     const warm = fresh ? null : live.find((s) => s.cache.has(name));
-    if (warm) return warm.active < this.maxActive ? warm : null;
+    if (warm) {
+      if (warm.active < this.maxActive) return warm;
+      this.observe('warm-busy', req);
+      return null;
+    }
     const available = live
-      .filter((s) => s.active < this.maxActive && (fresh || s.cache.size + s.retired < this.maxWarm))
-      .sort((a, b) => a.active - b.active || a.cache.size - b.cache.size);
+      .filter((s) => s.active < this.maxActive && (fresh || warmCount(s) + s.retired < this.maxWarm))
+      .sort((a, b) => a.active - b.active || warmCount(a) - warmCount(b));
     if (available.length && (!available[0].active || this.slots.length >= this.maxProcesses)) return available[0];
     const full = this.slots.length >= this.maxProcesses;
     const prev = this.slots.filter((s) => !s.active && (full || retired(s)))
       .sort((a, b) => Number(retired(b)) - Number(retired(a)) || a.used - b.used)[0];
-    if (full && !prev) return null;
+    if (full && !prev) {
+      if (req) this.observe('pool-busy', req);
+      return null;
+    }
     if (prev) {
       this.slots.splice(this.slots.indexOf(prev), 1);
       this.stats.rotations++;
@@ -99,7 +117,8 @@ export class WorkerdLoader extends Loader {
       bindingMethods: this.bindingMethods,
       flushBindings: this.flushBindings,
     });
-    const slot = { runtime, group, cpuMs, memoryMb, cache: new Map(), retired: 0, active: 0, admitted: 0, used: Date.now() };
+    const slot = { runtime, group, cpuMs, memoryMb, cache: new Map(), overlaps: new Map(),
+      retired: 0, active: 0, admitted: 0, used: Date.now() };
     this.slots.push(slot);
     slot.ready = (async () => {
       if (prev) {
@@ -127,12 +146,12 @@ export class WorkerdLoader extends Loader {
     req.signal.throwIfAborted();
     const site = this.siteOf(name),
       now = Date.now();
-    const denied = this.checkCapacity(site, now);
+    const denied = this.checkCapacity(site, now, req, name);
     if (denied) return denied;
     const policy = this.policy(site, name, req);
     fresh ||= policy.fresh === true;
     const timeoutMs = integer(policy.timeoutMs ?? this.timeoutMs, 10, 3600000);
-    const slot = this.acquire(name, fresh, policy);
+    const slot = this.acquire(name, fresh, policy, req);
     if (!slot) {
       this.stats.rejected++;
       return busy();
@@ -157,8 +176,9 @@ export class WorkerdLoader extends Loader {
       notify('timeout');
     }, timeoutMs);
     let code,
+      failed = false,
       finished = false;
-    const finish = () => {
+    const finish = (canceled = false) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
@@ -167,6 +187,11 @@ export class WorkerdLoader extends Loader {
       if (code && --code.users === 0) {
         broker.revoke(code.scope);
         broker.codes.delete(code.id);
+        // A canceled worker may still be unwinding. Never rebind its outbound ID.
+        if ((failed || canceled || signal.aborted) && slot.overlaps.get(name) === code) {
+          slot.overlaps.delete(name);
+          slot.retired++;
+        }
       }
       this.calls.delete(call);
       slot.active--;
@@ -175,9 +200,7 @@ export class WorkerdLoader extends Loader {
     try {
       let pending = !fresh && slot.cache.get(name);
       if (!pending) {
-        pending = Promise.resolve()
-          .then(factory)
-          .then((source) => ({ source, id: uid(), users: 0, scope: new Set() }));
+        pending = Promise.resolve().then(factory).then(codeRecord);
         if (!fresh) {
           slot.cache.set(name, pending);
           pending.catch(() => {
@@ -187,15 +210,29 @@ export class WorkerdLoader extends Loader {
       }
       const [, loaded] = await timed(Promise.all([slot.ready, pending]), signal);
       signal.throwIfAborted();
-      // A named worker's global outbound service is fixed at creation. Keep
-      // the hot key for sequential calls and give overlapping metered calls
-      // private, uncached instances so they never share a request budget.
+      // A named worker's global outbound ID is fixed at creation. Each metered
+      // call needs exclusive use of its own ID until the response reaches EOF.
       const limit = this.maxSubrequests;
       code = loaded;
       if (limit != null && loaded.users && loaded.source.globalOutbound !== null &&
           (loaded.source.globalOutbound || this.publicFetch)) {
-        fresh = true;
-        code = { source: loaded.source, id: uid(), users: 0, scope: new Set() };
+        // The promise identity fences off forget() and replacement during startup.
+        const eligible = !fresh && policy.warmOverlap === true && slot.cache.get(name) === pending;
+        const spare = eligible && slot.overlaps.get(name);
+        if (spare && !spare.users) {
+          code = spare;
+          this.observe('overlap-reuse', req);
+        } else if (eligible && warmCount(slot) + slot.retired < this.maxWarm &&
+            !this.slots.some(s => !s.runtime.dead && s.overlaps.has(name))) {
+          // Another budget profile or a draining process may still own this key's spare.
+          code = codeRecord(loaded.source);
+          slot.overlaps.set(name, code);
+          this.observe('overlap-new', req);
+        } else {
+          fresh = true;
+          code = codeRecord(loaded.source);
+          this.observe('overlap-fresh', req);
+        }
       }
       if (code.users++ === 0) {
         let count = 0;
@@ -208,6 +245,7 @@ export class WorkerdLoader extends Loader {
       broker.prepare(ticket, caps, { id: code.id, fresh, entry }, req, props);
       const result = await slot.runtime.request(ticket, req, signal);
       signal.throwIfAborted();
+      failed = Boolean(result.outcome);
       if (['cpu', 'memory'].includes(result.outcome)) {
         this.record(site, result.outcome);
         notify(result.outcome);
@@ -219,14 +257,17 @@ export class WorkerdLoader extends Loader {
         headers: result.headers,
       });
     } catch (error) {
-      finish();
+      finish(true);
       if (req.signal.aborted) throw req.signal.reason;
       if (this.closed) throw error;
       if (signal.aborted) {
         return new Response('Worker deadline', { status: 546, headers: { 'cache-control': 'no-store' } });
       }
       // Do not retry an interrupted request. An action may have already committed.
-      if (slot.runtime.dead) return busy();
+      if (slot.runtime.dead) {
+        this.observe('crash', req);
+        return busy();
+      }
       throw error;
     }
   }

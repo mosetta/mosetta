@@ -100,6 +100,27 @@ describe('embedded VPS registry and tenant databases', () => {
     await expect(run(db => db.prepare('SELECT revision FROM rights').first())).resolves.toEqual({ revision: 2 });
   });
 
+  it('scopes index reads to the current resource operation and clears detached continuations', async () => {
+    const { registry } = setup();
+    const run = registry.withResourceDatabase!;
+    const detached: Promise<unknown>[] = [];
+    let finish!: () => void;
+    const wait = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const pair = await Promise.all([1, 2].map(n => run(async db => {
+      expect(registry.indexDatabase()).toBe(db);
+      await db.prepare('SELECT ? AS n').bind(n).first();
+      expect(registry.indexDatabase()).toBe(db);
+      detached.push(wait.then(registry.indexDatabase));
+      return db;
+    })));
+    expect(pair[0]).not.toBe(pair[1]);
+    expect(registry.indexDatabase()).toBeUndefined();
+    finish();
+    expect(await Promise.all(detached)).toEqual([undefined, undefined]);
+  });
+
   it('uses ordinary primary statements at the resource slot limit and leaves room for writes', async () => {
     const { registry } = setup();
     const run = registry.withResourceDatabase!;
@@ -115,6 +136,7 @@ describe('embedded VPS registry and tenant databases', () => {
     try {
       await run(async db => {
         expect(db).toBe(strong);
+        expect(registry.indexDatabase()).toBeUndefined();
         expect(await db.prepare('SELECT 1 AS n').first()).toEqual({ n: 1 });
       });
       await strong.batch([strong.prepare('CREATE TABLE writes (n INTEGER)')]);

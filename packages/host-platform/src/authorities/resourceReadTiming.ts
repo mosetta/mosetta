@@ -4,7 +4,9 @@ import type { IListTrace } from '../bridges/internalProps';
 import { hostWorkbenchActionPhase } from '../host/workbenchEvents';
 import type { IRootResourceRuntimeConfig } from './resourceRuntime';
 
-type TMeasure = <T>(label: string, work: () => Promise<T>) => Promise<T>;
+type TMeasure = <T>(label: string, work: () => Promise<T>, counts?: {
+  indexChecks: number; notModified: number; connection?: 'leased' | 'independent';
+}) => Promise<T>;
 
 /** Only the trusted host binding supplies correlation. Never copy a request or arbitrary props to a trace. */
 export function listTraceOf(value: unknown): IListTrace | undefined {
@@ -54,9 +56,10 @@ export async function withReadTimings<T>(
     context: { readonly projectId: string; readonly listTrace?: IListTrace },
     stage: 'bind' | 'read',
     run: (config: IRootResourceRuntimeConfig) => Promise<T>,
+    connection?: 'leased' | 'independent',
   ]
 ): Promise<T> {
-  const [config, context, stage, run] = args;
+  const [config, context, stage, run, connection] = args;
   const correlation = listTraceOf(context.listTrace);
   const sink = config.telemetry?.sink;
   if (!correlation || !sink) return run(config);
@@ -64,7 +67,7 @@ export async function withReadTimings<T>(
   const trace = new RequestTrace({ projectId: context.projectId, traceId, host, stage: 'action' }, startedAt);
   const handle = trace.handle();
   let remaining = 24;
-  const measure: TMeasure = async (label, work) => {
+  const measure: TMeasure = async (label, work, counts) => {
     if (remaining-- <= 0) return work();
     const offsetMs = Math.max(0, Date.now() - startedAt);
     const start = performance.now();
@@ -73,7 +76,7 @@ export async function withReadTimings<T>(
     } finally {
       try {
         handle.emit(hostWorkbenchActionPhase, {
-          actionName: 'listPages', phase: stage + '.' + label, offsetMs,
+          actionName: 'listPages', phase: stage + '.' + label, offsetMs, ...counts,
         }, { durationMs: Math.max(0, performance.now() - start) });
       } catch {
         // safe: diagnostics cannot mask a read failure or affect the authorization decision.
@@ -86,7 +89,13 @@ export async function withReadTimings<T>(
       database: measuredDatabase(config.database, measure),
       permissions: {
         read: (...params) => config.permissions.read(...params),
-        snapshot: (...params) => measure('permissions', () => config.permissions.snapshot(...params)),
+        snapshot: (providers, disabled, fresh) => {
+          const counts = { indexChecks: 0, notModified: 0, ...(connection ? { connection } : {}) };
+          return measure('permissions', () => config.permissions.snapshot(providers, disabled, fresh, status => {
+            counts.indexChecks++;
+            if (status === 304) counts.notModified++;
+          }), counts);
+        },
       },
     });
   } finally {

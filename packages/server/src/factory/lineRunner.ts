@@ -215,6 +215,16 @@ export class LineRunner {
     return this.executeLine({ iso, actionBundle, request, resolver, selector, epoch, registry, grants, extraModules, timing, extraKey });
   }
 
+  private reportAdmission(request: Request, grants: IGrants): void {
+    if (!grants.onWorkerDecision) return;
+    try {
+      const reason = this.loader?.takeAdmission?.(request);
+      if (reason) grants.onWorkerDecision(reason);
+    } catch {
+      // safe: diagnostics cannot turn a completed action into a failure.
+    }
+  }
+
   private async executeLine(input: IRunLineInput): Promise<Response> {
     const { iso, actionBundle, request, resolver, epoch, registry, grants, extraModules, timing, extraKey } = input;
     if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js') || Object.prototype.hasOwnProperty.call(iso.sources ?? {}, 'index.js')) {
@@ -240,7 +250,9 @@ export class LineRunner {
         actionTarget: prepared.isBundled ? actionBundle?.targetId : null,
       });
       const run = () => isolate.getEntrypoint(undefined, { props: { bindings } }).fetch(request);
-      return await (timing ? timing.measure('render', run) : run());
+      const response = await (timing ? timing.measure('render', run) : run());
+      this.reportAdmission(request, grants);
+      return response;
     } catch (caught) {
       // Preserve client cancellation in host telemetry. A concurrent loader failure still counts as a failure.
       if (request.signal.aborted && caught === request.signal.reason) return text(499, 'Client closed request');

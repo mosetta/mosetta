@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { S3MediaStorageBackend } from '@mosetta/s3-media';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { TDatabaseGrant } from '@mosetta/server/factoryGate';
@@ -160,6 +161,12 @@ export class VpsDatabaseRegistry {
   /** Strongly-consistent primary registry SQL handle used for auth, revocations, and control-plane mutations. */
   readonly strongRegistryDb: ISqlDatabase | null;
 
+  // Only the internal catalogue GET path may reuse a read lease. A child task that
+  // outlives its caller must never retain the connection or pass it to a later request.
+  private readonly resourceScope = new AsyncLocalStorage<{ current?: ISqlDatabase }>();
+
+  readonly indexDatabase = (): ISqlDatabase | undefined => this.resourceScope.getStore()?.current;
+
   readonly withResourceDatabase?: <T>(work: (db: ISqlDatabase) => Promise<T>) => Promise<T>;
 
   readonly registryRpc: IDatabaseRpc | null;
@@ -189,7 +196,16 @@ export class VpsDatabaseRegistry {
       this.strongRegistryDb = strong.database;
       this.registryRpc = strong;
       const role = runtime.embeddedSql!.role;
-      if (role === 'primary') this.withResourceDatabase = work => sql.withResourceDatabase(strong.database, work);
+      if (role === 'primary') {
+        this.withResourceDatabase = work => sql.withResourceDatabase(strong.database, async database => {
+          const scope = { current: database === strong.database ? undefined : database };
+          try {
+            return await this.resourceScope.run(scope, work, database);
+          } finally {
+            scope.current = undefined;
+          }
+        });
+      }
       const probe = (db: ISqlDatabase) => db.prepare('select 1 as alive').first<{ alive: number }>()
         .then(row => row?.alive === 1, () => false);
       const health = async () => {
