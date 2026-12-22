@@ -1,0 +1,37 @@
+# Feature performance
+
+The unit of load is a completed user operation. One order includes a write and an independent read of the order and stock. The HTTP generator is one Node 24 process. It starts operations on a clock and drains outstanding work at the end of each step. Chromium is optional and runs separately.
+
+## Run
+
+```sh
+pnpm perf list
+pnpm test:perf
+pnpm perf run --target stage-vps --profile smoke
+pnpm perf run catalog.read --target stage-vps --profile steady
+pnpm perf run --target stage-vps --profile capacity --out /tmp/feature-capacity
+pnpm perf run --target stage-vps --profile isolation
+```
+
+Local tests do not need credentials. Live runs are for operators of the Mosetta VPS stage. They require a free stage, GitHub CLI access to check active runs, the stage sign-in secret, the stage account pool, and the vps10gb SSH alias with access to Docker and the Caddy network namespace. The manual **Performance** workflow runs from main and shares the stage deployment lock. Do not start a canary or a second local run during measurement. Never point this workflow at customer sites.
+
+Two fresh owner leases each create a site. Each publishes a tile backed by 32 categories, 4,096 products and 4,096 initial orders. Only the leased owner can seed or place orders. The monitor temporarily inserts one Caddy route matching just those two hostnames. It copies the existing wildcard guards, fixes the upstream to the local runtime and checks the live configuration periodically. The remote process removes its own route on EOF or expiry. Cleanup verifies credential revocation, project removal, public 404 and pool release. A hard interruption can prevent project cleanup. In that case inspect the specific leases and run records before rerunning.
+
+- **smoke** checks each selected operation on each project. Add `--browser` locally after installing Chromium in tools/e2e-canary to check public HTML and the signed-in page list separately.
+- **steady** adds one minute at five operations per second.
+- **capacity** raises the combined rate in 20-second steps. Each project receives half the load.
+- **isolation** keeps B at one operation per second while increasing A. Compare B's latency with its own first step. At this sample size use multiple trials for tail estimates.
+
+The mix-v1 schedule is 30% uncached catalog SSR, 20% aggregate reads, 10% orders with readback, 20% authenticated Workbench HTML and 20% page lists. The contended order case is opt-in. The mix is synthetic. A run measures these two projects on one primary with the peer still connected. It does not estimate universal visitor counts.
+
+## Add a case
+
+Place a default export in `cases/<feature>/<name>.perf.mjs` with a stable id, title and execute function. Use the existing action identifier where possible. The function receives one project's fixture and a unique operation sequence number. It returns ok, status, serverTiming and optionally requests, dbMs and workerBusy. Validate the returned data and any expected side effects. Keep credentials, raw headers and request bodies out of reports.
+
+Run the new operation by id. Discovery does not change mix-v1. Use a new mix version when changing weights and a new fixture version when changing data shape. Preserve deterministic work budgets in unit tests. Do not use shared CI latency as a merge gate.
+
+## Read the report
+
+HTML, Markdown and JSON contain the same aggregates. Compare like profiles, data sizes, generator locations, revisions and topology. Reported latencies include network time. Window throughput counts successful operations finished before load stops. The overall rate also includes drain time. View p95 by case and project to see problems hidden by the aggregate.
+
+The ramp stops on backpressure, repeated failures, an invalid response, sustained slow responses, dropped starts, a throughput plateau, low available memory or loss of the monitor. The absolute limits are 320 operations per second and 128 in flight. A stopped step can be short. Its achieved rate is not a sustained capacity estimate. A failed recovery or bad application data invalidates the run. The generator reports CPU as a percentage of one core and scheduling lag. Tokio and libuv CPU also include non-database work.

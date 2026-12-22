@@ -1,0 +1,72 @@
+name: Performance
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        options: [smoke, steady, capacity, isolation]
+        default: smoke
+        description: Bounded test on the stage primary
+      operation:
+        type: string
+        description: Optional case ID (empty selects mix-v1)
+        default: ''
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measure:
+    if: github.repository == 'mosetta/mosetta' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: deploy-stage-vps
+      cancel-in-progress: false
+    environment: stage-vps
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: node --test tools/performance/test/*.test.mjs
+      - name: Configure primary access
+        env:
+          HOST: ${{ secrets.VPS_PRIMARY_HOST }}
+          LOGIN: ${{ secrets.VPS_SSH_USER || 'root' }}
+          SSH_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}
+          HOST_KEYS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          test -n "$HOST_KEYS"
+          printf '%s\n' "$HOST_KEYS" > ~/.ssh/known_hosts
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/stage_perf
+          printf 'Host vps10gb\n HostName %s\n User %s\n StrictHostKeyChecking yes\n IdentityFile ~/.ssh/stage_perf\n IdentitiesOnly yes\n' "$HOST" "$LOGIN" >> ~/.ssh/config
+      - name: Run one HTTP generator
+        env:
+          GH_TOKEN: ${{ github.token }}
+          E2E_SIGN_IN_SECRET: ${{ secrets.E2E_SIGN_IN_SECRET }}
+          PROFILE: ${{ inputs.profile }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          args=()
+          if [[ -n "$OPERATION" ]]; then
+            [[ "$OPERATION" =~ ^[a-z][a-z0-9.-]+$ ]]
+            args+=("$OPERATION")
+          fi
+          node tools/performance/cli.mjs run "${args[@]}" --profile "$PROFILE" --target stage-vps --out "$RUNNER_TEMP/performance"
+      - name: Summarize
+        if: always()
+        run: |
+          rm -f ~/.ssh/stage_perf
+          if test -f "$RUNNER_TEMP/performance/report.md"; then
+            cat "$RUNNER_TEMP/performance/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: performance-${{ github.run_id }}
+          path: ${{ runner.temp }}/performance/report.*
+          retention-days: 30

@@ -1508,7 +1508,7 @@ describe('Feature 11: Editor, MCP, VPS & Cloudflare adapters', () => {
       const apiWrangler = path.join(MOSETTA_CLOUD_ROOT, 'deploy', 'cloudflare', 'api.wrangler.jsonc');
       if (fs.existsSync(apiWrangler)) {
         const text = fs.readFileSync(apiWrangler, 'utf8');
-        expect(text).toContain('"OPERATOR_PERMISSION": "@mosetta/cabinet.operate"');
+        expect(text).toContain('"OPERATOR_PERMISSION": "@mosetta/platform.operate"');
         expect(text.includes(LEGACY_DOCS_SITE)).toBe(false);
       }
 
