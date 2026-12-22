@@ -18,7 +18,7 @@ async function checkWindow(wait = false) {
   for (let attempt = 0; ; attempt++) {
     const conflicts = busyRuns(excluded);
     if (!conflicts.length) return;
-    if (!wait || !locked || attempt >= 36) throw new Error('Busy stage: ' + conflicts.map(r => r.databaseId).join(', '));
+    if (!wait || !locked || attempt >= 48) throw new Error('Busy stage: ' + conflicts.map(r => r.databaseId).join(', '));
     console.log('Waiting for stage canaries');
     await sleep(20_000);
   }
@@ -45,7 +45,7 @@ if (command === 'list') {
   await checkWindow(true);
   await live();
 } else {
-  throw new Error('Use list or run [case-id] --target stage-vps --profile smoke|steady|capacity|isolation [--out dir] [--browser]');
+  throw new Error('Use list or run [case-id] --target stage-vps --profile smoke|steady|capacity|isolation|capacity-v1 [--out dir] [--browser]');
 }
 
 async function live() {
@@ -58,7 +58,7 @@ async function live() {
   process.on('SIGTERM', cancel);
   const out = resolve(values.out ?? 'reports/performance-' + Date.now());
   const report = {
-    startedAt: new Date().toISOString(), profile: values.profile + '.' + (selection || 'mix-v1'),
+    startedAt: new Date().toISOString(), profile: values.profile + '.' + (selection || (values.profile === 'capacity-v1' ? 'mix-v1' : 'mix-v2')),
     version: preflight(), topology: 'vps10gb', fixture: 'catalog-v1', stages: [], stopReason: 'setup', cleanup: false,
   };
   console.log('Primary', report.version, 'report', out);

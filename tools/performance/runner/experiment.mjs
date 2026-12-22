@@ -1,12 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { writeReport } from '../report.mjs';
 import { stageRun } from './load.mjs';
-import { mixV1 } from './catalog.mjs';
+import { mixV1, mixV2 } from './catalog.mjs';
 
-export const profiles = ['smoke', 'steady', 'capacity', 'isolation'];
+export const profiles = ['smoke', 'steady', 'capacity', 'isolation', 'capacity-v1'];
 
 export async function experiment({ projects, cases, profile, selection, watch, signal, report, out, sequence = 0 }) {
-  const ids = selection ? [selection] : mixV1;
+  const ids = selection ? [selection] : profile === 'capacity-v1' ? mixV1 : mixV2;
   let index = sequence;
   async function run(name, target, seconds, isolation = false) {
     const { stage, stop } = await stageRun({
@@ -21,7 +21,7 @@ export async function experiment({ projects, cases, profile, selection, watch, s
   }
 
   // At least one pass through the complete mix on each project, outside the measurements.
-  const warm = await run('warmup', 2, ids.length);
+  const warm = await run('warmup', 2, ids === mixV2 ? 10 : ids.length);
   if (warm.stop || warm.result.summary.errors) throw new Error('Warm-up validation failed');
   if (profile === 'smoke') return 'smoke complete';
   if (profile === 'steady') {
@@ -54,7 +54,9 @@ export async function experiment({ projects, cases, profile, selection, watch, s
 
   if (signal.aborted || !watch.healthy) throw new Error('Interrupted or lost host telemetry');
   report.stopReason = reason;
-  await sleep(5000);
+  // The guest limiter has a 60-second sliding window. Don't mislabel an
+  // active quota as a failed recovery after the public profile.
+  await sleep(reason === 'rate limited' || reason === 'invalid application result' ? 61_000 : 5000);
   const recovery = await run('recovery', 2, 10);
   if (recovery.stop || recovery.result.summary.errors) throw new Error('Failed to recover');
   if (report.stages.some(s => s.samples.some(sample => !sample.ok && [0, 200, 401, 403, 404, 429].includes(sample.status)))

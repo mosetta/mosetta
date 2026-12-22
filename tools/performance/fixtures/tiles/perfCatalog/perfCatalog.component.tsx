@@ -14,7 +14,11 @@ export default defineComponentSide<{}>({
       start: EServerActionStart.START_FROM_SERVER,
       allowInPreview: true,
     });
-    if (!result.isSuccess()) return <p>{result.isError() ? 'Catalog unavailable' : 'Loading catalog'}</p>;
+    if (result.isError()) {
+      const limited = result.serverError.code === 'RATE_LIMITED' || result.serverError.status === 429;
+      return <p data-catalog-error={limited ? 'quota' : 'other'}>Catalog unavailable</p>;
+    }
+    if (!result.isSuccess()) return <p>Loading catalog</p>;
     const { products } = result.serverData;
     return (
       <section data-request={i}>

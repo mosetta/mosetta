@@ -6,7 +6,7 @@ export const concurrencyLimit = 128;
 export function stopCondition(stage) {
   const { samples, dropped } = stage;
   const recent = samples.slice(-30);
-  if (recent.some(s => s.status === 429)) return 'rate limited';
+  if (recent.some(s => s.status === 429 || s.limited)) return 'rate limited';
   if (recent.some(s => !s.ok && s.status === 200)) return 'invalid application result';
   if (recent.filter(s => !s.ok).length >= 3) return 'repeated failures';
   if (recent.length === 30 && recent.filter(s => s.ms > 3000).length >= 20) return 'sustained latency';

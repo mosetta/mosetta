@@ -67,3 +67,19 @@ test('one open-loop generator dispatches before prior responses complete and dra
   assert.ok(stage.generator.completedInWindow < 20);
   assert.ok(stage.elapsed > 1);
 });
+
+test('mixed ramp holds public renders constant, includes all signed-in work and isolates B', async () => {
+  const { mixV2 } = await import('../runner/catalog.mjs');
+  for (const target of [2, 5, 15, 320]) {
+    for (const isolation of [true, false]) {
+      const rows = Array.from({ length: 60 * target }, (_, i) => assignment(mixV2, i, target, isolation));
+      for (const project of [0, 1]) {
+        const ids = rows.filter(([p]) => p === project).map(([, id]) => id);
+        assert.equal(ids.filter(id => id === 'catalog.ssr').length, 15);
+        assert.deepEqual(ids.filter(id => id !== 'catalog.ssr').slice(0, 14), [...mixV2, ...mixV2]);
+        if (isolation && project === 1) assert.equal(ids.length, 60);
+      }
+    }
+  }
+  assert.equal(stopCondition({ samples: [{ status: 200, ok: false, limited: true }] }), 'rate limited');
+});

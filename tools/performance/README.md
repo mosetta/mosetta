@@ -22,7 +22,9 @@ Two fresh owner leases each create a site. Each publishes a tile backed by 32 ca
 - **capacity** raises the combined rate in 20-second steps. Each project receives half the load.
 - **isolation** keeps B at one operation per second while increasing A. Compare B's latency with its own first step. At this sample size use multiple trials for tail estimates.
 
-The mix-v1 schedule is 30% uncached catalog SSR, 20% aggregate reads, 10% orders with readback, 20% authenticated Workbench HTML and 20% page lists. The contended order case is opt-in. The mix is synthetic. A run measures these two projects on one primary with the peer still connected. It does not estimate universal visitor counts.
+Mix-v2 reserves one anonymous catalog render every four seconds per site. It rotates the other slots through two reads, two page lists, two Workbench HTML loads and one checked order per seven operations. This keeps the guest probe within its own quota while the signed-in rate increases. A single named case always receives the entire rate.
+
+Use capacity-v1 to reproduce the initial guest-heavy workload. The mix-v1 schedule is 30% uncached catalog SSR, 20% aggregate reads, 10% orders with readback, 20% authenticated Workbench HTML and 20% page lists. The contended order case is opt-in. The mix is synthetic. A run measures these two projects on one primary with the peer still connected. It does not estimate universal visitor counts.
 
 ## Add a case
 

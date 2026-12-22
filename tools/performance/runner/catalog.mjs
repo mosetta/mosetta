@@ -6,6 +6,10 @@ export const mixV1 = [
   'catalog.ssr', 'catalog.read', 'workbench.open', 'editor.content.list-pages', 'catalog.ssr',
 ];
 
+// Leave anonymous SSR at 15 calls/minute per site. Scale only signed-in work.
+// Keep the original mix available to reproduce the public action limit.
+export const mixV2 = mixV1.filter(id => id !== 'catalog.ssr');
+
 export async function discover() {
   const cases = new Map();
   const root = new URL('../cases/', import.meta.url);
@@ -21,9 +25,15 @@ export async function discover() {
 }
 
 export function assignment(ids, slot, target, isolation) {
-  // Both projects get the entire mix, even if the mix length is even.
-  if (!isolation) return [slot % 2, ids[Math.floor(slot / 2) % ids.length]];
-  // A grows, B stays at one operation per second.
   const second = Math.floor(slot / target);
-  return slot % target === 0 ? [1, ids[second % ids.length]] : [0, ids[(slot - second - 1) % ids.length]];
+  const control = isolation && slot % target === 0;
+  const project = isolation ? Number(control) : slot % 2;
+  const ordinal = isolation ? (control ? second : slot - second - 1) : Math.floor(slot / 2);
+  if (ids !== mixV2) return [project, ids[ordinal % ids.length]];
+
+  // Reserve exactly one start every four seconds for each site's public HTML.
+  // Removing those slots from the signed-in index preserves the full rotation.
+  const interval = isolation ? (control ? 4 : 4 * (target - 1)) : 2 * target;
+  if (ordinal % interval === 0) return [project, 'catalog.ssr'];
+  return [project, ids[(ordinal - 1 - Math.floor(ordinal / interval)) % ids.length]];
 }

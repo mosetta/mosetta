@@ -7,6 +7,7 @@ export default {
     });
     const ok = status === 200 && text.includes('<h1>Catalog-' + marker + '</h1>')
       && text.includes('data-request="' + i + '"');
-    return { status, ok, serverTiming, workerBusy: status === 503 && text.includes('Worker capacity unavailable') };
+    const limited = !ok && text.includes('data-catalog-error="quota"');
+    return { status, ok, limited, serverTiming, workerBusy: status === 503 && text.includes('Worker capacity unavailable') };
   },
 };
