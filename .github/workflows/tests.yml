@@ -45,15 +45,32 @@ jobs:
           retention-days: 14
 
   types:
-    name: TypeScript
+    name: TypeScript ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
-      - run: pnpm typecheck
+      - name: Typecheck this share of the workspace
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          COUNT: ${{ strategy.job-total }}
+        run: |
+          # Match pnpm -r: omit the root and include new workspace projects automatically.
+          pnpm -r list --depth -1 --json | jq -r '
+            map(select(.path != env.PWD)) | sort_by(.path) | to_entries[]
+            | select(.key % (env.COUNT | tonumber) == (env.SHARD | tonumber) - 1)
+            | "--filter=." + (.value.path | ltrimstr(env.PWD))
+          ' > "$RUNNER_TEMP/type-filters"
+          mapfile -t filters < "$RUNNER_TEMP/type-filters"
+          test "${#filters[@]}" -gt 0
+          pnpm -r --fail-if-no-match "${filters[@]}" run typecheck
 
-  # Keep the first wave at 16 jobs so the coverage merge does not wait on a second wave.
   unit-shards:
     outputs:
       count: ${{ steps.matrix.outputs.count }}
@@ -63,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
@@ -79,7 +96,7 @@ jobs:
         run: |
           mkdir -p reports/packed
           zstd -1 reports/unit-${{ matrix.shard }}.json -o reports/packed/unit-${{ matrix.shard }}.json.zst
-          if [[ "${{ matrix.shard }}" == "4" ]]; then
+          if [[ "${{ matrix.shard }}" == "${{ strategy.job-total }}" ]]; then
             node tools/lint/coverageRuntime.mjs | tar -cf - -T - | zstd -1 -o reports/packed/runtime.tar.zst
           fi
       - uses: actions/upload-artifact@v7
