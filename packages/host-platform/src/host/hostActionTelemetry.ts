@@ -1,6 +1,8 @@
 import { parseTileId } from '@mosetta/core/naming';
+import { ProjectAccess } from '@mosetta/server-action/access';
 import { HostContextCodec, IDENTITY_HEADER } from '@mosetta/server-action/core';
-import type { IExecutionTarget } from '@mosetta/server/factoryGate';
+import type { IExecutionTarget, IFactoryTelemetry } from '@mosetta/server/factoryGate';
+import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import { RequestTrace, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry-core';
 import {
   hostWorkbenchActionEnd,
@@ -9,6 +11,7 @@ import {
 } from './workbenchEvents';
 import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
 import { asShared } from './hostPreviewDoors';
+import { runnerPhases } from './hostTelemetry';
 import type { IHostRequestTraceSession } from './hostTelemetry';
 
 const ACTION_PREFIX = '/api/server-action/';
@@ -17,9 +20,11 @@ const TRACKED_ACTIONS = new Map([
   ['@mosetta/editor/memory', new Set(['readNotes', 'listResources', 'readJournal'])],
   ['@mosetta/platform/projects', new Set(['myAccount'])],
 ]);
-const RUNNER_PHASES = new Set(['epoch', 'generation', 'icon', 'block', 'catalog', 'route', 'compose', 'render']);
+const LIST_PHASES = new Set(['read', 'filter', 'total']);
 
-export type TActionMeasure = <T>(phase: string, operation: () => Promise<T>) => Promise<T>;
+export type TActionMeasure = (<T>(phase: string, operation: () => Promise<T>) => Promise<T>) & {
+  readonly listTrace?: { readonly traceId: string; readonly startedAt: number; readonly host: string };
+};
 
 export const runUnmeasured: TActionMeasure = (_phase, operation) => operation();
 
@@ -40,6 +45,8 @@ export class HostActionTrace {
 
   private admitted = false;
 
+  readonly factoryTelemetry?: IFactoryTelemetry;
+
   constructor(
     private readonly action: { readonly moduleId: string; readonly actionName: string },
     private readonly telemetry: IHostTelemetry,
@@ -48,15 +55,44 @@ export class HostActionTrace {
     // Generate our own correlation ID and keep request query, actor and payload out of the envelope.
     this.trace = new RequestTrace({ ...context, stage: 'action' });
     this.trace.handle().emit(hostWorkbenchActionStart, { actionName: action.actionName });
+    if (action.actionName === 'listPages') {
+      // FactoryGate adds its own generic steps and route metadata. Keep those out of
+      // the protected envelope and rebuild only the editor's bounded checkpoints.
+      const seen = new Set<string>();
+      this.factoryTelemetry = {
+        trace: new RequestTrace({ ...context, traceId: this.trace.traceId, stage: 'action' }),
+        projectId: context.projectId,
+        emitEvents: (events) => {
+          if (!this.admitted) return;
+          for (const event of events) {
+            const phase = event.attrs?.phase;
+            if (event.name !== 'workbench.list.phase' || typeof phase !== 'string' || !LIST_PHASES.has(phase)
+              || seen.has(phase) || !Number.isFinite(event.durationMs) || event.durationMs < 0 || event.durationMs > 3_600_000) continue;
+            seen.add(phase);
+            this.recordPhase(`editor.${phase}`, event.durationMs);
+          }
+        },
+      };
+    }
   }
 
   forTarget(target: IExecutionTarget): HostActionTrace | undefined {
-    return target.endpoint === null && target.moduleId === this.action.moduleId ? this : undefined;
+    if (target.endpoint !== null || target.moduleId !== this.action.moduleId) return undefined;
+    if (this.factoryTelemetry && (target.actionName !== 'listPages' || target.source.store !== 'provider-private'
+      || (target.source.provider ?? PRIMARY_TILE_HOST) !== PRIMARY_TILE_HOST)) return undefined;
+    return this;
   }
 
   admit(inward: Request): void {
     const caller = HostContextCodec.parseCaller(inward.headers.get(IDENTITY_HEADER));
     if (typeof caller?.id !== 'string' || !caller.id) return;
+    if (this.factoryTelemetry) {
+      const policy = ProjectAccess.of(inward);
+      const { host, projectId } = this.trace.currentContext;
+      if (!host || !policy || policy.projectId !== projectId || !policy.any(caller, 'content.read')) return;
+      const { traceId, startedAt } = this.trace;
+      Object.assign(this.measure, { listTrace: Object.freeze({ traceId, startedAt, host }) });
+    }
     this.admitted = this.action.actionName === 'myAccount' || (Array.isArray(caller.may) && caller.may.length > 0);
   }
 
@@ -75,19 +111,18 @@ export class HostActionTrace {
     }, { durationMs });
   }
 
-  private recordRunner(response: Response): void {
-    const header = response.headers.get('server-timing');
-    if (!header || header.length > 4096) return;
-    for (const match of header.matchAll(/(?:^|,)\s*([a-z]+);dur=(\d+)(?:;desc="[^"]*")?(?=,|$)/g)) {
-      const duration = Number(match[2]);
-      if (RUNNER_PHASES.has(match[1]) && Number.isSafeInteger(duration)) this.recordPhase(`runner.${match[1]}`, duration);
-    }
-  }
-
   finish(response: Response, waitUntil?: (work: Promise<unknown>) => void): Response {
-    if (!this.admitted) return response;
+    if (!this.admitted) {
+      // The factory adds the grant's ID even when the routed caller was anonymous.
+      // Retain the usual error correlation but never expose a private success trace.
+      if (!response.ok || response.headers.get(TRACE_ID_HEADER) !== this.trace.traceId) return response;
+      const headers = new Headers(response.headers);
+      headers.delete(TRACE_ID_HEADER);
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+    if (response.status === 401 || response.status === 403) return response;
     try {
-      this.recordRunner(response);
+      runnerPhases(response, (phase, durationMs) => this.recordPhase(`runner.${phase}`, durationMs));
       this.trace.handle().emit(hostWorkbenchActionEnd, { actionName: this.action.actionName }, {
         durationMs: Math.max(0, Date.now() - this.trace.startedAt), statusCode: response.status,
       });
@@ -120,7 +155,7 @@ export function finishRunnerResponse(
 ): Response {
   const measured = options.actionTrace?.finish(response, options.waitUntil) ?? response;
   const answered = options.shared ? asShared(measured) : measured;
-  traceSession.finish(answered.status);
+  traceSession.finish(answered.status, answered);
   const traceId = traceSession.trace?.traceId
     ?? (answered.status >= 400 ? TraceIdGenerator.newTraceId() : undefined);
   if (!traceId || answered.headers.has(TRACE_ID_HEADER)) return answered;

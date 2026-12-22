@@ -4,9 +4,11 @@ import { SqlIdentitySessions, SqlProjectResourceCatalogues, SqlRegistry } from '
 import type { IProjectRecord, IResourceAuthorityChallenge, IResourceSourcePolicy, ISqlDatabase, ResourceReservationAuthority } from '@mosetta/tenancy';
 import type { IStoreConnector } from '@mosetta/stores';
 import { FixedCredentialResourceAuthority, MaterializedProjectAuthorization } from './resourceAuthority';
+import type { IHostTelemetry } from '../host/hostConfigTypes';
 import type { ProjectPermissionCatalogues } from '../permissions/projectPermissions';
 
 export interface IRootResourceRuntimeConfig {
+  readonly telemetry?: Pick<IHostTelemetry, 'sink'> | null;
   readonly database: ISqlDatabase;
   readonly ttlMs: number;
   readonly verifier: AccessPassVerifier;

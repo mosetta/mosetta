@@ -227,7 +227,8 @@ async function serveThroughRunner(
       VARIANT_SECRET: config.sessionSecret ?? undefined,
       variantSubject: async () => (await config.identity?.caller())?.person.id,
     }, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
-    secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution, traceSession.factoryTelemetry,
+    secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution,
+    actionTrace?.factoryTelemetry ?? traceSession.factoryTelemetry,
   );
   if (isExtensionPointRequest(request, url)) {
     const extResponse = await handleExtensionPointHttp({ request: inward, config, invoke: invokeRunner });

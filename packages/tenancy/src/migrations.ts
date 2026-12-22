@@ -287,4 +287,8 @@ WHEN EXISTS(SELECT 1 FROM project_retirements WHERE project_id=OLD.id)
        OR (OLD.status='deleting' AND NEW.status='deleted'))
 BEGIN SELECT RAISE(ABORT,'Retired project cannot be restored'); END;
 ` },
+  { name: '0022_pending_catalogues', sql: `-- The authorization guard checks only unfinished releases, once per candidate in a batch.
+CREATE INDEX project_io_catalogue_pending ON project_io_catalogues (brand, operation_id)
+  WHERE state <> 'completed';
+` },
 ];

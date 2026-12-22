@@ -7,6 +7,22 @@ import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
 
 export const TELEMETRY_BEACON_PATH = '/__mosetta__/t';
 
+const RUNNER_PHASES = new Set(['epoch', 'generation', 'icon', 'block', 'catalog', 'route', 'compose', 'render', 'admission', 'cache']);
+
+/** Only known numeric timings. Never forward descriptions or arbitrary response headers. */
+export function runnerPhases(response: Response, record: (name: string, durationMs: number) => void): void {
+  const header = response.headers.get('server-timing');
+  if (!header || header.length > 4096) return;
+  const seen = new Set<string>();
+  for (const match of header.matchAll(/(?:^|,)\s*([a-z]+);dur=(\d+)(?:;desc="[^"]*")?(?=,|$)/g)) {
+    const name = match[1];
+    const duration = Number(match[2]);
+    if (!RUNNER_PHASES.has(name) || seen.has(name) || !Number.isSafeInteger(duration)) continue;
+    seen.add(name);
+    record(name, duration);
+  }
+}
+
 export interface ITelemetryEnv {
   readonly TELEMETRY_INGEST_URL?: string;
   readonly TELEMETRY_INGEST_SECRET?: string;
@@ -15,7 +31,7 @@ export interface ITelemetryEnv {
 export interface IHostRequestTraceSession {
   readonly trace: RequestTrace | null;
   readonly factoryTelemetry: IFactoryTelemetry | undefined;
-  finish(statusCode: number): void;
+  finish(statusCode: number, response?: Response): void;
 }
 
 const sinkCache = new Map<string, HttpTelemetrySink>();
@@ -61,7 +77,7 @@ export async function startHostRequestTrace(
     projectId,
     traceId: request.headers.get(TRACE_ID_HEADER) || undefined,
     host: url.host,
-    path: options.isAction ? url.pathname : (url.pathname + url.search),
+    path: url.pathname,
     stage: options.isAction ? 'action' : 'edge',
   });
   const telemetryHost = config.telemetry;
@@ -86,14 +102,20 @@ export async function startHostRequestTrace(
   }
   trace.step('request.start', 'edge', { attrs: { method: request.method } });
 
+  const publish = (send: () => void): void => {
+    try {
+      send();
+      const flushed = telemetryHost.sink.flush?.();
+      if (flushed) options.waitUntil?.(flushed.catch(() => undefined));
+    } catch {
+      // safe: neither isolate delivery nor finalizing the request may affect the response.
+    }
+  };
   const factoryTelemetry: IFactoryTelemetry = {
     trace,
     projectId,
     emitEvents: (events) => {
-      if (!events.length) return;
-      telemetryHost.sink.emit(events);
-      const flushed = telemetryHost.sink.flush?.();
-      if (flushed) options.waitUntil?.(flushed.catch(() => undefined));
+      if (events.length) publish(() => telemetryHost.sink.emit(events));
     },
     ...(!options.isAction && telemetryHost.tokenSecret ? {
       clientConfigFor: async ({ route, pageId }) => {
@@ -119,10 +141,14 @@ export async function startHostRequestTrace(
   return {
     trace,
     factoryTelemetry,
-    finish: (statusCode: number): void => {
+    finish: (statusCode: number, response?: Response): void => publish(() => {
+      if (response && (options.isAction || response.headers.get('content-type')?.includes('text/html'))) {
+        // request.end is elapsed wall time. Individual runner phases can overlap.
+        runnerPhases(response, (phase, durationMs) => {
+          trace.step('runner.phase', options.isAction ? 'action' : 'ssr', { durationMs, attrs: { phase } });
+        });
+      }
       trace.finish(telemetryHost.sink, statusCode);
-      const flushed = telemetryHost.sink.flush?.();
-      if (flushed) options.waitUntil?.(flushed.catch(() => undefined));
-    },
+    }),
   };
 }

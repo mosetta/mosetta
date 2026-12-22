@@ -1,3 +1,7 @@
+import { TraceIdGenerator } from '@mosetta/telemetry-core';
+import type { ITelemetryEvent } from '@mosetta/telemetry-core';
+import { withReadTimings } from '../../host-platform/src/authorities/resourceReadTiming';
+import type { IListTrace } from '../../host-platform/src/bridges/internalProps';
 import { issuePreview, openPreview, previewFetch } from '../../host-platform/src/authorities';
 import { signViewGrant, verifyViewGrant, signSession } from '../../host-platform/src/tokens/tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -212,6 +216,88 @@ describe('action-private resource store reads', () => {
     expect(f.requests).toEqual([]);
     const published = await cap.list('pages/published/');
     expect(published.map(({ key }) => key)).toEqual(['pages/published/%2Farticle~article~1']);
+  });
+
+  it('bounds project-scoped list diagnostics and keeps SQL text, parameters and credentials private', async () => {
+    const f = await fixture();
+    const events: ITelemetryEvent[] = [];
+    const sink = { emit: (batch: readonly ITelemetryEvent[]) => {
+      events.push(...batch);
+    } };
+    const config = { ...f.runtimeConfig, telemetry: { sink } };
+    const list = async (trace?: IListTrace) => {
+      const props = await captureResourceRead(config, f.projectId, f.program.accessToken, trace);
+      const response = await resourceReadFetch(config, props, new Request('https://managed-store.internal/get', {
+        method: 'POST',
+        body: JSON.stringify({ providerKey: tileHostOf(f.grant.provider), key: '_workbench/pages.json', etag: null }),
+      }), f.fetchImpl);
+      return response.json();
+    };
+    const context = { startedAt: Date.now(), host: 'shop.test', traceId: TraceIdGenerator.newTraceId() };
+    const expected = await list();
+    expect(await list({ ...context, traceId: 'invalid' })).toEqual(expected);
+    expect(await list({ ...context, host: 'shop.test/?secret' })).toEqual(expected);
+    expect(events).toEqual([]);
+    expect(await list(context)).toEqual(expected);
+    expect(events.map(event => event.attrs.phase)).toEqual(expect.arrayContaining([
+      'bind.permissions', 'bind.sql.catalogue', 'bind.sql.source', 'bind.sql.session', 'bind.sql.roles',
+      'read.permissions', 'read.sql.catalogue', 'read.sql.entities', 'read.sql.versions', 'read.sql.drafts', 'read.sql.access',
+    ]));
+    expect(events.every(e => e.name === 'workbench.action.phase' && e.stage === 'action' && e.attrs.actionName === 'listPages'
+      && e.traceId === context.traceId && e.projectId === f.projectId && e.durationMs >= 0 && Number(e.attrs.offsetMs) >= 0)).toBe(true);
+    expect(JSON.stringify(events)).not.toMatch(/SELECT |UPDATE |fixture-secret|hidden|article|read only|resource-blog|identity_sessions/i);
+    expect(JSON.stringify(events)).not.toContain(f.program.accessToken);
+    expect(JSON.stringify(events)).not.toContain(f.person.id);
+    events.length = 0;
+    await withReadTimings(config, { projectId: f.projectId, listTrace: context }, 'bind', async ({ database }) => {
+      const query = database.prepare('SELECT ? AS value').bind('sensitive-value');
+      expect((await query.first())?.value).toBe('sensitive-value');
+      await database.batch([database.prepare('SELECT 1')]);
+      await database.prepare('SELECT 1').run();
+      for (let n = 0; n < 32; n++) await query.all();
+    });
+    expect(events).toHaveLength(24);
+    expect(events[1].attrs.phase).toBe('bind.sql.batch');
+    expect(JSON.stringify(events)).not.toContain('sensitive-value');
+    vi.spyOn(sink, 'emit').mockImplementation(() => {
+      throw new Error('sink unavailable');
+    });
+    expect(await list(context)).toEqual(expected);
+    f.outage();
+    await expect(list(context)).rejects.toMatchObject({ name: 'ProjectPermissionsUnavailable' });
+  });
+
+  it('scans only pending catalogue transitions and still blocks both pending and uncertain releases', async () => {
+    const f = await fixture();
+    const plans: string[] = [];
+    const prepare = f.sql.prepare;
+    vi.spyOn(f.sql, 'prepare').mockImplementation(sql => {
+      if (sql.includes('json_each(i.intent) e') || sql.startsWith('UPDATE project_resource_catalogues')) {
+        const args = Array.from(sql.matchAll(/\?/g), () => null);
+        const rows = f.db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args);
+        plans.push(rows.map(row => row.detail).join(' '));
+      }
+      return prepare(sql);
+    });
+    const list = async () => {
+      const props = await captureResourceRead(f.runtimeConfig, f.projectId, f.session.accessToken);
+      const response = await resourceReadFetch(f.runtimeConfig, props, new Request('https://managed-store.internal/get', {
+        method: 'POST', body: JSON.stringify({ providerKey: tileHostOf(f.grant.provider), key: '_workbench/pages.json', etag: null }),
+      }), f.fetchImpl);
+      return response.json();
+    };
+    const before = await list();
+    expect(plans.length).toBeGreaterThanOrEqual(3);
+    for (const plan of plans) expect(plan).toContain('project_io_catalogue_pending');
+    f.db.prepare(`INSERT INTO project_io_operations(operation_id,nonce,capability_hash,project_id,target_name,permission,source_key,source_generation,
+ provider_generation,payload_digest,credential_key,original_proof,credential_end_ms,state,created_at_ms)
+ VALUES('test-plan','nonce','capability',?,'platform','code.release',?,1,'provider','payload','credential','{}',0,'active',0)`).run(f.projectId, f.sourceKey);
+    f.db.exec('INSERT INTO project_io_catalogues VALUES(\'test-plan\',NULL,\'{}\',0,\'pending\')');
+    await expect(list()).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    f.db.exec('UPDATE project_io_catalogues SET state=\'uncertain\' WHERE operation_id=\'test-plan\'');
+    await expect(list()).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    f.db.exec('UPDATE project_io_catalogues SET state=\'completed\' WHERE operation_id=\'test-plan\'');
+    expect(await list()).toEqual(before);
   });
 
   it('serves the Workbench listing from the scoped SQL snapshot without opening draft blobs', async () => {
