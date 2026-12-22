@@ -13,9 +13,6 @@ importers:
 
   .:
     devDependencies:
-      '@mosetta/node-host':
-        specifier: workspace:*
-        version: link:packages/node-host
       '@anthropic-ai/sdk':
         specifier: 0.137.0
         version: 0.137.0(zod@3.25.76)
@@ -49,6 +46,9 @@ importers:
       '@mosetta/isolate':
         specifier: workspace:*
         version: link:packages/isolate
+      '@mosetta/node-host':
+        specifier: workspace:*
+        version: link:packages/node-host
       '@mosetta/react':
         specifier: workspace:*
         version: link:packages/react
@@ -478,9 +478,6 @@ importers:
 
   packages/integration-tests:
     dependencies:
-      '@mosetta/node-host':
-        specifier: workspace:*
-        version: link:../node-host
       '@mosetta/build':
         specifier: workspace:*
         version: link:../build
@@ -496,6 +493,9 @@ importers:
       '@mosetta/editor':
         specifier: https://codeload.github.com/mosetta/editor/tar.gz/03847118037ea8216bd8e2677c7a0053abdb76c7
         version: https://codeload.github.com/mosetta/editor/tar.gz/03847118037ea8216bd8e2677c7a0053abdb76c7
+      '@mosetta/node-host':
+        specifier: workspace:*
+        version: link:../node-host
       '@mosetta/react':
         specifier: workspace:*
         version: link:../react
@@ -582,12 +582,6 @@ importers:
         specifier: 0.0.1
         version: 0.0.1
 
-  packages/node-host:
-    dependencies:
-      '@mosetta/isolate':
-        specifier: workspace:*
-        version: link:../isolate
-
   packages/mcp:
     dependencies:
       '@mosetta/auth-service':
@@ -648,6 +642,46 @@ importers:
         specifier: workspace:*
         version: link:../tenancy
 
+  packages/media-picker:
+    dependencies:
+      '@mosetta/app-kit':
+        specifier: workspace:*
+        version: link:../app-kit
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../content
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mosetta/di':
+        specifier: workspace:*
+        version: link:../di
+      '@mosetta/react':
+        specifier: workspace:*
+        version: link:../react
+      '@mosetta/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@mosetta/ui':
+        specifier: workspace:*
+        version: link:../ui
+    devDependencies:
+      '@types/react':
+        specifier: '*'
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: '*'
+        version: 19.2.3(@types/react@19.2.17)
+      react:
+        specifier: 19.2.0
+        version: 19.2.0
+      react-dom:
+        specifier: 19.2.0
+        version: 19.2.0(react@19.2.0)
+      typescript:
+        specifier: '*'
+        version: 5.9.3
+
   packages/models:
     dependencies:
       '@ai-sdk/anthropic':
@@ -665,6 +699,12 @@ importers:
       ai:
         specifier: 7.0.184
         version: 7.0.184(zod@3.25.76)
+
+  packages/node-host:
+    dependencies:
+      '@mosetta/isolate':
+        specifier: workspace:*
+        version: link:../isolate
 
   packages/react:
     dependencies:
@@ -1041,9 +1081,6 @@ importers:
 
   packages/vps:
     dependencies:
-      '@mosetta/node-host':
-        specifier: workspace:*
-        version: link:../node-host
       '@mosetta/auth-service':
         specifier: workspace:*
         version: link:../auth-service
@@ -1074,6 +1111,9 @@ importers:
       '@mosetta/media':
         specifier: workspace:*
         version: link:../media
+      '@mosetta/node-host':
+        specifier: workspace:*
+        version: link:../node-host
       '@mosetta/router':
         specifier: workspace:*
         version: link:../router
@@ -1850,12 +1890,6 @@ packages:
   '@mosetta/settings@0.0.61-stage.20261215195731':
     resolution: {integrity: sha512-5JwA4I+xRLJCLHwX6S1WP+TrAC7bOHLFKun2yfW+istms4noAnuvlgEjNcdCzC0w1nDyf2722Ua5JwenQcCQFw==}
 
-  '@mosetta/stores@0.0.59':
-    resolution: {integrity: sha512-YGscwzxF0Ezi7nqgakMRr4e3ffBQ+/sSKL6Vay5/yP1+N8jrJJnoXXBB/auNYqE1/21pXk824nnhA1qFmD3UDw==}
-
-  '@mosetta/stores@0.0.61-stage.20261215195731':
-    resolution: {integrity: sha512-9EwZuPRMIeYR8R31VjZ+bmpzWPn9K3Ax/ER2qhqKC/MTNBLrc/JhVa+PAH0SI2qG34lDFx2N+v0x5HzPfMYVrA==}
-
   '@mosetta/sql-darwin-arm64@0.0.1':
     resolution: {integrity: sha512-VazLw1VsKKJF7WUJh9dnS/SljYNRSxiYvmye8NfRGUK959N9ZhpEWa10qEQTJ9kPRpaLkGx4i75P1xcyeODc6Q==}
     cpu: [arm64]
@@ -1870,6 +1904,12 @@ packages:
     resolution: {integrity: sha512-kFOuSlD84i+VHLPy2vBD2MY6s/IW9jqM7Y477jxspqOLGn+B8LuA2AMEOWP1jD9DuNDGZVDTx9PXGPuLa8CAKQ==}
     cpu: [x64]
     os: [linux]
+
+  '@mosetta/stores@0.0.59':
+    resolution: {integrity: sha512-YGscwzxF0Ezi7nqgakMRr4e3ffBQ+/sSKL6Vay5/yP1+N8jrJJnoXXBB/auNYqE1/21pXk824nnhA1qFmD3UDw==}
+
+  '@mosetta/stores@0.0.61-stage.20261215195731':
+    resolution: {integrity: sha512-9EwZuPRMIeYR8R31VjZ+bmpzWPn9K3Ax/ER2qhqKC/MTNBLrc/JhVa+PAH0SI2qG34lDFx2N+v0x5HzPfMYVrA==}
 
   '@mosetta/tar@0.0.59':
     resolution: {integrity: sha512-dYvhuehEFzg2QrAcg6/kuTYPiUDtEgzvXf0cjeEEpewexyEizh4AzIQotA1KjdAZmY60wtLxHSmg3ocKsDgkDw==}
@@ -4401,14 +4441,6 @@ snapshots:
       '@mosetta/core': 0.0.61-stage.20261215195731
       zod: 3.25.76
 
-  '@mosetta/stores@0.0.59':
-    dependencies:
-      '@mosetta/core': 0.0.59
-
-  '@mosetta/stores@0.0.61-stage.20261215195731':
-    dependencies:
-      '@mosetta/core': 0.0.61-stage.20261215195731
-
   '@mosetta/sql-darwin-arm64@0.0.1':
     optional: true
 
@@ -4417,6 +4449,14 @@ snapshots:
 
   '@mosetta/sql-linux-x64@0.0.1':
     optional: true
+
+  '@mosetta/stores@0.0.59':
+    dependencies:
+      '@mosetta/core': 0.0.59
+
+  '@mosetta/stores@0.0.61-stage.20261215195731':
+    dependencies:
+      '@mosetta/core': 0.0.61-stage.20261215195731
 
   '@mosetta/tar@0.0.59': {}
 

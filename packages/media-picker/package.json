@@ -1,0 +1,47 @@
+{
+  "name": "@mosetta/media-picker",
+  "version": "0.0.1",
+  "description": "Reusable Mosetta MediaPicker component with automatic environment detection and shared media library UI primitives.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/media-picker"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./css/styles.css"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mosetta/app-kit": "workspace:*",
+    "@mosetta/content": "workspace:*",
+    "@mosetta/core": "workspace:*",
+    "@mosetta/di": "workspace:*",
+    "@mosetta/react": "workspace:*",
+    "@mosetta/runtime": "workspace:*",
+    "@mosetta/ui": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": ">=19.0.0",
+    "react-dom": ">=19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "*",
+    "@types/react-dom": "*",
+    "react": "*",
+    "react-dom": "*",
+    "typescript": "*"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "css",
+    "README.md"
+  ]
+}

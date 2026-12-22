@@ -63,6 +63,9 @@
     "packages/media": {
       "minLines": 87.5
     },
+    "packages/media-picker": {
+      "minLines": 75
+    },
     "packages/node-host": {
       "minLines": 94
     },
