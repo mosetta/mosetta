@@ -29,3 +29,10 @@ export const hostWorkbenchActionEnd = TelemetrySchemaValidator.defineEvent({
   description: 'Workbench action response at the site host, with HTTP status and total elapsed time.',
   fields: { actionName: workbenchActionName },
 });
+
+export const hostWorkbenchPageEnd = TelemetrySchemaValidator.defineEvent({
+  name: 'workbench.page.end',
+  stage: 'ssr',
+  description: 'Workbench HTML response at the site host, with HTTP status and total elapsed time.',
+  fields: {},
+});

@@ -1,6 +1,7 @@
 import { checkBinary, identity, resolveExecutable, supportsPackagedWorkerd } from './executable.mjs';
 import { timed, stream } from './response.mjs';
 import { RuntimeProcess } from './process.mjs';
+import { canGrow, forget, generation, retiring, retireCode, selectSlot, warmCount } from './warm-pool.mjs';
 import { uid } from './broker.mjs';
 import { Loader, integer, busy } from './loader-base.mjs';
 import { NodeWorkerLoader } from './node-loader.mjs';
@@ -26,10 +27,6 @@ function codeRecord(source) {
   return { source, id: uid(), users: 0, scope: new Set() };
 }
 
-function warmCount(slot) {
-  return slot.cache.size + slot.overlaps.size;
-}
-
 export class WorkerdLoader extends Loader {
   #executable;
   slots = [];
@@ -51,7 +48,7 @@ export class WorkerdLoader extends Loader {
     return this.slots.reduce((n, s) => n + warmCount(s), 0);
   }
   warmIsolateKeys() {
-    return this.slots.flatMap((s) => [...s.cache.keys(), ...s.overlaps.keys()]);
+    return this.slots.flatMap(s => [...s.cache].flatMap(([key, entry]) => Array(1 + entry.spares.size).fill(key)));
   }
   snapshot() {
     return {
@@ -72,10 +69,7 @@ export class WorkerdLoader extends Loader {
   forget(name) {
     // Drop host references immediately. Count retired guest keys until the
     // process rotates, since Worker Loader has no per-key eviction primitive.
-    for (const slot of this.slots) {
-      if (slot.cache.delete(name)) slot.retired++;
-      if (slot.overlaps.delete(name)) slot.retired++;
-    }
+    for (const slot of this.slots) forget(slot, name);
   }
   // The runtime has no public named-worker eviction API. Replace only idle
   // processes, and never retry a request that could have committed an action.
@@ -85,18 +79,13 @@ export class WorkerdLoader extends Loader {
     const startupCpuMs = integer(p.startupCpuMs ?? this.startupCpuMs, 1, 3600000);
     const group = JSON.stringify([cpuMs, startupCpuMs, memoryMb, p.group ?? 'shared']);
     // Retire a busy process without revoking in-flight grants or replaying writes.
-    const retired = (s) => s.runtime.dead || s.admitted >= this.maxRequestsPerProcess;
-    const live = this.slots.filter((s) => !retired(s) && s.group === group);
-    const warm = fresh ? null : live.find((s) => s.cache.has(name));
-    if (warm) {
-      if (warm.active < this.maxActive) return warm;
-      this.observe('warm-busy', req);
-      return null;
+    const retired = s => retiring(this, s);
+    const live = this.slots.filter(s => !retired(s) && s.group === group);
+    const chosen = selectSlot(this, live, name, fresh, p);
+    if (chosen !== undefined) {
+      if (!chosen) this.observe('warm-busy', req);
+      return chosen;
     }
-    const available = live
-      .filter((s) => s.active < this.maxActive && (fresh || warmCount(s) + s.retired < this.maxWarm))
-      .sort((a, b) => a.active - b.active || warmCount(a) - warmCount(b));
-    if (available.length && (!available[0].active || this.slots.length >= this.maxProcesses)) return available[0];
     const full = this.slots.length >= this.maxProcesses;
     const prev = this.slots.filter((s) => !s.active && (full || retired(s)))
       .sort((a, b) => Number(retired(b)) - Number(retired(a)) || a.used - b.used)[0];
@@ -117,7 +106,7 @@ export class WorkerdLoader extends Loader {
       bindingMethods: this.bindingMethods,
       flushBindings: this.flushBindings,
     });
-    const slot = { runtime, group, cpuMs, memoryMb, cache: new Map(), overlaps: new Map(),
+    const slot = { runtime, group, cpuMs, memoryMb, cache: new Map(),
       retired: 0, active: 0, admitted: 0, used: Date.now() };
     this.slots.push(slot);
     slot.ready = (async () => {
@@ -175,6 +164,8 @@ export class WorkerdLoader extends Loader {
       this.record(site, 'timeout');
       notify('timeout');
     }, timeoutMs);
+    const cached = generation(slot, name, factory, fresh);
+    let exclusive = false;
     let code,
       failed = false,
       finished = false;
@@ -187,50 +178,32 @@ export class WorkerdLoader extends Loader {
       if (code && --code.users === 0) {
         broker.revoke(code.scope);
         broker.codes.delete(code.id);
-        // A canceled worker may still be unwinding. Never rebind its outbound ID.
-        if ((failed || canceled || signal.aborted) && slot.overlaps.get(name) === code) {
-          slot.overlaps.delete(name);
-          slot.retired++;
-        }
+        if (exclusive && (failed || canceled || signal.aborted)) retireCode(slot, name, cached, code);
       }
+      cached.active--;
       this.calls.delete(call);
       slot.active--;
       slot.used = Date.now();
     };
     try {
-      let pending = !fresh && slot.cache.get(name);
-      if (!pending) {
-        pending = Promise.resolve().then(factory).then(codeRecord);
-        if (!fresh) {
-          slot.cache.set(name, pending);
-          pending.catch(() => {
-            if (slot.cache.get(name) === pending) slot.cache.delete(name);
-          });
-        }
-      }
-      const [, loaded] = await timed(Promise.all([slot.ready, pending]), signal);
+      const [, source] = await timed(Promise.all([slot.ready, cached.source]), signal);
       signal.throwIfAborted();
-      // A named worker's global outbound ID is fixed at creation. Each metered
-      // call needs exclusive use of its own ID until the response reaches EOF.
       const limit = this.maxSubrequests;
-      code = loaded;
-      if (limit != null && loaded.users && loaded.source.globalOutbound !== null &&
-          (loaded.source.globalOutbound || this.publicFetch)) {
-        // The promise identity fences off forget() and replacement during startup.
-        const eligible = !fresh && policy.warmOverlap === true && slot.cache.get(name) === pending;
-        const spare = eligible && slot.overlaps.get(name);
-        if (spare && !spare.users) {
+      exclusive = limit != null && source.globalOutbound !== null && Boolean(source.globalOutbound || this.publicFetch);
+      code = cached.primary ??= codeRecord(source);
+      if (exclusive && (code.users || code.retired)) {
+        const eligible = !fresh && policy.warmOverlap === true && slot.cache.get(name) === cached;
+        const spare = eligible && [...cached.spares].find(item => !item.users);
+        if (spare) {
           code = spare;
           this.observe('overlap-reuse', req);
-        } else if (eligible && warmCount(slot) + slot.retired < this.maxWarm &&
-            !this.slots.some(s => !s.runtime.dead && s.overlaps.has(name))) {
-          // Another budget profile or a draining process may still own this key's spare.
-          code = codeRecord(loaded.source);
-          slot.overlaps.set(name, code);
+        } else if (eligible && canGrow(this, slot, name)) {
+          code = codeRecord(source);
+          cached.spares.add(code);
           this.observe('overlap-new', req);
         } else {
           fresh = true;
-          code = codeRecord(loaded.source);
+          code = codeRecord(source);
           this.observe('overlap-fresh', req);
         }
       }

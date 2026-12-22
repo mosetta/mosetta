@@ -2,13 +2,16 @@ import { parseTileId } from '@mosetta/core/naming';
 import { ProjectAccess } from '@mosetta/server-action/access';
 import { HostContextCodec, IDENTITY_HEADER } from '@mosetta/server-action/core';
 import type { IExecutionTarget, IFactoryTelemetry } from '@mosetta/server/factoryGate';
+import { splitPath } from '@mosetta/server/routes';
 import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import { RequestTrace, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry-core';
 import {
   hostWorkbenchActionEnd,
   hostWorkbenchActionPhase,
   hostWorkbenchActionStart,
+  hostWorkbenchPageEnd,
 } from './workbenchEvents';
+import { isEditingSurface } from './gateKeeper';
 import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
 import { asShared } from './hostPreviewDoors';
 import { runnerPhases, workerDecision } from './hostTelemetry';
@@ -142,6 +145,62 @@ export class HostActionTrace {
   }
 }
 
+const TRACKED_WORKBENCH_PAGES = new Set(['/workbench', '/workbench/pages']);
+
+/** Request-local trace for authorized GET /workbench and /workbench/pages HTML diagnostics. */
+export class HostWorkbenchTrace {
+  private readonly trace: RequestTrace;
+
+  private finished = false;
+
+  readonly factoryTelemetry: IFactoryTelemetry;
+
+  constructor(
+    private readonly telemetry: IHostTelemetry,
+    context: { readonly projectId: string; readonly host: string },
+    startedAt: number,
+  ) {
+    // Keep URL, route, page names, actor metadata and FactoryGate's generic steps out of the envelope.
+    this.trace = new RequestTrace({ ...context, stage: 'ssr' }, startedAt);
+    this.factoryTelemetry = {
+      onWorkerDecision: reason => {
+        if (!this.finished) workerDecision(this.trace, 'ssr', reason);
+      },
+      trace: new RequestTrace({ ...context, traceId: this.trace.traceId, stage: 'ssr' }, startedAt),
+      projectId: context.projectId,
+    };
+  }
+
+  finish(response: Response, waitUntil?: (work: Promise<unknown>) => void): Response {
+    if (this.finished) return response;
+    this.finished = true;
+    if (response.status === 401 || response.status === 403) {
+      if (response.headers.get(TRACE_ID_HEADER) !== this.trace.traceId) return response;
+      const headers = new Headers(response.headers);
+      headers.delete(TRACE_ID_HEADER);
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+    try {
+      const level = response.status >= 500 ? 'error' : response.status >= 400 ? 'warn' : 'info';
+      this.trace.handle().emit(hostWorkbenchPageEnd, {}, {
+        durationMs: Math.max(0, Date.now() - this.trace.startedAt),
+        statusCode: response.status,
+        level,
+      });
+      this.trace.finish(this.telemetry.sink);
+      const flushed = this.telemetry.sink.flush?.().catch(() => undefined);
+      if (flushed) waitUntil?.(flushed);
+      if (response.headers.get(TRACE_ID_HEADER) === this.trace.traceId) return response;
+      const headers = new Headers(response.headers);
+      headers.set(TRACE_ID_HEADER, this.trace.traceId);
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    } catch {
+      // safe: telemetry is best effort; a failing sink must not change the workbench response.
+      return response;
+    }
+  }
+}
+
 export function startHostActionTrace(request: Request, config: IHostConfig): HostActionTrace | undefined {
   if (!config.telemetry || !config.projectId) return undefined;
   const action = trackedAction(request);
@@ -151,12 +210,32 @@ export function startHostActionTrace(request: Request, config: IHostConfig): Hos
   return undefined;
 }
 
+export function startHostWorkbenchTrace(
+  request: Request,
+  config: IHostConfig,
+  options: { readonly startedAt: number; readonly admittedProjectId?: string },
+): HostWorkbenchTrace | undefined {
+  const { startedAt, admittedProjectId } = options;
+  if (!config.telemetry || !config.projectId || request.method !== 'GET') return undefined;
+  const url = new URL(request.url);
+  if (!isEditingSurface(url, config)) return undefined;
+  const path = `/${splitPath(url.pathname).join('/')}`;
+  if (!TRACKED_WORKBENCH_PAGES.has(path)) return undefined;
+  if (admittedProjectId !== config.projectId) return undefined;
+  return new HostWorkbenchTrace(config.telemetry, { projectId: config.projectId, host: url.host }, startedAt);
+}
+
 export function finishRunnerResponse(
   response: Response,
   traceSession: IHostRequestTraceSession,
-  options: { readonly actionTrace?: HostActionTrace; readonly waitUntil?: (work: Promise<unknown>) => void; readonly shared: boolean },
+  options: {
+    readonly actionTrace?: HostActionTrace;
+    readonly workbenchTrace?: HostWorkbenchTrace;
+    readonly waitUntil?: (work: Promise<unknown>) => void;
+    readonly shared: boolean;
+  },
 ): Response {
-  const measured = options.actionTrace?.finish(response, options.waitUntil) ?? response;
+  const measured = (options.actionTrace ?? options.workbenchTrace)?.finish(response, options.waitUntil) ?? response;
   const answered = options.shared ? asShared(measured) : measured;
   traceSession.finish(answered.status, answered);
   const traceId = traceSession.trace?.traceId

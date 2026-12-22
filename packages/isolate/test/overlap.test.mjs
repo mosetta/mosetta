@@ -149,8 +149,9 @@ native('incompatible worker profiles never share or multiply the same key’s sp
   const policy = (_site, _name, req) => ({ warmOverlap: true, group: req.url.endsWith('/other') ? 'other' : 'main' });
   const { pool, send } = setup(t, { processes: 2, policy });
   const primary = await send('first');
-  const spare = await (await send('second', 'overlap-new')).json();
+  // Reserve the second process for its distinct budget profile before adding a spare.
   const other = await send('other');
+  const spare = await (await send('second', 'overlap-new')).json();
   const temporary = await (await send('other', 'overlap-fresh')).json();
   assert.notEqual(temporary.id, spare.id);
   assert.equal(pool.warmIsolateCount, 3);
@@ -191,4 +192,93 @@ test('a broken response reader reports interruption', async () => {
   const result = stream(body, new AbortController().signal, canceled => finished.push(canceled));
   await assert.rejects(result.getReader().read(), /lost/);
   assert.deepEqual(finished, [true]);
+});
+
+native('simultaneous bursts use both processes without creating uncached overlap copies', async t => {
+  const { pool } = setup(t, { processes: 2, perSite: 8, maxActive: 16, maxWarm: 8 });
+  const waves = [];
+  for (let round = 0; round < 3; round++) {
+    const calls = await Promise.all(Array.from({ length: 8 }, async (_, index) => {
+      const request = new Request('https://test.invalid/' + index);
+      const props = { bindings: { READ: { get: () => String(index) } } };
+      const reply = await pool.get(key, () => source).getEntrypoint(undefined, { props }).fetch(request);
+      return { reply, decision: pool.takeAdmission(request) ?? 'primary' };
+    }));
+    const keys = pool.snapshot().workers.map(slot => slot.keys);
+    const decisions = calls.map(call => call.decision);
+    const values = await Promise.all(calls.map(call => call.reply.json()));
+    assert.equal(new Set(values.map(item => item.id)).size, 8);
+    values.forEach((item, index) => {
+      assert.equal(item.value, String(index));
+      assert.deepEqual(item.calls, ['/' + index, 'denied']);
+      if (round) assert.equal(item.prior, 'revoked');
+    });
+    assert.equal(pool.snapshot().active, 0);
+    assert.equal(pool.activeCapabilityCount, 0);
+    waves.push({ keys, decisions });
+  }
+  for (const [round, { keys, decisions }] of waves.entries()) {
+    assert.deepEqual(keys, [4, 4]);
+    assert.equal(decisions.includes('overlap-fresh'), false);
+    assert.equal(decisions.filter(d => d === (round ? 'overlap-reuse' : 'overlap-new')).length, 6);
+  }
+});
+
+native('retire an interrupted metered primary without reusing its outbound ID', async t => {
+  const { pool, send } = setup(t);
+  const first = await (await send('first')).json();
+  const dropped = await send('abandon');
+  await dropped.body.cancel();
+  assert.equal(pool.warmIsolateCount, 0);
+  const second = await (await send('second')).json();
+  assert.notEqual(second.id, first.id);
+  assert.equal(second.prior, null);
+  const current = await send('current');
+  const spare = await (await send('spare', 'overlap-new')).json();
+  await current.body.cancel();
+  const promoted = await (await send('next')).json();
+  assert.equal(promoted.id, spare.id);
+  assert.equal(promoted.prior, 'revoked');
+  assert.deepEqual(promoted.calls, ['/next', 'denied']);
+  assert.equal(pool.slots[0].retired, 2);
+});
+
+native('a draining process keeps its stream, then rotates to serve concurrent calls', async t => {
+  const { pool, send } = setup(t, { processes: 2, maxRequestsPerProcess: 3 });
+  const old = await (await send('first')).json();
+  await (await send('second')).json();
+  const held = await send('third');
+  const next = await send('new');
+  const spare = await send('copy', 'overlap-new');
+  assert.equal(pool.snapshot().rotations, 0);
+  assert.equal((await held.json()).id, old.id);
+  const replacement = await send('replacement');
+  assert.equal(pool.snapshot().rotations, 1);
+  const results = await Promise.all([next.json(), spare.json(), replacement.json()]);
+  assert.deepEqual(results.map(x => x.value), ['new', 'copy', 'replacement']);
+  assert.ok(results.every(x => x.id !== old.id));
+});
+
+native('leave room for a different project and balance sequentially warmed keys', async t => {
+  const { pool, send } = setup(t, { processes: 2, maxWarm: 3, maxActive: 8 });
+  const primary = await send('a');
+  const other = await send('b');
+  const spare = await send('c', 'overlap-new');
+  const extra = await send('d', 'overlap-new');
+  const uncached = await send('e', 'overlap-fresh');
+  assert.deepEqual(pool.snapshot().workers.map(s => s.keys), [2, 2]);
+  for (const name of ['project-a', 'project-b']) {
+    const result = await (await send(name, undefined, { name })).json();
+    assert.equal(result.value, name);
+  }
+  assert.deepEqual(pool.snapshot().workers.map(s => s.keys), [3, 3]);
+  await Promise.all([primary, other, spare, extra, uncached].map(r => r.text()));
+});
+
+native('sequential cold project keys use both available CPUs and keep affinity', async t => {
+  const { pool, send } = setup(t, { processes: 2, policy: () => ({}) });
+  const first = await (await send('a', undefined, { name: 'project-a' })).json();
+  await (await send('b', undefined, { name: 'project-b' })).json();
+  assert.deepEqual(pool.snapshot().workers.map(s => s.keys), [1, 1]);
+  assert.equal((await (await send('again', undefined, { name: 'project-a' })).json()).id, first.id);
 });

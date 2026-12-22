@@ -40,7 +40,7 @@ import { previewNoticePage } from './hostPreviewDoors';
 import type { TKeepAlive } from './hostPreviewDoors';
 import { secretsThrough } from './hostSecrets';
 import { createHostExecution } from './hostActionExecution';
-import { finishRunnerResponse, startHostActionTrace } from './hostActionTelemetry';
+import { finishRunnerResponse, startHostActionTrace, startHostWorkbenchTrace } from './hostActionTelemetry';
 import { isExternalServerAction, startHostRequestTrace } from './hostTelemetry';
 import { asLooked, lookOf, withLook } from './previewOverride';
 import { withDefaultIcon } from './siteIcon';
@@ -141,7 +141,7 @@ async function admitThroughGate(
     readonly run: (inward: Request, executionOverride?: TRequestExecution) => Promise<Response>;
     readonly traceSession: Awaited<ReturnType<typeof startHostRequestTrace>>;
   },
-): Promise<Request | Response> {
+): Promise<{ request: Request; admittedProjectId?: string } | Response> {
   const { run, traceSession } = options;
   const gate = await gateKeeper(request, config, { routedAction: true });
   if (gate.response) {
@@ -157,12 +157,12 @@ async function admitThroughGate(
       return bounded;
     }
     traceSession.trace?.step('request.passed', 'gate');
-    return bounded;
+    return { request: bounded };
   }
   // Await defaults bootstrap (0 ms / 0 SQL once satisfied) to avoid racing /__mosetta__/services on brand-new sites.
   await bootstrapDefaultServices(request, config, run);
   traceSession.trace?.step('request.passed', 'gate');
-  return request;
+  return { request, admittedProjectId: gate.admittedProjectId };
 }
 
 function prepareRunnerInward(
@@ -201,6 +201,7 @@ async function serveThroughRunner(
   },
 ): Promise<Response> {
   const { request, url, config, runner, ctx, execution, run, waitUntil, keepAlive, previewToken } = input;
+  const startedAt = Date.now();
   const actionTrace = startHostActionTrace(request, config);
   const isExternalAction = isExternalServerAction(url.pathname);
   const traceSession = await startHostRequestTrace(request, config, {
@@ -219,7 +220,8 @@ async function serveThroughRunner(
     return look.response;
   }
   const heldPreview = await config.preview?.held() ?? undefined;
-  const inward = prepareRunnerInward(admitted, config, { hasPreview: Boolean(heldPreview), lookKey: look.key });
+  const workbenchTrace = startHostWorkbenchTrace(request, config, { startedAt, admittedProjectId: admitted.admittedProjectId });
+  const inward = prepareRunnerInward(admitted.request, config, { hasPreview: Boolean(heldPreview), lookKey: look.key });
   const dbGrant = config.projectId ? config.databaseGrant?.(config.projectId, ctx) : undefined;
   const actionExecution = actionTrace ? createHostExecution(config, actionTrace) : execution;
   const invokeRunner = (targetRequest: Request): Promise<Response> => runner.fetch(
@@ -228,17 +230,17 @@ async function serveThroughRunner(
       variantSubject: async () => (await config.identity?.caller())?.person.id,
     }, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
     secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution,
-    actionTrace?.factoryTelemetry ?? traceSession.factoryTelemetry,
+    actionTrace?.factoryTelemetry ?? workbenchTrace?.factoryTelemetry ?? traceSession.factoryTelemetry,
   );
   if (isExtensionPointRequest(request, url)) {
     const extResponse = await handleExtensionPointHttp({ request: inward, config, invoke: invokeRunner });
-    const answered = finishRunnerResponse(extResponse, traceSession, { actionTrace, waitUntil, shared: previewToken !== null });
+    const answered = finishRunnerResponse(extResponse, traceSession, { actionTrace, workbenchTrace, waitUntil, shared: previewToken !== null });
     return withServerTiming(answered, timing);
   }
   const runWork = invokeRunner(inward);
   const keepAliveAction = keepActionAlive(request, url, config);
   const response = await (keepAliveAction ? keepAlive(runWork) : runWork);
-  const answered = finishRunnerResponse(response, traceSession, { actionTrace, waitUntil, shared: previewToken !== null });
+  const answered = finishRunnerResponse(response, traceSession, { actionTrace, workbenchTrace, waitUntil, shared: previewToken !== null });
   const editing = isEditingSurface(url, config);
   const enriched = await withSsrMediaDimensions(answered, config.mediaDimensions, editing);
   const finalResponse = look.on ? asLooked(request, enriched, !editing) : enriched;

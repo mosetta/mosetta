@@ -51,6 +51,7 @@ const wantsHtml = (request: Request): boolean => request.method === 'GET' && (re
 export type TVisitor = 'anonymous' | 'not-editor';
 
 export interface IGateKeeperVerdict {
+  readonly admittedProjectId?: string;
   /** the answer to send instead — null lets the request through */
   readonly response: Response | null;
   /** the person, when the request is admitted with one */
@@ -245,7 +246,7 @@ export async function gateKeeper(request: Request, config: TGateConfig, options:
     if (url.pathname.startsWith(ACTIONS_PREFIX)) return { response: null, session, visitor: 'not-editor' };
     return { response: new Response(`${session.login} is not an editor of this project`, { status: 403 }), session };
   }
-  return { response: null, session };
+  return { response: null, session, admittedProjectId: caller!.current.projectId };
 }
 
 /** Remove externally supplied host routing words before FactoryGate makes any routing decision. */
