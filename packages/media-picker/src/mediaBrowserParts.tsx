@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode, RefObject } from 'react';
 import type { TMediaKind } from '@mosetta/content/media';
-import { LoadingSkeleton, Select } from '@mosetta/ui';
+import { Select } from '@mosetta/ui';
 import { MediaCatalog } from './mediaModel';
 import type { IMediaItem } from './mediaModel';
 import { MediaPreview, MediaProblem } from './mediaPreview';
@@ -119,8 +119,8 @@ export function MediaBrowserBody({
       {state.status === 'failed' && <MediaProblem message={state.message}
                                                   retry={onRefresh} />}
       {state.status === 'loading' && state.items.length === 0 && (
-        loadingFallback ?? <LoadingSkeleton variant="card"
-                                            label="Loading project media" />
+        loadingFallback ?? <p className="wb-empty mp-empty"
+                              role="status">Loading project media…</p>
       )}
       {state.status === 'ready' && items.length === 0 && (
         <p className="wb-empty mp-empty"
