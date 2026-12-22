@@ -3,7 +3,7 @@ import type { IProjectMutationAccess } from '@mosetta/identity';
 import { SqlContentManifest, SqlIdentitySessions, SqlResourceReadGuard } from '@mosetta/tenancy';
 import { tileHostOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import { listTraceOf, withReadTimings } from './resourceReadTiming';
+import { listTraceOf, readAdmissionTimer, withReadTimings } from './resourceReadTiming';
 import type { IListTrace, IResourceReadInvocationProps } from '../bridges/internalProps';
 import { requestScopedPermissions } from './content/contentRuntime';
 import { rootResourceRuntime } from './resourceRuntime';
@@ -50,13 +50,17 @@ function readScope<T>(
     context: { readonly projectId: string; readonly listTrace?: IListTrace },
     stage: 'bind' | 'read',
     run: (config: IRootResourceRuntimeConfig) => Promise<T>,
+    signal?: AbortSignal,
   ]
 ): Promise<T> {
-  const [{ withReadDatabase, ...config }, context, stage, run] = args;
-  return withReadDatabase
-    ? withReadDatabase(database => withReadTimings({ ...config, database }, context, stage, run,
-      database === config.database ? 'independent' : 'leased'))
-    : withReadTimings(config, context, stage, run);
+  const [{ withReadDatabase, ...config }, context, stage, run, signal] = args;
+  if (!withReadDatabase) return withReadTimings(config, context, stage, run);
+  const admitted = readAdmissionTimer(config, context, stage);
+  return withReadDatabase(database => {
+    const connection = database === config.database ? 'independent' : 'leased';
+    admitted?.(connection);
+    return withReadTimings({ ...config, database }, context, stage, run, connection);
+  }, signal).finally(() => admitted?.('rejected'));
 }
 
 export async function captureResourceRead(
@@ -205,7 +209,7 @@ export async function resourceReadFetch(
     lane.queued--;
     lane.active++;
     admitted = true;
-    return await readScope(config, props, 'read', (scoped) => resourceReadWithinWindow({ config: scoped, props, request, fetchImpl }));
+    return await readScope(config, props, 'read', (scoped) => resourceReadWithinWindow({ config: scoped, props, request, fetchImpl }), request.signal);
   } finally {
     if (admitted) lane.active--;
     else lane.queued--;

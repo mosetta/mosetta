@@ -244,7 +244,7 @@ describe('action-private resource store reads', () => {
     expect(events).toEqual([]);
     expect(await list(context)).toEqual(expected);
     expect(events.map(event => event.attrs.phase)).toEqual(expect.arrayContaining([
-      'bind.permissions', 'bind.sql.catalogue', 'bind.sql.source', 'bind.sql.session', 'bind.sql.roles',
+      'bind.admission', 'read.admission', 'bind.permissions', 'bind.sql.catalogue', 'bind.sql.source', 'bind.sql.session', 'bind.sql.roles',
       'read.permissions', 'read.sql.catalogue', 'read.sql.entities', 'read.sql.versions', 'read.sql.drafts', 'read.sql.access',
     ]));
     expect(events.every(e => e.name === 'workbench.action.phase' && e.stage === 'action' && e.attrs.actionName === 'listPages'
@@ -254,6 +254,11 @@ describe('action-private resource store reads', () => {
     expect(JSON.stringify(events)).not.toMatch(/SELECT |UPDATE |fixture-secret|hidden|article|read only|resource-blog|identity_sessions/i);
     expect(JSON.stringify(events)).not.toContain(f.program.accessToken);
     expect(JSON.stringify(events)).not.toContain(f.person.id);
+    events.length = 0;
+    const blocked = { ...config, withReadDatabase: () => Promise.reject(new Error('queue full')) };
+    await expect(captureResourceRead(blocked, f.projectId, f.program.accessToken, context)).rejects.toThrow('queue full');
+    expect(events).toHaveLength(1);
+    expect(events[0].attrs).toMatchObject({ phase: 'bind.admission', connection: 'rejected' });
     events.length = 0;
     await withReadTimings(config, { projectId: f.projectId, listTrace: context }, 'bind', async ({ database }) => {
       const query = database.prepare('SELECT ? AS value').bind('sensitive-value');

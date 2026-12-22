@@ -167,7 +167,7 @@ export class VpsDatabaseRegistry {
 
   readonly indexDatabase = (): ISqlDatabase | undefined => this.resourceScope.getStore()?.current;
 
-  readonly withResourceDatabase?: <T>(work: (db: ISqlDatabase) => Promise<T>) => Promise<T>;
+  readonly withResourceDatabase?: <T>(work: (db: ISqlDatabase) => Promise<T>, signal?: AbortSignal) => Promise<T>;
 
   readonly registryRpc: IDatabaseRpc | null;
 
@@ -197,14 +197,14 @@ export class VpsDatabaseRegistry {
       this.registryRpc = strong;
       const role = runtime.embeddedSql!.role;
       if (role === 'primary') {
-        this.withResourceDatabase = work => sql.withResourceDatabase(strong.database, async database => {
+        this.withResourceDatabase = (work, signal) => sql.withResourceDatabase(strong.database, async database => {
           const scope = { current: database === strong.database ? undefined : database };
           try {
             return await this.resourceScope.run(scope, work, database);
           } finally {
             scope.current = undefined;
           }
-        });
+        }, signal);
       }
       const probe = (db: ISqlDatabase) => db.prepare('select 1 as alive').first<{ alive: number }>()
         .then(row => row?.alive === 1, () => false);

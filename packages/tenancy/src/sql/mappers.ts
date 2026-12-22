@@ -39,13 +39,22 @@ export interface IProjectRow {
   retired_palette_versions?: string | null;
 }
 
-export interface IProjectWithPaletteRow extends IProjectRow {
-  palette: string | null;
-  served_by?: string | null;
-  owner_subdomain?: string | null;
+interface IProjectLookupRow extends IProjectRow {
   external_tile_hosts_json?: string | null;
   palette_capabilities_json?: string | null;
   disabled_extensions_json?: string | null;
+}
+
+interface IAttachmentRow {
+  palette: string | null;
+  served_by?: string | null;
+  owner_subdomain?: string | null;
+}
+
+export interface IProjectWithPaletteRow extends IProjectLookupRow, IAttachmentRow {}
+
+export interface IProjectSnapshotRow extends IProjectLookupRow {
+  attachments_json: string;
 }
 
 export interface IUserRow {
@@ -69,10 +78,21 @@ export const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.ready, EXISTS(SEL
 
 export const EXTERNAL_HOSTS_SQL = '(SELECT json_group_array(json_object(\'id\', e.id, \'projectId\', e.project_id, \'url\', e.url, \'label\', e.label, \'allowServerActions\', e.allow_server_actions, \'enabled\', e.enabled, \'createdAt\', e.created_at, \'pin\', json(e.pin_json))) FROM project_external_tile_hosts e WHERE e.project_id = p.id) AS external_tile_hosts_json';
 
-/** A project with the palettes attached to it: one row per palette (or one with none). */
-export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.served_by AS served_by, owner.subdomain AS owner_subdomain, ${EXTERNAL_HOSTS_SQL}, ${PALETTE_POLICIES_SQL}, ${DISABLED_EXTENSIONS_SQL} FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id LEFT JOIN tile_palettes tp ON tp.brand = a.brand LEFT JOIN projects owner ON owner.id = tp.project_id`;
-
 export const PALETTE_ORDER = 'ORDER BY a.attached_at, a.brand';
+
+// Sort before JSON construction so SQLite and D1 agree on both ordering and object encoding.
+const ATTACHMENTS_SQL = `(SELECT json_group_array(json_object(
+  'palette', brand, 'served_by', served_by, 'owner_subdomain', owner_subdomain
+)) FROM (
+  SELECT a.brand, a.served_by, owner.subdomain AS owner_subdomain
+  FROM palette_attachments a
+  LEFT JOIN tile_palettes tp ON tp.brand = a.brand
+  LEFT JOIN projects owner ON owner.id = tp.project_id
+  WHERE a.project_id = p.id ${PALETTE_ORDER}
+)) AS attachments_json`;
+
+/** One snapshot per project. Compute and transfer the project policies once regardless of palette count. */
+export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, ${ATTACHMENTS_SQL}, ${EXTERNAL_HOSTS_SQL}, ${PALETTE_POLICIES_SQL}, ${DISABLED_EXTENSIONS_SQL} FROM projects p`;
 
 /** Pure row-to-domain mappers for `SqlRegistry`. */
 export class SqlRegistryMappers {
@@ -158,9 +178,13 @@ export class SqlRegistryMappers {
     }
   }
 
-  static projectWithPalettes(rows: readonly IProjectWithPaletteRow[]): IProjectRecord | null {
+  static projectWithPalettes(rows: readonly (IProjectWithPaletteRow | IProjectSnapshotRow)[]): IProjectRecord | null {
     if (!rows.length) return null;
-    const attached = rows.filter((row): row is IProjectWithPaletteRow & { palette: string } => Boolean(row.palette));
+    // Existing adapters can also supply the original joined rows, one per attachment.
+    const entries: readonly IAttachmentRow[] = 'attachments_json' in rows[0]
+      ? JSON.parse(rows[0].attachments_json) as IAttachmentRow[]
+      : rows.filter(row => 'palette' in row);
+    const attached = entries.filter((row): row is IAttachmentRow & { palette: string } => Boolean(row.palette));
     const externalTileHosts = SqlRegistryMappers.externalTileHostsOf(rows[0].external_tile_hosts_json);
     const paletteCapabilities = readPalettePolicyRows(rows[0].palette_capabilities_json);
     const disabledExtensions = readDisabledExtensionRows(rows[0].disabled_extensions_json);

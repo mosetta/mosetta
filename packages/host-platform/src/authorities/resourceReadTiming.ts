@@ -50,6 +50,35 @@ function measuredDatabase(db: ISqlDatabase, measure: TMeasure): ISqlDatabase {
   };
 }
 
+/** Time admission separately, including rejected waits that never reach SQL. */
+export function readAdmissionTimer(
+  config: IRootResourceRuntimeConfig,
+  context: { readonly projectId: string; readonly listTrace?: IListTrace },
+  stage: 'bind' | 'read',
+): ((connection: 'leased' | 'independent' | 'rejected') => void) | undefined {
+  const correlation = listTraceOf(context.listTrace);
+  const sink = config.telemetry?.sink;
+  if (!correlation || !sink) return undefined;
+  const { traceId, host, startedAt } = correlation;
+  const offsetMs = Math.max(0, Date.now() - startedAt);
+  const start = performance.now();
+  let emitted = false;
+  return connection => {
+    if (emitted) return;
+    emitted = true;
+    try {
+      const durationMs = Math.max(0, performance.now() - start);
+      const trace = new RequestTrace({ projectId: context.projectId, traceId, host, stage: 'action' }, startedAt);
+      trace.handle().emit(hostWorkbenchActionPhase, {
+        actionName: 'listPages', phase: stage + '.admission', offsetMs, connection,
+      }, { durationMs });
+      trace.finish(sink);
+    } catch {
+      // safe: admission and authorization must not depend on the telemetry sink.
+    }
+  };
+}
+
 export async function withReadTimings<T>(
   ...args: [
     config: IRootResourceRuntimeConfig,

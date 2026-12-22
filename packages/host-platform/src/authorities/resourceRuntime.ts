@@ -9,7 +9,7 @@ import type { ProjectPermissionCatalogues } from '../permissions/projectPermissi
 
 export interface IRootResourceRuntimeConfig {
   /** Optional host-owned connection for one resource operation. No transaction or snapshot across checks. */
-  readonly withReadDatabase?: <T>(work: (database: ISqlDatabase) => Promise<T>) => Promise<T>;
+  readonly withReadDatabase?: <T>(work: (database: ISqlDatabase) => Promise<T>, signal?: AbortSignal) => Promise<T>;
   readonly telemetry?: Pick<IHostTelemetry, 'sink'> | null;
   readonly database: ISqlDatabase;
   readonly ttlMs: number;

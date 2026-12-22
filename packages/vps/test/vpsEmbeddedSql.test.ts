@@ -121,33 +121,30 @@ describe('embedded VPS registry and tenant databases', () => {
     expect(await Promise.all(detached)).toEqual([undefined, undefined]);
   });
 
-  it('uses ordinary primary statements at the resource slot limit and leaves room for writes', async () => {
+  it('waits for a read lease at capacity while allowing registry writes', async () => {
     const { registry } = setup();
     const run = registry.withResourceDatabase!;
     const strong = registry.strongRegistryDb!;
-    let release!: () => void;
-    const wait = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const wait = Promise.withResolvers<void>();
     const readers = Array.from({ length: 4 }, () => run(async db => {
       expect(db).not.toBe(strong);
-      await wait;
+      await wait.promise;
     }));
+    const next = vi.fn((db: typeof strong) => {
+      expect(db).not.toBe(strong);
+      expect(registry.indexDatabase()).toBe(db);
+      return db.prepare('SELECT count(*) AS n FROM writes').first();
+    });
+    const queued = run(next);
     try {
-      await run(async db => {
-        expect(db).toBe(strong);
-        expect(registry.indexDatabase()).toBeUndefined();
-        expect(await db.prepare('SELECT 1 AS n').first()).toEqual({ n: 1 });
-      });
       await strong.batch([strong.prepare('CREATE TABLE writes (n INTEGER)')]);
+      expect(next).not.toHaveBeenCalled();
     } finally {
-      release();
+      wait.resolve();
       await Promise.all(readers);
     }
-    await run(async db => {
-      expect(db).not.toBe(strong);
-      expect(await db.prepare('SELECT count(*) AS n FROM writes').first()).toEqual({ n: 0 });
-    });
+    expect(await queued).toEqual({ n: 0 });
+    expect(next).toHaveBeenCalledTimes(1);
   });
 
   it('uses a replica for ordinary lookups, primary for both strong handles, and the protected tenant path', async () => {

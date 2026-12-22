@@ -1,0 +1,85 @@
+import { VpsStorageError } from './errors';
+
+const SESSION_LIMIT = 8;
+const READ_LIMIT = 4;
+const READ_BACKLOG = 64;
+const READ_WAIT_MS = 2_000;
+const TRANSACTION_BACKLOG = 128;
+
+interface IWaiter {
+  readonly name?: string;
+  readonly enter: () => void;
+}
+
+/** The native server has eight slots across all namespaces. A read leases one for
+ * a single guard phase. Writers and scripts serialize per namespace so competing
+ * BEGIN IMMEDIATE calls cannot starve the committing writer of libuv threads. */
+export class VpsSqlSessions {
+  private readonly writers = new Set<string>();
+
+  private readers = 0;
+
+  private readonly waiting: IWaiter[] = [];
+
+  private available(name?: string): boolean {
+    if (this.writers.size + this.readers >= SESSION_LIMIT) return false;
+    return name === undefined ? this.readers < READ_LIMIT : !this.writers.has(name);
+  }
+
+  private reserve(name?: string): void {
+    if (name === undefined) this.readers++;
+    else this.writers.add(name);
+  }
+
+  private release(name?: string): void {
+    if (name === undefined) this.readers--;
+    else this.writers.delete(name);
+    // Give the released slot to the oldest eligible waiter before yielding.
+    const index = this.waiting.findIndex(next => this.available(next.name));
+    if (index < 0) return;
+    const [next] = this.waiting.splice(index, 1);
+    this.reserve(next.name);
+    next.enter();
+  }
+
+  private enqueue(name?: string, signal?: AbortSignal): Promise<void> {
+    const read = name === undefined;
+    const queued = this.waiting.filter(one => (one.name === undefined) === read).length;
+    if (queued >= (read ? READ_BACKLOG : TRANSACTION_BACKLOG)) throw new VpsStorageError('SQL session queue full');
+    if (!read) return new Promise<void>(enter => this.waiting.push({ name, enter }));
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const waiter: IWaiter = { enter: resolve };
+    const cancel = () => {
+      const index = this.waiting.indexOf(waiter);
+      if (index < 0) return;
+      this.waiting.splice(index, 1);
+      reject(new VpsStorageError('Registry session wait ended'));
+    };
+    const timer = setTimeout(cancel, READ_WAIT_MS);
+    signal?.addEventListener('abort', cancel, { once: true });
+    this.waiting.push(waiter);
+    return promise.finally(() => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+    });
+  }
+
+  async run<T>(name: string | undefined, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) throw new VpsStorageError('Registry session cancelled');
+    if (this.available(name)) this.reserve(name);
+    else {
+      const start = performance.now();
+      await this.enqueue(name, signal);
+      // A handoff can win the race against an abort or a delayed timer.
+      if (signal?.aborted || (name === undefined && performance.now() - start >= READ_WAIT_MS)) {
+        this.release(name);
+        throw new VpsStorageError('Registry session wait ended');
+      }
+    }
+    try {
+      return await work();
+    } finally {
+      this.release(name);
+    }
+  }
+}

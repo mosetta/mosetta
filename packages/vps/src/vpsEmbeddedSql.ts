@@ -5,6 +5,7 @@ import {
 import type { IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration } from '@mosetta/sqlite-http';
 import type { ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 import { VpsStorageError } from './errors';
+import { VpsSqlSessions } from './vpsSqlSessions';
 
 type TValue = null | string | number | bigint | Uint8Array;
 
@@ -186,53 +187,20 @@ class VpsEmbeddedRpc implements IDatabaseRpc {
   }
 }
 
-interface ISessionWaiter {
-  readonly name: string;
-  readonly enter: () => void;
-}
-
-/** One bounded queue per host for the addon's eight session slots. Keep competing
- * BEGIN IMMEDIATE calls out of libuv while a writer on that database needs to commit. */
 export class VpsEmbeddedSql {
-  private readonly active = new Set<string>();
-
-  private readonly waiting: ISessionWaiter[] = [];
+  private readonly sessions = new VpsSqlSessions();
 
   constructor(private readonly server: IVpsEmbeddedSql) {}
 
   open(name: string, primary = false): VpsEmbeddedRpc {
     const handle = primary ? this.server.database(name, { consistency: 'primary' }) : this.server.database(name);
-    return new VpsEmbeddedRpc(handle, operation => this.run(name, operation));
+    return new VpsEmbeddedRpc(handle, operation => this.sessions.run(name, operation));
   }
 
-  /** Only the primary's internal registry uses this path. Keep at least four slots available
-   * to other session users. Under pressure fall back to independent statements without waiting. */
-  withResourceDatabase<T>(fallback: ISqlDatabase, work: (db: ISqlDatabase) => Promise<T>): Promise<T> {
-    if (this.server.role !== 'primary' || this.active.size >= 4 || this.waiting.length) return work(fallback);
-    // '#' cannot occur in a database name. The slot is reserved synchronously by run().
-    let slot = 0;
-    while (this.active.has('#read' + slot)) slot++;
-    return this.run('#read' + slot, () => this.server.database('default', { consistency: 'primary' })
-      .withSession(session => useRegistryConnection(session, work)));
-  }
-
-  private async run<T>(name: string, operation: () => Promise<T>): Promise<T> {
-    if (this.active.size >= 8 || this.active.has(name)) {
-      if (this.waiting.length >= 128) throw new VpsStorageError('SQL session queue full');
-      await new Promise<void>(enter => this.waiting.push({ name, enter }));
-    } else {
-      this.active.add(name);
-    }
-    try {
-      return await operation();
-    } finally {
-      this.active.delete(name);
-      const index = this.waiting.findIndex(next => !this.active.has(next.name));
-      if (index >= 0) {
-        const [next] = this.waiting.splice(index, 1);
-        this.active.add(next.name);
-        next.enter();
-      }
-    }
+  /** One connection per phase, never a snapshot or a transaction across guards. */
+  withResourceDatabase<T>(fallback: ISqlDatabase, work: (db: ISqlDatabase) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (this.server.role !== 'primary') return work(fallback);
+    return this.sessions.run(undefined, () => this.server.database('default', { consistency: 'primary' })
+      .withSession(session => useRegistryConnection(session, work)), signal);
   }
 }
