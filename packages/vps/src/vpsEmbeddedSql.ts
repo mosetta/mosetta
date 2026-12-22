@@ -55,7 +55,7 @@ function result(raw: IResult): IDatabaseQuery {
 
 class EmbeddedStatement implements ISqlStatement {
   constructor(
-    readonly owner: VpsEmbeddedRpc,
+    readonly owner: Pick<VpsEmbeddedRpc, 'single'>,
     readonly sql: string,
     readonly params: readonly TValue[] = [],
   ) {}
@@ -88,6 +88,31 @@ function batchItem({ sql, params }: IDatabaseStatement) {
     throw new SqliteValidationError('Each batch item must contain one statement without transaction control');
   }
   return { sql: commands[0], args: params.map(bind) };
+}
+
+// The native session accepts one statement at a time. Queue siblings started by Promise.all,
+// and drain them before releasing the slot even when one of them rejects. Never BEGIN a
+// transaction here: every follow-up guard must see the most recent committed registry state.
+async function useRegistryConnection<T>(session: ISession, work: (db: ISqlDatabase) => Promise<T>): Promise<T> {
+  let tail = Promise.resolve();
+  let open = true;
+  const owner = {
+    single(sql: string, params: readonly TValue[]) {
+      if (!open) return Promise.reject(new VpsStorageError('Registry connection closed'));
+      const next = tail.then(() => session.execute(sql, params));
+      tail = next.then(() => undefined, () => undefined);
+      return next.then(result);
+    },
+  };
+  try {
+    return await work({
+      prepare: sql => new EmbeddedStatement(owner, sql),
+      batch: () => Promise.reject(new VpsStorageError('Unexpected transaction during resource read')),
+    });
+  } finally {
+    open = false;
+    await tail;
+  }
 }
 
 class VpsEmbeddedRpc implements IDatabaseRpc {
@@ -178,6 +203,17 @@ export class VpsEmbeddedSql {
   open(name: string, primary = false): VpsEmbeddedRpc {
     const handle = primary ? this.server.database(name, { consistency: 'primary' }) : this.server.database(name);
     return new VpsEmbeddedRpc(handle, operation => this.run(name, operation));
+  }
+
+  /** Only the primary's internal registry uses this path. Keep at least four slots available
+   * to other session users. Under pressure fall back to independent statements without waiting. */
+  withResourceDatabase<T>(fallback: ISqlDatabase, work: (db: ISqlDatabase) => Promise<T>): Promise<T> {
+    if (this.server.role !== 'primary' || this.active.size >= 4 || this.waiting.length) return work(fallback);
+    // '#' cannot occur in a database name. The slot is reserved synchronously by run().
+    let slot = 0;
+    while (this.active.has('#read' + slot)) slot++;
+    return this.run('#read' + slot, () => this.server.database('default', { consistency: 'primary' })
+      .withSession(session => useRegistryConnection(session, work)));
   }
 
   private async run<T>(name: string, operation: () => Promise<T>): Promise<T> {

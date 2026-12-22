@@ -78,6 +78,56 @@ function setup(role: 'primary' | 'worker' = 'primary') {
 }
 
 describe('embedded VPS registry and tenant databases', () => {
+  it('leases one connection per resource step, sees live changes and discards state even on failure', async () => {
+    const { registry } = setup();
+    expect(setup('worker').registry.withResourceDatabase).toBeUndefined();
+    const run = registry.withResourceDatabase!;
+    const strong = registry.strongRegistryDb!;
+    await strong.prepare('CREATE TABLE rights (revision INTEGER)').run();
+    await strong.prepare('INSERT INTO rights VALUES (1)').run();
+    const later = await run(async db => {
+      await db.prepare('CREATE TEMP TABLE local_state (n INTEGER)').run();
+      const read = db.prepare('SELECT revision FROM rights');
+      expect(await read.first()).toEqual({ revision: 1 });
+      await strong.prepare('UPDATE rights SET revision=2').run();
+      const pair = await Promise.all([read.first(), db.prepare('SELECT count(*) AS n FROM local_state').first()]);
+      expect(pair).toEqual([{ revision: 2 }, { n: 0 }]);
+      return read;
+    });
+    await expect(later.first()).rejects.toThrow(/closed/);
+    await expect(run(db => db.prepare('SELECT * FROM local_state').all())).rejects.toThrow(/no such table/);
+    await expect(run(db => db.batch([]))).rejects.toThrow(/Unexpected transaction/);
+    await expect(run(db => db.prepare('SELECT revision FROM rights').first())).resolves.toEqual({ revision: 2 });
+  });
+
+  it('uses ordinary primary statements at the resource slot limit and leaves room for writes', async () => {
+    const { registry } = setup();
+    const run = registry.withResourceDatabase!;
+    const strong = registry.strongRegistryDb!;
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const readers = Array.from({ length: 4 }, () => run(async db => {
+      expect(db).not.toBe(strong);
+      await wait;
+    }));
+    try {
+      await run(async db => {
+        expect(db).toBe(strong);
+        expect(await db.prepare('SELECT 1 AS n').first()).toEqual({ n: 1 });
+      });
+      await strong.batch([strong.prepare('CREATE TABLE writes (n INTEGER)')]);
+    } finally {
+      release();
+      await Promise.all(readers);
+    }
+    await run(async db => {
+      expect(db).not.toBe(strong);
+      expect(await db.prepare('SELECT count(*) AS n FROM writes').first()).toEqual({ n: 0 });
+    });
+  });
+
   it('uses a replica for ordinary lookups, primary for both strong handles, and the protected tenant path', async () => {
     const { registry, http, server } = setup('worker');
     const local = registry.registryDb!;

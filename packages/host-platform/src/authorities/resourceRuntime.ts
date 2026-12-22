@@ -8,6 +8,8 @@ import type { IHostTelemetry } from '../host/hostConfigTypes';
 import type { ProjectPermissionCatalogues } from '../permissions/projectPermissions';
 
 export interface IRootResourceRuntimeConfig {
+  /** Optional host-owned connection for one resource operation. No transaction or snapshot across checks. */
+  readonly withReadDatabase?: <T>(work: (database: ISqlDatabase) => Promise<T>) => Promise<T>;
   readonly telemetry?: Pick<IHostTelemetry, 'sink'> | null;
   readonly database: ISqlDatabase;
   readonly ttlMs: number;

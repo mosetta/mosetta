@@ -43,12 +43,27 @@ interface IParsedResourceReadInput {
 const readLanes = new Map<string, IReadLane>();
 const invocationWindows = new Map<string, IResolvedInvocationWindow>();
 
+// A capture and a later read always have independent lifetimes, even on hosts with a connection lease.
+function readScope<T>(
+  ...args: [
+    config: IRootResourceRuntimeConfig,
+    context: { readonly projectId: string; readonly listTrace?: IListTrace },
+    stage: 'bind' | 'read',
+    run: (config: IRootResourceRuntimeConfig) => Promise<T>,
+  ]
+): Promise<T> {
+  const [{ withReadDatabase, ...config }, context, stage, run] = args;
+  return withReadDatabase
+    ? withReadDatabase(database => withReadTimings({ ...config, database }, context, stage, run))
+    : withReadTimings(config, context, stage, run);
+}
+
 export async function captureResourceRead(
   ...args: [config: IRootResourceRuntimeConfig, projectId: string, originalPass: string, trace?: IListTrace]
 ): Promise<IResourceReadInvocationProps> {
   const [config, projectId, originalPass, trace] = args;
   const listTrace = listTraceOf(trace);
-  return withReadTimings(config, { projectId, listTrace }, 'bind', async (scoped) => {
+  return readScope(config, { projectId, listTrace }, 'bind', async (scoped) => {
     const runtime = await rootResourceRuntime(scoped, projectId, originalPass);
     const proof = await scoped.verifier.verify(originalPass);
     const original = await runtime.current.readForMutation(proof, projectId);
@@ -189,7 +204,7 @@ export async function resourceReadFetch(
     lane.queued--;
     lane.active++;
     admitted = true;
-    return await withReadTimings(config, props, 'read', (scoped) => resourceReadWithinWindow({ config: scoped, props, request, fetchImpl }));
+    return await readScope(config, props, 'read', (scoped) => resourceReadWithinWindow({ config: scoped, props, request, fetchImpl }));
   } finally {
     if (admitted) lane.active--;
     else lane.queued--;

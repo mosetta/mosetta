@@ -160,6 +160,8 @@ export class VpsDatabaseRegistry {
   /** Strongly-consistent primary registry SQL handle used for auth, revocations, and control-plane mutations. */
   readonly strongRegistryDb: ISqlDatabase | null;
 
+  readonly withResourceDatabase?: <T>(work: (db: ISqlDatabase) => Promise<T>) => Promise<T>;
+
   readonly registryRpc: IDatabaseRpc | null;
 
   /** Coalesce probes so a disconnected primary cannot exhaust the replica's query slots. */
@@ -187,6 +189,7 @@ export class VpsDatabaseRegistry {
       this.strongRegistryDb = strong.database;
       this.registryRpc = strong;
       const role = runtime.embeddedSql!.role;
+      if (role === 'primary') this.withResourceDatabase = work => sql.withResourceDatabase(strong.database, work);
       const probe = (db: ISqlDatabase) => db.prepare('select 1 as alive').first<{ alive: number }>()
         .then(row => row?.alive === 1, () => false);
       const health = async () => {

@@ -210,9 +210,10 @@ export class VpsPlatformAuthorities {
     });
   };
 
-  readonly resourceReadConfigOf = (): ReturnType<typeof portablePlatformResourceReadConfig> => (
-    portablePlatformResourceReadConfig(this.authorityCtx(this.platformConfigOf()))
-  );
+  readonly resourceReadConfigOf = (): ReturnType<typeof portablePlatformResourceReadConfig> => ({
+    ...portablePlatformResourceReadConfig(this.authorityCtx(this.platformConfigOf())),
+    withReadDatabase: this.opts.db.withResourceDatabase,
+  });
 
   readonly previewConfigOf = (): ReturnType<typeof portablePlatformPreviewConfigOf> => (
     portablePlatformPreviewConfigOf(

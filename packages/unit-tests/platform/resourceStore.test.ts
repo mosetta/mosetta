@@ -657,6 +657,28 @@ describe('native Root resource read window restoration', () => {
 describe('new native Root managed read operations', () => {
   const request = () => new Request('https://managed-store.internal/get', { method: 'POST', body: JSON.stringify({ providerKey: 'host', key: COMMON_DRAFT, etag: null }) });
 
+  it('uses separate host connections for binding and reading and observes revocation between them', async () => {
+    const f = await fixture();
+    const connections: ISqlDatabase[] = [];
+    const config = {
+      ...f.runtimeConfig,
+      database: { ...f.sql, prepare: () => {
+        throw new Error('Unscoped read');
+      } },
+      withReadDatabase: <T>(work: (db: ISqlDatabase) => Promise<T>) => {
+        const db = sqlOf(f.db);
+        connections.push(db);
+        return work(db);
+      },
+    };
+    const props = await captureResourceRead(config, f.projectId, f.program.accessToken);
+    const proof = await f.verifier.verify(f.program.accessToken);
+    await f.sessions.revoke(proof.sessionId, proof.personId, Math.floor(Date.now() / 1000));
+    await expect(resourceReadFetch(config, props, request(), f.fetchImpl)).rejects.toMatchObject({ code: 'INVALID_PASS' });
+    expect(new Set(connections).size).toBe(2);
+    expect(f.requests).toEqual([]);
+  });
+
   it('starts a new authoritative read after an earlier operation window expired without extending an in-flight lease', async () => {
     const f = await fixture();
     const props = await captureResourceRead(f.runtimeConfig, f.projectId, f.program.accessToken);
