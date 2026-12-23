@@ -44,6 +44,8 @@ interface IFamilyRow extends ISessionRow {
 
 /** One authoritative transaction rotates refresh or revokes the family on reuse. */
 export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
+  static readonly sessionStatement = 'SELECT * FROM identity_sessions WHERE id = ?';
+
   static readonly familyStatement = `WITH RECURSIVE chain AS (
  SELECT g.*, 0 AS depth FROM identity_grants g WHERE g.id = ?
  UNION ALL
@@ -170,7 +172,7 @@ FROM identity_sessions s LEFT JOIN chain g ON 1 = 1 WHERE s.id = ?`;
 
   async read(id: string): Promise<IIdentitySession | null> {
     try {
-      const row = await this.db.prepare('SELECT * FROM identity_sessions WHERE id = ?').bind(id).first<ISessionRow>();
+      const row = await this.db.prepare(SqlIdentitySessions.sessionStatement).bind(id).first<ISessionRow>();
       return row ? SqlIdentitySessions.session(row) : null;
     } catch {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
@@ -182,9 +184,12 @@ FROM identity_sessions s LEFT JOIN chain g ON 1 = 1 WHERE s.id = ?`;
     readonly grants: readonly (IIdentityGrant | null)[];
   }> {
     try {
+      // A browser proof has no grant leaf. Read the live session once, including
+      // kind, expiry and revocation, without constructing an empty grant chain.
+      if (leafGrantId === undefined) return { session: await this.read(sessionId), grants: [] };
       // Nine rows match CurrentIdentity's bound. Its unchanged traversal rejects cycles,
       // missing parents and truncated chains; SQL never filters malformed or revoked rows.
-      const rows = await this.db.prepare(SqlIdentitySessions.familyStatement).bind(leafGrantId ?? null, sessionId).all<IFamilyRow>();
+      const rows = await this.db.prepare(SqlIdentitySessions.familyStatement).bind(leafGrantId, sessionId).all<IFamilyRow>();
       return { session: rows.results.length ? SqlIdentitySessions.session(rows.results[0]) : null,
         grants: rows.results.filter((row) => row.family_id !== null).map((row) => SqlIdentitySessions.grantRecord({
           id: row.family_id!, person_id: row.family_person_id, session_id: row.family_session_id, kind: row.family_kind,

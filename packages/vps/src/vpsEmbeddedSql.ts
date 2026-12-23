@@ -135,7 +135,9 @@ interface IRegistryReads {
 // Authentication calls use independent autocommit statements. A slow role
 // expansion must not block the ordered queue of browser and project lookups.
 function authorizationRead(sql: string, params: readonly TValue[]): boolean {
-  if (sql === SqlRegistry.userStatement) return params.length === 1 && typeof params[0] === 'string';
+  if (sql === SqlRegistry.userStatement || sql === SqlIdentitySessions.sessionStatement) {
+    return params.length === 1 && typeof params[0] === 'string';
+  }
   if (params.length !== 2 || typeof params[1] !== 'string') return false;
   if (sql === SqlIdentitySessions.familyStatement) return params[0] === null || typeof params[0] === 'string';
   return sql === SqlProjectRoleStore.snapshotStatement && typeof params[0] === 'string';

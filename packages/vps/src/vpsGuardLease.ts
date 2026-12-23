@@ -12,9 +12,10 @@ type TSession = Pick<THandle, 'execute'> & {
 };
 
 const GUARD_READS = new Set([
-  SqlIdentitySessions.familyStatement, SqlProjectRoleStore.snapshotStatement, SqlRegistry.userStatement,
+  SqlIdentitySessions.sessionStatement, SqlIdentitySessions.familyStatement, SqlProjectRoleStore.snapshotStatement, SqlRegistry.userStatement,
   SqlProjectResourceCatalogues.currentStatement, SqlProjectResourceCatalogues.sourceStatement,
-  SqlResourceReadGuard.batchStatement, VpsPermissionIndexes.matchStatement, ...SqlContentManifest.entityStatements,
+  SqlResourceReadGuard.batchStatement, SqlResourceReadGuard.sessionBatchStatement,
+  VpsPermissionIndexes.matchStatement, ...SqlContentManifest.entityStatements,
 ]);
 const MAX_PHASES = 32;
 const MAX_AGE_MS = 250;

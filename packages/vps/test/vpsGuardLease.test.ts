@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SqlIdentitySessions } from '@mosetta/tenancy';
+import { SqlIdentitySessions, SqlResourceReadGuard } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { VpsEmbeddedSql } from '../src/vpsEmbeddedSql';
 import type { IVpsEmbeddedSql } from '../src/vpsEmbeddedSql';
@@ -68,6 +68,18 @@ describe('exclusive guard sessions', () => {
     await vi.advanceTimersByTimeAsync(36);
     expect(active()).toBe(0);
     expect(await run(read)).toEqual({ n: 2 });
+    await vi.runAllTimersAsync();
+  });
+
+  it('retains the session only for exact, trusted browser and ownership reads', async () => {
+    vi.useFakeTimers();
+    const { run, calls, active } = setup();
+    const batch = SqlResourceReadGuard.sessionBatchStatement;
+    await run(db => db.prepare(SqlIdentitySessions.sessionStatement).bind('sid').first());
+    await run(db => db.prepare(batch).bind('{}', '[]', '', '{}').all());
+    await run(db => db.prepare(batch + ' ').bind('{}', '[]', '', '{}').all());
+    expect(calls.map(([id]) => id)).toEqual([1, 1, 2]);
+    expect(active()).toBe(0);
     await vi.runAllTimersAsync();
   });
 

@@ -326,6 +326,9 @@ it('leases exact primary authorization reads only, keeps nested calls independen
   await root.query(SqlRegistry.userStatement, ['user']);
   await replica.sql.open('default', true).database.prepare(SqlRegistry.userStatement).bind('u').first();
   await sql.open('app-author').database.prepare(SqlRegistry.userStatement).bind('u').first();
+  await reads.prepare(SqlIdentitySessions.sessionStatement).bind(42).first();
+  await reads.prepare(SqlIdentitySessions.sessionStatement).bind('sid', 'extra').first();
+  await reads.prepare(SqlIdentitySessions.sessionStatement + ' ').bind('sid').first();
   await reads.prepare(SqlIdentitySessions.familyStatement).bind(null, 42).all();
   await reads.prepare(SqlIdentitySessions.familyStatement).bind('g').all();
   await reads.prepare(SqlProjectRoleStore.snapshotStatement + ' ').bind('[]', 'p').all();
@@ -334,6 +337,10 @@ it('leases exact primary authorization reads only, keeps nested calls independen
   await reads.prepare(VpsPermissionIndexes.matchStatement).bind(1).first();
   expect(sessions).toEqual([]);
   expect(replica.sessions).toEqual([]);
+  const session = reads.prepare(SqlIdentitySessions.sessionStatement).bind('sid');
+  const originalSession = await session.first();
+  expect(await session.first()).not.toEqual(originalSession);
+  expect(sessions).toEqual(['default']);
   const statement = reads.prepare(SqlIdentitySessions.familyStatement).bind(null, 'sid');
   const first = await statement.first();
   await reads.prepare(SqlIdentitySessions.familyStatement).bind('g', 'sid').first();

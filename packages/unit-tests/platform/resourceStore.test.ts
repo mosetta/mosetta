@@ -1,3 +1,4 @@
+import { AccessPolicy } from '../../identity/src/authorization/policy';
 import { TraceIdGenerator } from '@mosetta/telemetry-core';
 import type { ITelemetryEvent } from '@mosetta/telemetry-core';
 import { withReadTimings } from '../../host-platform/src/authorities/resourceReadTiming';
@@ -402,6 +403,26 @@ describe('action-private resource store reads', () => {
     expect(f.requests).toEqual([]);
     await (await f.mutate('move')).complete();
     expect(await (await list('pages')).json()).toEqual({ pages: [] });
+  });
+
+  it('checks each scope once per list and rechecks each distinct ownership even within an allowed scope', async () => {
+    const f = await fixture(1000);
+    const authority = await FixedCredentialStoreReadAuthority.bind(f.projectId, f.program.accessToken,
+      f.verifier, f.current, f.primary, new CurrentIdentity(f.sessions, f.sessions));
+    const [article, blog] = await f.primary.list(f.projectId, 'pages');
+    const [card] = await f.primary.list(f.projectId, 'prefabs');
+    const stale = { ...card, accessVersion: card.accessVersion + 1 };
+    const held = [article, blog, stale, { ...article, projectId: 'foreign' }, { ...blog, resourceId: 'unlisted' }];
+    const can = vi.spyOn(AccessPolicy.prototype, 'can');
+    const confirm = vi.spyOn(f.primary, 'confirmBatch');
+    expect(await authority.confirmReadableBatch(held)).toEqual(new Set([article.resourceId]));
+    expect(can.mock.calls.map(([, op, scope]) => [op, scope])).toEqual([['content.read', 'common'], ['content.read', f.blog.scope.id]]);
+    expect(confirm.mock.calls[0][0]).toEqual([article, stale]);
+    can.mockClear();
+    await (await f.mutate('move')).complete();
+    expect(await authority.confirmReadableBatch([article, card])).toEqual(new Set([card.resourceId]));
+    expect(can).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[1][0]).toEqual([article, card]);
   });
 
   it('lists multiple resources within the unchanged original window in stable ownership order with zero R2 calls', async () => {

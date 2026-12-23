@@ -8,15 +8,14 @@ import {
   RESOURCE_AUTHORITY_JOINS,
   RESOURCE_CURRENT_GUARD,
   RESOURCE_FAMILY_GUARD,
+  RESOURCE_SESSION_CTE,
+  RESOURCE_SESSION_MATCH,
 } from './reserveSql';
 
 const CONFIRM_BATCH_CHUNK_SIZE = 200;
 
-/** Private primary reads only. Never expose this SQL adapter or its authority input to an app. */
-export class SqlResourceReadGuard {
-  static readonly batchStatement = `${RESOURCE_AUTHORITY_CTE}SELECT r.resource_id
-FROM input i, clock t, json_each(i.intent) e
-JOIN resource_ownership r
+// Only these terms vary by resource. Keep them identical for both proof kinds.
+const MATCH_OWNERSHIP = `JOIN resource_ownership r
   ON r.project_id = json_extract(e.value, '$.projectId')
  AND r.resource_id = json_extract(e.value, '$.resourceId')
  AND r.kind = json_extract(e.value, '$.kind')
@@ -25,7 +24,24 @@ JOIN resource_ownership r
  AND r.access_version = json_extract(e.value, '$.accessVersion')
  AND r.scope_id = json_extract(e.value, '$.scopeId')
  AND r.state = 'live'
-${RESOURCE_AUTHORITY_JOINS}WHERE (1 = 1 ${RESOURCE_CURRENT_GUARD}) AND (1 = 1 ${RESOURCE_FAMILY_GUARD})`;
+`;
+
+/** Private primary reads only. Never expose this SQL adapter or its authority input to an app. */
+export class SqlResourceReadGuard {
+  static readonly batchStatement = `${RESOURCE_AUTHORITY_CTE}SELECT r.resource_id
+FROM input i, clock t, json_each(i.intent) e
+${MATCH_OWNERSHIP}${RESOURCE_AUTHORITY_JOINS}WHERE (1 = 1 ${RESOURCE_CURRENT_GUARD}) AND (1 = 1 ${RESOURCE_FAMILY_GUARD})`;
+
+  // Evaluate shared fences once per distinct project inside the same SQL snapshot.
+  // A session proof still needs a live, grant-free session on the primary.
+  static readonly sessionBatchStatement = `${RESOURCE_SESSION_CTE},
+eligible AS MATERIALIZED (
+ SELECT r.project_id FROM input i, clock t,
+ (SELECT DISTINCT json_extract(value, '$.projectId') AS project_id FROM input, json_each(input.intent)) r
+ ${RESOURCE_AUTHORITY_JOINS}WHERE (1 = 1 ${RESOURCE_CURRENT_GUARD}) AND ${RESOURCE_SESSION_MATCH}
+)
+SELECT r.resource_id FROM input i, json_each(i.intent) e
+${MATCH_OWNERSHIP}JOIN eligible a ON a.project_id = r.project_id`;
 
   constructor(private readonly db: ISqlDatabase, private readonly sourcePolicy?: () => Promise<IResourceSourcePolicy>) {}
 
@@ -81,10 +97,11 @@ ${RESOURCE_CURRENT_GUARD}${RESOURCE_FAMILY_GUARD}`).bind(JSON.stringify(authorit
     const authority = this.sourcePolicy ? { ...check, sourcePolicy: await this.sourcePolicy() } : check;
     const authorityJson = JSON.stringify(authority);
     const proofJson = JSON.stringify(check.proof);
+    const statement = check.proof.kind === 'session' ? SqlResourceReadGuard.sessionBatchStatement : SqlResourceReadGuard.batchStatement;
     const allowed = new Set<string>();
     for (let offset = 0; offset < liveCandidates.length; offset += CONFIRM_BATCH_CHUNK_SIZE) {
       const chunk = liveCandidates.slice(offset, offset + CONFIRM_BATCH_CHUNK_SIZE);
-      const { results } = await this.db.prepare(SqlResourceReadGuard.batchStatement)
+      const { results } = await this.db.prepare(statement)
         .bind(authorityJson, JSON.stringify(chunk), '', proofJson)
         .all<{ resource_id: string }>();
       for (const row of results) allowed.add(row.resource_id);
