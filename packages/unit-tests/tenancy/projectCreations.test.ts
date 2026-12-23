@@ -140,4 +140,28 @@ describe('Primary project allocation and retained bootstrap claims', ()=>{
     expect(await f.registry.byId(intent.project.id)).toMatchObject({ status: 'deleted', ready: false });
     expect(await f.ledger().quota(1)).toEqual({ owned: 1, limit: 2 });
   });
+  it('inherits template palette_attachments atomically during allocation without breaking source_generation=2', async () => {
+    const f = await creationFixture();
+    f.db.prepare('INSERT INTO projects(id,subdomain,namespace,status,ready,mode,storage_bucket,storage_prefix,created_at) VALUES(\'p-editor\',\'editor\',\'editor\',\'active\',1,\'shared\',\'b\',\'projects/p-editor/\',\'2026-01-01T00:00:00Z\')').run();
+    f.db.prepare('INSERT INTO projects(id,subdomain,namespace,status,ready,mode,storage_bucket,storage_prefix,created_at) VALUES(\'p-uikit\',\'ui-kit\',\'ui-kit\',\'active\',1,\'shared\',\'b\',\'projects/p-uikit/\',\'2026-01-01T00:00:00Z\')').run();
+    f.db.prepare('INSERT INTO tile_palettes(brand,project_id,created_at) VALUES(\'@mosetta/editor\',\'p-editor\',\'2026-01-01T00:00:00Z\')').run();
+    f.db.prepare('INSERT INTO tile_palettes(brand,project_id,created_at) VALUES(\'@mosetta/ui-kit-react\',\'p-uikit\',\'2026-01-01T00:00:00Z\')').run();
+    f.db.prepare('INSERT INTO palette_attachments(project_id,brand,attached_at,served_by) VALUES(?,\'@mosetta/editor\',\'2026-01-01T00:00:00Z\',\'editor\')').run(f.projectId);
+    f.db.prepare('INSERT INTO palette_attachments(project_id,brand,attached_at,served_by) VALUES(?,\'@mosetta/ui-kit-react\',\'2026-01-01T00:00:00Z\',\'ui-kit\')').run(f.projectId);
+    const store = f.ledger();
+    const intent = await f.intent('decentralized');
+    const allocated = await store.allocate(intent);
+    expect(allocated.ok).toBe(true);
+    if (!allocated.ok) throw new Error('allocation');
+    expect(await f.catalogue.source(intent.project.id)).toMatchObject({ sourceKey: intent.sourceKey, sourceGeneration: 2 });
+    const attached = f.db.prepare('SELECT brand, served_by FROM palette_attachments WHERE project_id=? ORDER BY brand').all(intent.project.id);
+    expect(attached).toEqual([
+      { brand: '@mosetta/editor', served_by: 'editor' },
+      { brand: '@mosetta/ui-kit-react', served_by: 'ui-kit' },
+    ]);
+    await store.sealTemplate(allocated.handle, [], 'a'.repeat(64));
+    await store.complete(allocated.handle);
+    const created = await f.registry.byId(intent.project.id);
+    expect(created).toMatchObject({ ready: true, palettes: ['@mosetta/editor', '@mosetta/ui-kit-react'], paletteOwners: { '@mosetta/editor': 'editor', '@mosetta/ui-kit-react': 'ui-kit' } });
+  });
 });

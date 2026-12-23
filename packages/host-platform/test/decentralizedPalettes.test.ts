@@ -305,7 +305,13 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
     const applied = await migratePaletteProjectsInSql(db, { domain: 'mosetta.link', ownerUserIds: ['owner-andrey'], apply: true });
     expect(applied.projectsCreated).toEqual(['editor', 'media', 'experiments', 'telemetry', 'forge', 'ui-kit', 'blog-kit', 'i18n-kit']);
     expect(applied.templateAttachmentsAdded.map((item) => item.palette)).toEqual(['@mosetta/editor', '@mosetta/ui-kit-react']);
-    expect(applied.capabilitiesMigrated).toEqual([{ projectId: 'p-site', palette: '@mosetta/telemetry', fromSource: 'host', toSource: 'telemetry' }]);
+    expect(applied.capabilitiesMigrated).toEqual(expect.arrayContaining([
+      { projectId: 'p-site', palette: '@mosetta/telemetry', fromSource: 'host', toSource: 'telemetry' },
+      expect.objectContaining({ palette: '@mosetta/telemetry', fromSource: 'self', toSource: 'telemetry' }),
+      expect.objectContaining({ palette: '@mosetta/forge', fromSource: 'self', toSource: 'forge' }),
+    ]));
+    const editorOwnerRole = sqlite.prepare('SELECT allowances FROM project_roles WHERE id = \'owner\' AND project_id = (SELECT id FROM projects WHERE subdomain = \'editor\')').get() as { allowances: string };
+    expect(JSON.parse(editorOwnerRole.allowances)).toEqual([{ permission: '*', scopeId: '*' }]);
 
     // Re-running is 100% idempotent.
     const repeat = await migratePaletteProjectsInSql(db, { domain: 'mosetta.link', ownerUserIds: ['owner-andrey'], apply: true });

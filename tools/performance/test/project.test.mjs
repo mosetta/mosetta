@@ -25,6 +25,7 @@ function mockStage(t) {
         return Response.json({ ok: true });
       case '/e2e/sign-in':
         return Response.json({ ok: true, personId: state.owner, expiresAt: state.expiresAt });
+      case '/projects/editor/index.json':
       case '/projects/platform/index.json':
         return Response.json({ palettes: { '@mosetta/editor': { latest: '1.2.3' } } });
       case '/workbench':

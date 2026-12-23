@@ -34,10 +34,17 @@ async function siteJson(context, origin, path, input, method = 'POST') {
 export async function memoryModule(env) {
   const code = new URL(env.frontOrigin);
   code.hostname = `code.${code.hostname}`;
-  const response = await fetch(new URL('/projects/platform/index.json', code), { signal: AbortSignal.timeout(20_000) });
-  expect(response.status, 'public platform code catalog').toBe(200);
-  const index = await response.json();
-  const version = index.palettes['@mosetta/editor'].latest;
+  let version = null;
+  for (const catalogPath of ['/projects/editor/index.json', '/projects/platform/index.json']) {
+    const response = await fetch(new URL(catalogPath, code), { signal: AbortSignal.timeout(20_000) });
+    if (response.status !== 200) continue;
+    const index = await response.json();
+    const candidate = index?.palettes?.['@mosetta/editor']?.latest;
+    if (typeof candidate === 'string' && /^\d+\.\d+\.\d+/.test(candidate)) {
+      version = candidate;
+      break;
+    }
+  }
   expect(version, 'released editor palette').toMatch(/^\d+\.\d+\.\d+/);
   return `/api/server-action/@mosetta/editor@${version}/memory/server`;
 }

@@ -42,13 +42,18 @@ async function signIn(client, lease, expectedOwner) {
 }
 
 async function editorRelease(client) {
-  const response = await client.request(code + '/projects/platform/index.json', { useJar: false });
-  if (response.status !== 200) throw new Error('Platform index unavailable (HTTP ' + response.status + ')');
-  const version = JSON.parse(response.text).palettes?.['@mosetta/editor']?.latest;
-  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version)) {
-    throw new Error('Missing editor release in the platform catalog');
+  let lastStatus = 0;
+  for (const catalogPath of ['/projects/editor/index.json', '/projects/platform/index.json']) {
+    const response = await client.request(code + catalogPath, { useJar: false });
+    lastStatus = response.status;
+    if (response.status !== 200) continue;
+    const version = JSON.parse(response.text).palettes?.['@mosetta/editor']?.latest;
+    if (typeof version === 'string' && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version)) {
+      return version;
+    }
   }
-  return version;
+  if (lastStatus !== 200) throw new Error('Platform index unavailable (HTTP ' + lastStatus + ')');
+  throw new Error('Missing editor release in the platform catalog');
 }
 
 function measured({ status, serverTiming, text, durationMs }, valid) {

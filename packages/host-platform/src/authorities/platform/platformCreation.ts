@@ -142,9 +142,15 @@ export class PortableRootProjectCreation {
         this.runtime.configurationId === 'mosetta-template-v1' ? WORKBENCH_OPTIONAL_TEMPLATE_PAGES : undefined);
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
+    const templatePalettes = template.source.project.palettes ?? [];
+    const templateServedPalettes = template.source.project.servedPalettes ?? [];
+    const templatePaletteOwners = template.source.project.paletteOwners;
     const project: IProjectRecord = {
       id, namespace: wanted.subdomain, subdomain: wanted.subdomain, status: 'active', ready: false, mode: 'shared',
       storage: { bucket: this.runtime.storageBucket, prefix: projectPrefix(id) }, createdAt,
+      ...(templatePalettes.length ? { palettes: [...templatePalettes] } : {}),
+      ...(templateServedPalettes.length ? { servedPalettes: [...templateServedPalettes] } : {}),
+      ...(templatePaletteOwners && Object.keys(templatePaletteOwners).length ? { paletteOwners: { ...templatePaletteOwners } } : {}),
     };
     const mediaBinding = await this.runtime.createMediaBinding(project, this.runtime.providers(project));
     const sourceKey = await ProjectCataloguePolicy.hash(canonicalJson([

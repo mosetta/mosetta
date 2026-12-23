@@ -122,7 +122,10 @@ export class SqlProjectCreations {
         this.db.prepare(`INSERT INTO project_roles(project_id,id,title,allowances,includes) SELECT ?,'owner','Owner',?,'[]' WHERE ${own}`)
           .bind(p.id, JSON.stringify(ownerRole.allowances), ...ownValues),
         this.db.prepare(`INSERT INTO grants(project_id,user_id,role_id) SELECT ?,?,'owner' WHERE ${own}`).bind(p.id, actor.proof.personId, ...ownValues),
-        this.db.prepare(`UPDATE project_resource_catalogues SET source_key=?,source_generation=2 WHERE project_id=? AND source_key IS NULL AND source_generation=1 AND ${own}`)
+        this.db.prepare(`INSERT INTO palette_attachments(project_id,brand,attached_at,served_by)
+          SELECT ?,a.brand,?,a.served_by FROM palette_attachments a WHERE a.project_id=? AND ${own}`)
+          .bind(p.id, p.createdAt, intent.template.source.project.id, ...ownValues),
+        this.db.prepare(`UPDATE project_resource_catalogues SET source_key=?,source_generation=2 WHERE project_id=? AND source_key IS NULL AND source_generation>=1 AND ${own}`)
           .bind(intent.sourceKey, p.id, ...ownValues),
         this.db.prepare(`INSERT INTO project_media_storage_bindings(${MEDIA_BINDING_COLUMNS},created_at_ms) SELECT ?,?,?,?,?,?,?,?,?,?,${RESOURCE_SQL_NOW} WHERE ${own}`)
           .bind(...mediaBindingValues(intent.mediaBinding), ...ownValues),

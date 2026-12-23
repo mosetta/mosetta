@@ -29,9 +29,14 @@ const PALETTE_OWNER_BY_BRAND = new Map(
 const DEFAULT_OWNER_ROLE = {
   id: 'owner',
   title: 'Owner',
-  allowances: JSON.stringify([{ scope: '*', permission: '*' }]),
+  allowances: JSON.stringify([{ permission: '*', scopeId: '*' }]),
   includes: JSON.stringify([]),
 };
+
+const SELF_OUTBOUND_PALETTES = new Map([
+  ['telemetry', { palette: '@mosetta/telemetry', version: '0.1.4' }],
+  ['forge', { palette: '@mosetta/forge', version: '0.0.4' }],
+]);
 
 const PROD_HOST_RE = /(?:^|\.)mosetta\.(?:org|app)$/i;
 
@@ -242,6 +247,22 @@ export async function migratePaletteProjectsInSql(db, options) {
         `INSERT INTO project_palette_capabilities (project_id, source, palette, version, revision, required_json, granted_json)
          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, source, palette) DO NOTHING`,
       ).bind(row.project_id, owner, row.palette, row.version, row.revision, row.required_json, row.granted_json).run();
+    }
+  }
+
+  for (const [subdomain, spec] of SELF_OUTBOUND_PALETTES) {
+    const ownerProjectId = projectIdBySubdomain.get(subdomain);
+    if (!ownerProjectId) continue;
+    const existingSelf = await db.prepare(
+      'SELECT 1 AS ok FROM project_palette_capabilities WHERE project_id = ? AND source = ? AND palette = ?',
+    ).bind(ownerProjectId, subdomain, spec.palette).first();
+    if (existingSelf) continue;
+    summary.capabilitiesMigrated.push({ projectId: ownerProjectId, palette: spec.palette, fromSource: 'self', toSource: subdomain });
+    if (apply) {
+      await db.prepare(
+        `INSERT INTO project_palette_capabilities (project_id, source, palette, version, revision, required_json, granted_json)
+         VALUES (?, ?, ?, ?, 1, '["host.outbound"]', '["host.outbound"]') ON CONFLICT (project_id, source, palette) DO NOTHING`,
+      ).bind(ownerProjectId, subdomain, spec.palette, spec.version).run();
     }
   }
 
