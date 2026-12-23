@@ -1,7 +1,7 @@
 import { channel } from 'node:diagnostics_channel';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, stat, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -71,6 +71,19 @@ function observeQueues(origin) {
     e.max = Math.max(e.max, ms);
     if (e.times.length < 4096) e.times.push(ms);
   }
+  // Only during an operator capture. A procfs stat needs the shared libuv
+  // pool and a turn on the JS loop, but does not read the database volume.
+  // Keep at most one outstanding sample even during a long storage stall.
+  let pending = false;
+  function probe() {
+    if (pending || process.platform !== 'linux') return;
+    pending = true;
+    const start = performance.now();
+    stat('/proc/self', error => {
+      pending = false;
+      if (!error) append('host.poolRoundTrip', performance.now() - start);
+    });
+  }
   const subscriptions = [];
   function watch(topic, kinds, prefix) {
     const bus = channel(topic);
@@ -87,6 +100,20 @@ function observeQueues(origin) {
   watch('mosetta.vps.session', ['reader', 'writer'], 'slot.');
   watch('mosetta.vps.window', ['entered', 'overflow', 'expired', 'released'], 'window.');
   watch('mosetta.isolate.transport', ['prepare', 'inline', 'separate'], 'worker.');
+  // Aggregate only known labels. SQL attempts and final platform 503s are separate counts.
+  const denied = channel('mosetta.vps.failure');
+  const kinds = new Set(['lookupExpired', 'lookupFull', 'readerExpired', 'readerFull', 'writerFull']);
+  for (const verb of ['get', 'post', 'other']) {
+    for (const phase of ['beforeIdentity', 'beforeCaller', 'callerFailed', 'afterCaller']) kinds.add(verb + '.' + phase);
+  }
+  let failures;
+  function countFailure(kind) {
+    if (!kinds.has(kind)) return;
+    failures ??= {};
+    failures[kind] = (failures[kind] ?? 0) + 1;
+  }
+  denied.subscribe(countFailure);
+  subscriptions.push(() => denied.unsubscribe(countFailure));
   // Rotations are counts, not latency samples. Only keep the first few details per interval.
   const bus = channel('mosetta.isolate.rotation');
   let rotations;
@@ -116,7 +143,8 @@ function observeQueues(origin) {
     const now = performance.eventLoopUtilization();
     const busy = round(100 * performance.eventLoopUtilization(now, prior).utilization);
     prior = now;
-    series.push({ ms, busy, loopMax: round(delayMonitor.max / 1e6), assisted, metrics, ...(rotations && { rotations }) });
+    series.push({ ms, busy, loopMax: round(delayMonitor.max / 1e6), assisted, metrics, ...(rotations && { rotations }), ...(failures && { failures }) });
+    failures = undefined;
     rotations = undefined;
     entries.clear();
     delayMonitor.reset();
@@ -126,7 +154,7 @@ function observeQueues(origin) {
     for (const stop of subscriptions) stop();
     delayMonitor.disable();
   }
-  return { series, flush, close };
+  return { series, flush, close, probe };
 }
 
 async function capture(loader, duration, observeMs, signal) {
@@ -143,6 +171,7 @@ async function capture(loader, duration, observeMs, signal) {
       queues.flush(ms);
       last = ms;
     }
+    if (!session) queues.probe();
     points.push({ ms, active, warm, rotations,
       workers: workers.map(({ active, keys }) => ({ active, keys })) });
   }

@@ -116,6 +116,10 @@ test('counter-only captures never start the CPU profiler or keep request informa
   const { queues, samples, elapsed, leaf, caller } = JSON.parse(text);
   assert.deepEqual({ samples, elapsed, leaf, caller }, { samples: 0, elapsed: 0, leaf: {}, caller: {} });
   const row = queues[0].metrics;
+  if (process.platform === 'linux') {
+    assert.equal(row['host.poolRoundTrip'].n, 1);
+    assert.ok(row['host.poolRoundTrip'].max >= 0);
+  }
   assert.equal(row['window.entered'].p95, 37);
   assert.equal(row['worker.inline'].total, 13);
   assert.equal(row['worker.separate'].n, 1);
@@ -152,4 +156,22 @@ test('rotation counts include every event and only bounded, anonymous details', 
   assert.deepEqual(details, { kind: 'group', sameProfile: false, active: 0, admitted: 8192,
     maxRequests: null, warm: 11, retired: 1 });
   assert.equal(rotations.hasSubscribers, false);
+});
+
+test('local 503 totals keep only fixed labels and are not latency metrics', async t => {
+  const failures = channel('mosetta.vps.failure');
+  assert.equal(failures.hasSubscribers, false);
+  const { dir } = arm(t, { snapshot() {
+    for (const key of ['post.callerFailed', 'get.beforeCaller', 'readerFull', 'lookupExpired', 'get.beforeCaller',
+      'private', 'post.private', '__proto__', { kind: 'post.callerFailed', user: 'private' }]) failures.publish(key);
+    return snapshot();
+  } }, { MOSETTA_VPS_LOCAL_PROFILE: 'queues' });
+  const file = join(dir, 'summary.json');
+  for (let n = 0; n < 100 && !existsSync(file); n++) await delay(25);
+  const text = readFileSync(file, 'utf8');
+  assert.doesNotMatch(text, /private|__proto__/);
+  const { queues } = JSON.parse(text);
+  assert.deepEqual(queues[0].failures, { 'post.callerFailed': 1, 'get.beforeCaller': 2, readerFull: 1, lookupExpired: 1 });
+  assert.deepEqual(Object.keys(queues[0].metrics), process.platform === 'linux' ? ['host.poolRoundTrip'] : []);
+  assert.equal(failures.hasSubscribers, false);
 });

@@ -1,5 +1,6 @@
 import { channel } from 'node:diagnostics_channel';
 import { VpsStorageError } from './errors';
+import { queueFailure } from './vpsQueueFailure';
 
 const profile = channel('mosetta.vps.session');
 const SESSION_LIMIT = 8;
@@ -52,10 +53,18 @@ export class VpsSqlSessions {
     next.enter();
   }
 
+  private waitFailure(signal?: AbortSignal): VpsStorageError {
+    if (!signal?.aborted) queueFailure('readerExpired');
+    return new VpsStorageError('Registry session wait ended');
+  }
+
   private enqueue(name?: string, signal?: AbortSignal): Promise<void> {
     const read = name === undefined;
     const queued = this.waiting.filter(one => (one.name === undefined) === read).length;
-    if (queued >= (read ? READ_BACKLOG : TRANSACTION_BACKLOG)) throw new VpsStorageError('SQL session queue full');
+    if (queued >= (read ? READ_BACKLOG : TRANSACTION_BACKLOG)) {
+      queueFailure(read ? 'readerFull' : 'writerFull');
+      throw new VpsStorageError('SQL session queue full');
+    }
     if (!read) return new Promise<void>(enter => this.waiting.push({ name, enter }));
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     const waiter: IWaiter = { enter: resolve };
@@ -63,7 +72,7 @@ export class VpsSqlSessions {
       const index = this.waiting.indexOf(waiter);
       if (index < 0) return;
       this.waiting.splice(index, 1);
-      reject(new VpsStorageError('Registry session wait ended'));
+      reject(this.waitFailure(signal));
     };
     const timer = setTimeout(cancel, READ_WAIT_MS);
     signal?.addEventListener('abort', cancel, { once: true });
@@ -84,7 +93,7 @@ export class VpsSqlSessions {
       // A handoff can win the race against an abort or a delayed timer.
       if (signal?.aborted || (name === undefined && performance.now() - start >= READ_WAIT_MS)) {
         this.release(name);
-        throw new VpsStorageError('Registry session wait ended');
+        throw this.waitFailure(signal);
       }
     }
     let slot = name === undefined ? 0 : SESSION_LIMIT - 1;
