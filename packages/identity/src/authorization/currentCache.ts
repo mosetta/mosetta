@@ -1,3 +1,4 @@
+import { RefreshWindow } from '../refreshWindow';
 import { IdentityError } from '../errors/identityError';
 import { IdentityClock } from '../clock';
 import { IdentityValidation } from '../validation';
@@ -9,6 +10,8 @@ import type { ICurrentProjectAccess, ICurrentProjectAccessReader } from './curre
 
 /** Every layer keeps the source's deadline. Reading a hit never starts a new TTL. */
 export class CurrentProjectAccessCache implements ICurrentProjectAccessReader {
+  private readonly refreshes = new RefreshWindow();
+
   private readonly kept = new Map<string, ICurrentProjectAccess>();
 
   private readonly source: ICurrentProjectAccessReader | null;
@@ -90,25 +93,33 @@ export class CurrentProjectAccessCache implements ICurrentProjectAccessReader {
     ]
   ): Promise<ICurrentProjectAccess> {
     const [proof, projectId, source, options = {}] = args;
-    const now = this.now();
+    let now = this.now();
     if (proof.expiresAt * 1000 <= now) throw new IdentityError('INVALID_PASS');
     const key = JSON.stringify([proof, projectId]);
     const fresh = options.fresh === true || this.ttlMs === 0;
+    const wait = !fresh && this.refreshes.wait(key);
+    if (wait) {
+      await wait;
+      now = this.now();
+      if (proof.expiresAt * 1000 <= now) throw new IdentityError('INVALID_PASS');
+    }
     const kept = this.kept.get(key);
     if (!fresh && kept && kept.checkedAtMs <= now && kept.expiresAtMs > now) return CurrentProjectAccessCache.copy(kept);
     this.kept.delete(key);
-    const value = await this.loadFromSource({ proof, projectId, source, fresh });
-    const checked = this.now();
-    const stamp = IdentityClock.normalizeRemoteStamp({ checkedAtMs: value.checkedAtMs, expiresAtMs: value.expiresAtMs, now: checked });
-    if (proof.expiresAt * 1000 <= checked) throw new IdentityError('INVALID_PASS');
-    const result = CurrentProjectAccessCache.copy({ ...value, cacheable: value.cacheable && this.ttlMs > 0,
-      checkedAtMs: stamp.checkedAtMs,
-      expiresAtMs: Math.min(stamp.expiresAtMs, stamp.checkedAtMs + this.ttlMs, proof.expiresAt * 1000) });
-    if (result.cacheable && result.expiresAtMs <= checked) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    if (result.cacheable) {
-      IdentityValidation.evictOldestIfFull(this.kept, this.maxEntries);
-      this.kept.set(key, CurrentProjectAccessCache.copy(result));
-    }
-    return result;
+    return this.refreshes.load(key, fresh, async publishable => {
+      const value = await this.loadFromSource({ proof, projectId, source, fresh });
+      const checked = this.now();
+      const stamp = IdentityClock.normalizeRemoteStamp({ checkedAtMs: value.checkedAtMs, expiresAtMs: value.expiresAtMs, now: checked });
+      if (proof.expiresAt * 1000 <= checked) throw new IdentityError('INVALID_PASS');
+      const result = CurrentProjectAccessCache.copy({ ...value, cacheable: value.cacheable && this.ttlMs > 0,
+        checkedAtMs: stamp.checkedAtMs,
+        expiresAtMs: Math.min(stamp.expiresAtMs, stamp.checkedAtMs + this.ttlMs, proof.expiresAt * 1000) });
+      if (result.cacheable && result.expiresAtMs <= checked) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      if (result.cacheable && publishable()) {
+        IdentityValidation.evictOldestIfFull(this.kept, this.maxEntries);
+        this.kept.set(key, CurrentProjectAccessCache.copy(result));
+      }
+      return result;
+    });
   }
 }

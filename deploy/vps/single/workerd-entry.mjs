@@ -1,3 +1,5 @@
+import { requestWindow } from './request-window.mjs';
+import { installProfile } from './host-profile.mjs';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { startEmbeddedSql } from './embedded-sql.mjs';
@@ -8,7 +10,7 @@ import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createVpsHostHandler } from '../../../packages/vps/src/vpsHostHandler.ts';
-import { isolateLimitsFor, shouldIsolateStream } from '../../../packages/vps/src/isolatePolicy.ts';
+import { isolateLimitsFor, isPublishedProjectWorker, shouldIsolateStream } from '../../../packages/vps/src/isolatePolicy.ts';
 import { workerdOptions } from './worker-command.mjs';
 
 const hopByHop = [
@@ -46,7 +48,7 @@ function fail(res, status) {
   res.end(status === 400 ? 'Bad Request' : 'Internal Server Error');
 }
 
-async function serveRequest(handler, req, res) {
+async function serveRequest(handler, req, res, schedule) {
   const controller = new AbortController();
   const disconnect = () => controller.abort();
   req.once('error', disconnect);
@@ -59,7 +61,10 @@ async function serveRequest(handler, req, res) {
   }
   let response;
   try {
-    response = await handler(request);
+    let waited;
+    response = schedule
+      ? await schedule(request, handler, ms => { waited = Math.round(ms); })
+      : await handler(request);
     if (controller.signal.aborted || res.destroyed) {
       await response.body?.cancel();
       return;
@@ -68,6 +73,7 @@ async function serveRequest(handler, req, res) {
     for (const [name, value] of headers) {
       if (name !== 'set-cookie') res.setHeader(name, value);
     }
+    if (waited !== undefined) res.appendHeader('server-timing', 'vpsQueue;dur=' + waited);
     const cookies = headers.getSetCookie();
     if (cookies.length) res.setHeader('set-cookie', cookies);
     res.statusCode = response.status;
@@ -89,6 +95,7 @@ async function serveRequest(handler, req, res) {
 export async function startWorkerdHost(env, loader, {
   port = 9000, clusterPort = 9091, publicFetch, createHandler = createVpsHostHandler, drainMs = 10_000,
 } = {}) {
+  let schedule;
   const previousFetch = globalThis.fetch;
   const pending = new Set();
   const waitUntil = work => {
@@ -104,7 +111,7 @@ export async function startWorkerdHost(env, loader, {
   // Let Caddy (2-minute idle pool) retire sockets first. A POST on a stale
   // upstream connection can fail with EOF and cannot safely be replayed.
   const server = createServer({ keepAliveTimeout: 135_000 }, (req, res) => {
-    waitUntil(serveRequest(handler, req, res));
+    waitUntil(serveRequest(handler, req, res, schedule));
   });
   let stopping;
   function close() {
@@ -140,6 +147,7 @@ export async function startWorkerdHost(env, loader, {
     })();
   }
   try {
+    schedule = requestWindow(env);
     if (env.MOSETTA_STORAGE_ROOT) {
       // Refuse to silently initialize a missing or unverified production volume.
       const ready = ['.sealed.json', '.objects.sqlite'].every(name => {
@@ -177,10 +185,16 @@ export async function startWorkerdHost(env, loader, {
 }
 
 // Explicit operator ceilings also apply to trusted publishers and long-running assistants.
-export function workerPolicy(options) {
-  return (_site, name, request) => {
+export function workerPolicy(options, env = {}) {
+  const projectCopies = env.MOSETTA_WORKERD_PROJECT_COPIES === '1';
+  return (site, name, request) => {
     const limits = isolateLimitsFor(name, options.timeoutMs ?? 60_000);
-    if (!limits.cpuTimeHardLimitMs) return {};
+    // Only the immutable, trusted editor bundle can share copies across projects.
+    // All project-specific state is supplied through invocation-scoped bindings.
+    if (/^sys:@mosetta\/editor@\d+\.\d+\.\d+:[A-Za-z0-9_-]{22}$/.test(name)) return { warmOverlap: true };
+    if (!limits.cpuTimeHardLimitMs) {
+      return projectCopies && isPublishedProjectWorker(site, name) ? { warmOverlap: true } : {};
+    }
     return {
       group: 'trusted',
       cpuMs: Math.min(options.cpuMs ?? Infinity, limits.cpuTimeHardLimitMs),
@@ -193,7 +207,9 @@ export function workerPolicy(options) {
 async function main() {
   const options = workerdOptions(process.env);
   const { WorkerdLoader } = await import('@mosetta/node-host');
-  const starting = startWorkerdHost(process.env, new WorkerdLoader({ maxSubrequests: 50, ...options, policy: workerPolicy(options) }));
+  const loader = new WorkerdLoader({ maxSubrequests: 50, ...options, policy: workerPolicy(options, process.env) });
+  const starting = startWorkerdHost(process.env, loader);
+  let stopProfile;
   let stopping = false;
   async function stop() {
     if (stopping) return;
@@ -201,6 +217,7 @@ async function main() {
     setTimeout(() => process.exit(1), process.env.MOSETTA_SQL_DIR ? 55_000 : 30_000).unref();
     try {
       const host = await starting;
+      stopProfile?.();
       await host.close();
       process.exit(0);
     } catch {
@@ -211,6 +228,14 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   await starting;
+  if (!stopping) {
+    try {
+      const observeMs = process.env.MOSETTA_VPS_LOCAL_PROFILE === 'queues' ? 260_000 : 110_000;
+      stopProfile = installProfile(process.env, loader, { observeMs });
+    } catch {
+      console.error('Local host diagnostics unavailable');
+    }
+  }
 }
 
 if (import.meta.main) {

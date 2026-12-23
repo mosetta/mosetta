@@ -27,6 +27,8 @@ export interface IWorkerStub {
   getEntrypoint(name?: string, options?: { readonly props: Record<string, unknown> }): { fetch(request: Request): Promise<Response> };
 }
 export interface IWorkerLoader {
+  /** Optional host diagnostic, read once after dispatch. Never supplied by guest headers. */
+  takeAdmission?(request: Request): string | undefined;
   get(name: string, factory: () => IWorkerCode | Promise<IWorkerCode>): IWorkerStub;
   load?(code: IWorkerCode): IWorkerStub;
 }

@@ -3,7 +3,8 @@ import type { IProjectMutationAccess } from '@mosetta/identity';
 import { SqlContentManifest, SqlIdentitySessions, SqlResourceReadGuard } from '@mosetta/tenancy';
 import { tileHostOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import type { IResourceReadInvocationProps } from '../bridges/internalProps';
+import { listTraceOf, readAdmissionTimer, withReadTimings } from './resourceReadTiming';
+import type { IListTrace, IResourceReadInvocationProps } from '../bridges/internalProps';
 import { requestScopedPermissions } from './content/contentRuntime';
 import { rootResourceRuntime } from './resourceRuntime';
 import type { IRootResourceRuntimeConfig } from './resourceRuntime';
@@ -42,11 +43,39 @@ interface IParsedResourceReadInput {
 const readLanes = new Map<string, IReadLane>();
 const invocationWindows = new Map<string, IResolvedInvocationWindow>();
 
-export async function captureResourceRead(config: IRootResourceRuntimeConfig, projectId: string, originalPass: string): Promise<IResourceReadInvocationProps> {
-  const runtime = await rootResourceRuntime(config, projectId, originalPass);
-  const proof = await config.verifier.verify(originalPass);
-  const original = await runtime.current.readForMutation(proof, projectId);
-  return { projectId, originalPass, original, invocationId: crypto.randomUUID(), credentialExpiresAtMs: proof.expiresAt * 1000 };
+// A capture and a later read always have independent lifetimes, even on hosts with a connection lease.
+function readScope<T>(
+  ...args: [
+    config: IRootResourceRuntimeConfig,
+    context: { readonly projectId: string; readonly listTrace?: IListTrace },
+    stage: 'bind' | 'read',
+    run: (config: IRootResourceRuntimeConfig) => Promise<T>,
+    signal?: AbortSignal,
+  ]
+): Promise<T> {
+  const [{ withReadDatabase, ...config }, context, stage, run, signal] = args;
+  if (!withReadDatabase) return withReadTimings(config, context, stage, run);
+  const admitted = readAdmissionTimer(config, context, stage);
+  return withReadDatabase(database => {
+    const connection = database === config.database ? 'independent' : 'leased';
+    admitted?.(connection);
+    const primaryReadLease = config.primaryReadLease && connection === 'leased';
+    return withReadTimings({ ...config, database, primaryReadLease }, context, stage, run, connection);
+  }, signal).finally(() => admitted?.('rejected'));
+}
+
+export async function captureResourceRead(
+  ...args: [config: IRootResourceRuntimeConfig, projectId: string, originalPass: string, trace?: IListTrace]
+): Promise<IResourceReadInvocationProps> {
+  const [config, projectId, originalPass, trace] = args;
+  const listTrace = listTraceOf(trace);
+  return readScope(config, { projectId, listTrace }, 'bind', async (scoped) => {
+    const runtime = await rootResourceRuntime(scoped, projectId, originalPass);
+    const proof = await scoped.verifier.verify(originalPass);
+    const original = await runtime.current.readForMutation(proof, projectId);
+    return { projectId, originalPass, original, invocationId: crypto.randomUUID(), credentialExpiresAtMs: proof.expiresAt * 1000,
+      ...(listTrace ? { listTrace } : {}) };
+  });
 }
 
 function assertFreshWindowMatches(fresh: IProjectMutationAccess, original: IProjectMutationAccess): void {
@@ -181,7 +210,7 @@ export async function resourceReadFetch(
     lane.queued--;
     lane.active++;
     admitted = true;
-    return await resourceReadWithinWindow({ config, props, request, fetchImpl });
+    return await readScope(config, props, 'read', (scoped) => resourceReadWithinWindow({ config: scoped, props, request, fetchImpl }), request.signal);
   } finally {
     if (admitted) lane.active--;
     else lane.queued--;

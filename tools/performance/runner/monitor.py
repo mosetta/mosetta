@@ -41,7 +41,7 @@ def snapshot():
     ticks = int((group / 'cpu.stat').read_text().split()[1])
     io = (group / 'io.stat').read_text()
     counters = [sum(map(int, re.findall(key + r'=(\d+)', io))) for key in ('rbytes', 'wbytes')]
-    return time.monotonic(), sum(cpu), cpu[3], ticks, *counters
+    return time.monotonic(), sum(cpu), cpu[3], ticks, *counters, cpu[7], cpu[4]
 
 
 def threads():
@@ -64,6 +64,9 @@ def breakdown(prev, curr, dt):
     workers = [v for n, v in loads if n == 'workerd']
     return dict(mainCpu=round(sum(v for n, v in loads if n == 'MainThread'), 1),
                 nativeCpu=round(sum(v for n, v in loads if n in ('tokio-runtime-w', 'mosetta-sql', 'libuv-worker')), 1),
+                tokioCpu=round(sum(v for n, v in loads if n == 'tokio-runtime-w'), 1),
+                uvCpu=round(sum(v for n, v in loads if n == 'libuv-worker'), 1),
+                sqlCpu=round(sum(v for n, v in loads if n == 'mosetta-sql'), 1),
                 workerCpu=round(sum(workers), 1), hottestWorker=round(max(workers, default=0), 1))
 
 
@@ -78,7 +81,7 @@ def serve(route, timeout):
     emit(ready=revision)
     while not select.select([sys.stdin], [], [], 1)[0]:
         current = snapshot()
-        dt, total, idle, usage, reads, writes = [a-b for a, b in zip(current, previous)]
+        dt, total, idle, usage, reads, writes, steal, io_wait = [a-b for a, b in zip(current, previous)]
         previous = current
         if current[0] - initial[0] > timeout:
             raise TimeoutError('Stage lease expired')
@@ -90,6 +93,7 @@ def serve(route, timeout):
                 raise RuntimeError('Primary route changed during measurement')
             checked = current[0]
         emit(**breakdown(previous_threads, current_threads, dt), cpu=round(100*(1-idle/max(1, total)), 1), edgeCpu=round(usage/dt/10000, 1),
+             steal=round(100*steal/max(1,total),2), ioWait=round(100*io_wait/max(1,total),2),
              freeMb=available//1024, rssMb=anon//1048576,
              readMb=round(reads/dt/1048576, 2), writeMb=round(writes/dt/1048576, 2))
         previous_threads = current_threads

@@ -1,0 +1,134 @@
+import { channel } from 'node:diagnostics_channel';
+import { VpsStorageError } from './errors';
+import { queueFailure } from './vpsQueueFailure';
+
+const profile = channel('mosetta.vps.lookup');
+type TLookupKind = 'browser' | 'manifest' | 'permission' | 'project';
+const MAX_LOOKUPS = 64;
+const MAX_WAIT_MS = 2_000;
+const MAX_SERIES_MS = 250;
+const BURST_BACKLOG = 4;
+const BURST_AGE_MS = 32;
+
+interface ILookup<T> {
+  readonly sql: string;
+  readonly params: readonly string[];
+  readonly kind: TLookupKind;
+  readonly created: number;
+  timer?: ReturnType<typeof setTimeout>;
+  readonly resolve: (value: T) => void;
+  readonly reject: (error: unknown) => void;
+}
+
+type TRead<T> = (sql: string, params: readonly string[]) => Promise<T>;
+type TLease<T> = (run: (read: TRead<T>) => Promise<void>) => Promise<void>;
+
+/** Consecutive trusted, parameterized SELECTs can share one primary connection.
+ * Execute every statement at its own autocommit boundary, including identical
+ * concurrent lookups. Never hold a transaction, user callback or response here. */
+export class VpsRegistryLookups<T> {
+  private readonly queue: ILookup<T>[] = [];
+
+  private active = false;
+
+  private assisting = false;
+
+  private yieldRequested = false;
+
+  constructor(
+    private readonly lease: TLease<T>,
+    private readonly spareAvailable?: () => boolean,
+  ) {}
+
+  /** Give the last slot back to a waiting guard as soon as the current statement settles. */
+  yieldSlot(): void {
+    this.yieldRequested = true;
+  }
+
+  execute(sql: string, params: readonly string[], kind: TLookupKind = 'project'): Promise<T> {
+    if (this.queue.length >= MAX_LOOKUPS) {
+      queueFailure('lookupFull');
+      return Promise.reject(new VpsStorageError('Registry lookup queue full'));
+    }
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    const job: ILookup<T> = { sql, params, kind, created: performance.now(), resolve, reject };
+    job.timer = setTimeout(() => {
+      const index = this.queue.indexOf(job);
+      if (index === -1) return;
+      this.queue.splice(index, 1);
+      queueFailure('lookupExpired');
+      reject(new VpsStorageError('Registry lookup wait ended'));
+    }, MAX_WAIT_MS);
+    this.queue.push(job);
+    if (!this.active) void this.start();
+    else {
+      if (!this.assisting && this.queue.length >= BURST_BACKLOG && !this.yieldRequested
+        && job.created - this.queue[0].created >= BURST_AGE_MS && this.spareAvailable?.()) {
+        void this.assist();
+      }
+    }
+    return promise;
+  }
+
+  // A busy event loop can serialize independent reads behind a single completion.
+  // Borrow one existing read slot only for a sustained backlog, never for idle time.
+  private async assist(): Promise<void> {
+    this.assisting = true;
+    try {
+      await this.lease(read => this.series(read, true));
+    } catch {
+      // safe: an acquisition failure leaves queued jobs with the original reader.
+      // Each dispatched statement settles its own result before session release.
+    } finally {
+      this.assisting = false;
+    }
+  }
+
+  private async start(): Promise<void> {
+    this.active = true;
+    try {
+      while (this.queue.length) await this.lease(read => this.series(read));
+    } catch (error) {
+      // safe: propagate acquisition failures to all waiters without replaying completed reads.
+      for (const job of this.queue.splice(0)) {
+        clearTimeout(job.timer);
+        job.reject(error);
+      }
+    } finally {
+      this.active = false;
+    }
+  }
+
+  private needsAssistance(): boolean {
+    // Leave the next job for the original reader and never hold the last guard slot idle.
+    return !this.yieldRequested && this.queue.length >= 2 && Boolean(this.spareAvailable?.());
+  }
+
+  private async series(read: TRead<T>, assisting = false): Promise<void> {
+    if (!assisting) this.yieldRequested = false;
+    const end = performance.now() + MAX_SERIES_MS;
+    for (let i = 0; i < MAX_LOOKUPS && performance.now() < end; i++) {
+      if (assisting && !this.needsAssistance()) return;
+      // Release the scheduler slot as soon as the queue drains. The
+      // connection's only idle timer belongs to the shared guard lease.
+      const job = this.queue.shift();
+      if (!job) return;
+      clearTimeout(job.timer);
+      const wait = performance.now() - job.created;
+      if (wait >= MAX_WAIT_MS) {
+        queueFailure('lookupExpired');
+        job.reject(new VpsStorageError('Registry lookup wait ended'));
+        continue;
+      }
+      try {
+        if (profile.hasSubscribers) profile.publish({ kind: job.kind, ms: wait, assisting });
+        job.resolve(await read(job.sql, job.params));
+        if (this.yieldRequested) return;
+      } catch (error) {
+        // safe: propagate the error to this caller, then discard the failed session.
+        job.reject(error);
+        return;
+      }
+    }
+  }
+}

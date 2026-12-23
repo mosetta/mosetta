@@ -4,7 +4,7 @@ import { AccessPolicy, ProjectAllowances, RolePolicy } from '@mosetta/identity/a
 import { ACCOUNT_PROJECT_ID, ACCOUNT_SITE_CREATE_PERMISSION } from '@mosetta/tenancy';
 import type { IProjectRecord, IProjectRegistry } from '@mosetta/tenancy';
 import type { IStoreConnector } from '@mosetta/stores';
-import type { ProjectPermissionCatalogues } from '../permissions/projectPermissions';
+import type { ProjectPermissionCatalogues, TPermissionIndexCheck } from '../permissions/projectPermissions';
 
 export interface IAccountCreatePolicy {
   /** Returns true when the person has a confirmed external identity (`identities.subject IS NOT NULL`). */
@@ -34,6 +34,8 @@ export function projectHostOf(project: Pick<IProjectRecord, 'subdomain' | 'mode'
 
 /** The identity service reads the primary registry, preserving catalogue age in its result. */
 export class RegistryProjectAuthorization implements IProjectAuthorizationSource {
+  private readonly indexCheck?: TPermissionIndexCheck;
+
   private readonly registry: IProjectRegistry;
 
   private readonly providers: (project: IProjectRecord) => readonly IStoreConnector[];
@@ -51,9 +53,11 @@ export class RegistryProjectAuthorization implements IProjectAuthorizationSource
       catalogues: ProjectPermissionCatalogues,
       now?: () => number,
       accountCreate?: IAccountCreatePolicy,
+      indexCheck?: TPermissionIndexCheck,
     ]
   ) {
-    const [registry, providers, catalogues, now = Date.now, accountCreate] = args;
+    const [registry, providers, catalogues, now = Date.now, accountCreate, indexCheck] = args;
+    this.indexCheck = indexCheck;
     this.registry = registry;
     this.providers = providers;
     this.catalogues = catalogues;
@@ -79,7 +83,7 @@ export class RegistryProjectAuthorization implements IProjectAuthorizationSource
       const [state, project] = await Promise.all([this.registry.roleState(projectId, [personId]), this.registry.byId(projectId)]);
       if (!state || !project || project.status !== 'active' || project.ready !== true) throw new IdentityError('IDENTITY_UNAVAILABLE');
       const accessRevision = ProjectAccessRevisions.require(state.revision);
-      const catalogue = await this.catalogues.snapshot(this.providers(project), project.disabledDistributions, fresh);
+      const catalogue = await this.catalogues.snapshot(this.providers(project), project.disabledDistributions, fresh, undefined, this.indexCheck);
       const roles = new RolePolicy(projectId, state.roles, state.scopeIds, catalogue.entries);
       const may = state.humanIds.includes(personId)
         ? roles.expand(state.members.filter((one) => one.userId === personId).map(({ roleId }) => ({ roleId }))) : [];

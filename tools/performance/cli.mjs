@@ -58,11 +58,12 @@ if (command === 'list') {
   const { matrixSession } = await import('./runner/matrix-session.mjs');
   await matrixSession({ cases, out: values.out, checkWindow, selection });
 } else if (command === 'run' && values.target === 'stage-vps' && profiles.includes(values.profile)
+  && !(['capacity-100', 'capacity-minute'].includes(values.profile) && selection)
   && positionals.length <= 2 && (!selection || cases.has(selection))) {
   await checkWindow(true);
   await live();
 } else {
-  throw new Error('Use list or run [case-id] --target stage-vps --profile smoke|steady|capacity|isolation|capacity-v1|matrix [--out dir] [--browser]');
+  throw new Error('Use list or run [case-id] --target stage-vps --profile smoke|steady|capacity|isolation|capacity-v1|capacity-100|capacity-minute|matrix [--out dir] [--browser]');
 }
 
 async function live() {
@@ -118,7 +119,11 @@ async function live() {
     for (const task of results) console.log('Cleanup', task.label.split('-stress-')[0], task.ok);
     report.cleanup = results.every(task => task.ok);
     if (!report.cleanup) process.exitCode = 1;
-    writeReport(out, report);
-    if (preflight() !== report.version) throw new Error('Stage revision changed during the run');
+    try {
+      report.revisionVerified = preflight() === report.version;
+    } finally {
+      writeReport(out, report);
+    }
+    if (!report.revisionVerified) throw new Error('Stage revision changed during the run');
   }
 }

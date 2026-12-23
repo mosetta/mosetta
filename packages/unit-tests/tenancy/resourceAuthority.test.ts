@@ -207,6 +207,41 @@ describe('coherent materialized mutation authority', () => {
     expect(() => auth.consume(JSON.parse(JSON.stringify(handle2)) as object, challenge)).toThrow(IdentityError);
   });
 
+  it.each([false, true])('keeps batched reads equivalent to individual checks for program=%s', async (program) => {
+    const f = await fixture(10_000, program);
+    const row = (await f.ownershipStore.read(f.projectId, 'resource'))!;
+    const challenge = { intent: f.command(), ownership: row };
+    const check = f.root.authority.consume(await f.root.authority.prepare(challenge), challenge);
+    expect(check.proof.kind).toBe(program ? 'program' : 'session');
+    const guard = new SqlResourceReadGuard(f.sql);
+    const withRow = new Set([row.resourceId]);
+    expect(await guard.confirmBatch([row], check)).toEqual(withRow);
+    const foreign = { ...row, projectId: 'foreign', resourceId: 'unlisted' };
+    const staleBatch = Array.from({ length: 200 }, () => ({ ...row, accessVersion: row.accessVersion + 1 }));
+    expect(await guard.confirmBatch([foreign, ...staleBatch, row], check)).toEqual(withRow);
+    for (const stale of [
+      { ...row, projectId: 'foreign' }, { ...row, scopeId: 'elsewhere' }, { ...row, accessVersion: row.accessVersion + 1 },
+      { ...row, lookupKey: 'pages/other' }, { ...row, incarnation: 'old' }, { ...row, kind: 'prefabs' },
+    ]) {
+      expect(await guard.confirmBatch([stale], check)).toEqual(new Set());
+    }
+    for (const invalid of [
+      { ...check, sourceDeadlineMs: 0 }, { ...check, cacheable: true, decisionDeadlineMs: 0 },
+      { ...check, catalogue: { ...check.catalogue, hash: 'wrong' } },
+      { ...check, proof: { ...check.proof, expiresAt: 0 } }, { ...check, proof: { ...check.proof, personId: 'other' } },
+      { ...check, proof: { ...check.proof, kind: program ? 'session' as const : 'program' as const } },
+    ]) {
+      expect(await guard.confirm(row, invalid)).toBe(false);
+      expect(await guard.confirmBatch([row], invalid)).toEqual(new Set());
+    }
+    if (program) {
+      f.db.prepare('UPDATE identity_grants SET revoked_at = issued_at').run();
+    } else {
+      f.db.prepare('UPDATE identity_sessions SET revoked_at = created_at').run();
+    }
+    expect(await guard.confirmBatch([row], check)).toEqual(new Set());
+  });
+
   it('confirms live reads via SqlResourceReadGuard and SqlPreviewReads without active_operation_id', async () => {
     const f = await fixture(10_000, false);
     const ownership = (await f.ownershipStore.read(f.projectId, 'resource'))!;

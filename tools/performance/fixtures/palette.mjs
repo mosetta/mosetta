@@ -103,7 +103,7 @@ export async function deployPalette({ client, site, token, marker, matrix = fals
     const { status, serverTiming } = response;
     const ok = response.ok && data?.ok !== false && (action === 'noOp' || Number.isFinite(data?.dbMs));
     const workerBusy = status === 503 && response.text.includes('Worker capacity unavailable');
-    return { data, metrics: { ok, status, serverTiming, dbMs: data?.dbMs, workerBusy } };
+    return { data, metrics: { ok, status, serverTiming, httpMs: [response.durationMs], dbMs: data?.dbMs, workerBusy } };
   };
 
   const seed = await invoke('catalogOrder', { op: 'seed', marker, i: 0, hot: false });
@@ -139,6 +139,7 @@ export async function deployPalette({ client, site, token, marker, matrix = fals
         });
       return {
         ok, status: metrics.status, requests: 2, workerBusy: metrics.workerBusy,
+        httpMs: [...order.metrics.httpMs, ...metrics.httpMs],
         serverTiming: [order.metrics.serverTiming, metrics.serverTiming].filter(Boolean).join(', '),
         dbMs: metrics.dbMs == null ? undefined : order.metrics.dbMs + metrics.dbMs,
       };

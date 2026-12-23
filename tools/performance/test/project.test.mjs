@@ -37,7 +37,7 @@ function mockStage(t) {
   });
   mock('establishSession', async () => {});
   mock('discoverCabinetModule', async () => {});
-  mock('myAccount', async () => ({ id: 'owner', owned: state.projects.length, limit: 1, projects: state.projects }));
+  mock('myAccount', async () => ({ id: state.account ?? 'owner', owned: state.projects.length, limit: 1, projects: state.projects }));
   mock('createSite', async subdomain => {
     const project = { id: 'temporary', subdomain, status: 'active' };
     state.projects.push(project);
@@ -49,7 +49,10 @@ function mockStage(t) {
   mock('revokeProgramToken', async () => false);
   mock('retireSite', async (id, name) => {
     state.retireAttempts++;
-    if (state.retry && state.retireAttempts === 1) throw new Error('Transient failure');
+    if (state.retry && state.retireAttempts === 1) {
+      if (state.replaced) state.projects = [{ ...state.projects[0], id: 'replacement' }];
+      throw new Error('Transient failure');
+    }
     state.projects = state.projects.filter(p => p.id !== id || p.subdomain !== name);
   });
   mock('waitForSiteRetired', async () => ({ retired: true, status: 404 }));
@@ -63,7 +66,10 @@ test('leased owner requests only its own Workbench and validates application res
   assert.match(origin, /^https:\/\/stress-perf-a-[a-f0-9]+\.mosetta\.link$/);
   assert.deepEqual(JSON.parse(stage.requests[1].init.body), { lease: 'a'.repeat(64), role: 'owner' });
   assert.equal((await workbench()).ok, true);
-  assert.deepEqual(await list(), { ok: true, status: 200, workerBusy: false, serverTiming: 'render;dur=8' });
+  const { httpMs, ...answer } = await list();
+  assert.equal(httpMs.length, 1);
+  assert(Number.isFinite(httpMs[0]) && httpMs[0] >= 0);
+  assert.deepEqual(answer, { ok: true, status: 200, workerBusy: false, serverTiming: 'render;dur=8' });
   assert.equal(stage.requests.at(-1).origin, origin);
   stage.html = '<html>Login</html>';
   stage.pages = [];
@@ -139,4 +145,27 @@ test('refreshes the same lease on a transient removal error before release', asy
   assert.equal(logins.length, 2);
   assert.equal(logins[0].init.body, logins[1].init.body);
   assert.equal(stage.requests.at(-1).pathname, '/e2e/pool/release');
+});
+
+for (const changed of ['project', 'owner']) {
+  test('never retires a replacement ' + changed + ' during cleanup', async t => {
+    const stage = mockStage(t);
+    await stage.start();
+    if (changed === 'owner') stage.account = 'another';
+    else stage.projects = [{ ...stage.projects[0], id: 'another' }];
+    const results = await stage.cleanup.runAll();
+    assert.deepEqual(results.map(step => step.ok), [false, false, true]);
+    assert.equal(stage.retireAttempts, 0);
+    assert.equal(stage.projects.length, 1);
+  });
+}
+
+test('pins the recovered project id across a lost create and a failed first removal', async t => {
+  const stage = mockStage(t);
+  stage.lostResponse = stage.retry = stage.replaced = true;
+  await assert.rejects(stage.start(), /timed out/);
+  const results = await stage.cleanup.runAll();
+  assert.deepEqual(results.map(step => step.ok), [false, true]);
+  assert.equal(stage.retireAttempts, 1);
+  assert.equal(stage.projects[0].id, 'replacement');
 });

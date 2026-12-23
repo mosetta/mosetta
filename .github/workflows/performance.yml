@@ -4,12 +4,12 @@ on:
     inputs:
       profile:
         type: choice
-        options: [smoke, steady, capacity, isolation, capacity-v1, matrix]
+        options: [smoke, steady, capacity, isolation, capacity-v1, capacity-100, capacity-minute, matrix]
         default: smoke
         description: Bounded test on the stage primary
       operation:
         type: string
-        description: Optional case ID (matrix accepts comma-separated IDs)
+        description: Optional case ID (empty selects the profile mix; matrix accepts comma-separated IDs)
         default: ''
 permissions:
   contents: read

@@ -16,7 +16,8 @@ import type { IRootPersonalInvocationProps } from '../bridges/personalAuthorityP
 import type { IRootPlatformInvocationProps } from '../bridges/platformAuthorityPort';
 import type { IRootSourceAdmission } from '../bridges/sourcePolicyPort';
 import { PLATFORM_INTERNAL_PREFIX } from '../bridges/internalProps';
-import type { IMediaAuthorityProps, IOpenedPreviewProps, IPreviewInvocationProps, IResourceReadInvocationProps } from '../bridges/internalProps';
+import { listTraceOf } from './resourceReadTiming';
+import type { IListTrace, IMediaAuthorityProps, IOpenedPreviewProps, IPreviewInvocationProps, IResourceReadInvocationProps } from '../bridges/internalProps';
 
 const json = (status: number, body: unknown): Response => Response.json(body, {
   status, headers: { 'cache-control': 'no-store' },
@@ -43,7 +44,7 @@ export interface IPlatformInternalHandlers {
     invoke(props: IRootPlatformInvocationProps, request: Request): Promise<Response>;
   };
   readonly resourceRead?: {
-    bind(projectId: string, originalPass: string): Promise<TIdentityReply<IResourceReadInvocationProps>>;
+    bind(projectId: string, originalPass: string, listTrace?: IListTrace): Promise<TIdentityReply<IResourceReadInvocationProps>>;
     fetch(props: IResourceReadInvocationProps, request: Request): Promise<Response>;
   };
   readonly preview?: {
@@ -163,7 +164,7 @@ export class PlatformInternalHttp {
     if (sub === '/resource-read/bind') {
       const input = await jsonObject(request, 65_536);
       if (typeof input.projectId !== 'string' || typeof input.originalPass !== 'string') throw new IdentityError('INVALID_REQUEST');
-      return json(200, await requireHandler(this.handlers.resourceRead).bind(input.projectId, input.originalPass));
+      return json(200, await requireHandler(this.handlers.resourceRead).bind(input.projectId, input.originalPass, listTraceOf(input.listTrace)));
     }
     if (sub === '/preview/issue') {
       const input = await jsonObject(request, 65_536);

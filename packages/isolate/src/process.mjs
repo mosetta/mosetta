@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { channel } from 'node:diagnostics_channel';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { rootCertificates } from 'node:tls';
@@ -6,9 +7,10 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import readline from 'node:readline';
 import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { Broker } from './broker.mjs';
 import { RpcRequest, collect } from './rpc.mjs';
+
+const profile = channel('mosetta.isolate.transport');
 
 function config(dir, memoryMb) {
   return `using Workerd = import "/workerd/workerd.capnp";
@@ -138,7 +140,9 @@ export class RuntimeProcess {
     // Inline small envelopes on the private socket. Large metadata uses a
     // broker read so it cannot collide with the HTTP parser's header limit.
     const metadata = this.broker.invocations.get(ticket);
-    const inline = typeof metadata === 'string' && Buffer.byteLength(metadata) <= 3072;
+    // 9 KiB expands to 12 KiB as base64, leaving headroom for socket framing.
+    const inline = typeof metadata === 'string' && Buffer.byteLength(metadata) <= 9216;
+    const started = profile.hasSubscribers ? performance.now() : undefined;
     const send = http.request({
       socketPath: this.dir + '/w',
       agent: this.agent,
@@ -149,9 +153,14 @@ export class RuntimeProcess {
     });
     const response = once(send, 'response');
     if (req instanceof RpcRequest) send.end(req.body);
-    else if (req.body) pipeline(Readable.fromWeb(req.body), send, { signal }).catch((e) => send.destroy(e));
-    else send.end();
+    else if (req.body) {
+      // The worker may return headers before consuming the whole upload.
+      // Keep late socket errors handled after once(response) has resolved.
+      send.on('error', () => {});
+      upload(req.body, send).catch((e) => send.destroy(e));
+    } else send.end();
     const [incoming] = await response;
+    if (started !== undefined) profile.publish({ kind: inline ? 'inline' : 'separate', ms: performance.now() - started });
     const outcome = incoming.headers['x-mosetta-runner-outcome'];
     if (req instanceof RpcRequest) {
       // Keep the slot, deadline and cancellation live through the last byte.
@@ -172,5 +181,45 @@ export class RuntimeProcess {
       headers,
       body: empty ? null : Readable.toWeb(incoming, { strategy: { highWaterMark: 1 } }),
     };
+  }
+}
+
+// Read one chunk at a time from the original Web stream. The request may
+// close while waiting on the producer or while the socket is backpressured.
+export async function upload(body, send) {
+  const reader = body.getReader();
+  let wake, cancelled = false;
+  const stop = () => {
+    if (cancelled) return;
+    cancelled = true;
+    wake?.();
+    reader.cancel().catch(() => {});
+  };
+  send.once('close', stop);
+  try {
+    while (!cancelled) {
+      if (send.destroyed) return stop();
+      const chunk = await reader.read();
+      if (cancelled || send.destroyed) return stop();
+      if (chunk.done) {
+        send.end();
+        return;
+      }
+      if (!send.write(chunk.value)) {
+        if (cancelled || send.destroyed) return stop();
+        await new Promise(resolve => {
+          wake = resolve;
+          send.once('drain', wake);
+        });
+        send.off('drain', wake);
+        wake = undefined;
+      }
+    }
+  } catch (error) {
+    stop();
+    throw error;
+  } finally {
+    send.off('close', stop);
+    reader.releaseLock();
   }
 }

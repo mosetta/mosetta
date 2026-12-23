@@ -3,7 +3,15 @@ import type { IRootSourceAdmission } from './sourcePolicyPort';
 
 export const PLATFORM_INTERNAL_PREFIX = '/internal/platform';
 
+/** Trusted correlation metadata only. Neither credentials nor a caller-selected project are telemetry labels. */
+export interface IListTrace {
+  readonly traceId: string;
+  readonly startedAt: number;
+  readonly host: string;
+}
+
 export interface IResourceReadInvocationProps {
+  readonly listTrace?: IListTrace;
   readonly projectId: string;
   readonly originalPass: string;
   readonly original: IProjectMutationAccess;

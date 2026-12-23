@@ -19,6 +19,8 @@ function transport(origin) {
   };
 }
 
+class FixtureIdentityError extends Error {}
+
 async function signIn(client, lease, expectedOwner) {
   const response = await client.request(stage.authOrigin + '/e2e/sign-in', {
     method: 'POST',
@@ -34,7 +36,7 @@ async function signIn(client, lease, expectedOwner) {
   await client.discoverCabinetModule();
   const account = await client.myAccount();
   if (account.id !== session.personId || (expectedOwner ? account.id !== expectedOwner : account.owned !== 0 || !account.limit)) {
-    throw new Error('Expected an unused pooled owner');
+    throw new FixtureIdentityError('Expected an unused pooled owner');
   }
   return { owner: account.id, sessionExpiresAt: session.expiresAt * 1000 };
 }
@@ -49,8 +51,8 @@ async function editorRelease(client) {
   return version;
 }
 
-function measured({ status, serverTiming, text }, valid) {
-  return { status, serverTiming, workerBusy: status === 503 && text.includes('Worker capacity unavailable'), ok: status === 200 && valid };
+function measured({ status, serverTiming, text, durationMs }, valid) {
+  return { status, serverTiming, httpMs: [durationMs], workerBusy: status === 503 && text.includes('Worker capacity unavailable'), ok: status === 200 && valid };
 }
 
 function operations(client, origin, editorVersion) {
@@ -89,6 +91,7 @@ function operations(client, origin, editorVersion) {
 async function retire(client, subdomain, site, lease, owner) {
   // Never release a successful response based on an HTTP status alone. A missing
   // create or delete response may already have committed on the primary.
+  let expectedId = site?.id;
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       if (attempt) {
@@ -96,19 +99,22 @@ async function retire(client, subdomain, site, lease, owner) {
         await signIn(client, lease, owner);
       }
       const account = await client.myAccount();
-      if (account.id !== owner) throw new Error('Fixture owner changed');
+      if (account.id !== owner) throw new FixtureIdentityError('Fixture owner changed');
       const project = account.projects.find(p => p.subdomain === subdomain);
-      if (project && site && project.id !== site.id) throw new Error('Fixture identity changed');
+      // Pin the first recovered id even when createSite lost its reply.
+      expectedId ??= project?.id;
+      if (project && (!expectedId || project.id !== expectedId)) throw new FixtureIdentityError('Fixture identity changed');
       if (project && project.status !== 'deleting') await client.retireSite(project.id, subdomain);
       const after = await client.myAccount();
-      if (after.id !== owner || after.owned !== 0 || after.projects.some(p => p.subdomain === subdomain)) {
+      if (after.id !== owner) throw new FixtureIdentityError('Fixture owner changed');
+      if (after.owned !== 0 || after.projects.some(p => p.subdomain === subdomain || p.id === expectedId)) {
         throw new Error('Project still present in owner account');
       }
       const check = await client.waitForSiteRetired(stage.siteOrigin(subdomain));
       if (!check.retired) throw new Error('Site retirement unconfirmed (HTTP ' + check.status + ')');
       return;
     } catch (error) {
-      if (attempt === 3) throw error;
+      if (error instanceof FixtureIdentityError || attempt === 3) throw error;
     }
   }
 }
@@ -140,7 +146,7 @@ export async function createProject({ secret, marker, cleanup }) {
   cleanup.register('retire-' + subdomain, () => retire(client, subdomain, site, lease, owner));
   site = await client.createSite(subdomain);
   const account = await client.myAccount();
-  if (!account.projects.some(p => p.id === site.id && p.subdomain === subdomain && p.status === 'active')) {
+  if (account.id !== owner || !account.projects.some(p => p.id === site.id && p.subdomain === subdomain && p.status === 'active')) {
     throw new Error('Created site missing from owner account');
   }
   const label = 'perf-' + subdomain;

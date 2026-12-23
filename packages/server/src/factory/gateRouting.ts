@@ -90,7 +90,7 @@ export async function buildSiteLine(
     readonly disabledExtensions?: readonly IDisabledExtension[];
     readonly readAlready?: IBlueprintManifest | null;
   },
-): Promise<ILineInstruction | Response> {
+): Promise<{ iso: ILineInstruction; roots: IBlueprintManifest; catalog: IFactoryTileDescriptor['catalog'] } | Response> {
   const { site, preview, engine, url, disabled, disabledExtensions = [], readAlready } = options;
   const written = readAlready !== undefined
     ? readAlready
@@ -105,7 +105,7 @@ export async function buildSiteLine(
   const roots = manifestAtLatestTools(written, snap.catalog, snap.overrides);
   const chosen = engine ?? defaultRootRendererOf(roots) ?? (preview ? await deps.knowledge.previewRootRenderer(site.manager, url, snap.catalog) : null);
   if (!chosen) return text(404, 'mosetta factory gate: nothing is published here');
-  return siteLineInstruction({
+  const iso = siteLineInstruction({
     engine: chosen,
     preview,
     set: siteLineSet(roots, snap, chosen, disabled, disabledExtensions),
@@ -115,6 +115,7 @@ export async function buildSiteLine(
     disabledExtensions,
     ...(site.override && snap.overrides ? { override: { key: site.override.key, overrides: snap.overrides, look: site.tab?.key ?? null } } : {}),
   });
+  return { iso, roots, catalog: snap.catalog };
 }
 
 async function serveActionOffers(
@@ -287,13 +288,13 @@ export async function chooseLineFor(
   const written = await resolveWrittenManifest(deps, site, preview);
   const matched = !preview && written ? matchEndpoint(written, url) : null;
   if (matched) return resolveEndpointLine(deps, { request, site, grants, timing, chosen, matched });
-  const iso = await timing.measure('route', () => buildSiteLine(deps, {
+  const line = await timing.measure('route', () => buildSiteLine(deps, {
     site, preview, engine: deps.engines.peek(address) ?? null, url, disabled, disabledExtensions, readAlready: written,
   }));
-  if (iso instanceof Response) return iso;
+  if (line instanceof Response) return line;
   const policy = siteLinePolicy({
-    request, url, preview, selector: site.selector, overrideKey: site.override?.key ?? null,
-    hasViewKey: Boolean(grants.viewKey), manifest: site.manifest, written, knowledge: deps.knowledge,
+    request, url, preview, hasOverride: site.override !== null, hasViewKey: Boolean(grants.viewKey),
+    manifest: site.manifest, roots: line.roots, catalog: line.catalog,
   });
-  return { ...chosen, iso, ...policy, block: null, endpointWord: null };
+  return { ...chosen, iso: line.iso, ...policy, block: null, endpointWord: null };
 }

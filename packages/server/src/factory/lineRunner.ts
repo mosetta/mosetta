@@ -6,7 +6,7 @@ import { ISOLATE_ENTRY_MODULE, RECOMPOSE_REFS_HEADER } from '@mosetta/router/cor
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import type { IStoreConnector } from '@mosetta/stores';
 import { LruCache } from '../internal/lruCache';
-import { artifactPath, closureHash } from '../router/closure';
+import { artifactPath } from '../router/closure';
 import type { ServerTiming } from '../serverTiming';
 import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
 import { actionBundleSourceIdentity } from './actionBundle';
@@ -14,17 +14,9 @@ import type { IActionBundle } from './actionBundle';
 import { ArtifactStore } from './artifactStore';
 import type { IComposeAssetsOptions } from './artifactStore';
 import { LineCompositionCache } from './lineComposer';
+import type { TExtraModulesLoader } from './lineComposer';
 import { buildInvocationBindings, computeRuntimeIdentity, extraModulesSuffix, parseRecomposeRefs } from './recomposeCodec';
-import {
-  ARTIFACT_LRU,
-  RECOMPOSE_REFS_MAX_BYTES,
-  isLiveSite,
-  isSiteIsolate,
-  msg,
-  readCapped,
-  siteOf,
-  text,
-} from './shared';
+import { ARTIFACT_LRU, RECOMPOSE_REFS_MAX_BYTES, isLiveSite, isSiteIsolate, msg, readCapped, siteOf, text } from './shared';
 import type { IGrants, ILocated, IPrivateDescriptor, StoreResolver } from './shared';
 import type { SiteKnowledge } from './siteKnowledge';
 import { instructionSourceIdentity } from './sourceIdentity';
@@ -59,6 +51,12 @@ interface IRunLineInput {
   readonly extraModules: Record<string, TWorkerModule> | null;
   readonly timing: ServerTiming | null;
   readonly extraKey: string | null;
+  readonly loadExtraModules?: TExtraModulesLoader | null;
+}
+
+interface ILearnedEntry {
+  readonly ids: readonly string[];
+  readonly key: string | null;
 }
 
 export class LineRunner {
@@ -74,7 +72,7 @@ export class LineRunner {
 
   private runtimeKey: string | null = null;
 
-  private readonly learned = new LruCache<string, Set<string>>(ARTIFACT_LRU);
+  private readonly learned = new LruCache<string, ILearnedEntry>(ARTIFACT_LRU);
 
   constructor(
     ...args: [loader: IWorkerLoader | null, scope: string, fetchImpl: typeof fetch, mosaicCache: IResponseCache | null, knowledge: SiteKnowledge]
@@ -103,7 +101,9 @@ export class LineRunner {
       const src = await instructionSourceIdentity(iso, resolver);
       return `sa-single:${actionBundle?.trustedSystem ? 'sys' : this.scope}:${iso.cacheId}:${src}:${epoch}:out=${out}`;
     }
-    const suffix = await extraModulesSuffix(extraModules, extraKey);
+    const suffix = (extraModules !== null || Boolean(input.loadExtraModules)) && extraKey !== null
+      ? `+rl:${extraKey}`
+      : await extraModulesSuffix(extraModules, extraKey);
     return `site:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}`;
   }
 
@@ -124,15 +124,17 @@ export class LineRunner {
     const { iso, actionBundle = null, replay, flags, resolver, selector, epoch, registry, grants, timing, look = null } = options;
     const catalogAt = look ? `${selector}|${look}` : selector;
     const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${catalogAt}:${epoch}:${siteOf(iso.cacheId)}${options.variantKey ?? ''}` : null;
-    const learnedNow = learnedKey ? await this.learnedModules({ key: learnedKey, resolver, epoch, catalogAt }) : null;
+    const known = learnedKey ? this.learned.get(learnedKey) : undefined;
+    const loadExtraModules = known && learnedKey
+      ? () => this.learnedModules({ key: learnedKey, resolver, epoch, catalogAt }, known)
+      : null;
     const first = await this.executeLine({
-      iso, actionBundle, request: replay(flags), resolver, selector, epoch, registry, grants,
-      extraModules: learnedNow?.modules ?? null, timing, extraKey: learnedNow?.key ?? null,
+      iso, actionBundle, request: replay(flags), resolver, selector, epoch, registry, grants, timing,
+      extraModules: null, extraKey: known?.key ?? null, loadExtraModules,
     });
-    if (learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)) {
-      return this.replayLearnedRefs(first, options, { learnedKey, catalogAt });
-    }
-    return first;
+    return learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)
+      ? this.replayLearnedRefs(first, options, { learnedKey, catalogAt })
+      : first;
   }
 
   private async replayLearnedRefs(
@@ -147,10 +149,13 @@ export class LineRunner {
       // fallback: invalid recompose-refs body from isolate returns 502 instead of crashing the gate
       return text(502, `mosetta factory gate: bad recompose request (${msg(caught)})`);
     }
-    const known = this.learned.peek(ctx.learnedKey) ?? new Set<string>();
-    for (const id of ids) known.add(id);
-    this.learned.set(ctx.learnedKey, known);
-    const grown = await this.learnedModules({ key: ctx.learnedKey, resolver: options.resolver, epoch: options.epoch, catalogAt: ctx.catalogAt });
+    // Keep each request's module set stable while a different request learns more siblings.
+    const previous = this.learned.peek(ctx.learnedKey);
+    const entry = { ids: [...new Set([...(previous?.ids ?? []), ...ids])].sort(), key: null };
+    this.learned.set(ctx.learnedKey, entry);
+    const grown = await this.learnedModules({
+      key: ctx.learnedKey, resolver: options.resolver, epoch: options.epoch, catalogAt: ctx.catalogAt,
+    }, entry);
     options.timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
     const second = await this.executeLine({
       iso: options.iso, actionBundle: options.actionBundle ?? null, request: options.replay({ ...options.flags, recomposed: true }),
@@ -172,11 +177,9 @@ export class LineRunner {
     readonly resolver: StoreResolver;
     readonly epoch: string;
     readonly catalogAt: string;
-  }): Promise<{ modules: Record<string, TWorkerModule>; key: string; ids: string[] } | null> {
-    const known = this.learned.peek(options.key);
-    if (!known || known.size === 0) return null;
-    const ids = [...known].sort();
-    const catalog = this.knowledge.keptCatalog(options.catalogAt);
+  }, entry: ILearnedEntry): Promise<{ modules: Record<string, TWorkerModule>; key: string; ids: string[] } | null> {
+    const { ids } = entry;
+    const catalog = this.knowledge.keptCatalog(options.catalogAt, options.epoch);
     const codes = await Promise.all(ids.map(async (id) => {
       const { integrity, provider } = catalog[id] ?? {};
       const located = options.resolver.locate({ store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}), ...(provider ? { provider } : {}) });
@@ -186,14 +189,20 @@ export class LineRunner {
     const kept: string[] = [];
     ids.forEach((id, i) => {
       const code = codes[i];
-      if (code === null) {
-        known.delete(id);
-        return;
-      }
+      if (code === null) return;
       modules[`${id}.js`] = code;
       kept.push(id);
     });
-    return kept.length ? { modules, key: closureHash(kept), ids: kept } : null;
+    // Only publish a complete snapshot. A late read cannot evict a newer, wider set.
+    if (!kept.length) {
+      if (this.learned.peek(options.key) === entry) this.learned.delete(options.key);
+      return null;
+    }
+    const key = await extraModulesSuffix(modules, null);
+    if (this.learned.peek(options.key) === entry && key !== entry.key) {
+      this.learned.set(options.key, { ids: kept, key });
+    }
+    return { modules, key, ids: kept };
   }
 
   async runLine(
@@ -215,6 +224,16 @@ export class LineRunner {
     return this.executeLine({ iso, actionBundle, request, resolver, selector, epoch, registry, grants, extraModules, timing, extraKey });
   }
 
+  private reportAdmission(request: Request, grants: IGrants): void {
+    if (!grants.onWorkerDecision) return;
+    try {
+      const reason = this.loader?.takeAdmission?.(request);
+      if (reason) grants.onWorkerDecision(reason);
+    } catch {
+      // safe: diagnostics cannot turn a completed action into a failure.
+    }
+  }
+
   private async executeLine(input: IRunLineInput): Promise<Response> {
     const { iso, actionBundle, request, resolver, epoch, registry, grants, extraModules, timing, extraKey } = input;
     if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js') || Object.prototype.hasOwnProperty.call(iso.sources ?? {}, 'index.js')) {
@@ -222,25 +241,23 @@ export class LineRunner {
     }
     const compositionKey = await this.compositionKeyOf(input);
     const runtimeId = await this.runtimeIdentity();
-    const prepared = await this.compositions.prepare(compositionKey, {
-      scope: this.scope, iso, actionBundle, resolver, epoch, extraModules, extraKey, outbound: grants.outbound, runtimeId, timing,
-    });
+    const context = {
+      scope: this.scope, iso, actionBundle, resolver, epoch, extraModules, extraKey,
+      loadExtraModules: input.loadExtraModules, outbound: grants.outbound, runtimeId, timing,
+    };
+    const prepared = await this.compositions.prepare(compositionKey, context);
     if (prepared instanceof Response) return prepared;
-    const workerCode = this.compositions.createWorkerCodeFactory(compositionKey, {
-      iso, actionBundle, resolver, epoch, extraModules, ready: prepared.ready, assets: prepared.assets, outbound: grants.outbound,
-    });
+    const workerCode = this.compositions.createWorkerCodeFactory(compositionKey, { ...context, ...prepared });
     const isolate = this.loader!.get(prepared.workerName, workerCode);
     try {
       const bindings = buildInvocationBindings({
-        iso,
-        request,
-        registry,
-        grants,
-        assets: prepared.assets,
+        iso, request, registry, grants, assets: prepared.assets,
         actionTarget: prepared.isBundled ? actionBundle?.targetId : null,
       });
       const run = () => isolate.getEntrypoint(undefined, { props: { bindings } }).fetch(request);
-      return await (timing ? timing.measure('render', run) : run());
+      const response = await (timing ? timing.measure('render', run) : run());
+      this.reportAdmission(request, grants);
+      return response;
     } catch (caught) {
       // Preserve client cancellation in host telemetry. A concurrent loader failure still counts as a failure.
       if (request.signal.aborted && caught === request.signal.reason) return text(499, 'Client closed request');

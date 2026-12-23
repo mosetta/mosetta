@@ -90,10 +90,21 @@ export class Loader {
     }
     this.failures.set(site, f);
   }
-  checkCapacity(site, now) {
+  // Diagnostics are host-only. A request is never retained or sent to a shared log.
+  #decisions = new WeakMap();
+  observe(kind, request) {
+    if (request) this.#decisions.set(request, kind);
+  }
+  takeAdmission(request) {
+    const kind = this.#decisions.get(request);
+    this.#decisions.delete(request);
+    return kind;
+  }
+  checkCapacity(site, now, request, name) {
     for (const [k, v] of this.failures) if (v.until <= now && !(v.hits.at(-1) > now - 60000)) this.failures.delete(k);
     const until = this.failures.get(site)?.until;
     if (until > now || [...this.calls].filter(call => call.site === site).length >= this.perSite) {
+      this.observe(until > now ? 'cooldown' : name?.startsWith('sys:') ? 'system-busy' : 'site-busy', request);
       this.stats.rejected++;
       return busy(until > now ? Math.ceil((until - now) / 1000) : 1);
     }

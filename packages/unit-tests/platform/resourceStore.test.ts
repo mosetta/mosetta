@@ -1,3 +1,8 @@
+import { AccessPolicy } from '../../identity/src/authorization/policy';
+import { TraceIdGenerator } from '@mosetta/telemetry-core';
+import type { ITelemetryEvent } from '@mosetta/telemetry-core';
+import { withReadTimings } from '../../host-platform/src/authorities/resourceReadTiming';
+import type { IListTrace } from '../../host-platform/src/bridges/internalProps';
 import { issuePreview, openPreview, previewFetch } from '../../host-platform/src/authorities';
 import { signViewGrant, verifyViewGrant, signSession } from '../../host-platform/src/tokens/tokens';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -186,6 +191,27 @@ function withPrimary(primary: SqlResourceReadGuard, fields: Partial<IResourceSto
 }
 
 describe('action-private resource store reads', () => {
+  it('builds connectors once per source, rebuilding after a generation change and again for the read', async () => {
+    const f = await fixture();
+    const providers = vi.fn(f.runtimeConfig.providers);
+    const config = { ...f.runtimeConfig, providers };
+    const snapshot = config.permissions.snapshot.bind(config.permissions);
+    vi.spyOn(config.permissions, 'snapshot').mockImplementationOnce(async (...args) => {
+      const source = await f.catalogue.source(f.projectId);
+      expect(await f.catalogue.invalidate(f.projectId, source.sourceGeneration)).toBe(true);
+      return snapshot(...args);
+    });
+    const props = await captureResourceRead(config, f.projectId, f.program.accessToken);
+    expect(providers).toHaveBeenCalledTimes(2);
+    const response = await resourceReadFetch(config, props, new Request('https://managed-store.internal/get', {
+      method: 'POST',
+      body: JSON.stringify({ providerKey: tileHostOf(f.grant.provider), key: '_workbench/pages.json', etag: null }),
+    }), f.fetchImpl);
+    expect(response.status).toBe(200);
+    expect(providers).toHaveBeenCalledTimes(3);
+    await response.body?.cancel();
+  });
+
   it('uses saved primary ownership and a finite signed program floor, synthesizing meta from SQLite with zero R2 meta fetches', async () => {
     const f = await fixture(); const cap = await f.capability();
     const response = await cap.get(COMMON_META);
@@ -212,6 +238,142 @@ describe('action-private resource store reads', () => {
     expect(f.requests).toEqual([]);
     const published = await cap.list('pages/published/');
     expect(published.map(({ key }) => key)).toEqual(['pages/published/%2Farticle~article~1']);
+  });
+
+  it('bounds project-scoped list diagnostics and keeps SQL text, parameters and credentials private', async () => {
+    const f = await fixture();
+    const events: ITelemetryEvent[] = [];
+    const sink = { emit: (batch: readonly ITelemetryEvent[]) => {
+      events.push(...batch);
+    } };
+    const config = {
+      ...f.runtimeConfig,
+      primaryReadLease: true,
+      withReadDatabase: <T>(work: (db: ISqlDatabase) => Promise<T>) => work(sqlOf(f.db)),
+      telemetry: { sink },
+    };
+    const list = async (trace?: IListTrace) => {
+      const props = await captureResourceRead(config, f.projectId, f.program.accessToken, trace);
+      const response = await resourceReadFetch(config, props, new Request('https://managed-store.internal/get', {
+        method: 'POST',
+        body: JSON.stringify({ providerKey: tileHostOf(f.grant.provider), key: '_workbench/pages.json', etag: null }),
+      }), f.fetchImpl);
+      return response.json();
+    };
+    const context = { startedAt: Date.now(), host: 'shop.test', traceId: TraceIdGenerator.newTraceId() };
+    const expected = await list();
+    expect(await list({ ...context, traceId: 'invalid' })).toEqual(expected);
+    expect(await list({ ...context, host: 'shop.test/?secret' })).toEqual(expected);
+    expect(events).toEqual([]);
+    expect(await list(context)).toEqual(expected);
+    expect(events.map(event => event.attrs.phase)).toEqual(expect.arrayContaining([
+      'bind.admission', 'read.admission', 'bind.permissions', 'bind.sql.catalogueCheck', 'bind.sql.source', 'bind.sql.session', 'bind.sql.roles',
+      'read.permissions', 'read.sql.catalogueCheck', 'read.sql.list', 'read.sql.access',
+    ]));
+    expect(events.every(e => e.name === 'workbench.action.phase' && e.stage === 'action' && e.attrs.actionName === 'listPages'
+      && e.traceId === context.traceId && e.projectId === f.projectId && e.durationMs >= 0 && Number(e.attrs.offsetMs) >= 0)).toBe(true);
+    expect(events.filter(event => String(event.attrs.phase).endsWith('.permissions')).map(event => event.attrs))
+      .toMatchObject([1, 2].map(() => ({ connection: 'leased', indexChecks: 1, notModified: 0 })));
+    expect(JSON.stringify(events)).not.toMatch(/SELECT |UPDATE |fixture-secret|hidden|article|read only|resource-blog|identity_sessions/i);
+    expect(JSON.stringify(events)).not.toContain(f.program.accessToken);
+    expect(JSON.stringify(events)).not.toContain(f.person.id);
+    events.length = 0;
+    const blocked = { ...config, withReadDatabase: () => Promise.reject(new Error('queue full')) };
+    await expect(captureResourceRead(blocked, f.projectId, f.program.accessToken, context)).rejects.toThrow('queue full');
+    expect(events).toHaveLength(1);
+    expect(events[0].attrs).toMatchObject({ phase: 'bind.admission', connection: 'rejected' });
+    events.length = 0;
+    await withReadTimings(config, { projectId: f.projectId, listTrace: context }, 'bind', async ({ database }) => {
+      const query = database.prepare('SELECT ? AS value').bind('sensitive-value');
+      expect((await query.first())?.value).toBe('sensitive-value');
+      await database.batch([database.prepare('SELECT 1')]);
+      await database.prepare('SELECT 1').run();
+      for (let n = 0; n < 32; n++) await query.all();
+    });
+    expect(events).toHaveLength(24);
+    expect(events[1].attrs.phase).toBe('bind.sql.batch');
+    expect(JSON.stringify(events)).not.toContain('sensitive-value');
+    vi.spyOn(sink, 'emit').mockImplementation(() => {
+      throw new Error('sink unavailable');
+    });
+    expect(await list(context)).toEqual(expected);
+    f.outage();
+    await expect(list(context)).rejects.toMatchObject({ name: 'ProjectPermissionsUnavailable' });
+  });
+
+  it('requires an unchanged live primary catalogue and never extends its stored deadline on read', async () => {
+    const f = await fixture();
+    const primary = new SqlProjectResourceCatalogues(f.sql, true);
+    const now = Date.now();
+    const load = () => primary.source(f.projectId);
+    const update = (source: Awaited<ReturnType<typeof load>>, time = now) => (
+      primary.materialize(source, f.sourceKey, [], time, time + 60_000)
+    );
+    const first = await update(await load());
+    const changes = () => f.db.prepare('SELECT total_changes() AS n').get()!.n;
+    const before = changes();
+    const repeated = await update(await load(), now + 100);
+    expect(repeated.witness).toEqual(first.witness);
+    expect(repeated.expiresAtMs).toBe(first.expiresAtMs);
+    expect(changes()).toBe(before);
+    const stale = await load();
+    await expect(update(stale, now + 60_000)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    await expect(update(stale, now - 120_000)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    const changed = await primary.materialize(stale, f.sourceKey, [{ name: 'test.read', target: 'project' }], now, now + 60_000);
+    expect(changed.witness.revision).toBe(first.witness.revision + 1);
+    await expect(update(stale)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    const latest = await load();
+    expect(await primary.invalidate(f.projectId, latest.sourceGeneration)).toBe(true);
+    await expect(update(latest)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+  });
+
+  it('refreshes a near-expiry witness and rejects a suspended project even with identical operations', async () => {
+    const f = await fixture();
+    const primary = new SqlProjectResourceCatalogues(f.sql, true);
+    const now = Date.now();
+    await primary.materialize(await primary.source(f.projectId), f.sourceKey, [], now, now + 10_000);
+    const source = await primary.source(f.projectId);
+    // A fast caller clock must not inherit an expiration earlier than half its requested lifetime.
+    const ahead = await primary.materialize(source, f.sourceKey, [], now + 4_000, now + 20_000);
+    expect(ahead.expiresAtMs).toBe(now + 20_000);
+    const refresh = () => primary.materialize(source, f.sourceKey, [], now, now + 60_000);
+    expect((await refresh()).expiresAtMs).toBe(now + 60_000);
+    f.db.prepare('UPDATE projects SET status=? WHERE id=?').run('deleting', f.projectId);
+    await expect(refresh()).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+  });
+
+  it.each([false, true])('checks pending and uncertain catalogue releases with primary lease %s', async primaryReadLease => {
+    const f = await fixture();
+    const config = { ...f.runtimeConfig, primaryReadLease };
+    const plans: string[] = [];
+    const prepare = f.sql.prepare;
+    vi.spyOn(f.sql, 'prepare').mockImplementation(sql => {
+      if (sql.includes('json_each(i.intent) e') || sql.startsWith('UPDATE project_resource_catalogues') || sql.includes('FROM project_resource_catalogues c JOIN projects p')) {
+        const args = Array.from(sql.matchAll(/\?/g), () => null);
+        const rows = f.db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args);
+        plans.push(rows.map(row => row.detail).join(' '));
+      }
+      return prepare(sql);
+    });
+    const list = async () => {
+      const props = await captureResourceRead(config, f.projectId, f.session.accessToken);
+      const response = await resourceReadFetch(config, props, new Request('https://managed-store.internal/get', {
+        method: 'POST', body: JSON.stringify({ providerKey: tileHostOf(f.grant.provider), key: '_workbench/pages.json', etag: null }),
+      }), f.fetchImpl);
+      return response.json();
+    };
+    const before = await list();
+    expect(plans.length).toBeGreaterThanOrEqual(3);
+    for (const plan of plans) expect(plan).toContain('project_io_catalogue_pending');
+    f.db.prepare(`INSERT INTO project_io_operations(operation_id,nonce,capability_hash,project_id,target_name,permission,source_key,source_generation,
+ provider_generation,payload_digest,credential_key,original_proof,credential_end_ms,state,created_at_ms)
+ VALUES('test-plan','nonce','capability',?,'platform','code.release',?,1,'provider','payload','credential','{}',0,'active',0)`).run(f.projectId, f.sourceKey);
+    f.db.exec('INSERT INTO project_io_catalogues VALUES(\'test-plan\',NULL,\'{}\',0,\'pending\')');
+    await expect(list()).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    f.db.exec('UPDATE project_io_catalogues SET state=\'uncertain\' WHERE operation_id=\'test-plan\'');
+    await expect(list()).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    f.db.exec('UPDATE project_io_catalogues SET state=\'completed\' WHERE operation_id=\'test-plan\'');
+    expect(await list()).toEqual(before);
   });
 
   it('serves the Workbench listing from the scoped SQL snapshot without opening draft blobs', async () => {
@@ -241,6 +403,26 @@ describe('action-private resource store reads', () => {
     expect(f.requests).toEqual([]);
     await (await f.mutate('move')).complete();
     expect(await (await list('pages')).json()).toEqual({ pages: [] });
+  });
+
+  it('checks each scope once per list and rechecks each distinct ownership even within an allowed scope', async () => {
+    const f = await fixture(1000);
+    const authority = await FixedCredentialStoreReadAuthority.bind(f.projectId, f.program.accessToken,
+      f.verifier, f.current, f.primary, new CurrentIdentity(f.sessions, f.sessions));
+    const [article, blog] = await f.primary.list(f.projectId, 'pages');
+    const [card] = await f.primary.list(f.projectId, 'prefabs');
+    const stale = { ...card, accessVersion: card.accessVersion + 1 };
+    const held = [article, blog, stale, { ...article, projectId: 'foreign' }, { ...blog, resourceId: 'unlisted' }];
+    const can = vi.spyOn(AccessPolicy.prototype, 'can');
+    const confirm = vi.spyOn(f.primary, 'confirmBatch');
+    expect(await authority.confirmReadableBatch(held)).toEqual(new Set([article.resourceId]));
+    expect(can.mock.calls.map(([, op, scope]) => [op, scope])).toEqual([['content.read', 'common'], ['content.read', f.blog.scope.id]]);
+    expect(confirm.mock.calls[0][0]).toEqual([article, stale]);
+    can.mockClear();
+    await (await f.mutate('move')).complete();
+    expect(await authority.confirmReadableBatch([article, card])).toEqual(new Set([card.resourceId]));
+    expect(can).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[1][0]).toEqual([article, card]);
   });
 
   it('lists multiple resources within the unchanged original window in stable ownership order with zero R2 calls', async () => {
@@ -570,6 +752,28 @@ describe('native Root resource read window restoration', () => {
 
 describe('new native Root managed read operations', () => {
   const request = () => new Request('https://managed-store.internal/get', { method: 'POST', body: JSON.stringify({ providerKey: 'host', key: COMMON_DRAFT, etag: null }) });
+
+  it('uses separate host connections for binding and reading and observes revocation between them', async () => {
+    const f = await fixture();
+    const connections: ISqlDatabase[] = [];
+    const config = {
+      ...f.runtimeConfig,
+      database: { ...f.sql, prepare: () => {
+        throw new Error('Unscoped read');
+      } },
+      withReadDatabase: <T>(work: (db: ISqlDatabase) => Promise<T>) => {
+        const db = sqlOf(f.db);
+        connections.push(db);
+        return work(db);
+      },
+    };
+    const props = await captureResourceRead(config, f.projectId, f.program.accessToken);
+    const proof = await f.verifier.verify(f.program.accessToken);
+    await f.sessions.revoke(proof.sessionId, proof.personId, Math.floor(Date.now() / 1000));
+    await expect(resourceReadFetch(config, props, request(), f.fetchImpl)).rejects.toMatchObject({ code: 'INVALID_PASS' });
+    expect(new Set(connections).size).toBe(2);
+    expect(f.requests).toEqual([]);
+  });
 
   it('starts a new authoritative read after an earlier operation window expired without extending an in-flight lease', async () => {
     const f = await fixture();

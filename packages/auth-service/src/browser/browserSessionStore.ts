@@ -5,7 +5,7 @@ import type { IIdentityRuntime } from '../http/runtime';
 import { MemoryAccountAttemptStorage, SqlAccountAttemptStorage } from './accountProgram';
 import { BrowserSessionController } from './browserSessionController';
 import { MemoryBrowserSessionSlotStorage } from './browserSessionMemorySlot';
-import { SqlBrowserSessionSlot } from './browserSessionSqlSlot';
+import { SESSION_LOOKUP_SQL, SqlBrowserSessionSlot } from './browserSessionSqlSlot';
 import { BROWSER_LOGIN_SCHEMA, BROWSER_SESSION_SCHEMA } from './browserSessionTypes';
 import type {
   IBrowserLoginRow,
@@ -33,6 +33,9 @@ export type {
 
 /** Portable multi-slot SQL CAS browser session store backed by ISqlDatabase (VPS, Lambda, D1, Node SQLite). */
 export class SqlBrowserSessionStore implements IBrowserSessionStore {
+  /** @internal The exact read-only statement eligible for a host lookup connection. */
+  static readonly lookupStatement = SESSION_LOOKUP_SQL;
+
   private readonly db: ISqlDatabase;
 
   private readonly runtimeOf: () => IIdentityRuntime;

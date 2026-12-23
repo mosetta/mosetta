@@ -131,6 +131,7 @@ export function portablePlatformResourceReadConfig(
   ctx: Pick<IPortablePlatformAuthorityContext, 'database' | 'platform' | 'verifier' | 'ttlMs'>,
 ): IRootResourceRuntimeConfig {
   return {
+    telemetry: ctx.platform.telemetry,
     database: ctx.database,
     verifier: ctx.verifier,
     ttlMs: ctx.ttlMs,
