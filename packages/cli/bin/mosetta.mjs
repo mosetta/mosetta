@@ -214,7 +214,7 @@ switch (cmd) {
     const write = flag('--write') || flag('--emit');
     const port = Number(opt('--port', 3000));
     const runtime = flag('--runtime') ? opt('--runtime') ?? '' : undefined;
-    const sandbox = flag('--sandbox') ? true : 'auto';
+    const sandbox = flag('--sandbox') ? true : flag('--no-sandbox') ? false : 'auto';
     const site = opt('--site', undefined);
     try {
       await startDev({ root, port, runtime, sandbox, site, write, open: flag('--open'), typecheck: !flag('--no-typecheck'), fileSystem, engine, frameworkDir });
@@ -529,7 +529,7 @@ switch (cmd) {
       '      Scaffold a new Mosetta project.',
       '  ci init <github|gitlab> [--branch <name>] [--pm pnpm|npm] [--overwrite]',
       '      Generate GitHub Actions or GitLab CI/CD templates for drafts, version checks, and releases.',
-      '  dev [--root <dir>] [--port <n>] [--runtime auto|workerd|node] [--sandbox] [--open] [--write] [--no-typecheck]',
+      '  dev [--root <dir>] [--port <n>] [--runtime auto|workerd|node] [--sandbox | --no-sandbox] [--open] [--write] [--no-typecheck]',
       '      Start the local dev server: offline palette sandbox by default when unlinked, or full site/workbench when linked or @mosetta/editor is installed.',
       '  add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles] [--no-test]',
       '      Generate a new portable tile under tiles/<name>/ with a starter test and register it in package.json#exports.',

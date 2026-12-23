@@ -169,7 +169,7 @@ export async function startDev({
     const openUrl = sandboxMode ? origin : browserLink;
     if (!quiet) {
       if (sandboxMode) {
-        clog(`dev: ${origin}  (offline palette sandbox; runtime: ${runtime})`);
+        clog(`dev: ${origin}  (application runtime: ${runtime}; offline palette sandbox)`);
         clog('hint: work inside a real site -> mosetta link https://<your-site>');
       } else {
         clog(`dev: ${origin}  (application runtime: ${runtime})`);
