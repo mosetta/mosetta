@@ -7,14 +7,14 @@ const MAX_SERIES_MS = 250;
 
 interface ILookup<T> {
   readonly sql: string;
-  readonly key: string;
+  readonly params: readonly string[];
   readonly created: number;
   timer?: ReturnType<typeof setTimeout>;
   readonly resolve: (value: T) => void;
   readonly reject: (error: unknown) => void;
 }
 
-type TRead<T> = (sql: string, key: string) => Promise<T>;
+type TRead<T> = (sql: string, params: readonly string[]) => Promise<T>;
 type TLease<T> = (run: (read: TRead<T>) => Promise<void>) => Promise<void>;
 
 /** Consecutive trusted, parameterized SELECTs can share one primary connection.
@@ -37,10 +37,10 @@ export class VpsRegistryLookups<T> {
     this.wake?.();
   }
 
-  execute(sql: string, key: string): Promise<T> {
+  execute(sql: string, params: readonly string[]): Promise<T> {
     if (this.queue.length >= MAX_LOOKUPS) return Promise.reject(new VpsStorageError('Registry lookup queue full'));
     const { promise, resolve, reject } = Promise.withResolvers<T>();
-    const job: ILookup<T> = { sql, key, created: performance.now(), resolve, reject };
+    const job: ILookup<T> = { sql, params, created: performance.now(), resolve, reject };
     job.timer = setTimeout(() => {
       const index = this.queue.indexOf(job);
       if (index === -1) return;
@@ -89,7 +89,7 @@ export class VpsRegistryLookups<T> {
         continue;
       }
       try {
-        job.resolve(await read(job.sql, job.key));
+        job.resolve(await read(job.sql, job.params));
         if (this.yieldRequested) return;
       } catch (error) {
         // safe: propagate the error to this caller, then discard the failed session.

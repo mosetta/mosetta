@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqlBrowserSessionStore } from '@mosetta/auth-service';
 import { SqlRegistry } from '@mosetta/tenancy';
+import { VpsMutableObjects } from '../src/vpsMutableObjects';
 import { VpsEmbeddedSql } from '../src/vpsEmbeddedSql';
 import type { IVpsEmbeddedSql } from '../src/vpsEmbeddedSql';
 import { VpsRegistryLookups } from '../src/vpsRegistryLookups';
@@ -53,6 +54,40 @@ describe('short primary registry lookup series', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('allows only the exact six-parameter primary manifest lookup and forwards each project separately', async () => {
+    vi.useFakeTimers();
+    const { sql, sessions, execute, active } = server();
+    const db = sql.open('default', true);
+    const query = VpsMutableObjects.manifestLookup;
+    const args = (site: string) => ['b', site + '/manifest.json', site, site + '/', 'b', 'b'];
+    await db.query(query, args('rpc'));
+    await db.database.prepare(query).bind('short').first();
+    await db.database.prepare(query).bind(...args('x').slice(0, 5), 1).first();
+    await db.database.prepare(query + ' ').bind(...args('other')).first();
+    expect(sessions).toEqual([]);
+    const read = (id: string) => db.database.prepare(query).bind(...args(id)).first();
+    expect(await Promise.all([read('a'), read('b')])).toEqual([{ value: 5 }, { value: 6 }]);
+    expect(execute).toHaveBeenNthCalledWith(5, query, args('a'));
+    expect(execute).toHaveBeenNthCalledWith(6, query, args('b'));
+    expect(sessions).toEqual(['default']);
+    await vi.advanceTimersByTimeAsync(51);
+    expect(active()).toBe(0);
+  });
+
+  it('never waits for another read slot inside four simultaneous guards', async () => {
+    const { sql, sessions, active } = server();
+    const db = sql.open('default', true).database;
+    const gate = Promise.withResolvers<void>();
+    const readers = Array.from({ length: 4 }, (_, i) => sql.withResourceDatabase(db, async () => {
+      await gate.promise;
+      return db.prepare(SqlBrowserSessionStore.lookupStatement).bind('s-' + i).first();
+    }));
+    gate.resolve();
+    expect(await Promise.all(readers)).toHaveLength(4);
+    expect(sessions).toHaveLength(4);
+    expect(active()).toBe(0);
+  });
+
   it('excludes other namespaces, replicas, SQL scripts, arbitrary queries and lookalikes', async () => {
     const { sql, sessions } = server();
     const replica = server('replica');
@@ -76,13 +111,13 @@ describe('short primary registry lookup series', () => {
     let leases = 0;
     const queue = new VpsRegistryLookups<string>(run => {
       leases++;
-      return run((_sql, key) => {
+      return run((_sql, [key]) => {
         keys.push(key);
         return key === 'a' ? Promise.reject(new Error('expired')) : Promise.resolve(key);
       });
     });
-    const first = queue.execute('trusted', 'a');
-    const rest = ['b', 'c'].map(key => queue.execute('trusted', key));
+    const first = queue.execute('trusted', ['a']);
+    const rest = ['b', 'c'].map(key => queue.execute('trusted', [key]));
     await expect(first).rejects.toThrow('expired');
     expect(await Promise.all(rest)).toEqual(['b', 'c']);
     expect(keys).toEqual(['a', 'b', 'c']);
@@ -114,8 +149,8 @@ describe('short primary registry lookup series', () => {
       await block.promise;
       await run(read);
     });
-    const pending = Promise.allSettled(Array.from({ length: 64 }, () => queue.execute('trusted', 'x')));
-    await expect(queue.execute('trusted', 'x')).rejects.toThrow(/queue full/);
+    const pending = Promise.allSettled(Array.from({ length: 64 }, () => queue.execute('trusted', ['x'])));
+    await expect(queue.execute('trusted', ['x'])).rejects.toThrow(/queue full/);
     await vi.advanceTimersByTimeAsync(2_001);
     expect((await pending).every(r => r.status === 'rejected')).toBe(true);
     block.resolve();
