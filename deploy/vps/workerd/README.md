@@ -55,6 +55,12 @@ Trusted code publishing and assistant operations inherit the existing VPS extend
 
 To roll back, restore the previous image and matching Compose configuration. No runtime switch enables Deno in the new image. This change introduces no data migration. A failed runtime check blocks startup so an operator can diagnose it.
 
+## Optional local CPU diagnostics
+
+Set `MOSETTA_VPS_LOCAL_PROFILE=1` on a diagnostic node to arm a single 20-second sample per process. The default is off. The host creates a private `mosetta-profile-*` directory under the temporary directory. From inside the container, create an empty file named `start` there. Read `summary.json` once it appears. Remove the files after use. The host does not open an inspector port.
+
+The summary reports the executable bundle digest, numeric source positions, runtime categories, active calls, warm slots and rotations. Leaf counts identify the sampled work. Caller counts attribute a sample to its closest host frame where available. Both views count the same samples. Match positions only against the exact bundle and keep measurements with profiling enabled separate from capacity results. No user code, project identifiers or raw profiles are exported.
+
 ## Limits of this candidate
 
 - The CPU counter covers time on the executing thread while inside JavaScript scopes. Timers, work on other threads and most compilation are outside that budget. Native calls can delay interruption. The process also applies a separate budget to each trusted dispatcher invocation. The memory threshold can be exceeded before collection. Use a machine-level memory budget and size the pool for cold and concurrent workers.

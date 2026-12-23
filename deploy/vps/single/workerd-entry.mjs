@@ -1,3 +1,4 @@
+import { installProfile } from './host-profile.mjs';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { startEmbeddedSql } from './embedded-sql.mjs';
@@ -199,7 +200,9 @@ export function workerPolicy(options, env = {}) {
 async function main() {
   const options = workerdOptions(process.env);
   const { WorkerdLoader } = await import('@mosetta/node-host');
-  const starting = startWorkerdHost(process.env, new WorkerdLoader({ maxSubrequests: 50, ...options, policy: workerPolicy(options, process.env) }));
+  const loader = new WorkerdLoader({ maxSubrequests: 50, ...options, policy: workerPolicy(options, process.env) });
+  const starting = startWorkerdHost(process.env, loader);
+  let stopProfile;
   let stopping = false;
   async function stop() {
     if (stopping) return;
@@ -207,6 +210,7 @@ async function main() {
     setTimeout(() => process.exit(1), process.env.MOSETTA_SQL_DIR ? 55_000 : 30_000).unref();
     try {
       const host = await starting;
+      stopProfile?.();
       await host.close();
       process.exit(0);
     } catch {
@@ -217,6 +221,13 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   await starting;
+  if (!stopping) {
+    try {
+      stopProfile = installProfile(process.env, loader);
+    } catch {
+      console.error('Local host diagnostics unavailable');
+    }
+  }
 }
 
 if (import.meta.main) {
