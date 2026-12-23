@@ -14,7 +14,7 @@ export function stopCondition(stage) {
   return null;
 }
 
-export async function stageRun({ name, target, seconds, projects, cases, ids, watch, signal, nextId, isolation = false }) {
+export async function stageRun({ name, target, seconds, projects, cases, ids, watch, signal, nextId, isolation = false, assign = assignment }) {
   if (!Number.isInteger(target) || target < 1 || target > 320 || !Number.isInteger(seconds)
       || seconds < 1 || seconds > 180) throw new Error('Stage outside limits');
   const stage = { name, seconds, target, scheduled: 0, dropped: 0, peakActive: 0, samples: [] };
@@ -29,7 +29,7 @@ export async function stageRun({ name, target, seconds, projects, cases, ids, wa
   let stop = null;
   let rssMb = 0;
   async function perform(slot) {
-    const [index, caseId] = assignment(ids, slot, target, isolation);
+    const [index, caseId] = assign(ids, slot, target, isolation);
     const project = projects[index];
     const before = performance.now();
     let result;

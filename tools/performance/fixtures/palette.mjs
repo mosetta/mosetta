@@ -12,7 +12,7 @@ function jsonOf(response) {
   }
 }
 
-async function release(client, subdomain, token) {
+async function release(client, subdomain, token, matrix, marker) {
   const base = `${client.target.apiOrigin}/v1/palettes/${encodeURIComponent(subdomain)}`;
   const api = async (endpoint, body) => {
     const response = await client.request(`${base}/${endpoint}`, {
@@ -24,7 +24,9 @@ async function release(client, subdomain, token) {
     });
     const data = jsonOf(response);
     if (!response.ok || !data || data.ok === false) {
-      throw new Error(`Palette ${endpoint} failed (HTTP ${response.status}): ${client.redact(response.text.slice(0, 900))}`);
+      const phase = ['install', 'build', 'typecheck'].includes(data?.stage) ? data.stage : 'request';
+      console.error('Palette validation failed', endpoint, response.status, phase);
+      throw new Error('Palette ' + endpoint + ' failed (HTTP ' + response.status + ')');
     }
     return data;
   };
@@ -32,6 +34,12 @@ async function release(client, subdomain, token) {
   for (const file of files) {
     const name = `tiles/perfCatalog/${file}`;
     write[name] = await readFile(new URL(name, import.meta.url), 'utf8');
+  }
+  if (matrix) {
+    for (const file of ['perfSimple.component.tsx', 'perfSimple.server.ts']) {
+      const name = `tiles/perfSimple/${file}`;
+      write[name] = (await readFile(new URL(name, import.meta.url), 'utf8')).replace('__MARKER__', marker);
+    }
   }
   const { id } = await client.myAccount();
   if (!id || typeof id !== 'string') throw new Error('Missing fixture owner');
@@ -44,7 +52,7 @@ async function release(client, subdomain, token) {
   await api('release', { snapshot });
 }
 
-async function publishCatalog(client, subdomain, token) {
+async function publishCatalog(client, subdomain, token, matrix) {
   const mcp = client.createMcpCaller(token);
   const init = await mcp.initialize();
   if (init.isError) throw new Error(`MCP initialization failed: ${init.errorText}`);
@@ -53,31 +61,39 @@ async function publishCatalog(client, subdomain, token) {
     if (result.isError) throw new Error(`MCP ${name} failed: ${result.errorText}`);
     return result.parsed;
   };
-  let reference;
+  let catalog;
+  let simple;
   for (let attempt = 0; attempt < 8; attempt++) {
     if (attempt) await sleep(1000);
     const { blocks } = await call('list_blocks');
-    reference = blocks?.find((block) => block.reference?.endsWith('/perfCatalog/component'))?.reference;
-    if (reference) break;
+    const reference = tile => blocks?.find(block => block.reference?.endsWith('/' + tile + '/component'))?.reference;
+    catalog = reference('perfCatalog');
+    simple = reference('perfSimple');
+    if (catalog && (!matrix || simple)) break;
   }
-  if (!reference) throw new Error('Released perfCatalog component missing in list_blocks');
-  const name = 'catalog';
-  const { draftId, target, settingsIssues } = await call('create_page', {
-    name, pattern: '/catalog?i={i}', scopeId: 'common',
-    children: [{ id: 'products', reference, settings: {}, children: [] }],
-  });
-  if (!draftId || !target || settingsIssues?.length) throw new Error('Invalid catalog draft');
-  await call('publish_page', { name, draftId, target, title: 'Catalog v1' });
-  return reference.replace(/\/component$/, '/server');
+  if (!catalog || (matrix && !simple)) throw new Error('Missing released performance component');
+  const publish = async (name, reference, id) => {
+    const { draftId, target, settingsIssues } = await call('create_page', {
+      name, pattern: '/' + name + '?i={i}', scopeId: 'common',
+      ...(matrix ? { preset: false } : {}),
+      children: [{ id, reference, settings: {}, children: [] }],
+    });
+    if (!draftId || !target || settingsIssues?.length) throw new Error('Invalid performance draft');
+    await call('publish_page', { name, draftId, target, title: name + ' v1' });
+    return reference.replace(/\/component$/, '/server');
+  };
+  const moduleId = await publish('catalog', catalog, 'products');
+  const simpleId = matrix ? await publish('simple', simple, 'sample') : null;
+  return { moduleId, simpleId };
 }
 
-export async function deployPalette({ client, site, token, marker }) {
-  if (!['A', 'B'].includes(marker) || client.target.id !== 'stage-vps'
+export async function deployPalette({ client, site, token, marker, matrix = false }) {
+  if (typeof marker !== 'string' || !(matrix ? /^[A-J]$/ : /^[AB]$/).test(marker) || client.target.id !== 'stage-vps'
     || site.origin !== client.target.siteOrigin(site.subdomain)) throw new Error('Invalid catalog fixture target');
-  await release(client, site.subdomain, token);
-  const moduleId = await publishCatalog(client, site.subdomain, token);
-  const invoke = async (action, input) => {
-    const response = await client.request(`${site.origin}/api/server-action/${moduleId}/${action}`, {
+  await release(client, site.subdomain, token, matrix, marker);
+  const { moduleId, simpleId } = await publishCatalog(client, site.subdomain, token, matrix);
+  const invoke = async (action, input, module = moduleId) => {
+    const response = await client.request(`${site.origin}/api/server-action/${module}/${action}`, {
       method: 'POST',
       headers: { origin: site.origin, 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify(input), timeoutMs: 10_000,
@@ -85,7 +101,7 @@ export async function deployPalette({ client, site, token, marker }) {
     const json = jsonOf(response);
     const data = json?.output ?? json;
     const { status, serverTiming } = response;
-    const ok = response.ok && data?.ok !== false && Number.isFinite(data?.dbMs);
+    const ok = response.ok && data?.ok !== false && (action === 'noOp' || Number.isFinite(data?.dbMs));
     const workerBusy = status === 503 && response.text.includes('Worker capacity unavailable');
     return { data, metrics: { ok, status, serverTiming, httpMs: [response.durationMs], dbMs: data?.dbMs, workerBusy } };
   };
@@ -100,6 +116,7 @@ export async function deployPalette({ client, site, token, marker }) {
   return {
     path,
     moduleId,
+    ...(matrix ? matrixOperations(client, site.origin, marker, simpleId, invoke) : {}),
     async read(i) {
       const { data, metrics } = await invoke('listCatalog', { i });
       const ok = metrics.ok && Array.isArray(data.products) && data.products.length === 20
@@ -127,5 +144,43 @@ export async function deployPalette({ client, site, token, marker }) {
         dbMs: metrics.dbMs == null ? undefined : order.metrics.dbMs + metrics.dbMs,
       };
     },
+  };
+}
+
+function matrixOperations(client, origin, marker, simpleId, invoke) {
+  async function html(route, i, cached = false) {
+    const suffix = cached ? '' : '?i=' + i;
+    const { status, serverTiming, text } = await client.request(origin + route + suffix, {
+      useJar: !cached, headers: { accept: 'text/html' }, timeoutMs: 10_000,
+    });
+    // FactoryGate records cache lookups even on misses. A hit skips the render phase.
+    const rendered = /(?:^|,\s*)render;dur=/.test(serverTiming);
+    const hit = !rendered && /(?:^|,\s*)cache;dur=/.test(serverTiming);
+    const valid = route === path
+      ? text.includes('<h1>Catalog-' + marker + '</h1>') && text.includes('data-request="' + i + '"')
+        && text.includes('data-product="' + (1 + i % 32) + '"') && !text.includes('data-catalog-error=')
+      : text.includes('<h1>Simple-' + marker + '-' + (cached ? 'cached' : i) + '</h1>');
+    const ok = status === 200 && text.includes('"ssrRendered":true') && valid && (cached ? hit : rendered);
+    const limited = status === 429 || text.includes('data-catalog-error="quota"');
+    const workerBusy = text.includes('Worker capacity unavailable') || text.includes('data-catalog-error="busy"');
+    return { status, ok, limited, workerBusy, serverTiming };
+  }
+
+  return {
+    async noOp(i) {
+      const { data, metrics } = await invoke('noOp', { i }, simpleId);
+      return { ...metrics, ok: metrics.ok && data?.i === i };
+    },
+    async point(i) {
+      const { data, metrics } = await invoke('point', { i }, simpleId);
+      const id = 1 + i % 4096;
+      const row = data?.product;
+      const ok = metrics.ok && row?.id === id && row.price === 100 + id * 17 % 10000
+        && row.name === 'Item-' + marker + '-' + id;
+      return { ...metrics, ok };
+    },
+    simple: i => html('/simple', i),
+    cached: i => html('/simple', i, true),
+    ssr: i => html(path, i),
   };
 }

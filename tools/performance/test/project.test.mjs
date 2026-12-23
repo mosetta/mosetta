@@ -103,14 +103,14 @@ test('a lost creation reply still cleans up the exact project and releases the p
   assert.equal(stage.requests.at(-1).pathname, '/e2e/pool/release');
 });
 
-test('two independent project markers have distinct origins and carry the session deadline', async t => {
+test('ten independent project markers have distinct origins and carry the session deadline', async t => {
   const stage = mockStage(t);
-  for (const invalid of ['a', 'C', 'K', 'AB', 'A\n', ['A'], null]) {
-    await assert.rejects(stage.start(invalid), /project A or B/);
+  for (const invalid of ['a', 'K', 'AB', 'A\n', ['A'], null]) {
+    await assert.rejects(stage.start(invalid), /marker/);
   }
   assert.equal(stage.requests.length, 0);
   const origins = new Set();
-  for (const marker of 'AB') {
+  for (const marker of 'ABCDEFGHIJ') {
     const project = await stage.start(marker);
     assert.equal(project.sessionExpiresAt, stage.expiresAt * 1000);
     assert.ok(project.origin.startsWith('https://stress-perf-' + marker.toLowerCase() + '-'));
@@ -118,17 +118,17 @@ test('two independent project markers have distinct origins and carry the sessio
     await stage.cleanup.runAll();
     assert.equal(stage.projects.length, 0);
   }
-  assert.equal(origins.size, 2);
-  assert.equal(stage.requests.filter(r => r.pathname === '/e2e/pool/release').length, 2);
+  assert.equal(origins.size, 10);
+  assert.equal(stage.requests.filter(r => r.pathname === '/e2e/pool/release').length, 10);
 });
 
 test('rejects expired or mismatched identities before creation and releases the leases', async t => {
   const stage = mockStage(t);
   stage.owner = 'someone-else';
-  await assert.rejects(stage.start('A'), /pooled owner/);
+  await assert.rejects(stage.start('J'), /pooled owner/);
   stage.owner = 'owner';
   stage.expiresAt = Math.floor(Date.now() / 1000) - 1;
-  await assert.rejects(stage.start('B'), /session/);
+  await assert.rejects(stage.start('H'), /session/);
   assert.equal(stage.projects.length, 0);
   assert.deepEqual((await stage.cleanup.runAll()).map(task => task.ok), [true, true]);
 });
@@ -136,7 +136,7 @@ test('rejects expired or mismatched identities before creation and releases the 
 test('refreshes the same lease on a transient removal error before release', async t => {
   const stage = mockStage(t);
   stage.retry = true;
-  await stage.start('A');
+  await stage.start('J');
   const results = await stage.cleanup.runAll();
   assert.deepEqual(results.map(item => item.ok), [false, true, true]);
   assert.equal(stage.retireAttempts, 2);

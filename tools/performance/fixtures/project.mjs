@@ -129,8 +129,8 @@ async function revoke(client, label, token) {
 
 /** One isolated owner/editor lease and one temporary site, cleaned up in reverse order. */
 export async function createProject({ secret, marker, cleanup }) {
-  if (!['A', 'B'].includes(marker) || typeof cleanup?.register !== 'function') {
-    throw new Error('Expected project A or B and a cleanup tracker');
+  if (typeof marker !== 'string' || !/^[A-J]$/.test(marker) || typeof cleanup?.register !== 'function') {
+    throw new Error('Expected a project marker from A to J and a cleanup tracker');
   }
   const subdomain = 'stress-perf-' + marker.toLowerCase() + '-' + randomBytes(5).toString('hex');
   const origin = stage.siteOrigin(subdomain);

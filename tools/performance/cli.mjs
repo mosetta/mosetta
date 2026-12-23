@@ -9,6 +9,7 @@ import { writeReport } from './report.mjs';
 import { discover } from './runner/catalog.mjs';
 import { experiment, profiles } from './runner/experiment.mjs';
 import { monitor, preflight } from './runner/monitor.mjs';
+import { skippedVps } from './runner/window.mjs';
 
 async function checkWindow(wait = false) {
   // The job holds the same GitHub concurrency group as the VPS activation job.
@@ -18,6 +19,11 @@ async function checkWindow(wait = false) {
   for (let attempt = 0; ; attempt++) {
     const conflicts = busyRuns(excluded);
     if (!conflicts.length) return;
+    if (!locked && attempt < 3 && conflicts.every(run => run.workflowName === 'e2e-canary')) {
+      // The matrix jobs for a CF-only dispatch need a moment to record the skipped VPS steps.
+      await sleep(5000);
+      continue;
+    }
     if (!wait || !locked || attempt >= 48) throw new Error('Busy stage: ' + conflicts.map(r => r.databaseId).join(', '));
     console.log('Waiting for stage canaries');
     await sleep(20_000);
@@ -29,7 +35,13 @@ function busyRuns(excluded) {
     '--json', 'databaseId,workflowName,status'], { encoding: 'utf8', timeout: 20_000 });
   return JSON.parse(json).filter(run => run.status !== 'completed'
     && String(run.databaseId) !== process.env.GITHUB_RUN_ID
-    && excluded.includes(run.workflowName));
+    && excluded.includes(run.workflowName))
+    .filter(run => {
+      if (run.workflowName !== 'e2e-canary') return true;
+      const details = execFileSync('gh', ['run', 'view', String(run.databaseId), '--repo', 'mosetta/mosetta',
+        '--json', 'jobs,event'], { encoding: 'utf8', timeout: 20_000 });
+      return !skippedVps(JSON.parse(details));
+    });
 }
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
@@ -40,13 +52,18 @@ const [command, selection] = positionals;
 const cases = await discover();
 if (command === 'list') {
   for (const item of cases.values()) console.log(item.id, item.title);
+} else if (command === 'run' && values.profile === 'matrix' && values.target === 'stage-vps'
+  && positionals.length <= 2 && !values.browser) {
+  await checkWindow(true);
+  const { matrixSession } = await import('./runner/matrix-session.mjs');
+  await matrixSession({ cases, out: values.out, checkWindow, selection });
 } else if (command === 'run' && values.target === 'stage-vps' && profiles.includes(values.profile)
   && !(['capacity-100', 'capacity-minute'].includes(values.profile) && selection)
   && positionals.length <= 2 && (!selection || cases.has(selection))) {
   await checkWindow(true);
   await live();
 } else {
-  throw new Error('Use list or run [case-id] --target stage-vps --profile smoke|steady|capacity|isolation|capacity-v1|capacity-100|capacity-minute [--out dir] [--browser]');
+  throw new Error('Use list or run [case-id] --target stage-vps --profile smoke|steady|capacity|isolation|capacity-v1|capacity-100|capacity-minute|matrix [--out dir] [--browser]');
 }
 
 async function live() {
