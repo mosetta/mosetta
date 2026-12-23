@@ -37,12 +37,12 @@ function classifyResourceReadCause(error: unknown): string {
 function defaultResourceReadBinder(
   resourceReadConfig: () => IRootResourceRuntimeConfig,
 ): NonNullable<IPlatformServeOptions['bindResourceRead']> {
-  return async (ctx, projectId, originalPass) => {
+  return async (...[ctx, projectId, originalPass, listTrace]) => {
     const started = Date.now();
     try {
       const entry = ctx?.exports?.ResourceReadInvocation as ((opts: { props: IResourceReadInvocationProps }) => { fetch(req: Request): Promise<Response> }) | undefined;
       if (typeof entry !== 'function') throw new IdentityError('IDENTITY_UNAVAILABLE');
-      return entry({ props: await captureResourceRead(resourceReadConfig(), projectId, originalPass) });
+      return entry({ props: await captureResourceRead(resourceReadConfig(), projectId, originalPass, listTrace) });
     } catch (error) {
       console.warn('[mosetta] Resource read rejected', {
         phase: 'RESOURCE_READ_BIND',
@@ -93,7 +93,7 @@ export async function assemblePlatformEventConfig(
     strongProject ??= context.freshRegistry
       ? Promise.resolve(project)
       : options.platformConfig({ freshRegistry: true }).registry.byId(project.id)
-  ));
+  ), { trustedServiceSources: platform.trustedServiceSources });
   const bindResourceRead = options.bindResourceRead ?? defaultResourceReadBinder(options.resourceReadConfig);
   const bindPreview = options.bindPreview ?? defaultPreviewBinder(options.previewReadConfig);
   const preview = hostPreviewOf(request, project.id, identity, {
@@ -115,7 +115,7 @@ export async function assemblePlatformEventConfig(
       },
     } : {}),
     preview,
-    resourceReadAuthority: { bindStore: (id: string, token: string) => bindResourceRead(options.ctx, id, token) },
+    resourceReadAuthority: { bindStore: (id, token, trace) => bindResourceRead(options.ctx, id, token, trace) },
     sourcePolicies: options.sourcePolicies(),
     contentSourcePolicy: {
       bind: (target: IExecutionTarget, slot: TRootSourceSlot) => options.contentSourcePolicy()?.bind(target, slot) ?? Promise.resolve(null),

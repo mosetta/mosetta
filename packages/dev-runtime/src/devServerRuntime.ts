@@ -37,6 +37,7 @@ interface IInternalDevRuntimeOptions extends Pick<IMemoryDevRuntimeOptions,
   readonly providersJson?: string;
   readonly appRoot?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
+  readonly sandbox?: boolean;
   readonly archiveBindings?: Pick<IDevEnv, 'DEV_ARCHIVE' | 'DEV_ARCHIVE_MEDIA'>;
   readonly loader?: IWorkerLoader;
   readonly publicFetch?: (request: Request) => Promise<Response>;
@@ -96,6 +97,7 @@ function buildBaseDevEnv(
     APP: app,
     DEV_SECRETS: secrets,
     ...options.archiveBindings,
+    ...(options.sandbox ? { DEV_SANDBOX: true } : {}),
     ...(options.appRoot ? { DEV_APP_ROOT: options.appRoot } : {}),
     ...(profile
       ? {

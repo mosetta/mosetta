@@ -171,7 +171,9 @@ export function createVpsHostHandler(env: IVpsEnv, runtime: IVpsRuntime): TVpsMa
   const nowFn = runtime.now ?? Date.now;
   const devIdp = createOptionalDevIdp(cfg, runtime.now);
   const db = new VpsDatabaseRegistry({ config: cfg, runtime, mediaProfile: providers.mediaProfile, baseFetch, now: nowFn });
-  const mutableObjects = VpsMutableObjects.configured(cfg, db.strongRegistryDb, { fetch: baseFetch, now: nowFn });
+  const mutableObjects = VpsMutableObjects.configured(cfg, db.strongRegistryDb, {
+    fetch: baseFetch, now: nowFn, indexDatabase: db.indexDatabase,
+  });
   const loopback = new VpsInternalLoopback({ config: cfg, baseFetch, now: nowFn, devIdp, mutableObjects });
   const loader = createVpsLoader({
     cfg, publicReadFetch: loopback.publicReadFetch, publicFetch: runtime.publicFetch,

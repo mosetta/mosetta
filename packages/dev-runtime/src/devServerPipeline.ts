@@ -27,9 +27,10 @@ import { handleDevArchivedMedia } from './devArchivedMedia';
 import { DEV_MEMBERS_PATH, DEV_SCOPES_PATH } from './devContentScopes';
 import { DEV_MEMORY_REVOKE_PATH, handleDevProjectMemory } from './devMemory';
 import { handleLocalPaletteRoute, paletteRequestOf } from './devPaletteWorkspace';
+import { serveSandboxPublicDoc, withSandboxPublishedKeys } from './devSandbox';
 import { authorizeDevRequest, managedContentEnv, rawContentWrite, verifiedDevWrite } from './devServerAuth';
 import { sseReload } from './devServerSse';
-import { diskGet, keyFor, serveMedia, serveObject, serveS3, waitUnlocked } from './devServerStorage';
+import { diskGet, keyFor, serveMedia, serveObject, serveS3, stateFor, waitUnlocked } from './devServerStorage';
 import { handleDevTiles } from './devServerTiles';
 import {
   CONTENT_PUBLIC_PREFIX,
@@ -162,7 +163,7 @@ async function serveManagedPublishedIndex(request: Request, env: IDevEnv, reqPat
   if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE || reqPath !== CONTENT_PUBLIC_PREFIX + PUBLISHED_PREFIX || request.method !== 'GET') {
     return null;
   }
-  const body = JSON.stringify(await devPublicPublished(env));
+  const body = JSON.stringify(withSandboxPublishedKeys(stateFor(env), await devPublicPublished(env)));
   const etag = `"${await sha256Hex(body)}"`;
   const headers = { ...CORS, ETag: etag, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' };
   const unchanged = request.headers.get('if-none-match') === etag;
@@ -192,6 +193,8 @@ export async function handleStaticAndContentRoutes(
   if (asset) return asset;
   const managedIndex = await serveManagedPublishedIndex(request, env, reqPath);
   if (managedIndex) return managedIndex;
+  const sandboxDoc = serveSandboxPublicDoc(stateFor(env), reqPath);
+  if (sandboxDoc) return sandboxDoc;
   const contentEnv = managedContentEnv(env);
   const virtualContent = await handleVirtualPublicContent(request, { env, contentEnv, reqPath });
   return virtualContent ?? handleContent(request, url, contentEnv, reqPath);

@@ -6,9 +6,10 @@ import { mergeTileHosts } from '@mosetta/core/internal';
 import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import { formatTileId, parseBlueprintRef, parsePrefabRef, parseTileId, tileArtifactPath } from '@mosetta/core/naming';
 import { IdentityError } from '@mosetta/identity';
-import { PRIMARY_TILE_HOST, tileHostsOf } from '@mosetta/stores';
+import { tileHostsOf } from '@mosetta/stores';
 import type { ConnectorHandle, IStoreConnector, StoreConnectors } from '@mosetta/stores';
 import { allowedPalettesOf, readStoreCatalog } from '../../palettes/storeCatalogReader';
+import { isTrustedSystemPaletteSource } from '../../palettes/systemPaletteOwners';
 import { readBoundedResponseBody } from '../resourceReadAuthority';
 import type { ISystemPageEntry } from './systemPageBundle';
 
@@ -76,13 +77,17 @@ export async function availableCatalogs(stores: StoreConnectors, providers: read
     }
   }
   // The editor publishes its live prefab as a library file beside the three-tier
-  // catalog. Bind it only to the primary editor source. pageArtifacts still reads
-  // the JSON and verifies the entire nested dependency graph before any write.
-  if (!disabled.has('@mosetta/editor') && catalogs.some(({ key, public: entries }) => (
-    key === PRIMARY_TILE_HOST && entries.some(({ id }) => parseTileId(id)?.pkg === '@mosetta/editor')
-  ))) {
-    const primary = stores.pickIn(PRIMARY_TILE_HOST, 'public-code', 'get');
-    if (primary) prefabHandles.set('@mosetta/editor/workbench', primary);
+  // catalog. Bind it only to a trusted editor source (`editor` or legacy `host`).
+  // pageArtifacts still reads the JSON and verifies the entire nested dependency graph before any write.
+  const editorCatalog = !disabled.has('@mosetta/editor')
+    ? catalogs.find(({ key, public: entries }) => (
+      isTrustedSystemPaletteSource(key, '@mosetta/editor')
+      && entries.some(({ id }) => parseTileId(id)?.pkg === '@mosetta/editor')
+    ))
+    : undefined;
+  if (editorCatalog) {
+    const editorStore = stores.pickIn(editorCatalog.key, 'public-code', 'get');
+    if (editorStore) prefabHandles.set('@mosetta/editor/workbench', editorStore);
   }
   return { byId, prefabHandles, variantTiles: variantTilesOf([...byId.values()].map(({ entity }) => entity)) };
 }

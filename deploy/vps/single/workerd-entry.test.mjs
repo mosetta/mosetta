@@ -279,6 +279,12 @@ test('retains the platform budgets and isolates trusted assistant streams within
     group: 'trusted', cpuMs: 100, timeoutMs: 2000, fresh: true,
   });
   assert.deepEqual(workerPolicy({})('site', 'prj:site:app:abcd', request), {});
+  const editor = '@mosetta/editor@0.0.177:' + 'a'.repeat(22);
+  const policy = workerPolicy({});
+  assert.deepEqual(policy('sys', 'sys:' + editor, request), { warmOverlap: true });
+  for (const other of ['sys:' + editor + ':extra', 'prj:site:sa:' + editor, 'sys:telemetry:normalize']) {
+    assert.deepEqual(policy('sys', other, request), {});
+  }
 });
 
 test('dynamic worker can only reach the public network through the VPS host', {
@@ -356,4 +362,113 @@ test('a remaining import receipt cannot recreate a missing live object index', a
   await writeFile(join(root, '.sealed.json'), '{}');
   await assert.rejects(startWorkerdHost({ MOSETTA_CLUSTER_ROLE: 'primary', MOSETTA_STORAGE_ROOT: root },
     { async dispose() {} }, { port: 0, clusterPort: 0 }), /sealed/);
+});
+
+test('a deployment can opt into project copies without promotion to trusted profiles', () => {
+  const req = new Request('https://test.invalid/');
+  const digest = 'a'.repeat(22);
+  const action = 'prj:shop:sa:@acme/catalog@1.0.0:' + digest;
+  const page = 'prj:shop:site:@mosetta/editor@0.0.177/page/ssr:' + digest;
+  const learned = '+rl:+rc:' + 'x'.repeat(16);
+  const enabled = workerPolicy({}, { MOSETTA_WORKERD_PROJECT_COPIES: '1' });
+  for (const name of [action, page, page + learned, 'prj:shop:sa:catalog@1.0.0:' + digest]) {
+    assert.deepEqual(workerPolicy({})('shop', name, req), {});
+    assert.deepEqual(workerPolicy({}, { MOSETTA_WORKERD_PROJECT_COPIES: 'true' })('shop', name, req), {});
+    assert.deepEqual(enabled('shop', name, req), { warmOverlap: true });
+    assert.deepEqual(enabled('other', name, req), {});
+  }
+  for (const name of [
+    action + learned, action + ':extra', action.replace('1.0.0', 'live'), action.slice(0, -1),
+    action.replace('@acme/catalog', '@mosetta/editor'), page + '+o:override',
+    page.replace(':site:', ':site-preview:'), page.replace('/ssr:', '/server:'), page.replace('shop', ''),
+    'sys:telemetry:normalize', 'once:' + digest,
+  ]) assert.deepEqual(enabled('shop', name, req), {});
+  const stream = new Request('https://test.invalid/', { headers: { accept: 'text/event-stream' } });
+  assert.deepEqual(enabled('shop', 'prj:shop:sa:@mosetta/assistant@1.0.0:' + digest, stream),
+    { group: 'trusted', cpuMs: 30000, timeoutMs: 600000, fresh: true });
+});
+
+test('overlapping copies isolate projects and versions and retire interrupted instances', {
+  skip: !process.env.MOSETTA_WORKERD_BINARY,
+}, async t => {
+  const { WorkerdLoader } = await import('@mosetta/node-host');
+  const pool = new WorkerdLoader({
+    ...workerdOptions(process.env), processes: 1, maxWarm: 7, perSite: 2, maxSubrequests: 1,
+    policy: workerPolicy({}, { MOSETTA_WORKERD_PROJECT_COPIES: '1' }),
+  });
+  t.after(() => pool.dispose());
+  pool.setPublicFetch(async () => new Response('allowed'));
+  const source = { mainModule: 'guest.js', modules: { 'guest.js': `
+    let id, prior;
+    export default { async fetch(req, env, ctx) {
+      id ??= crypto.randomUUID();
+      let leaked = false;
+      if (prior) try { await prior.query('select 1'); leaked = true; } catch {}
+      prior = ctx.props.bindings.DATABASE;
+      const query = await prior.query('select 1');
+      const call = async () => {
+        try { return await (await fetch(req.url)).text(); } catch { return 'blocked'; }
+      };
+      return Response.json([id, leaked, query, await call(), await call()]);
+    } }
+  ` } };
+  const run = async (site, marker, version = '1.0.0') => {
+    const name = 'prj:' + site + ':sa:@acme/catalog@' + version + ':' + 'x'.repeat(22);
+    const props = { bindings: { DATABASE: { query: () => marker } } };
+    return pool.get(name, () => source).getEntrypoint(undefined, { props }).fetch(new Request('https://test.invalid/'));
+  };
+  async function check(response, marker) {
+    const [id, ...result] = await response.json();
+    assert.deepEqual(result, [false, marker, 'allowed', 'blocked']);
+    return id;
+  }
+  const primary = await run('shop', 'first');
+  const copy = await run('shop', 'second');
+  assert.equal((await run('shop', 'busy', '1.0.1')).status, 503);
+  const other = await check(await run('other', 'third'), 'third');
+  const id = await check(copy, 'second');
+  assert.equal(await check(await run('shop', 'reuse'), 'reuse'), id);
+  await (await run('shop', 'cancel')).body.cancel();
+  const replacement = await check(await run('shop', 'replacement'), 'replacement');
+  const changed = await check(await run('shop', 'release', '1.0.1'), 'release');
+  assert.equal(new Set([other, id, replacement, changed, await check(primary, 'first')]).size, 5);
+  assert.equal(pool.activeCapabilityCount, 0);
+  assert.equal(pool.snapshot().active, 0);
+});
+
+test('the public window reports queue time and never intercepts cluster calls or replays a write', async t => {
+  const loader = fakeLoader();
+  const calls = [];
+  const cluster = [];
+  const app = await startWorkerdHost({ ...env, MOSETTA_CLUSTER_ROLE: 'primary', MOSETTA_VPS_REQUEST_WINDOW: '1' },
+    loader, {
+      port: 0, clusterPort: 0,
+      createHandler: (_, runtime) => Object.assign(async req => {
+        calls.push(await req.text());
+        return new Response('saved', { headers: { 'server-timing': 'render;dur=5' } });
+      }, {
+        clusterFetch: async req => {
+          cluster.push(await req.text());
+          return new Response('private');
+        },
+        internalFetch: runtime.fetchImpl, dispose: () => runtime.loader.dispose(),
+      }),
+    });
+  t.after(() => app.close());
+  async function send(server) {
+    const req = request({
+      host: '127.0.0.1', port: server.address().port, method: 'POST', path: '/api/server-action/test',
+      headers: { host: 'project.sites.invalid', 'content-length': '5' },
+    });
+    const response = once(req, 'response');
+    req.end('order');
+    const [res] = await response;
+    const chunks = [];
+    for await (const chunk of res) chunks.push(chunk);
+    return [res.headers['server-timing'], Buffer.concat(chunks).toString()];
+  }
+  assert.deepEqual(await send(app.server), ['render;dur=5, vpsQueue;dur=0', 'saved']);
+  assert.deepEqual(await send(app.cluster), [undefined, 'private']);
+  assert.deepEqual(calls, ['order']);
+  assert.deepEqual(cluster, ['order']);
 });

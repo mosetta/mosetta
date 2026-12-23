@@ -115,7 +115,7 @@ describe(`dev single port (${runtime})`, () => {
     componentOriginal = fs.readFileSync(componentFile, 'utf8');
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-devsingle-content-'));
     for (const name of ['pages', 'prefabs']) if (fs.existsSync(path.join(root, name))) fs.cpSync(path.join(root, name), path.join(contentRoot, name), { recursive: true });
-    dev = await startDev({ root, contentRoot, port, runtime, typecheck: false, ...nodeBinding });
+    dev = await startDev({ root, contentRoot, port, runtime, sandbox: false, typecheck: false, ...nodeBinding });
     port = dev.server.port;
     expect(port).toBeGreaterThan(0);
     expect(dev.origin).toBe(`http://127.0.0.1:${port}`);
@@ -332,7 +332,7 @@ describe(`dev single port (${runtime})`, () => {
     vi.stubEnv('MOSETTA_DEV_RUNTIME', 'workerd');
     vi.stubEnv('MOSETTA_WORKERD_BINARY', path.join(contentRoot, 'missing-executor'));
     vi.stubEnv('MOSETTA_WORKERD_SHA256', undefined);
-    const options = { root, contentRoot, port: 0, typecheck: false, ...nodeBinding };
+    const options = { root, contentRoot, port: 0, sandbox: false, typecheck: false, ...nodeBinding };
     let portable;
     try {
       await expect(startDev({ ...options, runtime: 'unknown' })).rejects.toThrow(/workerd.*node.*auto/);

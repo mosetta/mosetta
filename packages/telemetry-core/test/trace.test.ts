@@ -16,6 +16,20 @@ describe('@mosetta/telemetry-core', () => {
     expect(TraceIdGenerator.newSpanId()).toMatch(/^[0-9a-f]{16}$/);
   });
 
+  it('preserves every allowed code unit and redacts before trimming and clipping', () => {
+    const clean = TelemetrySanitizer.redactText;
+    for (let code = 0; code <= 0xff; code++) {
+      const text = String.fromCharCode(code);
+      const expected = code < 32 && ![9, 10, 13].includes(code) ? ' ' : text;
+      expect(clean('A' + text + text + 'B')).toBe('A' + expected + expected + 'B');
+    }
+    expect(clean('  😀世\u0000a\u0001\u0002b \n')).toBe('😀世 a  b');
+    expect(clean('  abc\u0000Bearer abcdefgh123456\u001fend', 14)).toBe('abc [REDACTED]');
+    expect(clean('a'.repeat(512) + 'x', 512)).toBe('a'.repeat(512));
+    expect(clean('')).toBe('');
+    expect(clean(undefined)).toBe('');
+  });
+
   it('redacts secrets, rejects dynamic high-cardinality keys, and bounds attr size', () => {
     expect(TelemetrySanitizer.redactText('failed with Bearer eyJhbGciOiJIUzI1NiJ9 and sk-live_1234567890')).toBe(
       'failed with [REDACTED] and [REDACTED]',

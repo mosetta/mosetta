@@ -202,26 +202,26 @@ export default defineComponentSide<ICounterSettings>({
   align-items: center;
   gap: 0.75rem;
   padding: 0.75rem 1rem;
-  border: 1px solid #e2e8f0;
+  border: 1px solid light-dark(#e2e8f0, #253044);
   border-radius: 0.75rem;
-  background: #f8fafc;
+  background: light-dark(#f8fafc, #111827);
 }
 
 .counter__label {
-  color: #475569;
+  color: light-dark(#475569, #94a3b8);
 }
 
 .counter__value {
   min-width: 2rem;
   text-align: center;
-  color: #0f172a;
+  color: light-dark(#0f172a, #f1f5f9);
 }
 
 .counter__button {
   padding: 0.375rem 0.75rem;
   border: 0;
   border-radius: 0.375rem;
-  background: #0f172a;
+  background: light-dark(#0f172a, #3b82f6);
   color: #ffffff;
   font: inherit;
   cursor: pointer;

@@ -36,6 +36,27 @@ function isPrivateRootsHint(raw: unknown): boolean {
 
 /** Read-only SQLite assembly for site manifests, heads, entities, drafts, versions, and live routes. */
 export class ContentManifestReadStore {
+  static entityStatements(kind: boolean): readonly [string, string, string] {
+    const kindSql = kind ? ' AND e.kind = ?' : '';
+    const entities = 'SELECT r.*, e.kind AS entity_kind, e.name AS entity_name, e.live_rev, e.next_rev, e.locked, '
+      + 'e.type AS entity_type, e.endpoint AS entity_endpoint, e.names_json, e.deleted, e.palette_origin_json '
+      + 'FROM project_content_entities e '
+      + 'JOIN resource_ownership r ON r.project_id = e.project_id AND r.resource_id = e.resource_id '
+      + `WHERE e.project_id = ?${kindSql} AND e.deleted = 0 AND r.state = 'live' `
+      + 'ORDER BY e.kind, e.name';
+    const versions = 'SELECT v.resource_id, v.rev, v.status, v.blob_key, v.blob_sha256, v.pattern, v.roots_entry_json, v.created_at_ms '
+      + 'FROM project_content_versions v '
+      + 'JOIN project_content_entities e ON e.project_id = v.project_id AND e.resource_id = v.resource_id '
+      + `WHERE e.project_id = ?${kindSql} AND e.deleted = 0 `
+      + 'ORDER BY v.resource_id, v.rev';
+    const drafts = 'SELECT d.resource_id, d.draft_id, d.seq, d.base_rev, d.blob_key, d.blob_sha256, d.created_at, d.title, d.pattern, d.updated_at_ms '
+      + 'FROM project_content_drafts d '
+      + 'JOIN project_content_entities e ON e.project_id = d.project_id AND e.resource_id = d.resource_id '
+      + `WHERE e.project_id = ?${kindSql} AND e.deleted = 0 `
+      + 'ORDER BY d.resource_id, d.updated_at_ms DESC, d.draft_id';
+    return [entities, versions, drafts];
+  }
+
   constructor(private readonly db: ISqlDatabase) {}
 
   private assembleLiveEntries(liveRows: readonly ILiveManifestRow[]): {
@@ -123,31 +144,12 @@ export class ContentManifestReadStore {
   }
 
   private async loadEntities(projectId: string, kind?: TContentKind): Promise<readonly IContentEntityRecord[]> {
-    const kindSql = kind ? ' AND e.kind = ?' : '';
+    const [entities, versions, drafts] = ContentManifestReadStore.entityStatements(Boolean(kind));
     const args = kind ? [projectId, kind] : [projectId];
     const [entityRows, versionRows, draftRows] = await Promise.all([
-      this.db.prepare(
-        'SELECT r.*, e.kind AS entity_kind, e.name AS entity_name, e.live_rev, e.next_rev, e.locked, '
-        + 'e.type AS entity_type, e.endpoint AS entity_endpoint, e.names_json, e.deleted, e.palette_origin_json '
-        + 'FROM project_content_entities e '
-        + 'JOIN resource_ownership r ON r.project_id = e.project_id AND r.resource_id = e.resource_id '
-        + `WHERE e.project_id = ?${kindSql} AND e.deleted = 0 AND r.state = 'live' `
-        + 'ORDER BY e.kind, e.name',
-      ).bind(...args).all<IEntityJoinedRow>(),
-      this.db.prepare(
-        'SELECT v.resource_id, v.rev, v.status, v.blob_key, v.blob_sha256, v.pattern, v.roots_entry_json, v.created_at_ms '
-        + 'FROM project_content_versions v '
-        + 'JOIN project_content_entities e ON e.project_id = v.project_id AND e.resource_id = v.resource_id '
-        + `WHERE e.project_id = ?${kindSql} AND e.deleted = 0 `
-        + 'ORDER BY v.resource_id, v.rev',
-      ).bind(...args).all<IVersionRow>(),
-      this.db.prepare(
-        'SELECT d.resource_id, d.draft_id, d.seq, d.base_rev, d.blob_key, d.blob_sha256, d.created_at, d.title, d.pattern, d.updated_at_ms '
-        + 'FROM project_content_drafts d '
-        + 'JOIN project_content_entities e ON e.project_id = d.project_id AND e.resource_id = d.resource_id '
-        + `WHERE e.project_id = ?${kindSql} AND e.deleted = 0 `
-        + 'ORDER BY d.resource_id, d.updated_at_ms DESC, d.draft_id',
-      ).bind(...args).all<IDraftRow>(),
+      this.db.prepare(entities).bind(...args).all<IEntityJoinedRow>(),
+      this.db.prepare(versions).bind(...args).all<IVersionRow>(),
+      this.db.prepare(drafts).bind(...args).all<IDraftRow>(),
     ]);
 
     const versionsByResource = new Map<string, IContentVersionRecord[]>();

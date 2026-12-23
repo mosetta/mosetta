@@ -151,7 +151,7 @@ export function capabilityForbiddenResponse(capability: TActionCapability): Resp
 async function resolveStoreReadGrant(
   identity: IHostCallbackIdentity,
   config: IHostExecutionConfig,
-  context: { readonly origin: string; readonly ctx: IHostContext | undefined },
+  context: { readonly origin: string; readonly ctx: IHostContext | undefined; readonly listTrace?: TActionMeasure['listTrace'] },
 ): Promise<Awaited<ReturnType<typeof hostStoreReadsThrough>> | undefined> {
   if (!config.resourceReadAuthority || !config.projectId) return undefined;
   const forwardIdentity: IStoreReadIdentity = {
@@ -161,7 +161,7 @@ async function resolveStoreReadGrant(
     },
   };
   const preview = config.preview ? await config.preview.held() : null;
-  return hostStoreReadsThrough(forwardIdentity, config.projectId, context.origin, config.resourceReadAuthority, context.ctx, preview ?? undefined);
+  return hostStoreReadsThrough(forwardIdentity, config.projectId, context.origin, config.resourceReadAuthority, context.ctx, preview ?? undefined, context.listTrace);
 }
 
 function externalTarget(target: IExecutionTarget): boolean {
@@ -190,7 +190,7 @@ async function resolveExecutionGrants(
   const service = requiresPaletteConsent(parseTileId(input.target.moduleId)?.pkg ?? '');
   const policy = externalTarget(input.target) || service ? undefined : config.contentSourcePolicy;
   const [store, content, child] = await Promise.all([
-    input.skipStore ? Promise.resolve(undefined) : measure('callback.content-read', () => resolveStoreReadGrant(identity, config, { origin: input.origin, ctx: input.ctx })),
+    input.skipStore ? Promise.resolve(undefined) : measure('callback.content-read', () => resolveStoreReadGrant(identity, config, { origin: input.origin, ctx: input.ctx, listTrace: measure.listTrace })),
     !input.skipCallback && policy ? measure('callback.source', () => policy.bind(input.target, 'content')) : Promise.resolve(null),
     input.skipCallback ? Promise.resolve(null) : measure('callback.delegate', () => identity.delegate({ via: 'tile:' + input.target.moduleId, projects: [{ projectId: config.projectId! }] })),
   ]);

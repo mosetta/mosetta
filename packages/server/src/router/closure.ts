@@ -49,18 +49,20 @@ export function collectSsrRefs(root: ITreeNode): string[] {
   return [...new Set(refs)];
 }
 
+/** Read edges only once per reachable id, preserving the manifest's breadth-first order. */
+export function walkClosure(roots: readonly string[], edges: (id: string) => readonly string[] | undefined): string[] {
+  // Set iterators visit newly appended ids in order, without queueing duplicates.
+  const seen = new Set(roots);
+  for (const id of seen) {
+    for (const dep of edges(id) ?? []) seen.add(dep);
+  }
+  return [...seen];
+}
+
 // Transitive closure over the manifest. Ids absent from the graph are kept (the artifact may
 // still exist — a module with no externalized deps) but contribute no edges.
 export function resolveClosure(roots: readonly string[], graph: TDependencyGraph): string[] {
-  const seen = new Set<string>();
-  const queue = [...roots];
-  while (queue.length) {
-    const id = queue.shift()!;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    for (const dep of graph[id] ?? []) queue.push(dep);
-  }
-  return [...seen];
+  return walkClosure(roots, id => graph[id]);
 }
 
 /** Store-relative directory of a tile or dependency entity. */

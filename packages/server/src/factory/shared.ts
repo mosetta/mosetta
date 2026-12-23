@@ -166,6 +166,7 @@ export type TRequestStoreGrant = ((...args: [grant: ICapabilityGrant, request: R
 
 /** What the host grants isolates: stores, secrets, database, and caller-bound ports. */
 export interface IGrants {
+  readonly onWorkerDecision?: (reason: string) => void;
   readonly viewKey?: string | null;
   readonly store: TRequestStoreGrant;
   readonly secrets: TSecretsGrant | null;

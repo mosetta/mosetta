@@ -29,8 +29,8 @@ export class StarterProjectTemplate {
           settings: {
             heading: `Welcome to ${packageName}`,
             lead: 'Built with portable Mosetta tiles, SSR, and SQLite server actions.',
-            ctaLabel: 'Open Workbench',
-            ctaHref: '/workbench',
+            ctaLabel: 'Read Docs',
+            ctaHref: 'https://docs.mosetta.dev',
           },
           children: [],
         },

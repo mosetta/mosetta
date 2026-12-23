@@ -1,8 +1,4 @@
-import {
-  identityConsumerConfigOf,
-  identityConsumerOf,
-  identityVerifierOf,
-} from '@mosetta/auth-service';
+import { identityConsumerConfigOf, identityConsumerOf, identityVerifierOf } from '@mosetta/auth-service';
 import type { IIdentityConsumerEnv } from '@mosetta/auth-service';
 import { IdentityHostAccess } from '@mosetta/auth-service/consumer';
 import type { IProjectPurgePorts } from '@mosetta/host-platform';
@@ -19,8 +15,6 @@ import { providersFor } from '@mosetta/host-platform/platform';
 import {
   createPlatformInternalHttp,
   parseStoreTemplate,
-  personalPlatformConfigOf,
-  platformContentSourcePolicyOf,
   portablePlatformConfigOf,
   portablePlatformContentFor,
   portablePlatformControlAuthorityOf,
@@ -50,6 +44,8 @@ import type { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
 import { optStr, strOr } from './vpsEnvConfig';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
 import type { IVpsProviderStrings } from './vpsProviders';
+import { VpsSourceRules } from './vpsSourceRules';
+import { VpsPermissionIndexes } from './vpsPermissionIndexes';
 import { createVpsSitePortabilityFor } from './vpsSitePortability';
 
 export interface IVpsPlatformAuthoritiesOptions {
@@ -72,11 +68,13 @@ export interface IVpsPlatformAuthoritiesOptions {
 export class VpsPlatformAuthorities {
   readonly projectPurge: IProjectPurgePorts;
 
-  private readonly opts: IVpsPlatformAuthoritiesOptions;
+  private readonly readPermissions: typeof projectPermissions;
 
-  constructor(options: IVpsPlatformAuthoritiesOptions) {
-    this.opts = options;
-    this.projectPurge = options.projectPurge;
+  constructor(private readonly opts: IVpsPlatformAuthoritiesOptions) {
+    this.readPermissions = opts.config.env.S3_MUTABLE_OBJECTS_SQL === '1' && opts.db.withResourceDatabase
+      ? new VpsPermissionIndexes(opts.config, opts.db.indexDatabase, opts.fetchImpl)
+      : projectPermissions;
+    this.projectPurge = opts.projectPurge;
   }
 
   readonly platformEnvOf = (): IPortablePlatformEnv => {
@@ -135,24 +133,29 @@ export class VpsPlatformAuthorities {
     )
   );
 
-  readonly personalConfigOf = (): ReturnType<typeof personalPlatformConfigOf> => personalPlatformConfigOf(
-    this.platformEnvOf(),
-    () => this.opts.db.strongRegistryDb,
+  private readonly sourceRules = new VpsSourceRules();
+
+  readonly personalConfigOf = (): ReturnType<VpsSourceRules['config']> => this.sourceRules.config(this.platformEnvOf(), () => this.opts.db.strongRegistryDb);
+
+  readonly contentSourcePolicyOf = (): IRootSourcePolicyPort | undefined => (
+    personalPlatformRuntimeOf(this.personalConfigOf())?.policies()
   );
 
-  readonly contentSourcePolicyOf = (): IRootSourcePolicyPort | undefined => platformContentSourcePolicyOf(
-    this.platformEnvOf(),
-    () => this.opts.db.strongRegistryDb,
-  );
-
-  authorityCtx(platform: IPortablePlatformConfig): Parameters<typeof portablePlatformProjectMemoryFor>[1] {
-    const { db, identityConsumerEnv, fetchImpl } = this.opts;
+  private accessCtx(platform: IPortablePlatformConfig): Parameters<typeof portablePlatformResourceReadConfig>[0] {
+    const { db, identityConsumerEnv } = this.opts;
     if (!db.strongRegistryDb) throw new IdentityError('IDENTITY_UNAVAILABLE');
     return {
       database: db.strongRegistryDb,
       platform,
       verifier: identityVerifierOf(identityConsumerEnv),
       ttlMs: identityConsumerConfigOf(identityConsumerEnv).ttlMs,
+    };
+  }
+
+  authorityCtx(platform: IPortablePlatformConfig): Parameters<typeof portablePlatformProjectMemoryFor>[1] {
+    const { db, fetchImpl } = this.opts;
+    return {
+      ...this.accessCtx(platform),
       sourcePolicy: this.contentSourcePolicyOf(),
       contentFetch: fetchImpl,
       internalDatabase: db.openInternalDatabase,
@@ -210,9 +213,12 @@ export class VpsPlatformAuthorities {
     });
   };
 
-  readonly resourceReadConfigOf = (): ReturnType<typeof portablePlatformResourceReadConfig> => (
-    portablePlatformResourceReadConfig(this.authorityCtx(this.platformConfigOf()))
-  );
+  readonly resourceReadConfigOf = (): ReturnType<typeof portablePlatformResourceReadConfig> => ({
+    ...portablePlatformResourceReadConfig(this.accessCtx(this.platformConfigOf())),
+    withReadDatabase: this.opts.db.withResourceDatabase,
+    permissions: this.readPermissions,
+    primaryReadLease: this.opts.db.withResourceDatabase !== undefined,
+  });
 
   readonly previewConfigOf = (): ReturnType<typeof portablePlatformPreviewConfigOf> => (
     portablePlatformPreviewConfigOf(
@@ -269,12 +275,11 @@ export class VpsPlatformAuthorities {
     });
   };
 
-  readonly projectAuthorizationSource = (): ReturnType<typeof portableProjectAuthorizationSourceOf> => (
-    portableProjectAuthorizationSourceOf({
-      database: () => this.opts.db.strongRegistryDb,
-      platform: () => this.platformConfigOf({ freshRegistry: true }),
-    })
-  );
+  readonly projectAuthorizationSource = (): ReturnType<typeof portableProjectAuthorizationSourceOf> => portableProjectAuthorizationSourceOf({
+    indexCheck: VpsPermissionIndexes.forAuthorization(this.opts.config, this.opts.db),
+    database: () => this.opts.db.strongRegistryDb,
+    platform: () => this.platformConfigOf({ freshRegistry: true }),
+  });
 
   readonly mediaAvailable = async (projectId: string): Promise<boolean> => {
     const { providers, db } = this.opts;

@@ -4,9 +4,10 @@ export const RESOURCE_SQL_NOW = '(CAST(strftime(\'%s\', \'now\') AS INTEGER) * 1
 export const RESOURCE_CLOCK_SKEW_MS = 5_000;
 
 /** Shared primary snapshot and guards for lock-free resource and project lifecycle CAS statements. */
-export const RESOURCE_AUTHORITY_CTE = `WITH RECURSIVE
+export const RESOURCE_SESSION_CTE = `WITH RECURSIVE
 input(authority, intent, nonce, credential_key) AS (VALUES (?, ?, ?, ?)),
-clock(now_ms) AS (SELECT ${RESOURCE_SQL_NOW}),
+clock(now_ms) AS (SELECT ${RESOURCE_SQL_NOW})`;
+export const RESOURCE_AUTHORITY_CTE = `${RESOURCE_SESSION_CTE},
 chain AS (
   SELECT g.*, 0 AS depth, json_array(g.id) AS visited FROM identity_grants g, input i
     WHERE g.id = json_extract(i.authority, '$.proof.grantId')
@@ -38,7 +39,8 @@ export const RESOURCE_CURRENT_GUARD = `${RESOURCE_SOURCE_POLICY_GUARD}${RESOURCE
  AND s.person_id = json_extract(i.authority, '$.proof.personId') AND s.revoked_at IS NULL
  AND s.created_at <= json_extract(i.authority, '$.proof.issuedAt') AND s.expires_at * 1000 > t.now_ms
  AND s.expires_at >= json_extract(i.authority, '$.proof.expiresAt')`;
-export const RESOURCE_FAMILY_GUARD = ` AND ((json_extract(i.authority, '$.proof.kind') = 'session' AND s.kind = 'session' AND s.grant_id IS NULL)
+export const RESOURCE_SESSION_MATCH = '(json_extract(i.authority, \'$.proof.kind\') = \'session\' AND s.kind = \'session\' AND s.grant_id IS NULL)';
+export const RESOURCE_FAMILY_GUARD = ` AND (${RESOURCE_SESSION_MATCH}
    OR (json_extract(i.authority, '$.proof.kind') IN ('program', 'delegated')
      AND (json_extract(i.authority, '$.proof.kind') <> 'program' OR (s.kind = 'program' AND s.grant_id = json_extract(i.authority, '$.proof.grantId')))
      AND EXISTS (SELECT 1 FROM chain g WHERE g.depth = 0 AND g.kind = json_extract(i.authority, '$.proof.kind')

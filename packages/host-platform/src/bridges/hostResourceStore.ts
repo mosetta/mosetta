@@ -1,3 +1,4 @@
+import type { IListTrace } from './internalProps';
 import { BLOCK_ORIGIN_HEADER } from '@mosetta/server-action/core';
 import { parsePreviewToken, previewDocPath } from '@mosetta/server/previewToken';
 import type { IHostContext, IManagedStoreReadPort, IPreviewReadView } from '@mosetta/server/storeCapability';
@@ -30,7 +31,7 @@ export function hostGrantThrough(ctx: IHostContext | undefined, managedRead?: IM
 
 /** Trusted Root service binding. Neither this binding nor its bearer is projected to an isolate. */
 export interface IResourceReadAuthorityBinding {
-  bindStore(projectId: string, originalPass: string): Promise<IManagedStoreReadPort>;
+  bindStore(projectId: string, originalPass: string, listTrace?: IListTrace): Promise<IManagedStoreReadPort>;
 }
 export interface IStoreReadIdentity {
   forward(target: Request, send: (request: Request) => Promise<Response>): Promise<Response>;
@@ -45,14 +46,15 @@ export async function hostStoreReadsThrough(
     binding: IResourceReadAuthorityBinding,
     ctx: IHostContext | undefined,
     previewRead?: IPreviewReadView,
+    listTrace?: IListTrace,
   ]
 ): Promise<TRequestStoreGrant> {
-  const [identity, projectId, origin, binding, ctx, previewRead] = args;
+  const [identity, projectId, origin, binding, ctx, previewRead, listTrace] = args;
   let port: IManagedStoreReadPort | null = null;
   await identity.forward(new Request(new URL('/__mosetta__/private/resource-read', origin)), async (request) => {
     const token = /^Bearer ([^\s]+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
     if (!token) throw new IdentityError('INVALID_PASS');
-    port = await binding.bindStore(projectId, token);
+    port = await binding.bindStore(projectId, token, listTrace);
     return new Response(null, { status: 204 });
   });
   const grant = port ? hostGrantThrough(ctx, port, previewRead) : null;

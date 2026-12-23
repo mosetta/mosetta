@@ -26,6 +26,7 @@ import type { TPersonalExecution } from './personalExecution';
 import type { TPlatformExecution } from './platformExecution';
 import type { IResourceScopes } from './resourceScopes';
 import type { TMediaDimensionsResolver } from './ssrMediaDimensions';
+import type { TTrustedServiceSources } from '../palettes/systemPaletteOwners';
 
 /** Host-served media route matcher (shared between host routing and @mosetta/media/host). */
 export const hostMediaPath = (pathname: string): boolean => [MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, MEDIA_LIST_PATH,
@@ -161,6 +162,8 @@ export interface IHostConfig {
   readonly mediaDescriber?: IMediaDescriberPort | null;
   /** optional batch media dimension lookup for 0-CLS SSR HTML enrichment */
   readonly mediaDimensions?: TMediaDimensionsResolver | null;
+  /** optional operator override for trusted same-instance system palette sources */
+  readonly trustedServiceSources?: TTrustedServiceSources;
 }
 
 export const DEFAULT_EDIT_PAGES = ['/workbench'];

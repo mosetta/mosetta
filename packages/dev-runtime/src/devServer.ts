@@ -12,6 +12,7 @@ import {
 import type { IDevContentPrincipal } from './devContent';
 import { devScopesOf } from './devContentScopes';
 import { localPaletteReply, localPaletteExecution, paletteRequestOf } from './devPaletteWorkspace';
+import { handleDevSandboxRoute } from './devSandbox';
 import { devSecretsThrough } from './devSecrets';
 import { registryOf } from './devServerAuth';
 import { startNodeDevServer } from './devServerHttp';
@@ -102,6 +103,35 @@ async function dispatchToFactoryGate(
   return localPaletteReply(sanitized, response, event);
 }
 
+async function dispatchAfterStatic(
+  request: Request,
+  url: URL,
+  options: {
+    readonly env: IDevEnv;
+    readonly state: IDevRuntimeState;
+    readonly ctx?: IHostContext;
+    readonly principal: IDevContentPrincipal | null;
+    readonly reqPath: string;
+  },
+): Promise<Response> {
+  const { env, state, ctx, principal, reqPath } = options;
+  const sandboxRes = await handleDevSandboxRoute(request, url, {
+    env,
+    state,
+    reqPath,
+    renderLive: (stageRequest, stageUrl) => dispatchToFactoryGate(stageRequest, stageUrl, {
+      env,
+      state,
+      ctx,
+      principal: null,
+      reqPath: stageUrl.pathname,
+    }),
+  });
+  if (sandboxRes) return sandboxRes;
+  if (await needsWorkbenchLoginGuide(request, url, { env, reqPath })) return renderWorkbenchLoginGuideHtml();
+  return dispatchToFactoryGate(request, url, { env, state, ctx, principal, reqPath });
+}
+
 export async function serveDev(
   ...[request, env, ctx, privatePrincipal, shutdownSignal]: [
     request: Request,
@@ -123,24 +153,15 @@ export async function serveDev(
     state.dispatch = (req) => serveDev(req, env, state.ctx, undefined, state.shutdownSignal).catch(devContentFailure);
   }
 
-  const bootstrap = await handleDevContentBootstrap(request, env, reqPath);
-  if (bootstrap) return bootstrap;
-  const devTelemetry = await handleDevTelemetry(request, url, { state, reqPath });
-  if (devTelemetry) return devTelemetry;
+  const early = await handleDevContentBootstrap(request, env, reqPath)
+    ?? await handleDevTelemetry(request, url, { state, reqPath });
+  if (early) return early;
 
   const principal = await resolveDevPrincipal(request, url, { env, state, reqPath, privatePrincipal });
-  const protectedRes = await handleProtectedDevRoutes(request, url, { env, state, reqPath, principal });
-  if (protectedRes) return protectedRes;
+  const handled = await handleProtectedDevRoutes(request, url, { env, state, reqPath, principal })
+    ?? await handleDevFilesEndpoints(request, url, { env, reqPath, shutdownSignal })
+    ?? await handleStaticAndContentRoutes(request, url, { env, reqPath, principal });
+  if (handled) return handled;
 
-  const filesRes = await handleDevFilesEndpoints(request, url, { env, reqPath, shutdownSignal });
-  if (filesRes) return filesRes;
-
-  const staticRes = await handleStaticAndContentRoutes(request, url, { env, reqPath, principal });
-  if (staticRes) return staticRes;
-
-  if (await needsWorkbenchLoginGuide(request, url, { env, reqPath })) {
-    return renderWorkbenchLoginGuideHtml();
-  }
-
-  return dispatchToFactoryGate(request, url, { env, state, ctx, principal, reqPath });
+  return dispatchAfterStatic(request, url, { env, state, ctx, principal, reqPath });
 }

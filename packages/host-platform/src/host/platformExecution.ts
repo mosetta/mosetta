@@ -1,9 +1,8 @@
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityPrivatePort } from '@mosetta/identity';
-import { ProjectAccess } from '@mosetta/server-action/access';
 import type { IRequestExecution, IExecutionTarget } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
-import { withIdentity } from './gateKeeper';
+import { withProjectIdentity } from './gateKeeper';
 import { hostSessionOf } from './hostIdentity';
 import { IdentityReplies } from '../internal/internalAuth';
 import { PersonalMemoryReleases } from '../bridges/personalMemory';
@@ -71,13 +70,13 @@ export function platformAttachmentOf(
         personId: selected.person.id, sessionId: selected.proof.sessionId, tokenId: selected.proof.tokenId,
         admission: bound.admission, sourcePolicy: bound,
         clientAddress: clientIp ? clientIp(request) ?? null : request.headers.get('cf-connecting-ip') };
-      inward = ProjectAccess.withContext(withIdentity(request, hostSessionOf(selected), []), { projectId: actualHostProjectId, scopeIds: [] });
+      inward = withProjectIdentity(request, hostSessionOf(selected), { projectId: actualHostProjectId, scopeIds: [] }, []);
       return (create as (options: { props: IRootPlatformInvocationProps }) => IIdentityPrivatePort)({ props });
     });
     // A signed-out account widget can show its sign-in button without obtaining any authority.
     if (!port || !inward) {
       if (new URL(request.url).pathname.split('/').pop() !== 'myAccount') throw new IdentityError('INVALID_PASS');
-      inward = ProjectAccess.withContext(withIdentity(request, null, []), { projectId: actualHostProjectId, scopeIds: [] });
+      inward = withProjectIdentity(request, null, { projectId: actualHostProjectId, scopeIds: [] }, []);
     }
     const bounded = await boundedPlatformBody(inward);
     if (bounded instanceof Response) return bounded;

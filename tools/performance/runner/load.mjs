@@ -14,7 +14,7 @@ export function stopCondition(stage) {
   return null;
 }
 
-export async function stageRun({ name, target, seconds, projects, cases, ids, watch, signal, nextId, isolation = false }) {
+export async function stageRun({ name, target, seconds, projects, cases, ids, watch, signal, nextId, isolation = false, assign = assignment }) {
   if (!Number.isInteger(target) || target < 1 || target > 320 || !Number.isInteger(seconds)
       || seconds < 1 || seconds > 180) throw new Error('Stage outside limits');
   const stage = { name, seconds, target, scheduled: 0, dropped: 0, peakActive: 0, samples: [] };
@@ -25,10 +25,11 @@ export async function stageRun({ name, target, seconds, projects, cases, ids, wa
   const start = performance.now();
   const deadline = start + seconds * 1000;
   let completedInWindow = 0;
+  let verifiedInWindow = 0;
   let stop = null;
   let rssMb = 0;
   async function perform(slot) {
-    const [index, caseId] = assignment(ids, slot, target, isolation);
+    const [index, caseId] = assign(ids, slot, target, isolation);
     const project = projects[index];
     const before = performance.now();
     let result;
@@ -38,7 +39,10 @@ export async function stageRun({ name, target, seconds, projects, cases, ids, wa
       result = { status: 0, ok: false };
     }
     const now = performance.now();
-    if (result.ok && now <= deadline && !stop) completedInWindow++;
+    if (result.ok && now <= deadline && !stop) {
+      completedInWindow++;
+      verifiedInWindow += Number.isSafeInteger(result.requests) && result.requests > 0 ? result.requests : 1;
+    }
     stage.samples.push({ ...result, caseId, project: project.marker, ms: now - before });
     stop ??= stopCondition(stage);
   }
@@ -74,7 +78,7 @@ export async function stageRun({ name, target, seconds, projects, cases, ids, wa
   const used = process.cpuUsage(cpu);
   lags.sort((a, b) => a - b);
   stage.generator = {
-    cpu: (used.user + used.system) / (10000 * stage.elapsed), concurrencyLimit, completedInWindow,
+    cpu: (used.user + used.system) / (10000 * stage.elapsed), concurrencyLimit, completedInWindow, verifiedInWindow,
     windowSeconds, rssMb, lagP95: lags[Math.ceil(lags.length * 0.95) - 1] ?? null, lagMax: lags.at(-1) ?? null,
   };
   stage.seconds = windowSeconds;

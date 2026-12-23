@@ -91,6 +91,48 @@ async function fixture(serverTtl = 10_000, clientTtl = 10_000, currentTtl = serv
 }
 
 describe('bounded WHO data across real signed API requests', () => {
+  it('bounds repeated access and profile reads at expiry across individually verified requests', async () => {
+    const f = await fixture();
+    const caller = () => identityConsumerOf(f.env).caller(f.request(), f.project.id);
+    const first = await caller();
+    f.advance(10_000);
+    const current = f.binding.current.bind(f.binding);
+    const profile = f.binding.profile.bind(f.binding);
+    const wait = () => new Promise<void>(resolve => setTimeout(resolve, 20));
+    const accessReads = vi.spyOn(f.binding, 'current').mockImplementation(async (...args) => {
+      await wait();
+      return current(...args);
+    });
+    const profileReads = vi.spyOn(f.binding, 'profile').mockImplementation(async (...args) => {
+      await wait();
+      return profile(...args);
+    });
+    const results = await Promise.all(Array.from({ length: 16 }, caller));
+    expect(results.every(value => value?.current.checkedAtMs === f.now() && value.person.id === f.person.id)).toBe(true);
+    expect(new Set(results.map(value => value?.current.may)).size).toBe(16);
+    expect(results[0]?.current.may).toEqual(first?.current.may);
+    expect([accessReads.mock.calls.length, profileReads.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  it('does not wait for another profile when forced or when the local TTL is zero', async () => {
+    const f = await fixture();
+    const proof = await f.verifier.verify(f.program.accessToken);
+    const value = await f.service.profile(f.program.accessToken);
+    for (const ttl of [0, 10_000]) {
+      const cache = new IdentityProfiles(f.now, ttl);
+      const pending = Promise.withResolvers<IIdentityProfile>();
+      const first = cache.read(proof, () => pending.promise);
+      const unavailable = vi.fn(() => Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE')));
+      const fresh = cache.read(proof, unavailable, { fresh: ttl > 0 });
+      expect(unavailable).toHaveBeenCalledTimes(1);
+      await expect(fresh).rejects.toMatchObject({ status: 503 });
+      pending.resolve(value);
+      await first;
+      await expect(cache.read(proof, unavailable)).rejects.toMatchObject({ status: 503 });
+      expect(unavailable).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it('shares only verified profile data across events, copies output, and expires at the original server deadline', async () => {
     const f = await fixture();
     const first = await f.who();

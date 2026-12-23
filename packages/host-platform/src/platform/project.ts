@@ -43,6 +43,9 @@ import type { IProvisioning } from './provisioning';
 import { handleRepositories, REPOSITORIES_PATH } from './resources';
 import { approvedForge, handleForgeAsset } from './forgeAssets';
 import type { IRepositoryReach } from './resources';
+import { handleCatalogDiscovery, WELL_KNOWN_CATALOG_PATH } from './catalogDiscovery';
+import type { ICatalogDiscoveryDocument } from './catalogDiscovery';
+import { resolveTrustedPaletteSource } from '../palettes/systemPaletteOwners';
 
 export { edgeCache, PROJECT_PATH, VISITOR_BODY_MAX, withDisabledDistributions, withDraftAccess, withPublicOrigin, withRetiredVersions } from '../host/host';
 
@@ -119,6 +122,8 @@ export interface IProjectConfig extends IHostConfig {
   readonly provisioning: IProvisioning | null;
   /** Public catalogue transport for the same-origin browser worker. */
   readonly forgeAssetFetch?: typeof fetch;
+  /** Public project catalog discovery document served at `/.well-known/mosetta-catalog.json`. */
+  readonly catalogDiscovery?: ICatalogDiscoveryDocument | null;
 }
 
 /** what the platform keeps for the editor beyond the host's own — only what this project has */
@@ -136,7 +141,11 @@ type TPlatformRouteHandler = (request: Request, config: IProjectConfig) => Promi
 
 const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
   [REPOSITORIES_PATH]: (request, config) => editorsOrGranted(request, config, REPOSITORIES_GRANT, (session) => handleRepositories(request, personOf(session), config.repositories)),
-  [RECOVERY_PATH]: (request, config) => editorsOnly(request, config, (session) => Promise.resolve(editorRecovery(request, ownsHere(config, session.sub)))),
+  [RECOVERY_PATH]: (request, config) => editorsOnly(request, config, (session) => Promise.resolve(editorRecovery(
+    request,
+    ownsHere(config, session.sub),
+    resolveTrustedPaletteSource(config.providers, '@mosetta/editor', { trustedSources: config.trustedServiceSources }),
+  ))),
   [DISTRIBUTIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePalettesSwitch(request, config.palettes, mayHere(config, session.sub, 'palettes.manage'))),
   [EXTERNAL_TILE_HOSTS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleExternalTileHosts(request, config.externalTileHosts, { manage: mayHere(config, session.sub, 'palettes.manage') || mayHere(config, session.sub, 'content.edit', 'common'), owner: ownsHere(config, session.sub), publish: mayHere(config, session.sub, 'content.publish', 'common') })),
   [PALETTE_CAPABILITIES_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteCapabilities(request, config.paletteCapabilities, ownsHere(config, session.sub))),
@@ -166,6 +175,9 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     || (pathname.startsWith(`${FORGE_PREFIX}/`) && !pathname.startsWith(`${FORGE_PREFIX}/assets/`)),
   async serve(request, config) {
     const { pathname } = new URL(request.url);
+    if (pathname === WELL_KNOWN_CATALOG_PATH) {
+      return handleCatalogDiscovery(request, config.catalogDiscovery);
+    }
     if (pathname === '/__mosetta__/invitations') {
       return config.identity?.invitationCommand ? config.identity.invitationCommand(request)
         : new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } });

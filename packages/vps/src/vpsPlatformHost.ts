@@ -43,6 +43,7 @@ import { VPS_CLIENT_IP_HEADER, caddyClientIp } from './clientIp';
 import { createVpsHostContext, createVpsHostExports } from './exportsBridge';
 import type { IVpsHostExportsOptions } from './exportsBridge';
 import type { VpsApiGateway } from './vpsApiGateway';
+import { VpsFailureProfile } from './vpsFailureProfile';
 import { VpsCabinetHost } from './vpsCabinetHost';
 import { vpsDatabaseGrant } from './vpsDatabaseRegistry';
 import type { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
@@ -131,7 +132,8 @@ export class VpsPlatformHost {
     const { db, authorities, fetchImpl } = this.opts;
     await db.resolveCabinetProjectId();
     const pEnv = authorities.platformEnvOf();
-    return servePlatformRequest(request, {
+    const profile = VpsFailureProfile.forRequest(request.method);
+    const response = await servePlatformRequest(request, {
       projectPurge: authorities.projectPurge,
       cabinetProjectId: pEnv.CABINET_PROJECT,
       templateSubdomain: pEnv.ROOT_PROJECT_TEMPLATE?.templateSubdomain ?? 'template',
@@ -145,9 +147,11 @@ export class VpsPlatformHost {
       internalHttp: authorities.platformInternalHttp,
       internalDatabase: db.openInternalDatabase,
       internalMigrations: [...SERVICE_IO_INTERNAL_MIGRATIONS, ...SERVICE_TECHNICAL_INTERNAL_MIGRATIONS],
-      serveProject: (req, admitPreview) => this.servePlatform(req, { admitPreview }),
+      serveProject: (req, admitPreview) => this.servePlatform(req, { admitPreview }, profile),
       onError: (error) => IdentityHostAccess.failure(error),
     });
+    profile?.finish(response);
+    return response;
   };
 
   private buildBaseHostExportOptions(): IVpsHostExportsOptions {
@@ -194,6 +198,7 @@ export class VpsPlatformHost {
   private servePlatform(
     request: Request,
     admission: { service?: IPrivateServiceAdmission; contentSource?: IRootSourceAdmission; admitPreview?: (projectId: string) => Promise<boolean> } = {},
+    profile?: VpsFailureProfile,
   ): Promise<Response> {
     const { config: cfg, authorities, identityConsumerEnv, fetchImpl } = this.opts;
     return servePlatformProject(request, {
@@ -208,7 +213,8 @@ export class VpsPlatformHost {
       platformConfig: (opts) => authorities.platformConfigOf(opts),
       identityDiscovery: (req) => hostIdentityDiscoveryFor(req, cfg.authOrigin, cfg.allowInsecure),
       createIdentity: (req, config) => (cfg.authOrigin
-        ? new IdentityHostAccess(req, config.projectId ?? 'site', identityConsumerEnv, { editPages: config.editPages })
+        ? (req === request ? profile : undefined)?.identity(req, config.projectId ?? 'site', identityConsumerEnv, { editPages: config.editPages })
+          ?? new IdentityHostAccess(req, config.projectId ?? 'site', identityConsumerEnv, { editPages: config.editPages })
         : null),
       sourcePolicies: () => platformSourcePoliciesOf(authorities.platformEnvOf()),
       contentSourcePolicy: authorities.contentSourcePolicyOf,

@@ -99,6 +99,58 @@ async function createFixture() {
 }
 
 describe('SqlContentManifest.seedInitial and buildManifest roundtrip', () => {
+  it('reads the same listing metadata in one snapshot without materializing document references', async () => {
+    const f = await createFixture();
+    const doc = blob({ id: 'root', reference: '@mosetta/ui-kit-react@1.0.0/page', pattern: '/', children: [] });
+    const link = { blobKey: doc.key, blobSha256: doc.sha256 };
+    await f.manifest.seedInitial({
+      projectId: 'boot', generation: 'list-generation',
+      entities: [
+        {
+          kind: 'pages', name: 'home', resourceId: 'home', incarnation: 'inc-home', scopeId: 'common',
+          liveRev: 2, names: { 1: 'Old', 2: 'Current' },
+          versions: [
+            { ...link, rev: 1, status: 'archived', pattern: '/old' },
+            { ...link, rev: 2, status: 'published', pattern: '/live' },
+            { ...link, rev: 3, status: 'archived', pattern: '/later' },
+          ],
+          drafts: [
+            { ...link, draftId: 'draft-list2', seq: 3, baseRev: 1, title: 'Список "А"', pattern: '/later' },
+            { ...link, draftId: 'draft-list1', seq: 1, baseRev: null, pattern: '/' },
+          ],
+        },
+        { kind: 'prefabs', name: 'card', resourceId: 'card', incarnation: 'inc-card', scopeId: 'common', type: 'unit' },
+      ],
+    });
+    let queries = 0;
+    const reader = new SqlContentManifest({
+      ...f.sql, prepare(query) {
+        queries++;
+        expect(query).not.toMatch(/blob_key|blob_sha256|roots_entry_json/);
+        return f.sql.prepare(query);
+      },
+    });
+    const summaries = await reader.listSummaries('boot');
+    expect(queries).toBe(1);
+    const full = await f.manifest.listAllEntities('boot');
+    expect(summaries.map(item => item.meta)).toEqual(full.map(item => item.meta));
+    expect(summaries.map(item => item.ownership)).toEqual(full.map(item => item.ownership));
+    const [home, card] = summaries;
+    expect(home.livePattern).toBe('/live');
+    expect(home.meta.versions).toEqual({ 1: 'archived', 2: 'published', 3: 'archived' });
+    expect(home.drafts).toHaveLength(2);
+    expect(home.drafts).toEqual(expect.arrayContaining([
+      { draftId: 'draft-list2', seq: 3, baseRev: 1, title: 'Список "А"', pattern: '/later', createdAt: null },
+      { draftId: 'draft-list1', seq: 1, baseRev: null, title: null, pattern: '/', createdAt: null },
+    ]));
+    expect(card).toMatchObject({ livePattern: null, drafts: [], meta: { versions: {}, type: 'unit' } });
+    expect(await reader.listSummaries('boot', 'prefabs')).toEqual([card]);
+    expect(await reader.listSummaries('proj')).toEqual([]);
+    await expect(reader.listSummaries('')).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    await expect(reader.listSummaries('boot', 'invalid' as 'pages')).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(queries).toBe(3);
+  });
+
   it('uses a single revision even when a publication commits between database requests', async () => {
     const f = await createFixture();
     await f.manifest.seedInitial({ projectId: 'boot', revision: 1, generation: 'previous', gone: ['/old'], entities: [] });

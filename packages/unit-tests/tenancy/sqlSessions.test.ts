@@ -66,8 +66,28 @@ describe('one-snapshot SQL current identity family', () => {
         grantId: id, sessionExpiresAt: root.sessionExpiresAt, parent: proof, via: ['family'] }));
     }
     queries.length = 0;
-    return { db, store, person, proof, queries, identity: new CurrentIdentity(store, store, () => 1_000_000) };
+    return { db, manager, verifier, store, person, proof, queries, identity: new CurrentIdentity(store, store, () => 1_000_000) };
   }
+
+  it('reads a browser session without a grant traversal, retaining scope, kind and revocation checks', async () => {
+    const f = await fixture();
+    try {
+      const browser = await f.manager.open({ personId: f.person.id, kind: 'session', label: 'Browser' });
+      const proof = await f.verifier.verify(browser.accessToken);
+      f.queries.length = 0;
+      expect(await f.identity.read(proof)).toMatchObject({ session: { id: browser.sessionId, kind: 'session' }, grants: [] });
+      expect(f.queries).toEqual([SqlIdentitySessions.sessionStatement]);
+      expect(f.queries[0]).not.toContain('identity_grants');
+      expect(await f.store.readFamily('missing')).toEqual({ session: null, grants: [] });
+      await expect(f.identity.read({ ...proof, sessionId: f.proof.sessionId })).rejects.toMatchObject({ code: 'INVALID_PASS' });
+      await f.store.revoke(browser.sessionId, f.person.id, 1000);
+      f.queries.length = 0;
+      await expect(f.identity.read(proof)).rejects.toMatchObject({ code: 'INVALID_PASS' });
+      expect(f.queries).toEqual([SqlIdentitySessions.sessionStatement]);
+    } finally {
+      f.db.close();
+    }
+  });
 
   it.each([0, 2, 8])('reads a signed program/delegated family of depth %s with one fresh SQL statement', async (depth) => {
     const f = await fixture(depth);

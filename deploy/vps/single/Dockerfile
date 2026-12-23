@@ -28,8 +28,8 @@ COPY apps ./apps
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --offline --frozen-lockfile --ignore-scripts
 
 FROM dependencies AS host-build
-COPY deploy/vps/single/workerd-entry.mjs deploy/vps/single/embedded-sql.mjs deploy/vps/single/worker-command.mjs \
-  deploy/vps/single/telemetry.mjs deploy/vps/single/cluster-storage.mjs deploy/vps/single/import-objects.mjs ./deploy/vps/single/
+COPY deploy/vps/single/workerd-entry.mjs deploy/vps/single/host-profile.mjs deploy/vps/single/embedded-sql.mjs deploy/vps/single/worker-command.mjs \
+  deploy/vps/single/telemetry.mjs deploy/vps/single/request-window.mjs deploy/vps/single/cluster-storage.mjs deploy/vps/single/import-objects.mjs ./deploy/vps/single/
 RUN packages/vps/node_modules/.bin/esbuild deploy/vps/single/workerd-entry.mjs --platform=node --bundle --format=esm --minify \
   --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);' \
   --external:@mosetta/node-host --outfile=/opt/workerd-entry.mjs \

@@ -198,7 +198,7 @@ function buildReadPreviewAndMediaHandlers(options: IPlatformInternalHttpOptions,
 > {
   return {
     resourceRead: {
-      bind: (projectId, originalPass) => IdentityReplies.capture(() => captureResourceRead(options.resourceReadConfig(), projectId, originalPass)),
+      bind: (projectId, originalPass, trace) => IdentityReplies.capture(() => captureResourceRead(options.resourceReadConfig(), projectId, originalPass, trace)),
       fetch: async (props, request) => {
         try {
           return await resourceReadFetch(options.resourceReadConfig(), props, request, options.contentFetch());

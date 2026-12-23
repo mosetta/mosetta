@@ -1,8 +1,9 @@
 import { parseReleaseManifestKey, releaseManifestKeyOf } from '@mosetta/core/catalog';
 import type { ITileDescriptorLike } from '@mosetta/core/internal';
-import { PRIMARY_TILE_HOST, StoreConnectors } from '@mosetta/stores';
+import { StoreConnectors } from '@mosetta/stores';
 import { readReleaseManifestCached } from '../palettes/storeCatalogCache';
 import { allowedPalettesOf } from '../palettes/storeCatalogReader';
+import { isTrustedSystemPaletteSource, trustedPaletteSourceKeysOf } from '../palettes/systemPaletteOwners';
 import type { IProjectConfig } from './project';
 
 const FORGE = '@mosetta/forge';
@@ -14,12 +15,22 @@ const ASSETS = new Map([
 ]);
 const manifests = new Map<string, readonly ITileDescriptorLike[]>();
 
+function approvedForgeRelease(config: IProjectConfig): { readonly source: string; readonly version: string } | null {
+  if (config.disabledDistributions?.includes(FORGE)) return null;
+  for (const candidate of trustedPaletteSourceKeysOf(FORGE, config.trustedServiceSources)) {
+    const policy = config.paletteCapabilities?.policy(candidate, FORGE);
+    if (!policy?.granted.includes('host.outbound') || !policy.required.includes('host.outbound')) continue;
+    const version = parseReleaseManifestKey(releaseManifestKeyOf(FORGE, policy.version))?.version ?? null;
+    if (!version) continue;
+    const source = isTrustedSystemPaletteSource(policy.source, FORGE, config.trustedServiceSources) ? policy.source : candidate;
+    return { source, version };
+  }
+  return null;
+}
+
 /** Browser checks and draft uploads require the same enabled release and consent as server builds. */
 export function approvedForge(config: IProjectConfig): string | null {
-  if (config.disabledDistributions?.includes(FORGE)) return null;
-  const policy = config.paletteCapabilities?.policy(PRIMARY_TILE_HOST, FORGE);
-  if (!policy?.granted.includes('host.outbound') || !policy.required.includes('host.outbound')) return null;
-  return parseReleaseManifestKey(releaseManifestKeyOf(FORGE, policy.version))?.version ?? null;
+  return approvedForgeRelease(config)?.version ?? null;
 }
 
 function releasedName(assets: unknown, name: string): string | undefined {
@@ -50,11 +61,12 @@ function assetResponse(request: Request, upstream: Response, mime: string): Resp
 export async function handleForgeAsset(request: Request, config: IProjectConfig, fileName: string): Promise<Response> {
   const alias = fileName.replace(/_[a-f0-9]{8}(?=\.[^.]+$)/, '');
   const mime = ASSETS.get(alias);
-  const version = approvedForge(config);
-  if (!mime || !version || !readMethod(request.method)) return missing();
-  const allowed = allowedPalettesOf(config.providers, PRIMARY_TILE_HOST, 'public-code');
+  const approved = approvedForgeRelease(config);
+  if (!mime || !approved || !readMethod(request.method)) return missing();
+  const { source, version } = approved;
+  const allowed = allowedPalettesOf(config.providers, source, 'public-code');
   if (allowed && !allowed.has(FORGE)) return missing();
-  const store = new StoreConnectors(config.providers, config.forgeAssetFetch).pickIn(PRIMARY_TILE_HOST, 'public-code', 'get');
+  const store = new StoreConnectors(config.providers, config.forgeAssetFetch).pickIn(source, 'public-code', 'get');
   if (!store) return missing();
   const key = releaseManifestKeyOf(FORGE, version);
   const entities = await readReleaseManifestCached<ITileDescriptorLike & { assets?: unknown }>(store, key, manifests);

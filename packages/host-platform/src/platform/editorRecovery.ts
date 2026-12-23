@@ -1,5 +1,4 @@
 import { CONTENT_COMMAND_PATH } from '@mosetta/content';
-import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import { PALETTE_CAPABILITIES_PATH } from './paletteCapabilitiesHttp';
 import { DISTRIBUTIONS_PATH } from './palettesSwitch';
 
@@ -7,7 +6,7 @@ export { RECOVERY_PATH } from '../host/gateKeeper';
 
 // Served before site composition. No tile, asset, service worker or action from the broken
 // release is needed. Every write goes through the normal owner or publisher admission.
-export function editorRecovery(request: Request, owner: boolean): Response {
+export function editorRecovery(request: Request, owner: boolean, editorSource?: string | null): Response {
   const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
   if (!owner) return Response.json({ error: { code: 'OWNER_ONLY' } }, { status: 403, headers });
   if (request.method !== 'GET') return new Response(null, { status: 405, headers });
@@ -34,9 +33,12 @@ async function call(path, method = 'GET', body) {
 }
 async function restore(version) {
   const palette = '@mosetta/editor';
-  const query = new URLSearchParams({ palette, source: '${PRIMARY_TILE_HOST}', version });
+  const query = new URLSearchParams({ palette, version });
+  const preferredSource = ${JSON.stringify(editorSource ?? '')};
+  if (preferredSource) query.set('source', preferredSource);
   const policy = await call('${PALETTE_CAPABILITIES_PATH}?' + query);
   if (!policy.owner || !policy.actions.length) throw new DOMException('Editor release unavailable');
+  if (policy.source) query.set('source', policy.source);
   query.set('version', policy.version);
   const input = { palette, version: policy.version };
   const command = (action, fields = input) => call('${CONTENT_COMMAND_PATH}', 'POST', { action, input: fields });

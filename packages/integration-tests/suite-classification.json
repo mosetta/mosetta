@@ -180,6 +180,16 @@
       "stageParityNote": "Exercise archive import through the CLI."
     },
     {
+      "file": "test/devPaletteSandbox.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Offline palette sandbox in mosetta dev: SSR stage, .editor.tsx discovery, SQLite actions, devSecrets, and workbench compatibility."
+    },
+    {
       "file": "test/devProjectMemoryNative.test.mjs",
       "exclusive": false,
       "category": "local-server",

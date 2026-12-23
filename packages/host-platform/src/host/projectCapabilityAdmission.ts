@@ -3,6 +3,8 @@ import { parseTileId } from '@mosetta/core/naming';
 import type { IExecutionTarget, IRequestExecution, TRequestStoreGrant } from '@mosetta/server/factoryGate';
 import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import type { IPaletteCapabilityPolicy, IProjectRecord } from '@mosetta/tenancy';
+import { isTrustedSystemPaletteSource } from '../palettes/systemPaletteOwners';
+import type { TTrustedServiceSources } from '../palettes/systemPaletteOwners';
 import { capabilityForbiddenResponse, evaluateCapabilities } from './hostExecution';
 import type { ICapabilityEvaluation } from './hostExecution';
 
@@ -31,20 +33,37 @@ function externalApprovalFailure(
     ? deny('PALETTE_ACTION_UNDECLARED', 'External server actions must declare their host capabilities') : null;
 }
 
-function missingConsent(target: IExecutionTarget, source: string, stored?: IPaletteCapabilityPolicy): boolean {
-  return source !== PRIMARY_TILE_HOST || !stored || !target.capabilities?.includes('host.outbound');
+function missingConsent(
+  target: IExecutionTarget,
+  context: {
+    readonly source: string;
+    readonly palette: string;
+    readonly stored?: IPaletteCapabilityPolicy;
+    readonly trustedSources?: TTrustedServiceSources;
+  },
+): boolean {
+  return !isTrustedSystemPaletteSource(context.source, context.palette, context.trustedSources)
+    || !context.stored || !target.capabilities?.includes('host.outbound');
 }
 
 // Private system releases have operator defaults. A user palette needs consent to
 // this exact release. The content authority still independently checks the source.
 function adminAllowed(
-  ...[target, source, parsed, policy]: [IExecutionTarget, string, ReturnType<typeof parseTileId>, IPaletteCapabilityPolicy | undefined]
+  target: IExecutionTarget,
+  context: {
+    readonly source: string;
+    readonly parsed: ReturnType<typeof parseTileId>;
+    readonly policy?: IPaletteCapabilityPolicy;
+    readonly trustedSources?: TTrustedServiceSources;
+  },
 ): boolean {
+  const { source, parsed, policy, trustedSources } = context;
   if (target.optionalCapabilities?.includes('admin.api')) return false;
   const admin = target.capabilities?.includes('admin.api');
   if (parsed?.pkg === '@mosetta/platform' && target.endpoint === null && !admin) return false;
   if (!admin) return true;
-  if (!parsed || source !== PRIMARY_TILE_HOST || target.source.store !== 'provider-private') return false;
+  if (!parsed || target.source.store !== 'provider-private') return false;
+  if (!isTrustedSystemPaletteSource(source, parsed.pkg, trustedSources)) return false;
   return parsed.pkg === '@mosetta/editor' || parsed.pkg === '@mosetta/platform' || policy?.version === parsed.version;
 }
 
@@ -53,8 +72,29 @@ function policyFor(stored?: IPaletteCapabilityPolicy): import('./hostExecution')
   return (target, cap) => stored.granted.includes(cap) && (!target.capabilities?.includes(cap) || stored.required.includes(cap));
 }
 
+function paletteNotConnected(
+  project: IProjectRecord,
+  target: IExecutionTarget,
+  context: {
+    readonly source: string;
+    readonly parsed: ReturnType<typeof parseTileId>;
+    readonly stored?: IPaletteCapabilityPolicy;
+    readonly trustedSources?: TTrustedServiceSources;
+  },
+): boolean {
+  const { parsed, source, stored, trustedSources } = context;
+  if (!parsed) return false;
+  if (project.disabledDistributions?.includes(parsed.pkg)) return true;
+  return requiresPaletteConsent(parsed.pkg)
+    && missingConsent(target, { source, palette: parsed.pkg, stored, trustedSources });
+}
+
 /** Enforces grants for the real routed module and source on the project's action snapshot. */
-export function projectCapabilityAdmissionOf(readProject: () => Promise<IProjectRecord | null>): TProjectCapabilityAdmission {
+export function projectCapabilityAdmissionOf(
+  readProject: () => Promise<IProjectRecord | null>,
+  options?: { readonly trustedServiceSources?: TTrustedServiceSources },
+): TProjectCapabilityAdmission {
+  const trustedSources = options?.trustedServiceSources;
   return async (target) => {
     const project = await readProject();
     if (!project || project.status !== 'active' || project.ready !== true) {
@@ -63,11 +103,12 @@ export function projectCapabilityAdmissionOf(readProject: () => Promise<IProject
     const source = target.source.provider ?? PRIMARY_TILE_HOST;
     const parsed = parseTileId(target.moduleId);
     const stored = project.paletteCapabilities?.find((row) => row.source === source && row.palette === parsed?.pkg);
-    if (parsed && (project.disabledDistributions?.includes(parsed.pkg)
-      || (requiresPaletteConsent(parsed.pkg) && missingConsent(target, source, stored)))) {
+    if (paletteNotConnected(project, target, { source, parsed, stored, trustedSources })) {
       return deny('PALETTE_NOT_CONNECTED', 'The palette is not enabled for this project');
     }
-    if (!adminAllowed(target, source, parsed, stored)) return capabilityForbiddenResponse('admin.api');
+    if (!adminAllowed(target, { source, parsed, policy: stored, trustedSources })) {
+      return capabilityForbiddenResponse('admin.api');
+    }
     const external = source.startsWith('ext/');
     if (external) {
       const failure = externalApprovalFailure(project, source, parsed, stored, target);

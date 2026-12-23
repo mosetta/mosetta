@@ -194,9 +194,19 @@ export class FixedCredentialStoreReadAuthority {
       this.checkpoint();
       const catalogueMatches = JSON.stringify(result.catalogue) === JSON.stringify(this.#state.original.catalogue);
       const policy = new AccessPolicy(this.projectId, result.current.scopeIds);
-      const candidates = catalogueMatches
-        ? ownerships.filter((held) => isValidLiveOwnership(held, this.projectId) && policy.can(result.current, 'content.read', held.scopeId!))
-        : [];
+      // The ceiling is fixed only for this synchronous pass. Every candidate
+      // still needs its own live ownership tuple checked by the primary.
+      const scopes = new Map<string, boolean>();
+      const candidates = catalogueMatches ? ownerships.filter((held) => {
+        if (!isValidLiveOwnership(held, this.projectId)) return false;
+        const scope = held.scopeId!;
+        let allowed = scopes.get(scope);
+        if (allowed === undefined) {
+          allowed = policy.can(result.current, 'content.read', scope);
+          scopes.set(scope, allowed);
+        }
+        return allowed;
+      }) : [];
       if (candidates.length === 0) {
         if (this.#state.original.current.cacheable) {
           await this.#state.family.read(proof);

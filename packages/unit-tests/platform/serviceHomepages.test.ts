@@ -36,14 +36,14 @@ describe('PM-0038 first-party service homepages and starter template', () => {
     const starter = scaffold.generate({ name: 'acme-web', template: 'starter' });
     const heroComponent = starter.get('tiles/hero/hero.component.tsx') ?? '';
     expect(heroComponent).toContain('Welcome to acme-web');
-    expect(heroComponent).toContain('/workbench');
-    expect(heroComponent).toContain('/workbench/palettes');
+    expect(heroComponent).toContain('https://docs.mosetta.dev');
+    expect(heroComponent).toContain('mosetta link');
     expect(findHomepagePlaceholderViolations(heroComponent, 'starter/hero')).toEqual([]);
 
     const blank = scaffold.generate({ name: 'acme-blank', template: 'blank' });
     const welcomeComponent = blank.get('tiles/welcome/welcome.component.tsx') ?? '';
     expect(welcomeComponent).toContain('acme-blank');
-    expect(welcomeComponent).toContain('/workbench');
+    expect(welcomeComponent).toContain('mosetta dev');
     expect(welcomeComponent).toContain('mosetta add tile myTile');
     expect(findHomepagePlaceholderViolations(welcomeComponent, 'blank/welcome')).toEqual([]);
   });
