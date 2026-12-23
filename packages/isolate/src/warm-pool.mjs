@@ -97,7 +97,10 @@ export function selectSlot(pool, live, name, fresh, policy) {
     if (other && (!warm.length || other.active < warm[0].active)) return other;
     // Spread even a small burst across CPUs before adding more copies on one.
     if (canStart && withinKeyBudget(pool, live[0].group, name)) return undefined;
-    return growing[0] ?? warm[0] ?? null;
+    if (growing.length || warm.length) return growing[0] ?? warm[0];
+    // The home processes have no active slots. Another compatible process
+    // can still run an opt-in one-shot without taking a named cache entry.
+    return room.length ? { oneShot: room.sort(byLoad)[0] } : null;
   }
   const available = room.filter(s => fresh || warmCount(s) + s.retired < pool.maxWarm).sort(byLoad);
   if (!available.length) return undefined;

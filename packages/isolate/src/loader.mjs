@@ -140,10 +140,15 @@ export class WorkerdLoader extends Loader {
     const policy = this.policy(site, name, req);
     fresh ||= policy.fresh === true;
     const timeoutMs = integer(policy.timeoutMs ?? this.timeoutMs, 10, 3600000);
-    const slot = this.acquire(name, fresh, policy, req);
-    if (!slot) {
+    const selected = this.acquire(name, fresh, policy, req);
+    if (!selected) {
       this.stats.rejected++;
       return busy();
+    }
+    const slot = selected.oneShot ?? selected;
+    if (selected.oneShot) {
+      fresh = true;
+      this.observe('overlap-fresh', req);
     }
     slot.admitted++;
     slot.active++;

@@ -294,3 +294,38 @@ native('a named worker outside the copy pool keeps state when its reader leaves'
   assert.equal(next.prior, 'revoked');
   assert.deepEqual(next.calls, ['/next', 'denied']);
 });
+
+native('a full cache on a compatible process can serve a metered one-shot when the home process is full', async t => {
+  const { pool, send } = setup(t, { processes: 2, maxWarm: 1, maxActive: 1, perSite: 2 });
+  const resident = await (await send('resident', undefined, { name: 'other' })).json();
+  const page = { name: 'prj:shop:page' };
+  const first = await send('home', undefined, page);
+  const extra = await send('overflow', 'overlap-fresh', page);
+  assert.deepEqual(pool.snapshot().workers.map(s => [s.active, s.keys]), [[1, 1], [1, 1]]);
+  assert.equal((await send('site', 'site-busy', page)).status, 503);
+  assert.equal((await send('full', 'warm-busy', { name: 'other' })).status, 503);
+  const value = await extra.json();
+  assert.equal(value.value, 'overflow');
+  assert.deepEqual(value.calls, ['/overflow', 'denied']);
+  assert.equal(value.prior, null);
+  const home = await first.json();
+  assert.notEqual(value.id, home.id);
+  assert.notEqual(value.id, resident.id);
+  assert.equal((await (await send('again', undefined, page)).json()).id, home.id);
+  assert.equal((await (await send('still', undefined, { name: 'other' })).json()).id, resident.id);
+  assert.equal(pool.snapshot().rotations, 0);
+  assert.equal(pool.activeCapabilityCount, 0);
+});
+
+native('overflow cannot move stateful applications or cross resource groups', async t => {
+  for (const grouped of [true, false]) {
+    const { send } = setup(t, {
+      processes: 2, maxWarm: 1, maxActive: 1,
+      policy: (_site, name) => ({ warmOverlap: grouped, group: grouped ? name : 'shared' }),
+    });
+    await (await send('other', undefined, { name: 'other' })).text();
+    const first = await send('one');
+    assert.equal((await send('full', 'warm-busy')).status, 503);
+    await first.text();
+  }
+});
