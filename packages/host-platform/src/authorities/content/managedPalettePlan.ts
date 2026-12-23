@@ -1,6 +1,6 @@
 import type { IPageDoc, IPrefabDoc, TContentKind } from '@mosetta/content';
 import { contentBlobOf } from '@mosetta/content/manifest';
-import { formatPrefabRef, parsePrefabRef } from '@mosetta/core/naming';
+import { formatPrefabRef, parseBlueprintRef, parsePrefabRef } from '@mosetta/core/naming';
 import type { IContentEntityRecord, IContentPaletteOrigin } from '@mosetta/tenancy';
 import { managedRouteConflicts, managedRouteKey } from './managedRoutes';
 import { SystemPageError } from './systemPageArtifacts';
@@ -60,14 +60,23 @@ function originsOf(
   return result;
 }
 
+const EDITOR_SHELL_TILES = new Set(['page', 'hostFallback']);
+
 function rebindPrefabs(entry: ISystemPageEntry, input: {
   readonly release: IManagedPaletteRelease;
   readonly namespace: string;
   readonly declaredPrefabs: ReadonlySet<string>;
   readonly placedPrefabs: ReadonlyMap<string, string>;
+  readonly editorVersion?: string;
 }): ISystemPageEntry {
   const document = JSON.parse(JSON.stringify(entry.document), (key, value: unknown): unknown => {
     if ((key !== 'reference' && key !== 'fallback') || typeof value !== 'string') return value;
+    if (input.editorVersion && input.release.palette !== '@mosetta/editor') {
+      const tile = parseBlueprintRef(value);
+      if (tile && tile.pkg === '@mosetta/editor' && tile.facet === 'component' && EDITOR_SHELL_TILES.has(tile.tile)) {
+        return `@mosetta/editor@${input.editorVersion}/${tile.tile}`;
+      }
+    }
     const prefab = parsePrefabRef(value);
     if (!prefab || prefab.pkg !== input.release.palette || !input.declaredPrefabs.has(prefab.name)) return value;
     const placed = input.placedPrefabs.get(prefab.name);
@@ -200,5 +209,8 @@ export function makeManagedPaletteChanges(input: {
   for (const { entry, paletteOrigin } of placements) {
     if (entry.kind === 'prefabs') placedPrefabs.set(paletteOrigin.entry, entry.name);
   }
-  return placements.map((placement) => placementChanges(placement, { declaredPrefabs, placedPrefabs, namespace, release }));
+  const editorVersion = release.palette !== '@mosetta/editor'
+    ? entities.find((entity) => entity.kind === 'pages' && entity.liveRev !== null && entity.paletteOrigin?.palette === '@mosetta/editor')?.paletteOrigin?.version
+    : undefined;
+  return placements.map((placement) => placementChanges(placement, { declaredPrefabs, placedPrefabs, namespace, release, editorVersion }));
 }

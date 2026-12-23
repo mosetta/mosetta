@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { availableCatalogs } from '../src/authorities/content/systemPageArtifacts';
 import type { IHostConfig } from '../src/host/hostConfigTypes';
 import { paletteMcpListing } from '../src/host/paletteMcp';
+import { makeManagedPaletteChanges } from '../src/authorities/content/managedPalettePlan';
 import { projectCapabilityAdmissionOf } from '../src/host/projectCapabilityAdmission';
 import { StoreConnectors } from '@mosetta/stores';
 import { COLLECTOR, FORGE, renderDisabledOf } from '../src/palettes/installedServices';
@@ -340,5 +341,37 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
     expect(() => buildPrunedPlatformIndex(oldPlatformIndex, verified)).toThrow(/projects\/forge\/index\.json/);
 
     sqlite.close();
+  });
+
+  it('rebinds stale @mosetta/editor shell refs in managed palette bundles to the site live editor version', () => {
+    const changes = makeManagedPaletteChanges({
+      namespace: 'demo',
+      release: { palette: '@mosetta/experiments', version: '0.0.5', bytes: new Uint8Array() },
+      entities: [{
+        kind: 'pages', name: 'workbench', liveRev: 1, nextRev: 2, locked: true, type: null, endpoint: null, deleted: false,
+        paletteOrigin: { palette: '@mosetta/editor', version: '0.0.177', entry: 'workbench' },
+        ownership: { projectId: 'p1', resourceId: 'r1', kind: 'pages', incarnation: 'i1', lookupKey: 'pages/workbench', scopeId: 'common', accessVersion: 1, state: 'live' },
+        versions: [{ rev: 1, blobSha256: 'abc', pattern: '/workbench/{...rest}' }],
+        drafts: [],
+      }],
+      entries: [{
+        kind: 'pages',
+        name: 'workbenchExperiments',
+        document: {
+          id: 'workbenchExperiments',
+          pattern: '/workbench/experiments',
+          reference: '@mosetta/editor@0.0.159/page',
+          fallback: '@mosetta/editor@0.0.159/hostFallback',
+          settings: {},
+          children: [{ id: 'exp', reference: '@mosetta/experiments@0.0.5/experiments', settings: {}, children: [] }],
+        },
+      }],
+      selection: { digest: 'd', entries: [{ kind: 'pages', name: 'workbenchExperiments' }] },
+    });
+    expect(changes).toHaveLength(1);
+    const doc = changes[0].incoming.document as { reference: string; fallback?: string; children: Array<{ reference: string }> };
+    expect(doc.reference).toBe('@mosetta/editor@0.0.177/page');
+    expect(doc.fallback).toBe('@mosetta/editor@0.0.177/hostFallback');
+    expect(doc.children[0].reference).toBe('@mosetta/experiments@0.0.5/experiments');
   });
 });

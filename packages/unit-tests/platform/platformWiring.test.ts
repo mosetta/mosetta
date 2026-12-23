@@ -259,12 +259,16 @@ describe('Root platform global session and private GitHub SQL', () => {
     expect(shopStores[0].palettes).toEqual(['unscoped-pkg', '@acme/shop']);
 
     const rules = platformOriginRulesOf('origin', JSON.stringify(tpl));
-    expect(rules).toHaveLength(3);
-    expect(rules?.map((r) => r.slot)).toEqual(['content', 'personal', 'platform']);
+    expect(rules).toHaveLength(5);
+    expect(rules?.map((r) => r.slot)).toEqual(['content', 'personal', 'platform', 'content', 'personal']);
     expect(rules?.find((r) => r.slot === 'platform')).toMatchObject({
       slot: 'platform',
       storePrefix: 'https://r2.test/code-private/projects/platform/',
     });
+    expect(rules?.filter((r) => r.provider === 'editor')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ slot: 'content', provider: 'editor', storePrefix: 'https://r2.test/code-private/projects/editor/' }),
+      expect.objectContaining({ slot: 'personal', provider: 'editor', storePrefix: 'https://r2.test/code-private/projects/editor/' }),
+    ]));
   });
 
   it('admits S3 percent-encoded ConnectorHandle sourceUrl values for scoped @mosetta/* modules in OriginSourcePolicies', async () => {

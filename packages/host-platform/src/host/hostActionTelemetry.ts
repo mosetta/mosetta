@@ -4,6 +4,7 @@ import { HostContextCodec, IDENTITY_HEADER } from '@mosetta/server-action/core';
 import type { IExecutionTarget, IFactoryTelemetry } from '@mosetta/server/factoryGate';
 import { splitPath } from '@mosetta/server/routes';
 import { PRIMARY_TILE_HOST } from '@mosetta/stores';
+import { isTrustedSystemPaletteSource } from '../palettes/systemPaletteOwners';
 import { RequestTrace, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry-core';
 import {
   hostWorkbenchActionEnd,
@@ -86,7 +87,7 @@ export class HostActionTrace {
   forTarget(target: IExecutionTarget): HostActionTrace | undefined {
     if (target.endpoint !== null || target.moduleId !== this.action.moduleId) return undefined;
     if (this.factoryTelemetry && (target.actionName !== 'listPages' || target.source.store !== 'provider-private'
-      || (target.source.provider ?? PRIMARY_TILE_HOST) !== PRIMARY_TILE_HOST)) return undefined;
+      || !isTrustedSystemPaletteSource(target.source.provider ?? PRIMARY_TILE_HOST, '@mosetta/editor'))) return undefined;
     return this;
   }
 

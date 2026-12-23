@@ -17,6 +17,7 @@ import { extendRootSourceDeployment } from '../authorities/sourcePolicy';
 import type { IOriginSourceRule } from '../authorities/sourcePolicy';
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
 import { projectPermissions } from '../permissions/projectPermissions';
+import { CANONICAL_EDITOR_PROJECT } from '../authorities/platform/platformWorkbenchSeed';
 import { providersFor } from '../platform/provisioning';
 import { parseStoreTemplate } from './platformWiringConfig';
 import type { IPortablePlatformConfig, IPortablePlatformEnv } from './platformWiringConfig';
@@ -29,7 +30,8 @@ const ORIGIN_POLICY_PROBE_PROJECT: IProjectRecord = {
   status: 'active',
   mode: 'shared',
   storage: { bucket: null, prefix: 'projects/origin-policy-probe/' },
-  palettes: ['@mosetta/platform'],
+  palettes: ['@mosetta/platform', '@mosetta/editor'],
+  paletteOwners: { '@mosetta/editor': CANONICAL_EDITOR_PROJECT },
   servedPalettes: [],
   disabledDistributions: [],
   publicOrigin: null,
@@ -55,6 +57,14 @@ export function platformOriginRulesOf(
       { slot: 'content', storePrefix, modulePattern: EDITOR_CONTENT_MODULE_RE },
       { slot: 'personal', storePrefix, modulePattern: EDITOR_MEMORY_MODULE_RE },
       { slot: 'platform', storePrefix, modulePattern: PLATFORM_MODULE_RE },
+    );
+  }
+  const editorPrivate = providers.find((p) => p.store === 'private-code' && p.source === CANONICAL_EDITOR_PROJECT);
+  if (editorPrivate) {
+    const storePrefix = new ConnectorHandle(editorPrivate).urlFor('');
+    rules.push(
+      { slot: 'content', provider: CANONICAL_EDITOR_PROJECT, storePrefix, modulePattern: EDITOR_CONTENT_MODULE_RE },
+      { slot: 'personal', provider: CANONICAL_EDITOR_PROJECT, storePrefix, modulePattern: EDITOR_MEMORY_MODULE_RE },
     );
   }
   return rules.length ? rules : undefined;
