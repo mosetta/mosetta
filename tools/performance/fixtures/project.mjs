@@ -19,17 +19,26 @@ function transport(origin) {
   };
 }
 
-async function signIn(client, lease) {
+class FixtureIdentityError extends Error {}
+
+async function signIn(client, lease, expectedOwner) {
   const response = await client.request(stage.authOrigin + '/e2e/sign-in', {
     method: 'POST',
     headers: { authorization: 'Bearer ' + client.e2eSecret, 'content-type': 'application/json' },
     body: JSON.stringify({ lease, role: 'owner' }),
   });
   if (response.status !== 200) throw new Error('Owner sign-in failed (HTTP ' + response.status + ')');
+  const session = JSON.parse(response.text);
+  // Session expiry is in epoch seconds, bounded by the lease's remaining lifetime.
+  if (session?.ok !== true || !session.personId || !Number.isSafeInteger(session.expiresAt)
+    || session.expiresAt * 1000 <= Date.now()) throw new Error('Invalid pooled owner session');
   await client.establishSession(stage.platformOrigin);
   await client.discoverCabinetModule();
   const account = await client.myAccount();
-  if (account.owned !== 0 || !account.limit) throw new Error('Expected an unused pooled owner');
+  if (account.id !== session.personId || (expectedOwner ? account.id !== expectedOwner : account.owned !== 0 || !account.limit)) {
+    throw new FixtureIdentityError('Expected an unused pooled owner');
+  }
+  return { owner: account.id, sessionExpiresAt: session.expiresAt * 1000 };
 }
 
 async function editorRelease(client) {
@@ -79,17 +88,35 @@ function operations(client, origin, editorVersion) {
   };
 }
 
-async function retire(client, subdomain, site) {
-  // A timed-out createSite may have committed before its response was lost.
-  const id = site?.id ?? (await client.myAccount()).projects.find(p => p.subdomain === subdomain)?.id;
-  if (!id) return;
-  await client.retireSite(id, subdomain);
-  const account = await client.myAccount();
-  if (account.owned !== 0 || account.projects.some(p => p.id === id)) {
-    throw new Error('Site still present in the owner account after retirement');
+async function retire(client, subdomain, site, lease, owner) {
+  // Never release a successful response based on an HTTP status alone. A missing
+  // create or delete response may already have committed on the primary.
+  let expectedId = site?.id;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      if (attempt) {
+        await sleep(2000 * attempt);
+        await signIn(client, lease, owner);
+      }
+      const account = await client.myAccount();
+      if (account.id !== owner) throw new FixtureIdentityError('Fixture owner changed');
+      const project = account.projects.find(p => p.subdomain === subdomain);
+      // Pin the first recovered id even when createSite lost its reply.
+      expectedId ??= project?.id;
+      if (project && (!expectedId || project.id !== expectedId)) throw new FixtureIdentityError('Fixture identity changed');
+      if (project && project.status !== 'deleting') await client.retireSite(project.id, subdomain);
+      const after = await client.myAccount();
+      if (after.id !== owner) throw new FixtureIdentityError('Fixture owner changed');
+      if (after.owned !== 0 || after.projects.some(p => p.subdomain === subdomain || p.id === expectedId)) {
+        throw new Error('Project still present in owner account');
+      }
+      const check = await client.waitForSiteRetired(stage.siteOrigin(subdomain));
+      if (!check.retired) throw new Error('Site retirement unconfirmed (HTTP ' + check.status + ')');
+      return;
+    } catch (error) {
+      if (error instanceof FixtureIdentityError || attempt === 3) throw error;
+    }
   }
-  const check = await client.waitForSiteRetired(stage.siteOrigin(subdomain));
-  if (!check.retired) throw new Error('Site retirement unconfirmed (HTTP ' + check.status + ')');
 }
 
 async function revoke(client, label, token) {
@@ -113,17 +140,17 @@ export async function createProject({ secret, marker, cleanup }) {
 
   const client = new StageClient({ targetConfig: stage, e2eSecret: secret, fetchImpl: transport(origin) });
   client.secretsToRedact.push(lease);
-  await signIn(client, lease);
+  const { sessionExpiresAt, owner } = await signIn(client, lease);
   const editorVersion = await editorRelease(client);
   let site;
-  cleanup.register('retire-' + subdomain, () => retire(client, subdomain, site));
+  cleanup.register('retire-' + subdomain, () => retire(client, subdomain, site, lease, owner));
   site = await client.createSite(subdomain);
   const account = await client.myAccount();
-  if (!account.projects.some(p => p.id === site.id && p.subdomain === subdomain && p.status === 'active')) {
+  if (account.id !== owner || !account.projects.some(p => p.id === site.id && p.subdomain === subdomain && p.status === 'active')) {
     throw new Error('Created site missing from owner account');
   }
   const label = 'perf-' + subdomain;
   const token = await client.mintProgramToken({ subdomain, label });
   cleanup.register('revoke-' + marker, () => revoke(client, label, token));
-  return { client, site, token, origin, editorVersion, ...operations(client, origin, editorVersion) };
+  return { client, site, token, origin, editorVersion, sessionExpiresAt, ...operations(client, origin, editorVersion) };
 }
