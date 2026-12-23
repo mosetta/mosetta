@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { VpsPermissionIndexes } from '../src/vpsPermissionIndexes';
 import { SqlBrowserSessionStore } from '@mosetta/auth-service';
 import { VpsDatabaseRegistry } from '../src/vpsDatabaseRegistry';
 import { VpsEmbeddedSql } from '../src/vpsEmbeddedSql';
@@ -17,6 +18,7 @@ const fixture = {
 
 const directories: string[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -99,6 +101,25 @@ describe('embedded VPS registry and tenant databases', () => {
     await expect(run(db => db.prepare('SELECT * FROM local_state').all())).rejects.toThrow(/no such table/);
     await expect(run(db => db.batch([]))).rejects.toThrow(/Unexpected transaction/);
     await expect(run(db => db.prepare('SELECT revision FROM rights').first())).resolves.toEqual({ revision: 2 });
+  });
+
+  it('rechecks committed index changes and prevents TEMP leakage after a warm guard', async () => {
+    vi.useFakeTimers();
+    const { registry, server } = setup();
+    const db = registry.strongRegistryDb!;
+    const run = registry.withResourceDatabase!;
+    await db.prepare('CREATE TABLE vps_mutable_objects(bucket,object_key,etag,body)').run();
+    await db.prepare('INSERT INTO vps_mutable_objects VALUES (?,?,?,?)').bind('b', 'key', 'v1', 'data').run();
+    const read = () => run(lease => lease.prepare(VpsPermissionIndexes.matchStatement)
+      .bind(JSON.stringify([['b', 'key', 'v1']])).first());
+    const start = vi.mocked(server.database).mock.calls.length;
+    expect(await read()).toEqual({ matched: 1 });
+    await db.prepare('UPDATE vps_mutable_objects SET etag = ?').bind('v2').run();
+    expect(await read()).toEqual({ matched: 0 });
+    expect(vi.mocked(server.database).mock.calls.length).toBe(start + 1);
+    await run(lease => lease.prepare('CREATE TEMP TABLE scratch(value)').run());
+    expect(vi.mocked(server.database).mock.calls.length).toBe(start + 2);
+    await expect(run(lease => lease.prepare('SELECT value FROM scratch').all())).rejects.toThrow(/no such table/);
   });
 
   it('sees committed session revocations across short lookups and never reuses temporary RPC state', async () => {

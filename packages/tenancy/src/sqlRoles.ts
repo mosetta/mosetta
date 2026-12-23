@@ -29,6 +29,19 @@ WHERE NOT EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.pro
 
 /** Normalized role storage; all reads in an authorization decision share one SQLite snapshot. */
 export class SqlProjectRoleStore implements IProjectRoleStore {
+  static readonly snapshotStatement = 'SELECT v.project_id, v.revision, '
+    + '(SELECT json_group_array(id) FROM project_scopes WHERE project_id = v.project_id) AS scope_ids, '
+    + '(SELECT json_group_array(user_id) FROM (SELECT DISTINCT user_id FROM identities WHERE subject IS NOT NULL AND '
+    + '(user_id IN (SELECT user_id FROM grants WHERE project_id = v.project_id) OR user_id IN (SELECT value FROM json_each(?))))) AS human_ids, '
+    + '(SELECT json_group_array(json_object(\'projectId\', project_id, \'id\', id, \'title\', title, \'allowances\', json(allowances), \'includes\', json(includes))) '
+    + 'FROM (SELECT * FROM project_roles WHERE project_id = v.project_id ORDER BY id)) AS roles, '
+    + '(SELECT json_group_array(json_object(\'userId\', user_id, \'roleId\', role_id)) FROM '
+    + '(SELECT user_id, role_id FROM grants WHERE project_id = v.project_id ORDER BY user_id, role_id)) AS members, '
+    + '(SELECT json_group_array(json_object(\'id\', id, \'roleIds\', json(role_ids))) FROM '
+    + '(SELECT id, role_ids FROM project_invitations WHERE project_id = v.project_id AND state = \'pending\' '
+    + 'AND expires_at_ms > (CAST(strftime(\'%s\', \'now\') AS INTEGER) * 1000 + CAST(substr(strftime(\'%f\', \'now\'), 4, 3) AS INTEGER)) ORDER BY id)) AS invitations '
+    + 'FROM project_access_versions v WHERE v.project_id = ?';
+
   constructor(private readonly db: ISqlDatabase, private readonly newId: () => string = () => crypto.randomUUID()) {}
 
   static seed(
@@ -47,20 +60,7 @@ export class SqlProjectRoleStore implements IProjectRoleStore {
   }
 
   async read(projectId: string, candidates: readonly string[] = []): Promise<IProjectRoleState | null> {
-    const row = await this.db.prepare(
-      'SELECT v.project_id, v.revision, '
-      + '(SELECT json_group_array(id) FROM project_scopes WHERE project_id = v.project_id) AS scope_ids, '
-      + '(SELECT json_group_array(user_id) FROM (SELECT DISTINCT user_id FROM identities WHERE subject IS NOT NULL AND '
-      + '(user_id IN (SELECT user_id FROM grants WHERE project_id = v.project_id) OR user_id IN (SELECT value FROM json_each(?))))) AS human_ids, '
-      + '(SELECT json_group_array(json_object(\'projectId\', project_id, \'id\', id, \'title\', title, \'allowances\', json(allowances), \'includes\', json(includes))) '
-      + 'FROM (SELECT * FROM project_roles WHERE project_id = v.project_id ORDER BY id)) AS roles, '
-      + '(SELECT json_group_array(json_object(\'userId\', user_id, \'roleId\', role_id)) FROM '
-      + '(SELECT user_id, role_id FROM grants WHERE project_id = v.project_id ORDER BY user_id, role_id)) AS members, '
-      + '(SELECT json_group_array(json_object(\'id\', id, \'roleIds\', json(role_ids))) FROM '
-      + '(SELECT id, role_ids FROM project_invitations WHERE project_id = v.project_id AND state = \'pending\' '
-      + 'AND expires_at_ms > (CAST(strftime(\'%s\', \'now\') AS INTEGER) * 1000 + CAST(substr(strftime(\'%f\', \'now\'), 4, 3) AS INTEGER)) ORDER BY id)) AS invitations '
-      + 'FROM project_access_versions v WHERE v.project_id = ?',
-    ).bind(JSON.stringify(candidates), projectId).first<IRoleSnapshotRow>();
+    const row = await this.db.prepare(SqlProjectRoleStore.snapshotStatement).bind(JSON.stringify(candidates), projectId).first<IRoleSnapshotRow>();
     if (!row) return null;
     return {
       projectId: row.project_id, revision: row.revision, scopeIds: JSON.parse(row.scope_ids) as string[],

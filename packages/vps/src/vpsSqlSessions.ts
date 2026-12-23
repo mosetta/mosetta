@@ -1,7 +1,7 @@
 import { VpsStorageError } from './errors';
 
 const SESSION_LIMIT = 8;
-const READ_LIMIT = 4;
+export const READ_LIMIT = 4;
 const READ_BACKLOG = 64;
 const READ_WAIT_MS = 2_000;
 const TRANSACTION_BACKLOG = 128;
@@ -18,6 +18,10 @@ export class VpsSqlSessions {
   private readonly writers = new Set<string>();
 
   private readers = 0;
+
+  // Keep idle primary connections in the low slots. A writer can still
+  // reclaim any idle slot, and every handoff uses the same admission queue.
+  private readonly active = new Set<number>();
 
   private readonly waiting: IWaiter[] = [];
 
@@ -68,7 +72,7 @@ export class VpsSqlSessions {
     });
   }
 
-  async run<T>(name: string | undefined, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  async run<T>(name: string | undefined, work: (slot: number) => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) throw new VpsStorageError('Registry session cancelled');
     if (this.available(name)) this.reserve(name);
     else {
@@ -80,9 +84,13 @@ export class VpsSqlSessions {
         throw new VpsStorageError('Registry session wait ended');
       }
     }
+    let slot = name === undefined ? 0 : SESSION_LIMIT - 1;
+    while (this.active.has(slot)) slot += name === undefined ? 1 : -1;
+    this.active.add(slot);
     try {
-      return await work();
+      return await work(slot);
     } finally {
+      this.active.delete(slot);
       this.release(name);
     }
   }

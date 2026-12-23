@@ -8,7 +8,8 @@ import {
 import type { IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration } from '@mosetta/sqlite-http';
 import type { ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 import { VpsStorageError } from './errors';
-import { VpsSqlSessions } from './vpsSqlSessions';
+import { VpsGuardLease } from './vpsGuardLease';
+import { READ_LIMIT, VpsSqlSessions } from './vpsSqlSessions';
 
 const HOST_READS = new Set([...SqlRegistry.lookupStatements, SqlBrowserSessionStore.lookupStatement]);
 
@@ -199,11 +200,13 @@ class VpsEmbeddedRpc implements IDatabaseRpc {
 export class VpsEmbeddedSql {
   private readonly sessions = new VpsSqlSessions();
 
+  private readonly guards = new Map<number, VpsGuardLease>();
+
   private readonly lookups?: VpsRegistryLookups<IResult>;
 
   constructor(private readonly server: IVpsEmbeddedSql) {
     if (server.role === 'primary') {
-      this.lookups = new VpsRegistryLookups(run => this.sessions.run(undefined, () => (
+      this.lookups = new VpsRegistryLookups(run => this.independent(undefined, () => (
         server.database('default', { consistency: 'primary' }).withSession(session => (
           run((sql, key) => session.execute(sql, [key]))
         ))
@@ -213,15 +216,31 @@ export class VpsEmbeddedSql {
 
   open(name: string, primary = false): VpsEmbeddedRpc {
     const handle = primary ? this.server.database(name, { consistency: 'primary' }) : this.server.database(name);
-    return new VpsEmbeddedRpc(handle, operation => this.sessions.run(name, operation),
+    return new VpsEmbeddedRpc(handle, operation => this.independent(name, operation),
       name === 'default' ? this.lookups : undefined);
   }
 
-  /** One connection per phase, never a snapshot or a transaction across guards. */
+  private independent<T>(name: string | undefined, work: () => Promise<T>): Promise<T> {
+    return this.sessions.run(name, async slot => {
+      const previous = this.guards.get(slot);
+      if (previous) await previous.close();
+      return work();
+    });
+  }
+
+  /** Exclusive per phase, never a snapshot or a transaction across guards. */
   withResourceDatabase<T>(fallback: ISqlDatabase, work: (db: ISqlDatabase) => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (this.server.role !== 'primary') return work(fallback);
     if (this.sessions.readCapacityReached) this.lookups?.yieldSlot();
-    return this.sessions.run(undefined, () => this.server.database('default', { consistency: 'primary' })
-      .withSession(session => useRegistryConnection(session, work)), signal);
+    return this.sessions.run(undefined, slot => {
+      if (slot >= READ_LIMIT) return this.server.database('default', { consistency: 'primary' })
+        .withSession(session => useRegistryConnection(session, work));
+      let holder = this.guards.get(slot);
+      if (!holder) {
+        holder = new VpsGuardLease(() => this.server.database('default', { consistency: 'primary' }));
+        this.guards.set(slot, holder);
+      }
+      return holder.run(session => useRegistryConnection(session, work), signal);
+    }, signal);
   }
 }

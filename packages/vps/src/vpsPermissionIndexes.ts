@@ -25,6 +25,13 @@ function localIndex(cfg: IVpsResolvedConfig, provider: IStoreConnector): [string
 /** No permission decision is cached here. Validate the exact index versions in
  * one current primary snapshot. A miss re-enters the ordinary store protocol. */
 export class VpsPermissionIndexes extends ProjectPermissionCatalogues {
+  static readonly matchStatement = `
+      SELECT count(*) AS matched FROM json_each(?) AS expected
+      JOIN vps_mutable_objects o ON o.bucket = json_extract(expected.value, '$[0]')
+       AND o.object_key = json_extract(expected.value, '$[1]')
+       AND o.etag = json_extract(expected.value, '$[2]') AND o.body IS NOT NULL
+    `;
+
   constructor(
     private readonly cfg: IVpsResolvedConfig,
     private readonly database: () => ISqlDatabase | undefined,
@@ -42,12 +49,7 @@ export class VpsPermissionIndexes extends ProjectPermissionCatalogues {
       if (!target || !/^"[^"\r\n,]{1,256}"$/.test(etag)) return false;
       wanted.push([...target, etag]);
     }
-    const row = await db.prepare(`
-      SELECT count(*) AS matched FROM json_each(?) AS expected
-      JOIN vps_mutable_objects o ON o.bucket = json_extract(expected.value, '$[0]')
-       AND o.object_key = json_extract(expected.value, '$[1]')
-       AND o.etag = json_extract(expected.value, '$[2]') AND o.body IS NOT NULL
-    `).bind(JSON.stringify(wanted)).first<{ matched: number }>();
+    const row = await db.prepare(VpsPermissionIndexes.matchStatement).bind(JSON.stringify(wanted)).first<{ matched: number }>();
     return row?.matched === wanted.length;
   }
 }

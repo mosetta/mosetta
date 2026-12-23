@@ -44,6 +44,17 @@ interface IFamilyRow extends ISessionRow {
 
 /** One authoritative transaction rotates refresh or revokes the family on reuse. */
 export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
+  static readonly familyStatement = `WITH RECURSIVE chain AS (
+ SELECT g.*, 0 AS depth FROM identity_grants g WHERE g.id = ?
+ UNION ALL
+ SELECT p.*, c.depth + 1 FROM identity_grants p JOIN chain c ON p.id = c.parent_id WHERE c.depth < 8
+)
+SELECT s.*, g.id AS family_id, g.person_id AS family_person_id, g.session_id AS family_session_id,
+ g.kind AS family_kind, g.audience AS family_audience, g.ceiling AS family_ceiling,
+ g.issued_at AS family_issued_at, g.expires_at AS family_expires_at, g.revoked_at AS family_revoked_at,
+ g.parent_id AS family_parent_id, g.parent_token_id AS family_parent_token_id
+FROM identity_sessions s LEFT JOIN chain g ON 1 = 1 WHERE s.id = ?`;
+
   constructor(private readonly db: ISqlDatabase) {}
 
   private static session(row: ISessionRow): IIdentitySession {
@@ -173,16 +184,7 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
     try {
       // Nine rows match CurrentIdentity's bound. Its unchanged traversal rejects cycles,
       // missing parents and truncated chains; SQL never filters malformed or revoked rows.
-      const rows = await this.db.prepare(`WITH RECURSIVE chain AS (
- SELECT g.*, 0 AS depth FROM identity_grants g WHERE g.id = ?
- UNION ALL
- SELECT p.*, c.depth + 1 FROM identity_grants p JOIN chain c ON p.id = c.parent_id WHERE c.depth < 8
-)
-SELECT s.*, g.id AS family_id, g.person_id AS family_person_id, g.session_id AS family_session_id,
- g.kind AS family_kind, g.audience AS family_audience, g.ceiling AS family_ceiling,
- g.issued_at AS family_issued_at, g.expires_at AS family_expires_at, g.revoked_at AS family_revoked_at,
- g.parent_id AS family_parent_id, g.parent_token_id AS family_parent_token_id
-FROM identity_sessions s LEFT JOIN chain g ON 1 = 1 WHERE s.id = ?`).bind(leafGrantId ?? null, sessionId).all<IFamilyRow>();
+      const rows = await this.db.prepare(SqlIdentitySessions.familyStatement).bind(leafGrantId ?? null, sessionId).all<IFamilyRow>();
       return { session: rows.results.length ? SqlIdentitySessions.session(rows.results[0]) : null,
         grants: rows.results.filter((row) => row.family_id !== null).map((row) => SqlIdentitySessions.grantRecord({
           id: row.family_id!, person_id: row.family_person_id, session_id: row.family_session_id, kind: row.family_kind,

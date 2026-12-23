@@ -87,6 +87,10 @@ export type {
  * Every authorized mutation runs in one atomic `db.batch()` gated by live SQLite authority guards.
  */
 export class SqlContentManifest {
+  static readonly entityStatements = Object.freeze([
+    ...ContentManifestReadStore.entityStatements(true), ...ContentManifestReadStore.entityStatements(false),
+  ]);
+
   private readonly seedStore: ContentManifestSeedStore;
 
   private readonly draftStore: ContentManifestDraftStore;

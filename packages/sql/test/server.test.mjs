@@ -120,6 +120,35 @@ for (const engine of ['sqlite', 'libsql']) {
     } finally { await server.close(); }
   });
 
+  check('a continuation preserves its caller context and cannot close its own lease', async t => {
+    const server = await createServer({ path: await directory(t), engine });
+    const db = await server.createDatabase('default');
+    const ready = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const lease = db.withSession(session => {
+      ready.resolve(session);
+      return resume.promise;
+    });
+    const session = await ready.promise;
+    const { AsyncLocalStorage } = await import('node:async_hooks');
+    const context = new AsyncLocalStorage();
+    try {
+      await context.run('second', () => session.runScoped(async () => {
+        await assert.rejects(server.close(), /outside/);
+        assert.equal(context.getStore(), 'second');
+      }));
+      const stopping = server.close();
+      assert.throws(() => session.runScoped(() => {}), /closed/);
+      resume.resolve();
+      await stopping;
+      assert.throws(() => session.runScoped(() => {}), /closed/);
+    } finally {
+      resume.resolve();
+      await lease;
+      await server.close();
+    }
+  });
+
   check('close drains accepted work and invalidates handles across restarts', async t => {
     const path = await directory(t);
     const server = await createServer({ path, engine });

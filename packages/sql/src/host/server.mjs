@@ -23,10 +23,16 @@ function query(binding, name, sql, args, slot, strong) {
 
 // A lease lasts for exactly one callback. A fresh connection prevents state
 // (temporary tables, PRAGMAs or a transaction) leaking to the next caller.
-async function useSession(binding, name, slot, callback, strong) {
+async function useSession(binding, name, slot, callback, strong, owner) {
   let open = true;
   let active;
   const session = Object.freeze({
+    // Internal host continuation. Enter only this server's close guard while
+    // preserving the request-specific async context of the new caller.
+    runScoped(work) {
+      if (!open || owner.closing()) throw new Error('SQL session closed');
+      return scope.run(owner.pending, work);
+    },
     async execute(sql, args = []) {
       if (!open) throw new Error('SQL session closed');
       if (active) throw new Error('Await the previous SQL statement before starting another');
@@ -45,7 +51,10 @@ async function useSession(binding, name, slot, callback, strong) {
     try {
       if (active) await active;
     } finally {
+      // A failed release may leave live transaction state in the native slot.
+      // Quarantine it until restart, even when the originating callback failed.
       binding.release(slot);
+      owner.free.add(slot);
     }
   }
 }
@@ -94,6 +103,7 @@ function server({ binding, port, primaryPort, engine }) {
   const pending = new Set();
   const creating = new Set();
   let closing;
+  const owner = { free, pending, closing: () => Boolean(closing) };
 
   function submit(operation) {
     if (closing) return Promise.reject(new Error('SQL server closed'));
@@ -120,11 +130,7 @@ function server({ binding, port, primaryPort, engine }) {
           const slot = free.values().next().value;
           if (slot === undefined) throw new Error('SQL session limit reached');
           free.delete(slot);
-          try {
-            return await scope.run(pending, () => useSession(binding, name, slot, callback, strong));
-          } finally {
-            free.add(slot);
-          }
+          return scope.run(pending, () => useSession(binding, name, slot, callback, strong, owner));
         });
       },
     });

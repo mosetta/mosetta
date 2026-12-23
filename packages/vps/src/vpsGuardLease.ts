@@ -1,0 +1,120 @@
+import {
+  SqlContentManifest, SqlIdentitySessions, SqlProjectResourceCatalogues, SqlProjectRoleStore, SqlResourceReadGuard,
+} from '@mosetta/tenancy';
+import { VpsStorageError } from './errors';
+import type { IVpsEmbeddedSql } from './vpsEmbeddedSql';
+import { VpsPermissionIndexes } from './vpsPermissionIndexes';
+
+type THandle = ReturnType<IVpsEmbeddedSql['database']>;
+type TSession = Pick<THandle, 'execute'> & {
+  runScoped?<T>(work: () => Promise<T>): Promise<T>;
+};
+
+const GUARD_READS = new Set([
+  SqlIdentitySessions.familyStatement, SqlProjectRoleStore.snapshotStatement,
+  SqlProjectResourceCatalogues.currentStatement, SqlProjectResourceCatalogues.sourceStatement,
+  SqlResourceReadGuard.batchStatement, VpsPermissionIndexes.matchStatement, ...SqlContentManifest.entityStatements,
+]);
+const MAX_PHASES = 32;
+const MAX_AGE_MS = 250;
+const IDLE_MS = 35;
+
+interface ISeries {
+  readonly ready: Promise<TSession>;
+  readonly end: () => void;
+  readonly drained: Promise<void>;
+  readonly deadline: number;
+  expires: number;
+  phases: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/** One exclusive scheduler slot. Only a sequence of known autocommit reads
+ * can leave an idle session. No lease, callback or result crosses phases. */
+export class VpsGuardLease {
+  private current?: ISeries;
+
+  constructor(private readonly database: () => THandle) {}
+
+  private start(): ISeries {
+    const ready = Promise.withResolvers<TSession>();
+    const done = Promise.withResolvers<void>();
+    let acquired = false;
+    const drained = this.database().withSession(session => {
+      acquired = true;
+      ready.resolve(session);
+      return done.promise;
+    });
+    // The acquiring caller observes startup failure, the slot owner awaits
+    // release even if it was initiated by the idle timer.
+    this.current = { ready: ready.promise, drained, end: done.resolve, deadline: performance.now() + MAX_AGE_MS, expires: Infinity, phases: 0 };
+    const series = this.current;
+    const clear = (): void => {
+      if (this.current === series) this.current = undefined;
+    };
+    void drained.then(clear, () => {
+      clear();
+      if (!acquired) ready.reject(new VpsStorageError('Registry session unavailable'));
+      else console.error('Failed to release a registry session');
+    });
+    return series;
+  }
+
+  async close(): Promise<void> {
+    const series = this.current;
+    if (!series) return;
+    this.current = undefined;
+    clearTimeout(series.timer);
+    series.end();
+    await series.drained;
+  }
+
+  // The caller serializes commands and drains them before returning. Run in
+  // its async context, even when another request originally opened the slot.
+  async run<T>(work: (connection: TSession) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (this.current && performance.now() >= this.current.expires) await this.close();
+    let series = this.current ?? this.start();
+    clearTimeout(series.timer);
+    let keep = false;
+    let pure = true;
+    let used = false;
+    try {
+      let connection = await series.ready;
+      if (signal?.aborted) throw new VpsStorageError('Registry session cancelled');
+      const run = () => work({
+        execute: async (sql, args) => {
+          if (!GUARD_READS.has(sql)) {
+            pure = false;
+            // An unrecognized statement must start on a clean connection,
+            // including TEMP, last_insert_rowid() and transaction state.
+            if (series.phases) {
+              await this.close();
+              series = this.start();
+              connection = await series.ready;
+            }
+          }
+          used = true;
+          try {
+            return await connection.execute(sql, args);
+          } catch (error) {
+            // safe: discard the session even if the caller handles the error.
+            pure = false;
+            throw error;
+          }
+        },
+      });
+      const result = await (connection.runScoped ? connection.runScoped(run) : run());
+      series.phases++;
+      keep = pure && used && !signal?.aborted && series.phases < MAX_PHASES && performance.now() < series.deadline;
+      return result;
+    } finally {
+      if (keep) {
+        series.expires = Math.min(series.deadline, performance.now() + IDLE_MS);
+        series.timer = setTimeout(() => {
+          series.expires = 0;
+          series.end();
+        }, Math.max(0, series.expires - performance.now()));
+      } else await this.close();
+    }
+  }
+}
