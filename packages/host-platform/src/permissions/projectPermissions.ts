@@ -10,6 +10,8 @@ import { HostPlatformValidationError } from '../errors';
 import { allowedPalettesOf, readStoreCatalog } from '../palettes/storeCatalogReader';
 import type { IStoreIndexCacheEntry } from '../palettes/storeCatalogReader';
 
+export type TPermissionIndexCheck = (items: readonly { provider: IStoreConnector; etag: string }[]) => Promise<boolean>;
+
 export interface IPermissionCatalogueSnapshot {
   readonly entries: readonly IPermissionDefinition[];
   readonly checkedAtMs: number;
@@ -60,8 +62,10 @@ export class ProjectPermissionCatalogues {
 
   protected validateIndexes?(items: readonly { provider: IStoreConnector; etag: string }[]): Promise<boolean>;
 
-  private async validated(stores: readonly (ConnectorHandle | null)[]): Promise<Map<IStoreConnector, IStoreIndexCacheEntry> | undefined> {
-    if (!this.validateIndexes || !this.ttlMs) return undefined;
+  private async validated(
+    stores: readonly (ConnectorHandle | null)[], check: TPermissionIndexCheck,
+  ): Promise<Map<IStoreConnector, IStoreIndexCacheEntry> | undefined> {
+    if (!this.ttlMs) return undefined;
     const captured = new Map<IStoreConnector, IStoreIndexCacheEntry>();
     for (const store of stores) {
       if (!store) continue;
@@ -71,10 +75,14 @@ export class ProjectPermissionCatalogues {
     if (!captured.size) return undefined;
     // Keep the captured object across the await. An overlapping refresh may replace the shared cache.
     const items = Array.from(captured, ([provider, { etag }]) => ({ provider, etag }));
-    return await this.validateIndexes(items) ? captured : undefined;
+    return await check(items) ? captured : undefined;
   }
 
-  private async fetchEntries(sources: readonly IStoreConnector[], disabled: readonly string[], onIndex?: (status: number, grouped?: boolean) => void): Promise<readonly IPermissionDefinition[]> {
+  private async fetchEntries(sources: readonly IStoreConnector[], disabled: readonly string[], options: {
+    readonly onIndex?: (status: number, grouped?: boolean) => void;
+    readonly check?: TPermissionIndexCheck;
+  }): Promise<readonly IPermissionDefinition[]> {
+    const { onIndex, check = this.validateIndexes?.bind(this) } = options;
     const hosts = tileHostsOf(sources);
     if (!hosts.length) throw new ProjectPermissionsUnavailable();
     const stores = new StoreConnectors(sources, this.fetchImpl);
@@ -82,8 +90,8 @@ export class ProjectPermissionCatalogues {
       const pick = (kind: 'public-code' | 'private-code') => stores.pickIn(host, kind, 'conditionalGet') ?? stores.pickIn(host, kind, 'get');
       return { host, 'public-code': pick('public-code'), 'private-code': pick('private-code') };
     });
-    const validated = this.validateIndexes
-      ? await this.validated(selected.flatMap(pair => [pair['public-code'], pair['private-code']]))
+    const validated = check
+      ? await this.validated(selected.flatMap(pair => [pair['public-code'], pair['private-code']]), check)
       : undefined;
     const parts = await Promise.all(selected.map(async (pair, index) => {
       const { host } = pair;
@@ -110,9 +118,9 @@ export class ProjectPermissionCatalogues {
   }
 
   async snapshot(
-    ...args: [providers: readonly IStoreConnector[], disabled?: readonly string[], fresh?: boolean, onIndex?: (status: number, grouped?: boolean) => void]
+    ...args: [providers: readonly IStoreConnector[], disabled?: readonly string[], fresh?: boolean, onIndex?: (status: number, grouped?: boolean) => void, check?: TPermissionIndexCheck]
   ): Promise<IPermissionCatalogueSnapshot> {
-    const [providers, disabled = [], fresh = false, onIndex] = args;
+    const [providers, disabled = [], fresh = false, onIndex, check] = args;
     const sources = providers.filter((provider) => provider.store === 'public-code' || provider.store === 'private-code');
     const key = JSON.stringify([sources, [...new Set(disabled)].sort()]);
     const started = this.now();
@@ -122,7 +130,7 @@ export class ProjectPermissionCatalogues {
     this.kept.delete(key);
     try {
       const load = async (): Promise<readonly IPermissionDefinition[]> => {
-        const loaded = await this.fetchEntries(sources, disabled, onIndex);
+        const loaded = await this.fetchEntries(sources, disabled, { onIndex, check });
         if (this.warmKeys.size >= 128 && !this.warmKeys.has(key)) this.warmKeys.delete(this.warmKeys.values().next().value!);
         this.warmKeys.add(key);
         return loaded;

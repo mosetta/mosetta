@@ -83,7 +83,7 @@ function observeQueues() {
     subscriptions.push(() => bus.unsubscribe(take));
   }
   watch('mosetta.sql.statement', ['registry', 'registrySession', 'project', 'projectSession', 'projectCommit'], 'sql.');
-  watch('mosetta.vps.lookup', ['browser', 'manifest', 'project'], 'wait.');
+  watch('mosetta.vps.lookup', ['browser', 'manifest', 'permission', 'project'], 'wait.');
   watch('mosetta.vps.session', ['reader', 'writer'], 'slot.');
   watch('mosetta.vps.window', ['entered', 'overflow', 'expired', 'released'], 'window.');
   watch('mosetta.isolate.transport', ['prepare', 'inline', 'separate'], 'worker.');

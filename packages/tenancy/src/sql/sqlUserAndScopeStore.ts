@@ -38,6 +38,8 @@ const SCOPE_SELECT_COLUMNS = 'project_id, id, title, description, revision, crea
 
 /** SQL storage for project scopes and registry user/identity records. */
 export class SqlUserAndScopeStore {
+  static readonly userStatement = `SELECT ${USER_COLUMNS} FROM users WHERE id = ?`;
+
   constructor(private readonly ports: ISqlUserAndScopePorts) {}
 
   async scopes(projectId: string): Promise<IProjectScope[]> {
@@ -174,7 +176,7 @@ export class SqlUserAndScopeStore {
   }
 
   async user(user: IUserRef): Promise<IUserRecord | null> {
-    const row = await this.ports.db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`).bind(user.id).first<IUserRow>();
+    const row = await this.ports.db.prepare(SqlUserAndScopeStore.userStatement).bind(user.id).first<IUserRow>();
     return row ? SqlRegistryMappers.userOf(row) : null;
   }
 

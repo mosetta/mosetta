@@ -1,8 +1,9 @@
 import { channel } from 'node:diagnostics_channel';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqlBrowserSessionStore } from '@mosetta/auth-service';
-import { SqlRegistry } from '@mosetta/tenancy';
+import { SqlIdentitySessions, SqlProjectRoleStore, SqlRegistry } from '@mosetta/tenancy';
 import { VpsMutableObjects } from '../src/vpsMutableObjects';
+import { VpsPermissionIndexes } from '../src/vpsPermissionIndexes';
 import { VpsEmbeddedSql } from '../src/vpsEmbeddedSql';
 import type { IVpsEmbeddedSql } from '../src/vpsEmbeddedSql';
 import { VpsRegistryLookups } from '../src/vpsRegistryLookups';
@@ -254,4 +255,41 @@ it('reports only the lookup class and separates queue wait from the operation du
   } finally {
     bus.unsubscribe(receive);
   }
+});
+
+it('leases exact primary authorization reads only, keeps nested calls independent and drains each series', async () => {
+  vi.useFakeTimers();
+  const { sql, sessions, active, execute } = server();
+  const replica = server('replica');
+  const root = sql.open('default', true);
+  const reads = root.database;
+  await root.query(SqlRegistry.userStatement, ['user']);
+  await replica.sql.open('default', true).database.prepare(SqlRegistry.userStatement).bind('u').first();
+  await sql.open('app-author').database.prepare(SqlRegistry.userStatement).bind('u').first();
+  await reads.prepare(SqlIdentitySessions.familyStatement).bind(null, 42).all();
+  await reads.prepare(SqlIdentitySessions.familyStatement).bind('g').all();
+  await reads.prepare(SqlProjectRoleStore.snapshotStatement + ' ').bind('[]', 'p').all();
+  await reads.prepare(SqlProjectRoleStore.snapshotStatement).bind(null, 'p').first();
+  await reads.prepare(SqlRegistry.userStatement).bind('u', 5).first();
+  await reads.prepare(VpsPermissionIndexes.matchStatement).bind(1).first();
+  expect(sessions).toEqual([]);
+  expect(replica.sessions).toEqual([]);
+  const statement = reads.prepare(SqlIdentitySessions.familyStatement).bind(null, 'sid');
+  const first = await statement.first();
+  await reads.prepare(SqlIdentitySessions.familyStatement).bind('g', 'sid').first();
+  await reads.prepare(SqlProjectRoleStore.snapshotStatement).bind('[]', 'p').first();
+  await reads.prepare(SqlRegistry.userStatement).bind('u').first();
+  expect(await statement.first()).not.toEqual(first);
+  expect(sessions).toEqual(['default']);
+  const calls = execute.mock.calls.length;
+  await sql.withResourceDatabase(reads, async () => {
+    await statement.first();
+    await reads.prepare(VpsPermissionIndexes.matchStatement).bind('[]').first();
+  });
+  expect(execute).toHaveBeenCalledTimes(calls + 2);
+  expect(sessions).toEqual(['default']);
+  await reads.prepare(VpsPermissionIndexes.matchStatement).bind('[]').first();
+  expect(sessions).toEqual(['default', 'default']);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(active()).toBe(0);
 });

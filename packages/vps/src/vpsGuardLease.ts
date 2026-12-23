@@ -1,5 +1,5 @@
 import {
-  SqlContentManifest, SqlIdentitySessions, SqlProjectResourceCatalogues, SqlProjectRoleStore, SqlResourceReadGuard,
+  SqlContentManifest, SqlIdentitySessions, SqlProjectResourceCatalogues, SqlProjectRoleStore, SqlRegistry, SqlResourceReadGuard,
 } from '@mosetta/tenancy';
 import { VpsStorageError } from './errors';
 import type { IVpsEmbeddedSql } from './vpsEmbeddedSql';
@@ -11,7 +11,7 @@ type TSession = Pick<THandle, 'execute'> & {
 };
 
 const GUARD_READS = new Set([
-  SqlIdentitySessions.familyStatement, SqlProjectRoleStore.snapshotStatement,
+  SqlIdentitySessions.familyStatement, SqlProjectRoleStore.snapshotStatement, SqlRegistry.userStatement,
   SqlProjectResourceCatalogues.currentStatement, SqlProjectResourceCatalogues.sourceStatement,
   SqlResourceReadGuard.batchStatement, VpsPermissionIndexes.matchStatement, ...SqlContentManifest.entityStatements,
 ]);

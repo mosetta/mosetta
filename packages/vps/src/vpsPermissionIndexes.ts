@@ -1,4 +1,6 @@
 import { ProjectPermissionCatalogues } from '@mosetta/host-platform/permissions';
+import type { TPermissionIndexCheck } from '@mosetta/host-platform/permissions';
+import type { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
@@ -41,11 +43,22 @@ export class VpsPermissionIndexes extends ProjectPermissionCatalogues {
   }
 
   protected override async validateIndexes(items: readonly { provider: IStoreConnector; etag: string }[]): Promise<boolean> {
-    const db = this.database();
-    if (!db || this.cfg.env.S3_MUTABLE_OBJECTS_SQL !== '1' || !items.length || items.length > 64) return false;
+    return VpsPermissionIndexes.matches(this.cfg, this.database(), items);
+  }
+
+  static forAuthorization(cfg: IVpsResolvedConfig, registry: Pick<VpsDatabaseRegistry, 'strongRegistryDb' | 'withResourceDatabase'>): TPermissionIndexCheck | undefined {
+    const db = registry.strongRegistryDb;
+    if (!db || !registry.withResourceDatabase || cfg.env.S3_MUTABLE_OBJECTS_SQL !== '1') return undefined;
+    return items => VpsPermissionIndexes.matches(cfg, db, items);
+  }
+
+  private static async matches(
+    cfg: IVpsResolvedConfig, db: ISqlDatabase | undefined, items: Parameters<TPermissionIndexCheck>[0],
+  ): Promise<boolean> {
+    if (!db || cfg.env.S3_MUTABLE_OBJECTS_SQL !== '1' || !items.length || items.length > 64) return false;
     const wanted = [];
     for (const { provider, etag } of items) {
-      const target = localIndex(this.cfg, provider);
+      const target = localIndex(cfg, provider);
       if (!target || !/^"[^"\r\n,]{1,256}"$/.test(etag)) return false;
       wanted.push([...target, etag]);
     }

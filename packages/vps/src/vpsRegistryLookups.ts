@@ -2,7 +2,7 @@ import { channel } from 'node:diagnostics_channel';
 import { VpsStorageError } from './errors';
 
 const profile = channel('mosetta.vps.lookup');
-type TLookupKind = 'browser' | 'manifest' | 'project';
+type TLookupKind = 'browser' | 'manifest' | 'permission' | 'project';
 const MAX_LOOKUPS = 64;
 const MAX_WAIT_MS = 2_000;
 const MAX_IDLE_MS = 50;

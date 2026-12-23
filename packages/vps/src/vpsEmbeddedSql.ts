@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SqlBrowserSessionStore } from '@mosetta/auth-service';
-import { SqlRegistry } from '@mosetta/tenancy';
+import { SqlIdentitySessions, SqlProjectRoleStore, SqlRegistry } from '@mosetta/tenancy';
 import { VpsRegistryLookups } from './vpsRegistryLookups';
 import { Errors } from '@mosetta/core';
 import {
@@ -10,11 +10,13 @@ import type { IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration } fro
 import type { ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 import { VpsStorageError } from './errors';
 import { VpsMutableObjects } from './vpsMutableObjects';
+import { VpsPermissionIndexes } from './vpsPermissionIndexes';
 import { VpsGuardLease } from './vpsGuardLease';
 import { READ_LIMIT, VpsSqlSessions } from './vpsSqlSessions';
 
 const HOST_READS = new Map([...SqlRegistry.lookupStatements, SqlBrowserSessionStore.lookupStatement].map(sql => [sql, 1]));
 HOST_READS.set(VpsMutableObjects.manifestLookup, 6);
+HOST_READS.set(VpsPermissionIndexes.matchStatement, 1);
 
 type TValue = null | string | number | bigint | Uint8Array;
 
@@ -125,6 +127,20 @@ async function useRegistryConnection<T>(session: ISession, work: (db: ISqlDataba
   }
 }
 
+interface IRegistryReads {
+  readonly pool: VpsRegistryLookups<IResult>;
+  readonly authorize: (sql: string, params: readonly TValue[]) => Promise<IResult>;
+}
+
+// Authentication calls use independent autocommit statements. A slow role
+// expansion must not block the ordered queue of browser and project lookups.
+function authorizationRead(sql: string, params: readonly TValue[]): boolean {
+  if (sql === SqlRegistry.userStatement) return params.length === 1 && typeof params[0] === 'string';
+  if (params.length !== 2 || typeof params[1] !== 'string') return false;
+  if (sql === SqlIdentitySessions.familyStatement) return params[0] === null || typeof params[0] === 'string';
+  return sql === SqlProjectRoleStore.snapshotStatement && typeof params[0] === 'string';
+}
+
 class VpsEmbeddedRpc implements IDatabaseRpc {
   readonly database: ISqlDatabase = {
     prepare: sql => new EmbeddedStatement(this, sql),
@@ -143,16 +159,19 @@ class VpsEmbeddedRpc implements IDatabaseRpc {
   constructor(
     private readonly handle: IHandle,
     private readonly schedule: <T>(operation: () => Promise<T>) => Promise<T>,
-    private readonly lookupPool?: () => VpsRegistryLookups<IResult> | undefined,
+    private readonly registryReads?: () => IRegistryReads | undefined,
   ) {}
 
   async single(sql: string, params: readonly TValue[]): Promise<IDatabaseQuery> {
     // The pinned libSQL build sets SQLITE_DEFAULT_FOREIGN_KEYS=1. A standalone
     // PRAGMA would use another connection and would force a primary RPC on replicas.
-    const pool = this.lookupPool?.();
+    const reads = this.registryReads?.();
+    if (reads && authorizationRead(sql, params)) return result(await reads.authorize(sql, params));
+    const pool = reads?.pool;
     if (pool && HOST_READS.get(sql) === params.length && params.every(value => typeof value === 'string')) {
       const kind = sql === SqlBrowserSessionStore.lookupStatement ? 'browser'
-        : sql === VpsMutableObjects.manifestLookup ? 'manifest' : 'project';
+        : sql === VpsPermissionIndexes.matchStatement ? 'permission'
+          : sql === VpsMutableObjects.manifestLookup ? 'manifest' : 'project';
       return result(await pool.execute(sql, params, kind));
     }
     return result(await this.handle.execute(sql, params));
@@ -212,22 +231,23 @@ export class VpsEmbeddedSql {
 
   private readonly guards = new Map<number, VpsGuardLease>();
 
-  private readonly lookups?: VpsRegistryLookups<IResult>;
+  private readonly registryReads?: IRegistryReads;
 
   constructor(private readonly server: IVpsEmbeddedSql) {
     if (server.role === 'primary') {
-      this.lookups = new VpsRegistryLookups(run => this.independent(undefined, () => (
+      const pool = new VpsRegistryLookups<IResult>(run => this.independent(undefined, () => (
         server.database('default', { consistency: 'primary' }).withSession(session => (
           run((sql, params) => session.execute(sql, params))
         ))
       )), () => !this.sessions.readCapacityReached);
+      this.registryReads = { pool, authorize: (sql, params) => this.lease(session => session.execute(sql, params)) };
     }
   }
 
   open(name: string, primary = false): VpsEmbeddedRpc {
     const handle = primary ? this.server.database(name, { consistency: 'primary' }) : this.server.database(name);
     return new VpsEmbeddedRpc(handle, operation => this.independent(name, operation),
-      name === 'default' ? () => this.inGuard.getStore() ? undefined : this.lookups : undefined);
+      name === 'default' ? () => this.inGuard.getStore() ? undefined : this.registryReads : undefined);
   }
 
   private independent<T>(name: string | undefined, work: () => Promise<T>): Promise<T> {
@@ -241,17 +261,21 @@ export class VpsEmbeddedSql {
   /** Exclusive per phase, never a snapshot or a transaction across guards. */
   withResourceDatabase<T>(fallback: ISqlDatabase, work: (db: ISqlDatabase) => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (this.server.role !== 'primary') return work(fallback);
-    if (this.sessions.readCapacityReached) this.lookups?.yieldSlot();
-    const phase = (db: ISqlDatabase) => this.inGuard.run(true, work, db);
+    return this.lease(session => useRegistryConnection(session, work), signal);
+  }
+
+  private lease<T>(work: (session: ISession) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (this.sessions.readCapacityReached) this.registryReads?.pool.yieldSlot();
+    const phase = (session: ISession) => this.inGuard.run(true, work, session);
     return this.sessions.run(undefined, slot => {
       if (slot >= READ_LIMIT) return this.server.database('default', { consistency: 'primary' })
-        .withSession(session => useRegistryConnection(session, phase));
+        .withSession(phase);
       let holder = this.guards.get(slot);
       if (!holder) {
         holder = new VpsGuardLease(() => this.server.database('default', { consistency: 'primary' }));
         this.guards.set(slot, holder);
       }
-      return holder.run(session => useRegistryConnection(session, phase), signal);
+      return holder.run(phase, signal);
     }, signal);
   }
 }

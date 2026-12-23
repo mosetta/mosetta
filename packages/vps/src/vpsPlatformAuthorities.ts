@@ -275,12 +275,11 @@ export class VpsPlatformAuthorities {
     });
   };
 
-  readonly projectAuthorizationSource = (): ReturnType<typeof portableProjectAuthorizationSourceOf> => (
-    portableProjectAuthorizationSourceOf({
-      database: () => this.opts.db.strongRegistryDb,
-      platform: () => this.platformConfigOf({ freshRegistry: true }),
-    })
-  );
+  readonly projectAuthorizationSource = (): ReturnType<typeof portableProjectAuthorizationSourceOf> => portableProjectAuthorizationSourceOf({
+    indexCheck: VpsPermissionIndexes.forAuthorization(this.opts.config, this.opts.db),
+    database: () => this.opts.db.strongRegistryDb,
+    platform: () => this.platformConfigOf({ freshRegistry: true }),
+  });
 
   readonly mediaAvailable = async (projectId: string): Promise<boolean> => {
     const { providers, db } = this.opts;

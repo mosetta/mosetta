@@ -29,6 +29,8 @@ export type { ISqlDatabase, ISqlStatement };
 
 export class SqlRegistry implements IProjectRegistry {
   /** @internal Only these complete, read-only statements can share a primary host connection. */
+  static readonly userStatement = SqlUserAndScopeStore.userStatement;
+
   static readonly lookupStatements = Object.freeze(Object.values(PROJECT_LOOKUPS));
 
   private readonly now: () => string;
