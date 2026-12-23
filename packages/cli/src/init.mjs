@@ -172,7 +172,7 @@ export async function initProject({
     `${enter}npx mosetta build  # typecheck, then build into dist/`,
     `${enter}npx mosetta add tile pricingCard --server  # a new tile and its starter test`,
     `${enter}pnpm test && npx mosetta build`,
-    `${enter}npx mosetta dev --open  # serves http://localhost:3000 and /workbench; blocks until Ctrl+C`,
+    `${enter}npx mosetta dev --open  # opens the offline palette sandbox at http://localhost:3000; blocks until Ctrl+C`,
     `${enter}npx mosetta login && npx mosetta push --draft`,
     ...(chosenCi === 'none'
       ? [`${enter}npx mosetta ci init github  # or gitlab`]

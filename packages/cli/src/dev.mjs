@@ -1,15 +1,18 @@
 /**
  * @doc mosetta dev
  *
- * `mosetta dev [--root <dir>] [--port <n>] [--runtime auto|workerd|node] [--write] [--no-typecheck]` — the development server
- * of a tile palette or a site. Node serves rendered pages, tile artifacts, content and SSE live
- * reload on one port. The default `auto` uses workerd on supported hosts and Node worker threads
- * elsewhere, including Windows. `--runtime` takes precedence over `MOSETTA_DEV_RUNTIME`.
- * The Node engine is for trusted local code. A missing or invalid workerd
+ * `mosetta dev [--root <dir>] [--port <n>] [--runtime auto|workerd|node] [--sandbox] [--write] [--no-typecheck]` — the development server
+ * of a tile palette or a site. When unlinked and without an explicit local `@mosetta/editor` or
+ * `pages/workbench/page.json` (or when `--sandbox` is passed), it opens an offline palette sandbox
+ * at `http://localhost:3000` with zero sign-in, live SSR + hydration, `.editor.tsx` / schema
+ * inspector, local SQLite server actions, and local `devSecrets`. Node serves rendered pages, tile
+ * artifacts, content and SSE live reload on one port. The default `auto` uses workerd on supported
+ * hosts and Node worker threads elsewhere, including Windows. `--runtime` takes precedence over
+ * `MOSETTA_DEV_RUNTIME`. The Node engine is for trusted local code. A missing or invalid workerd
  * executable stops startup. A failed build keeps the previous one serving, and the page shows
- * the error in an overlay. A type check runs beside it
- * (`tsc --watch`), its errors shown in the same overlay; `--no-typecheck` turns it off. `--write`
- * mirrors the build to `<root>/dist` for inspection.
+ * the error in an overlay. A type check runs beside it (`tsc --watch`), its errors shown in the
+ * same overlay; `--no-typecheck` turns it off. `--write` mirrors the build to `<root>/dist` for
+ * inspection.
  */
 
 /**
@@ -47,6 +50,7 @@ export async function importLocalSite(root, filename) {
 
 export async function startDev({
   root, port, write = false, open = false, typecheck = true, quiet = false, contentRoot,
+  sandbox = 'auto', site,
   fileSystem, engine, frameworkDir, limits, runtime: requested = process.env.MOSETTA_DEV_RUNTIME ?? 'auto',
 }) {
   // NO port default here: 3000 is the DEVELOPER's port, and the human-facing default lives in
@@ -117,6 +121,14 @@ export async function startDev({
     throw error;
   }
 
+  const sandboxMode = devRuntime.resolveDevSandboxMode({
+    root: appRoot,
+    contentRoot: contentSource,
+    requested: sandbox,
+    site,
+    files: builder.getState().fs.files,
+  });
+
   const starting = devRuntime.startDevServer({
     engine: runtime,
     port,
@@ -125,6 +137,7 @@ export async function startDev({
     contentRoot: contentSource,
     providersForOrigin: profile.providersForOrigin,
     contentProfile: profile.contentProfile,
+    sandbox: sandboxMode,
     limits,
     log: sectionLog('runtime'),
   });
@@ -153,11 +166,19 @@ export async function startDev({
     const { origin } = server;
     const { keys, registry, browserLink, browserLinkPath } = profile;
     if (closing) throw new Error('Development server stopped during startup');
-    if (!quiet) clog(`dev: ${origin}  (application runtime: ${runtime})`);
-    if (!quiet) clog(`workbench: ${browserLink}  (one-time login; also saved in ${browserLinkPath})`);
-    if (open === true) openInBrowser(browserLink);
-    else if (typeof open === 'function') open(browserLink);
-    return { builder, buildStore, server, runtime, origin, keys, registry, browserLink, browserLinkPath, shutdown };
+    const openUrl = sandboxMode ? origin : browserLink;
+    if (!quiet) {
+      if (sandboxMode) {
+        clog(`dev: ${origin}  (application runtime: ${runtime}; offline palette sandbox)`);
+        clog('hint: work inside a real site -> mosetta link https://<your-site>');
+      } else {
+        clog(`dev: ${origin}  (application runtime: ${runtime})`);
+        clog(`workbench: ${browserLink}  (one-time login; also saved in ${browserLinkPath})`);
+      }
+    }
+    if (open === true) openInBrowser(openUrl);
+    else if (typeof open === 'function') open(openUrl);
+    return { builder, buildStore, server, runtime, sandbox: sandboxMode, origin, keys, registry, browserLink, browserLinkPath, shutdown };
   } catch (error) {
     await shutdown();
     throw error;

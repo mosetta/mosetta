@@ -119,7 +119,7 @@ async function checkReload(origin) {
 
 async function checkDev() {
   const cli = 'node_modules/@mosetta/cli/bin/mosetta.mjs';
-  const args = ['dev', '--port', '0', '--no-typecheck'];
+  const args = ['dev', '--port', '0', '--no-typecheck', '--no-sandbox'];
   const invalid = spawnSync(process.execPath, [cli, ...args, '--runtime', 'invalid'], { timeout: 30_000 });
   assert.equal(invalid.status, 1);
   assert.ok(/workerd.*node|node.*workerd/.test(invalid.stdout.toString()), 'Expected invalid runtime diagnostic');

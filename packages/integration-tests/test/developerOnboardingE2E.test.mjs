@@ -328,7 +328,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
         expect(pageRes.status).toBe(200);
         const html = await pageRes.text();
         expect(html).toContain('blank-demo');
-        expect(html).toContain('/workbench');
+        expect(html).toContain('docs.mosetta.dev');
         expect(html).toContain('"ssrRendered":true');
       } finally {
         await runtime.close();

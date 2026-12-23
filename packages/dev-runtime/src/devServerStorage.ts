@@ -3,26 +3,15 @@ import { MEDIA_PREFIX } from '@mosetta/content/media';
 import { PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { contentObject, devPathOf, handleContent } from '@mosetta/server/devContent';
 import { DEV_CONTENT_PROFILE, devManagedList, devPublicPublished } from './devContent';
+import { serveSandboxContentObject, serveSandboxPublicDoc, withSandboxPublishedS3Entries } from './devSandbox';
 import { managedContentEnv, rawContentWrite } from './devServerAuth';
 import {
-  CONTENT_PRIVATE_PREFIX,
-  CONTENT_PUBLIC_PREFIX,
-  CORS,
-  ctypeOf,
-  CURRENT,
-  MEDIA_TYPES,
-  PING_PATH,
-  PRIVATE_PREFIX,
-  S3_PREFIX,
-  STATUS_PATH,
+  CONTENT_PRIVATE_PREFIX, CONTENT_PUBLIC_PREFIX, CORS, ctypeOf, CURRENT,
+  MEDIA_TYPES, PING_PATH, PRIVATE_PREFIX, S3_PREFIX, STATUS_PATH,
 } from './devServerTypes';
 import type { IDevEnv, IDevRuntimeState } from './devServerTypes';
 import { abortableDelay, addOriginSafely } from './devUtils';
-import {
-  handleVirtualPublicContent,
-  listS3ContentWithVirtualWorkbench,
-  serveVirtualWorkbenchObject,
-} from './devVirtualWorkbench';
+import { handleVirtualPublicContent, listS3ContentWithVirtualWorkbench, serveVirtualWorkbenchObject } from './devVirtualWorkbench';
 import { toRequest } from './fetcherUtils';
 
 const CODE_BUCKETS: Readonly<Record<string, string>> = { 'public-code': 'public', 'private-code': 'private' };
@@ -39,14 +28,11 @@ export async function waitUnlocked(env: IDevEnv, signal?: AbortSignal): Promise<
   if (env.BUILD_STORE) {
     if (!env.BUILD_STORE.isLocked() || signal?.aborted) return;
     await env.BUILD_STORE.waitUnlocked(signal, LOCK_TIMEOUT_MS);
-    if (env.BUILD_STORE.isLocked() && !signal?.aborted) {
-      console.warn('[mosetta dev] lock held longer than the timeout — serving the previous generation');
-    }
+    if (env.BUILD_STORE.isLocked() && !signal?.aborted) console.warn('[mosetta dev] lock held longer than the timeout — serving the previous generation');
     return;
   }
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  for (;;) {
-    if (signal?.aborted) return;
+  for (; !signal?.aborted;) {
     const res = await diskGet(env, 'lock');
     if (res.status === 404) return;
     await res.arrayBuffer();
@@ -157,11 +143,7 @@ async function mediaObject(request: Request, rel: string, env: IDevEnv): Promise
   return hit ?? new Response('NoSuchKey', { status: 404, headers: CORS });
 }
 
-function s3ListingResponse(
-  bucket: string,
-  prefix: string,
-  contents: readonly { Key: string; Size: number; ETag: string }[],
-): Response {
+function s3ListingResponse(bucket: string, prefix: string, contents: readonly { Key: string; Size: number; ETag: string }[]): Response {
   return new Response(
     JSON.stringify({ Name: bucket, Prefix: prefix, IsTruncated: false, Contents: contents }),
     { headers: { ...CORS, 'Content-Type': 'application/json' } },
@@ -181,16 +163,17 @@ async function serveContentS3(
         const Key = PUBLISHED_PREFIX + bare;
         return { Key, Size: 0, ETag: `"${Key}"` };
       });
-      return s3ListingResponse('content', prefix, entries);
+      return s3ListingResponse('content', prefix, withSandboxPublishedS3Entries(runtimeStates.get(env), entries));
     }
     if (env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && /^(pages|prefabs)\//.test(prefix)) {
       return s3ListingResponse('content', prefix, await devManagedList(env, prefix));
     }
-    return s3ListingResponse('content', prefix, await listS3ContentWithVirtualWorkbench(env, contentEnv, prefix));
+    const listed = await listS3ContentWithVirtualWorkbench(env, contentEnv, prefix);
+    return s3ListingResponse('content', prefix, prefix === PUBLISHED_PREFIX ? withSandboxPublishedS3Entries(runtimeStates.get(env), listed) : listed);
   }
-  const virtualHit = await serveVirtualWorkbenchObject(request, { env, contentEnv, keyPart });
-  if (virtualHit) return virtualHit;
-  return contentObject(request, keyPart, contentEnv);
+  const virtualHit = await serveSandboxContentObject(runtimeStates.get(env), contentEnv, keyPart)
+    ?? await serveVirtualWorkbenchObject(request, { env, contentEnv, keyPart });
+  return virtualHit ?? contentObject(request, keyPart, contentEnv);
 }
 
 async function serveCodeBucketS3(
@@ -233,6 +216,24 @@ export async function serveS3(
   return serveCodeBucketS3(request, { env, bucket, keyPart, wantList, prefix });
 }
 
+async function resolveInternalContent(
+  request: Request,
+  requestUrl: URL,
+  options: { readonly env: IDevEnv; readonly reqPath: string },
+): Promise<Response | null> {
+  const { env, reqPath } = options;
+  const state = runtimeStates.get(env);
+  const publicSandbox = serveSandboxPublicDoc(state, reqPath);
+  if (publicSandbox) return publicSandbox;
+  const contentEnv = managedContentEnv(env);
+  if (reqPath.startsWith(CONTENT_PRIVATE_PREFIX)) {
+    const sandboxHit = await serveSandboxContentObject(state, contentEnv, reqPath.slice(CONTENT_PRIVATE_PREFIX.length));
+    if (sandboxHit) return sandboxHit;
+  }
+  return await handleVirtualPublicContent(request, { env, contentEnv, reqPath })
+    ?? handleContent(request, requestUrl, contentEnv, reqPath);
+}
+
 async function handleLocalFetchContent(
   request: Request,
   requestUrl: URL,
@@ -247,10 +248,7 @@ async function handleLocalFetchContent(
     const hit = await serveObject(env, key, { request });
     if (hit) return hit;
   }
-  const contentEnv = managedContentEnv(env);
-  const virtualInside = await handleVirtualPublicContent(request, { env, contentEnv, reqPath });
-  if (virtualInside) return virtualInside;
-  const inside = await handleContent(request, requestUrl, contentEnv, reqPath);
+  const inside = await resolveInternalContent(request, requestUrl, { env, reqPath });
   if (inside) return inside;
   const isDynamic = reqPath.startsWith('/api/server-action')
     || reqPath.startsWith(CONTENT_PUBLIC_PREFIX)
