@@ -9,7 +9,8 @@ const rate = (count, seconds) => seconds > 0 ? count / seconds : null;
 function distribution(values) {
   const sorted = values.filter(valid).sort((a, b) => a - b);
   const rank = (p) => sorted[Math.ceil(sorted.length * p / 100) - 1] ?? null;
-  return { p50: rank(50), p95: rank(95), p99: rank(99), max: sorted.at(-1) ?? null };
+  const mean = sorted.length ? sorted.reduce((sum, x) => sum + x, 0) / sorted.length : null;
+  return { mean, p50: rank(50), p95: rank(95), p99: rank(99), max: sorted.at(-1) ?? null };
 }
 
 export function summarize(samples) {
@@ -17,6 +18,7 @@ export function summarize(samples) {
   const nodes = new Map();
   const times = [];
   const dbTimes = [];
+  const httpTimes = [];
   const phases = { vpsQueue: [], gate: [], admission: [], render: [] };
   let requests = 0;
   let verifiedRequests = 0;
@@ -33,6 +35,10 @@ export function summarize(samples) {
     if (sample.ok && valid(sample.ms)) {
       verifiedRequests += calls;
       times.push(sample.ms);
+      // A failed order must not contribute just its first successful leg.
+      if (Array.isArray(sample.httpMs) && sample.httpMs.length === calls && sample.httpMs.every(valid)) {
+        for (const ms of sample.httpMs) httpTimes.push(ms);
+      }
       // A checked order has two HTTP legs. Sum like phases within the operation.
       for (const key of Object.keys(phases)) {
         const durations = [...String(sample.serverTiming ?? '').matchAll(new RegExp('(?:^|,)\\s*' + key + ';dur=([0-9.]+)', 'g'))];
@@ -47,7 +53,8 @@ export function summarize(samples) {
   return {
     phaseP95: Object.fromEntries(Object.entries(phases).map(([key, values]) => [key, distribution(values).p95])),
     count, ok, errors, errorRate: rate(errors, count), workerBusy, invalidResults, requests, verifiedRequests,
-    ...distribution(times), db: { count: dbTimes.length, ...distribution(dbTimes) }, byStatus, nodes: Object.fromEntries(nodes),
+    ...distribution(times), http: { count: httpTimes.length, ...distribution(httpTimes) },
+    db: { count: dbTimes.length, ...distribution(dbTimes) }, byStatus, nodes: Object.fromEntries(nodes),
   };
 }
 
@@ -108,6 +115,7 @@ const counts = (map) => Object.entries(map).map(([id, n]) => `${id} × ${n}`).jo
 function rowsForStage(stage) {
   const row = (project, id, s) => [
     stage.name, project, id, s.count, s.ok, s.errors, s.invalidResults, s.workerBusy, s.requests,
+    fmt(s.mean), s.http.count, fmt(s.http.mean), fmt(s.http.p95),
     fmt(s.p50), fmt(s.p95), fmt(s.p99), fmt(s.max), fmt(s.db.p95), fmt(s.phaseP95.vpsQueue), fmt(s.phaseP95.gate), fmt(s.phaseP95.admission), fmt(s.phaseP95.render), counts(s.byStatus), counts(s.nodes),
   ];
   return [
@@ -134,7 +142,7 @@ function tables(stages) {
       stages.map(({ name, generator: g }) => [name, ...[g.cpu, g.lagP95, g.lagMax, g.rssMb, g.concurrencyLimit,
         g.windowSeconds, g.completedInWindow, g.windowGoodput].map(fmt)])],
     ['Operations and latency in milliseconds',
-      ['Stage', 'Project', 'Case', 'Started', 'OK', 'Errors', 'Invalid 2xx', 'Worker busy', 'HTTP calls', 'p50', 'p95', 'p99', 'Max', 'DB p95', 'Host queue p95', 'Gate p95', 'Admission p95', 'Render p95', 'Status', 'Node'],
+      ['Stage', 'Project', 'Case', 'Started', 'OK', 'Errors', 'Invalid 2xx', 'Worker busy', 'HTTP calls', 'Mean operation', 'Timed HTTP', 'Mean HTTP', 'HTTP p95', 'p50', 'p95', 'p99', 'Max', 'DB p95', 'Host queue p95', 'Gate p95', 'Admission p95', 'Render p95', 'Status', 'Node'],
       stages.flatMap(rowsForStage)],
     ['CPU by thread group (100% per core)',
       ['Stage', 'Mean Node main', 'Peak Node main', 'Mean workerd', 'Peak workerd thread', 'Mean Tokio + libuv', 'Peak Tokio + libuv', 'Mean Tokio', 'Mean libuv', 'Mean SQL thread'],
@@ -210,7 +218,7 @@ export function writeReport(directory, report) {
     'Verified HTTP/s includes all requests of fully validated operations, including drain time. The window column counts only operations completed within the load window.',
     'A stage passes with p95 below 500 ms, errors below 0.1% and no dropped operations. Dropped work limits conclusions about capacity.',
     'Started/s and Window OK/s count starts and successful completions during the load window. OK/s and HTTP/s include time spent waiting for outstanding requests after the window closes.',
-    'Operation latency percentiles use successful operations only. Start lag measures how late operations started. Status and node counts describe operation samples. A dash means no data.',
+    'Operation and HTTP durations use successful operations only. HTTP samples cover each timed request through reading its response body, including both requests for an order. Start lag measures how late operations started. Status and node counts describe operation samples. A dash means no data.',
     'Host CPU includes I/O wait. Generator and edge CPU use 100% per core. Memory and I/O for the edge container include its child processes.',
   ];
   const sections = tables(stages);

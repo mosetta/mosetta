@@ -51,8 +51,8 @@ async function editorRelease(client) {
   return version;
 }
 
-function measured({ status, serverTiming, text }, valid) {
-  return { status, serverTiming, workerBusy: status === 503 && text.includes('Worker capacity unavailable'), ok: status === 200 && valid };
+function measured({ status, serverTiming, text, durationMs }, valid) {
+  return { status, serverTiming, httpMs: [durationMs], workerBusy: status === 503 && text.includes('Worker capacity unavailable'), ok: status === 200 && valid };
 }
 
 function operations(client, origin, editorVersion) {

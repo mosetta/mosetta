@@ -66,7 +66,10 @@ test('leased owner requests only its own Workbench and validates application res
   assert.match(origin, /^https:\/\/stress-perf-a-[a-f0-9]+\.mosetta\.link$/);
   assert.deepEqual(JSON.parse(stage.requests[1].init.body), { lease: 'a'.repeat(64), role: 'owner' });
   assert.equal((await workbench()).ok, true);
-  assert.deepEqual(await list(), { ok: true, status: 200, workerBusy: false, serverTiming: 'render;dur=8' });
+  const { httpMs, ...answer } = await list();
+  assert.equal(httpMs.length, 1);
+  assert(Number.isFinite(httpMs[0]) && httpMs[0] >= 0);
+  assert.deepEqual(answer, { ok: true, status: 200, workerBusy: false, serverTiming: 'render;dur=8' });
   assert.equal(stage.requests.at(-1).origin, origin);
   stage.html = '<html>Login</html>';
   stage.pages = [];
