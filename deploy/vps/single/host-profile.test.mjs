@@ -103,6 +103,8 @@ test('counter-only captures never start the CPU profiler or keep request informa
   const worker = channel('mosetta.isolate.transport');
   const { dir } = arm(t, { snapshot() {
     window.publish({ kind: 'entered', ms: 37, url: 'https://private.invalid' });
+    window.publish({ kind: 'pacedSite', ms: 29, hostname: 'private' });
+    window.publish({ kind: 'pacedAction', ms: 19, path: 'private' });
     worker.publish({ kind: 'inline', ms: 13, meta: 'private' });
     worker.publish({ kind: 'separate', ms: 10 });
     worker.publish({ kind: 'prepare', ms: .01 });
@@ -121,6 +123,8 @@ test('counter-only captures never start the CPU profiler or keep request informa
     assert.ok(row['host.poolRoundTrip'].max >= 0);
   }
   assert.equal(row['window.entered'].p95, 37);
+  assert.equal(row['window.pacedSite'].total, 29);
+  assert.equal(row['window.pacedAction'].total, 19);
   assert.equal(row['worker.inline'].total, 13);
   assert.equal(row['worker.separate'].n, 1);
   assert.equal(row['worker.prepare'].p50, .01);

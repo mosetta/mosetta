@@ -8,7 +8,6 @@ function record(kind, ms) {
 // Smooth bursts before credentials, SQL leases or worker slots are acquired.
 // This is not a quota. Overflow and expired waits take the original path with
 // its existing limits. A slow upload or a nested call cannot monopolize a turn.
-const limit = 8;
 const maxWaitMs = 500;
 const maxQueued = 32;
 
@@ -37,28 +36,30 @@ function slowStarts() {
   function busy(site, action) {
     if (site.calls.size >= 7) return true;
     if (!action || site.calls.size < 2) return false;
-    let same = 0, first;
+    let same = 0, first = Infinity;
     for (const call of site.calls) {
-      if (call.action !== action) continue;
-      first ??= call.start;
-      if (++same === 2) return performance.now() - first >= 120;
+      if (call.action !== action || call.start === undefined) continue;
+      first = Math.min(first, call.start);
+      same++;
     }
-    return false;
+    return same >= 2 && performance.now() - first >= 120;
   }
 
   function take(site, action) {
-    const call = { action, start: performance.now() };
+    const call = { action, start: undefined };
     site.calls.add(call);
     tracked++;
-    return () => {
-      site.calls.delete(call);
-      tracked--;
-      // A slow route must not hold up an eligible sibling. Hand off before
-      // resuming the promise so that a fresh arrival cannot take its place.
-      const next = site.queue.find(item => !busy(site, item.action));
-      if (next) next.grant();
-      if (!site.calls.size && !site.queue.length) bySite.delete(site.name);
-    };
+    return call;
+  }
+
+  function release(site, call) {
+    site.calls.delete(call);
+    tracked--;
+    // A slow route must not hold up an eligible sibling. Hand off before
+    // resuming the promise so that a fresh arrival cannot take its place.
+    const next = site.queue.find(item => !busy(site, item.action));
+    if (next) next.grant();
+    if (!site.calls.size && !site.queue.length) bySite.delete(site.name);
   }
 
   function defer(site, action, signal) {
@@ -89,22 +90,26 @@ function slowStarts() {
     const action = request.method === 'POST' ? url.pathname : null;
     const site = bySite.get(name) ?? { name, calls: new Set(), queue: [] };
     bySite.set(name, site);
-    let release, elapsed = 0;
+    let call, elapsed = 0, reason;
     if (busy(site, action)) {
+      reason = site.calls.size >= 7 ? 'pacedSite' : 'pacedAction';
       if (waiting >= 64 || site.queue.length >= 32) {
         record('spill', 0);
         return dispatch(0);
       }
       const start = performance.now();
-      release = await defer(site, action, signal);
+      call = await defer(site, action, signal);
       elapsed = performance.now() - start;
-    } else release = take(site, action);
+    } else call = take(site, action);
     try {
       signal.throwIfAborted();
-      if (elapsed) record(release ? 'paced' : 'resumed', elapsed);
-      return await dispatch(elapsed);
+      if (reason) {
+        record(call ? 'paced' : 'resumed', elapsed);
+        if (call) record(reason, elapsed);
+      }
+      return await dispatch(elapsed, call);
     } finally {
-      release?.();
+      if (call) release(site, call);
     }
   };
 }
@@ -113,6 +118,12 @@ export function requestWindow(env) {
   if (env.MOSETTA_VPS_REQUEST_WINDOW === undefined || env.MOSETTA_VPS_REQUEST_WINDOW === '0') return;
   if (env.MOSETTA_VPS_REQUEST_WINDOW !== '1' || !env.PROJECTS_DOMAIN?.trim()) {
     throw new Error('Invalid VPS request window configuration');
+  }
+  // This window regulates simultaneous starts, not the worker or SQL quotas.
+  const raw = env.MOSETTA_VPS_REQUEST_CONCURRENCY ?? '8';
+  const limit = Number(raw);
+  if (!Number.isInteger(limit) || String(limit) !== raw || limit < 1 || limit > 32) {
+    throw new Error('Invalid VPS request concurrency configuration');
   }
   const mode = env.MOSETTA_VPS_SLOW_STARTS ?? '0';
   if (mode !== '0' && mode !== '1') throw new Error('Invalid VPS slow start configuration');
@@ -163,15 +174,22 @@ export function requestWindow(env) {
     const url = interactive(request, suffix);
     if (!url) return handle(request);
     return pace
-      ? pace(url, request, delay => dispatch(url.hostname, request, handle, observe, delay))
+      ? pace(url, request, (delay, call) => dispatch(url.hostname, request, handle, observe, delay, call))
       : dispatch(url.hostname, request, handle, observe, 0);
   };
 
-  async function dispatch(key, request, handle, observe, delay) {
+  async function dispatch(key, request, handle, observe, delay, call) {
+    // Waiting for the host counts towards the site cap but says nothing
+    // about the speed of the action. Age it only once its handler can run.
+    function begin() {
+      if (call?.action) call.start = performance.now();
+      return handle(request);
+    }
+
     if (queued >= maxQueued) {
       record('overflow', 0);
       if (delay) observe(delay);
-      return handle(request);
+      return begin();
     }
     const { signal } = request;
     signal.throwIfAborted();
@@ -184,7 +202,7 @@ export function requestWindow(env) {
         signal.throwIfAborted();
         record('expired', elapsed);
         observe(elapsed + delay);
-        return handle(request);
+        return begin();
       }
     } else active++;
 
@@ -205,7 +223,7 @@ export function requestWindow(env) {
       signal.throwIfAborted();
       record('entered', elapsed);
       observe(elapsed + delay);
-      return await handle(request);
+      return await begin();
     } finally {
       clearTimeout(timer);
       done();

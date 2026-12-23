@@ -207,3 +207,67 @@ test('overflow keeps the ordinary checks; counter labels never contain route dat
   assert.doesNotMatch(JSON.stringify(events), /private|one|sites/);
   assert(events.every(e => Object.keys(e).length === 2 && Number.isFinite(e.ms)));
 });
+
+test('time waiting for the host window does not count as work on a slow action', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const run = requestWindow(paced);
+  const bus = channel('mosetta.vps.window'), reasons = [];
+  const record = ({kind,ms}) => {
+    if (kind === 'pacedSite' || kind === 'pacedAction') reasons.push([kind,ms]);
+  };
+  bus.subscribe(record);
+  t.after(() => bus.unsubscribe(record));
+  const reads = Promise.withResolvers(), writes = Promise.withResolvers();
+  const active = Array.from({ length: 8 }, (_, i) => run(navigation(i < 4 ? 'one' : 'two'), () => reads.promise, noop));
+  const entered = [], delayed = [];
+  const issue = i => run(action(), () => {
+    entered.push(i);
+    return writes.promise;
+  }, ms => delayed.push(ms));
+  const pending = [issue(1), issue(2)];
+  now = 125;
+  pending.push(issue(3));
+  assert.deepEqual(entered, []);
+  reads.resolve();
+  await tick();
+  assert.deepEqual(entered, [1, 2, 3]);
+  now = 240;
+  pending.push(issue(4));
+  assert.deepEqual(entered, [1, 2, 3, 4]);
+  now = 250;
+  pending.push(issue(5));
+  assert.deepEqual(entered, [1, 2, 3, 4]);
+  now = 300;
+  writes.resolve();
+  await Promise.all([...active, ...pending]);
+  assert.deepEqual(entered, [1, 2, 3, 4, 5]);
+  assert.deepEqual(delayed, [125, 125, 0, 0, 50]);
+  assert.deepEqual(reasons, [['pacedAction', 50]]);
+});
+
+test('a wider host window admits ten calls across sites and still reserves at most seven per site', async t => {
+  const widen = value => requestWindow({ ...paced, MOSETTA_VPS_REQUEST_CONCURRENCY: value });
+  for (const value of ['0', '33', '-1', '1.5', '2e1', ' 8', '', '010', 'NaN']) {
+    assert.throws(() => widen(value), /concurrency configuration/);
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const run = widen('10'), events = [], bus = channel('mosetta.vps.window');
+  const collect = e => events.push(e);
+  bus.subscribe(collect);
+  t.after(() => bus.unsubscribe(collect));
+  const held = Promise.withResolvers();
+  const started = [];
+  const issue = site => run(navigation(site), () => { started.push(site); return held.promise; }, noop);
+  const all = [...Array.from({ length: 8 }, () => issue('one')), ...Array.from({ length: 4 }, () => issue('two'))];
+  assert.deepEqual(started, [...Array(7).fill('one'), ...Array(3).fill('two')]);
+  held.resolve();
+  await Promise.all(all);
+  assert.equal(started.length, 12);
+  assert.equal(events.filter(e => e.kind === 'entered').length, 12);
+  assert.equal(events.filter(e => e.kind === 'pacedSite').length, 1);
+  assert.equal(events.filter(e => e.kind === 'pacedAction').length, 0);
+  t.mock.timers.tick(4000);
+  assert.equal(events.filter(e => e.kind === 'released').length, 0);
+});

@@ -98,7 +98,7 @@ function observeQueues(origin) {
   watch('mosetta.sql.statement', ['registry', 'registrySession', 'project', 'projectSession', 'projectCommit'], 'sql.');
   watch('mosetta.vps.lookup', ['browser', 'manifest', 'permission', 'project'], 'wait.');
   watch('mosetta.vps.session', ['reader', 'writer'], 'slot.');
-  watch('mosetta.vps.window', ['entered', 'overflow', 'expired', 'released', 'paced', 'resumed', 'spill'], 'window.');
+  watch('mosetta.vps.window', ['entered', 'overflow', 'expired', 'released', 'paced', 'resumed', 'spill', 'pacedSite', 'pacedAction'], 'window.');
   watch('mosetta.isolate.transport', ['prepare', 'inline', 'separate'], 'worker.');
   // Aggregate only known labels. SQL attempts and final platform 503s are separate counts.
   const denied = channel('mosetta.vps.failure');
