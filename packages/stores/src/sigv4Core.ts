@@ -1,3 +1,4 @@
+import { StoreError } from './errors';
 import type { IS3Credentials } from './model';
 
 // AWS SigV4 primitives shared by request signing/verification (`sigv4.ts`) and presigned URLs (`presign.ts`).
@@ -15,6 +16,11 @@ export interface IVerifiedRequest {
 
 const encoder = new TextEncoder();
 
+const keyLimit = 16;
+const keyLifetimeMs = 15 * 60 * 1000;
+const signingKeys = new Map<string, { readonly key: CryptoKey; readonly until: number }>();
+let emptyHash: string | undefined;
+
 function hex(bytes: ArrayBuffer): string {
   return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
@@ -24,18 +30,24 @@ function hex(bytes: ArrayBuffer): string {
 const bytesOf = (data: Uint8Array): ArrayBuffer => new Uint8Array(data).buffer;
 
 export async function sha256(data: string | Uint8Array): Promise<string> {
-  return hex(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? encoder.encode(data) : bytesOf(data)));
+  if (data === '' && emptyHash) return emptyHash;
+  const result = hex(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? encoder.encode(data) : bytesOf(data)));
+  if (data === '') emptyHash = result;
+  return result;
 }
 
-async function hmac(key: ArrayBuffer | Uint8Array, data: string): Promise<ArrayBuffer> {
-  const cryptoKey = await crypto.subtle.importKey(
+function importSigningKey(key: ArrayBuffer | Uint8Array): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
     'raw',
     key instanceof Uint8Array ? bytesOf(key) : key,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
   );
-  return crypto.subtle.sign('HMAC', cryptoKey, encoder.encode(data));
+}
+
+async function hmac(key: ArrayBuffer | Uint8Array, data: string): Promise<ArrayBuffer> {
+  return crypto.subtle.sign('HMAC', await importSigningKey(key), encoder.encode(data));
 }
 
 // RFC 3986 as AWS reads it: unreserved A-Za-z0-9 - . _ ~; path slashes are NOT encoded
@@ -68,14 +80,30 @@ export function parseAmzDateMs(date: string): number {
   return Date.parse(date.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z'));
 }
 
+// Cache only completed, non-extractable keys. Both the caller and the verifier
+// supply current credentials on every invocation, including after key rotation.
+async function signingKey({ accessKeyId, secretAccessKey }: IS3Credentials, dateStamp: string): Promise<CryptoKey> {
+  if (typeof accessKeyId !== 'string' || typeof secretAccessKey !== 'string') throw new StoreError('Invalid S3 credentials');
+  const scope = await sha256(JSON.stringify([accessKeyId, secretAccessKey, dateStamp, REGION, SERVICE]));
+  const held = signingKeys.get(scope);
+  const now = Date.now();
+  if (held && held.until > now && held.until - now <= keyLifetimeMs) return held.key;
+  const kDate = await hmac(encoder.encode(`AWS4${secretAccessKey}`), dateStamp);
+  const kRegion = await hmac(kDate, REGION);
+  const kService = await hmac(kRegion, SERVICE);
+  const kSigning = await hmac(kService, 'aws4_request');
+  const key = await importSigningKey(kSigning);
+  for (const [id, entry] of signingKeys) if (entry.until <= now) signingKeys.delete(id);
+  if (!signingKeys.has(scope) && signingKeys.size >= keyLimit) signingKeys.delete(signingKeys.keys().next().value!);
+  signingKeys.set(scope, { key, until: now + keyLifetimeMs });
+  return key;
+}
+
 export async function signature(
   credentials: IS3Credentials,
   dateStamp: string,
   stringToSign: string,
 ): Promise<string> {
-  const kDate = await hmac(encoder.encode(`AWS4${credentials.secretAccessKey}`), dateStamp);
-  const kRegion = await hmac(kDate, REGION);
-  const kService = await hmac(kRegion, SERVICE);
-  const kSigning = await hmac(kService, 'aws4_request');
-  return hex(await hmac(kSigning, stringToSign));
+  const key = await signingKey(credentials, dateStamp);
+  return hex(await crypto.subtle.sign('HMAC', key, encoder.encode(stringToSign)));
 }
