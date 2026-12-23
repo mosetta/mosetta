@@ -1,5 +1,7 @@
+import { channel } from 'node:diagnostics_channel';
 import { VpsStorageError } from './errors';
 
+const profile = channel('mosetta.vps.session');
 const SESSION_LIMIT = 8;
 export const READ_LIMIT = 4;
 const READ_BACKLOG = 64;
@@ -74,6 +76,7 @@ export class VpsSqlSessions {
 
   async run<T>(name: string | undefined, work: (slot: number) => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) throw new VpsStorageError('Registry session cancelled');
+    const entered = profile.hasSubscribers ? performance.now() : undefined;
     if (this.available(name)) this.reserve(name);
     else {
       const start = performance.now();
@@ -88,6 +91,7 @@ export class VpsSqlSessions {
     while (this.active.has(slot)) slot += name === undefined ? 1 : -1;
     this.active.add(slot);
     try {
+      if (entered !== undefined) profile.publish({ kind: name === undefined ? 'reader' : 'writer', ms: performance.now() - entered });
       return await work(slot);
     } finally {
       this.active.delete(slot);

@@ -1,3 +1,5 @@
+import { channel } from 'node:diagnostics_channel';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,18 +55,82 @@ export function aggregate(profile) {
   return { samples: profile.samples.length, leaf: top(leaf), caller: top(caller) };
 }
 
-async function capture(loader, duration, signal) {
+// Only fixed metric names and numbers survive a capture. Keep a bounded
+// sample for interval percentiles and count every completion separately.
+function observeQueues() {
+  const delayMonitor = monitorEventLoopDelay({ resolution: 10 });
+  const series = [];
+  const entries = new Map();
+  let assisted = 0;
+  function append(key, ms) {
+    if (!Number.isFinite(ms) || ms < 0) return;
+    let e = entries.get(key);
+    if (!e) entries.set(key, e = { count: 0, total: 0, max: 0, times: [] });
+    e.count++;
+    e.total += ms;
+    e.max = Math.max(e.max, ms);
+    if (e.times.length < 4096) e.times.push(ms);
+  }
+  const subscriptions = [];
+  function watch(topic, kinds, prefix) {
+    const bus = channel(topic);
+    const take = (sample) => {
+      if (!kinds.includes(sample?.kind)) return;
+      append(prefix + sample.kind, sample.ms);
+      if (topic === 'mosetta.vps.lookup' && sample.assisting === true) assisted++;
+    };
+    bus.subscribe(take);
+    subscriptions.push(() => bus.unsubscribe(take));
+  }
+  watch('mosetta.sql.statement', ['registry', 'registrySession', 'project', 'projectSession', 'projectCommit'], 'sql.');
+  watch('mosetta.vps.lookup', ['browser', 'manifest', 'project'], 'wait.');
+  watch('mosetta.vps.session', ['reader', 'writer'], 'slot.');
+  delayMonitor.enable();
+  let prior = performance.eventLoopUtilization();
+  const round = n => Math.round(n * 100) / 100;
+  function flush(ms) {
+    const metrics = {};
+    for (const [key, e] of entries) {
+      e.times.sort((a, b) => a - b);
+      const q = p => round(e.times[Math.ceil(p * e.times.length) - 1]);
+      metrics[key] = { n: e.count, total: round(e.total), p50: q(.5), p95: q(.95), max: round(e.max) };
+    }
+    const now = performance.eventLoopUtilization();
+    const busy = round(100 * performance.eventLoopUtilization(now, prior).utilization);
+    prior = now;
+    series.push({ ms, busy, loopMax: round(delayMonitor.max / 1e6), assisted, metrics });
+    entries.clear();
+    delayMonitor.reset();
+    assisted = 0;
+  }
+  function close() {
+    for (const stop of subscriptions) stop();
+    delayMonitor.disable();
+  }
+  return { series, flush, close };
+}
+
+async function capture(loader, duration, observeMs, signal) {
   const { Session } = await import('node:inspector/promises');
   const session = new Session();
   const points = [];
   const started = Date.now();
+  const origin = performance.now();
+  let last = 0;
+  let queues;
   function collect() {
     const { active, warm, workers, rotations } = loader.snapshot();
-    points.push({ ms: Date.now() - started, active, warm, rotations,
+    const ms = Math.round(performance.now() - origin);
+    if (ms - last >= 1000) {
+      queues.flush(ms);
+      last = ms;
+    }
+    points.push({ ms, active, warm, rotations,
       workers: workers.map(({ active, keys }) => ({ active, keys })) });
   }
   session.connect();
   try {
+    queues = observeQueues();
     await session.post('Profiler.enable');
     await session.post('Profiler.setSamplingInterval', { interval: 2000 });
     await session.post('Profiler.start');
@@ -74,23 +140,33 @@ async function capture(loader, duration, signal) {
       await delay(Math.min(250, until - performance.now()), undefined, { signal });
     } while (performance.now() < until);
     const { profile } = await session.post('Profiler.stop');
+    const elapsed = Date.now() - started;
+    const counts = aggregate(profile);
+    // The inspector is stopped before the higher-load portion of the run.
+    while (performance.now() - origin < observeMs) {
+      collect();
+      await delay(250, undefined, { signal });
+    }
+    const observed = Math.round(performance.now() - origin);
+    if (observed > last) queues.flush(observed);
     const sha256 = createHash('sha256').update(readFileSync(new URL(import.meta.url))).digest('hex');
-    return { started, elapsed: Date.now() - started, sha256, ...aggregate(profile), points };
+    return { started, elapsed, observed, sha256, ...counts, points, queues: queues.series };
   } finally {
+    queues?.close();
     session.disconnect();
   }
 }
 
 // One local, operator-triggered capture per host process. No debug socket.
 // The private directory lives in the container's temporary filesystem.
-export function installProfile(env, loader, { root = tmpdir(), duration = 20000, poll = 500 } = {}) {
+export function installProfile(env, loader, { root = tmpdir(), duration = 20000, observeMs = duration, poll = 500 } = {}) {
   if (env.MOSETTA_VPS_LOCAL_PROFILE !== '1') return;
   const abort = new AbortController();
   const dir = mkdtempSync(join(root, 'mosetta-profile-'));
   const timer = setInterval(() => {
     if (!existsSync(join(dir, 'start'))) return;
     clearInterval(timer);
-    capture(loader, duration, abort.signal).then(result => {
+    capture(loader, duration, observeMs, abort.signal).then(result => {
       const path = join(dir, 'partial');
       writeFileSync(path, JSON.stringify(result), { mode: 0o600, flag: 'wx' });
       renameSync(path, join(dir, 'summary.json'));

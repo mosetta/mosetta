@@ -223,7 +223,7 @@ async function main() {
   await starting;
   if (!stopping) {
     try {
-      stopProfile = installProfile(process.env, loader);
+      stopProfile = installProfile(process.env, loader, { observeMs: 110_000 });
     } catch {
       console.error('Local host diagnostics unavailable');
     }

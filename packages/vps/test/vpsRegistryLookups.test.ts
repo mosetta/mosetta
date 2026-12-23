@@ -1,3 +1,4 @@
+import { channel } from 'node:diagnostics_channel';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqlBrowserSessionStore } from '@mosetta/auth-service';
 import { SqlRegistry } from '@mosetta/tenancy';
@@ -223,4 +224,34 @@ describe('short primary registry lookup series', () => {
     await vi.advanceTimersByTimeAsync(51);
     expect(read).not.toHaveBeenCalled();
   });
+});
+
+it('reports only the lookup class and separates queue wait from the operation duration', async () => {
+  vi.useFakeTimers();
+  const { sql, execute } = server();
+  const gate = Promise.withResolvers<void>();
+  const events: unknown[] = [];
+  const receive = (event: unknown) => events.push(event);
+  const bus = channel('mosetta.vps.lookup');
+  bus.subscribe(receive);
+  try {
+    const db = sql.open('default').database;
+    execute.mockImplementationOnce(async () => {
+      await gate.promise;
+      return { columns: ['value'], rows: [[1]], affected: 0n, lastInsertId: null };
+    });
+    const first = db.prepare(SqlBrowserSessionStore.lookupStatement).bind('private-slot').first();
+    await vi.advanceTimersByTimeAsync(0);
+    const second = db.prepare(SqlRegistry.lookupStatements[0]).bind('private-site').first();
+    await vi.advanceTimersByTimeAsync(20);
+    gate.resolve();
+    await Promise.all([first, second]);
+    expect(events).toEqual([
+      { kind: 'browser', ms: 0, assisting: false },
+      { kind: 'project', ms: 20, assisting: false },
+    ]);
+    await vi.advanceTimersByTimeAsync(100);
+  } finally {
+    bus.unsubscribe(receive);
+  }
 });

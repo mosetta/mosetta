@@ -151,7 +151,9 @@ class VpsEmbeddedRpc implements IDatabaseRpc {
     // PRAGMA would use another connection and would force a primary RPC on replicas.
     const pool = this.lookupPool?.();
     if (pool && HOST_READS.get(sql) === params.length && params.every(value => typeof value === 'string')) {
-      return result(await pool.execute(sql, params));
+      const kind = sql === SqlBrowserSessionStore.lookupStatement ? 'browser'
+        : sql === VpsMutableObjects.manifestLookup ? 'manifest' : 'project';
+      return result(await pool.execute(sql, params, kind));
     }
     return result(await this.handle.execute(sql, params));
   }

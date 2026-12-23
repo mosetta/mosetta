@@ -1,3 +1,4 @@
+import { channel } from 'node:diagnostics_channel';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -70,4 +71,29 @@ test('an unavailable worker snapshot leaves the host running and logs no details
   for (let n = 0; n < 100 && !errors.length; n++) await delay(25);
   assert.deepEqual(errors, ['Local host diagnostics failed']);
   assert.deepEqual(readdirSync(dir), ['start']);
+});
+
+test('queue sampling keeps numeric intervals only and removes diagnostics listeners after capture', async t => {
+  const statement = channel('mosetta.sql.statement');
+  const lookup = channel('mosetta.vps.lookup');
+  const session = channel('mosetta.vps.session');
+  const { dir } = arm(t, { snapshot() {
+    statement.publish({ kind: 'projectCommit', ms: 23, private: 'private' });
+    lookup.publish({ kind: 'browser', ms: 7, assisting: true });
+    session.publish({ kind: 'writer', ms: 4 });
+    statement.publish({ kind: 'private', ms: 8 });
+    lookup.publish({ kind: 'manifest', ms: NaN });
+    return snapshot();
+  } });
+  const file = join(dir, 'summary.json');
+  for (let n = 0; n < 100 && !existsSync(file); n++) await delay(25);
+  const text = readFileSync(file, 'utf8');
+  assert.doesNotMatch(text, /private|manifest/);
+  const { queues, observed } = JSON.parse(text);
+  assert.ok(observed > 0);
+  assert.ok(queues[0].assisted > 0);
+  assert.equal(queues[0].metrics['sql.projectCommit'].max, 23);
+  assert.equal(queues[0].metrics['wait.browser'].p50, 7);
+  assert.equal(queues[0].metrics['slot.writer'].p95, 4);
+  for (const bus of [statement, lookup, session]) assert.equal(bus.hasSubscribers, false);
 });

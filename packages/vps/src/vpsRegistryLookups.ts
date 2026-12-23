@@ -1,5 +1,8 @@
+import { channel } from 'node:diagnostics_channel';
 import { VpsStorageError } from './errors';
 
+const profile = channel('mosetta.vps.lookup');
+type TLookupKind = 'browser' | 'manifest' | 'project';
 const MAX_LOOKUPS = 64;
 const MAX_WAIT_MS = 2_000;
 const MAX_IDLE_MS = 50;
@@ -10,6 +13,7 @@ const BURST_AGE_MS = 32;
 interface ILookup<T> {
   readonly sql: string;
   readonly params: readonly string[];
+  readonly kind: TLookupKind;
   readonly created: number;
   timer?: ReturnType<typeof setTimeout>;
   readonly resolve: (value: T) => void;
@@ -44,10 +48,10 @@ export class VpsRegistryLookups<T> {
     this.wake?.();
   }
 
-  execute(sql: string, params: readonly string[]): Promise<T> {
+  execute(sql: string, params: readonly string[], kind: TLookupKind = 'project'): Promise<T> {
     if (this.queue.length >= MAX_LOOKUPS) return Promise.reject(new VpsStorageError('Registry lookup queue full'));
     const { promise, resolve, reject } = Promise.withResolvers<T>();
-    const job: ILookup<T> = { sql, params, created: performance.now(), resolve, reject };
+    const job: ILookup<T> = { sql, params, kind, created: performance.now(), resolve, reject };
     job.timer = setTimeout(() => {
       const index = this.queue.indexOf(job);
       if (index === -1) return;
@@ -117,11 +121,13 @@ export class VpsRegistryLookups<T> {
       const job = this.queue.shift();
       if (!job) return;
       clearTimeout(job.timer);
-      if (performance.now() - job.created >= MAX_WAIT_MS) {
+      const wait = performance.now() - job.created;
+      if (wait >= MAX_WAIT_MS) {
         job.reject(new VpsStorageError('Registry lookup wait ended'));
         continue;
       }
       try {
+        if (profile.hasSubscribers) profile.publish({ kind: job.kind, ms: wait, assisting });
         job.resolve(await read(job.sql, job.params));
         if (this.yieldRequested) return;
       } catch (error) {

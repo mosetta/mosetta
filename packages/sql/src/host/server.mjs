@@ -1,3 +1,4 @@
+import { channel } from 'node:diagnostics_channel';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve } from 'node:path';
 import { clusterOptions } from './cluster.mjs';
@@ -5,6 +6,7 @@ import { loadBinding } from './binary.mjs';
 import { unsupportedHost } from './platform.mjs';
 
 const scope = new AsyncLocalStorage();
+const profile = channel('mosetta.sql.statement');
 
 function validateName(name) {
   // Names map to filesystem components. Keep the same identity on case-insensitive hosts.
@@ -17,8 +19,17 @@ function query(binding, name, sql, args, slot, strong) {
   if (typeof sql !== 'string' || !sql.trim() || sql.includes('\0') || !Array.isArray(args)) {
     throw new TypeError('Expected one SQL statement and a positional argument array');
   }
-  if (strong) return binding.query(name, sql, args, '', slot ?? null, true);
-  return slot === undefined ? binding.query(name, sql, args) : binding.query(name, sql, args, '', slot);
+  const start = profile.hasSubscribers ? performance.now() : undefined;
+  const job = strong ? binding.query(name, sql, args, '', slot ?? null, true)
+    : slot === undefined ? binding.query(name, sql, args) : binding.query(name, sql, args, '', slot);
+  // Measure completion on the JS side. Keep the original operation and its rejection unchanged.
+  if (start !== undefined) {
+    const kind = name === 'default' ? (slot === undefined ? 'registry' : 'registrySession')
+      : slot === undefined ? 'project' : sql === 'COMMIT' ? 'projectCommit' : 'projectSession';
+    const end = () => profile.publish({ kind, ms: performance.now() - start });
+    job.then(end, end);
+  }
+  return job;
 }
 
 // A lease lasts for exactly one callback. A fresh connection prevents state
