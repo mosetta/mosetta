@@ -6,9 +6,8 @@ import { ProjectAccess } from '@mosetta/server-action/access';
 import type { FactoryGate, TRequestExecution } from '@mosetta/server/factoryGate';
 import { ServerTiming, withServerTiming } from '@mosetta/server/serverTiming';
 import type { IHostContext } from '@mosetta/server/storeCapability';
-import { disabledAtPath } from '../palettes/installedServices';
 import { hostGrantThrough } from '../bridges/hostResourceStore';
-import { crossOrigin, gateKeeper, holdsPreview, isEditingSurface, stripHostRouting, tradeViewLink, withIdentity } from './gateKeeper';
+import { crossOrigin, gateKeeper, holdsPreview, isEditingSurface, stripHostRouting, tradeViewLink } from './gateKeeper';
 import { hostMediaPath, INSTALLATIONS_PATH } from './hostConfigTypes';
 import type { IHostConfig } from './hostConfigTypes';
 import {
@@ -31,7 +30,7 @@ import {
   withDisabledDistributions,
   withDisabledExtensions,
   withDraftAccess,
-  withPrivatePage,
+  prepareRunnerInward,
   withPublicOrigin,
   withRetiredVersions,
 } from './hostHeaders';
@@ -42,8 +41,7 @@ import { secretsThrough } from './hostSecrets';
 import { createHostExecution } from './hostActionExecution';
 import { finishRunnerResponse, startHostActionTrace, startHostWorkbenchTrace } from './hostActionTelemetry';
 import { isExternalServerAction, startHostRequestTrace } from './hostTelemetry';
-import { asLooked, lookOf, withLook } from './previewOverride';
-import { withDefaultIcon } from './siteIcon';
+import { asLooked, lookOf } from './previewOverride';
 import { withSsrMediaDimensions } from './ssrMediaDimensions';
 import { isPaletteMcpQuery, paletteMcpListing } from './paletteMcp';
 import { limitActionGrants } from './projectCapabilityAdmission';
@@ -163,23 +161,6 @@ async function admitThroughGate(
   await bootstrapDefaultServices(request, config, run);
   traceSession.trace?.step('request.passed', 'gate');
   return { request, admittedProjectId: gate.admittedProjectId };
-}
-
-function prepareRunnerInward(
-  admitted: Request,
-  config: IHostConfig,
-  options: { readonly hasPreview: boolean; readonly lookKey: string | null },
-): Request {
-  const url = new URL(admitted.url);
-  const identified = ProjectAccess.withContext(withIdentity(admitted, null), {
-    projectId: config.projectId ?? 'site',
-    scopeIds: config.scopeIds ?? ['common'],
-  });
-  const isPrivatePage = !url.pathname.startsWith('/api/server-action/') && isEditingSurface(url, config);
-  return withDefaultIcon(withLook(withPrivatePage(withDraftAccess(withRetiredVersions(withDisabledExtensions(withDisabledDistributions(
-    withPublicOrigin(identified, config.publicOrigin),
-    disabledAtPath(url.pathname, config.disabledDistributions, config.renderDisabled),
-  ), config.disabledExtensions ?? []), config.retiredPaletteVersions ?? []), options.hasPreview), isPrivatePage), options.lookKey));
 }
 
 function keepActionAlive(request: Request, url: URL, config: IHostConfig): boolean {

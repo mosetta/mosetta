@@ -249,18 +249,21 @@ export async function gateKeeper(request: Request, config: TGateConfig, options:
   return { response: null, session, admittedProjectId: caller!.current.projectId };
 }
 
-/** Remove externally supplied host routing words before FactoryGate makes any routing decision. */
-export function stripHostRouting(request: Request): Request {
+function cleanRoutingHeaders(request: Request): Headers {
   const headers = new Headers(request.headers);
   for (const name of [IDENTITY_HEADER, SERVICE_CALL_HEADER, SITE_HEADER, BLOCK_GIVEN_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, PUBLISH_TARGET_HEADER, PROJECT_ACCESS_HEADER, PRIVATE_PAGE_HEADER, RETIRED_VERSIONS_HEADER, 'x-mosetta-variants', 'x-mosetta-variants-preview', 'x-mosetta-vouched']) headers.delete(name);
   for (const name of [...headers.keys()]) if (name.startsWith('x-mosetta-service-')) headers.delete(name);
-  return new Request(request, { headers });
+  return headers;
+}
+
+/** Remove externally supplied host routing words before FactoryGate makes any routing decision. */
+export function stripHostRouting(request: Request): Request {
+  return new Request(request, { headers: cleanRoutingHeaders(request) });
 }
 
 /** Safe metadata only; the selected Authorization credential never reaches a palette. */
 export function withIdentity(request: Request, session: IHostSession | null, may?: readonly IProjectAllowance[]): Request {
-  const clean = stripHostRouting(request);
-  const headers = new Headers(clean.headers);
+  const headers = cleanRoutingHeaders(request);
   headers.delete('authorization');
   if (session) {
     const identity = JSON.stringify({
@@ -276,5 +279,5 @@ export function withIdentity(request: Request, session: IHostSession | null, may
     // Headers use ByteString; escape UTF-16 code units while preserving the JSON wire contract.
     headers.set(IDENTITY_HEADER, identity.replace(/[\u0080-\uffff]/g, (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')));
   }
-  return new Request(clean, { headers });
+  return new Request(request, { headers });
 }

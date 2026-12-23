@@ -3,9 +3,13 @@ import { parseTileId } from '@mosetta/core/naming';
 import { DRAFT_ACCESS_HEADER, HostContextCodec, SITE_HEADER } from '@mosetta/server-action/core';
 import type { ISiteCode } from '@mosetta/server-action/core';
 import { DISABLED_DISTRIBUTIONS_HEADER, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions, PRIVATE_PAGE_HEADER, RETIRED_VERSIONS_HEADER } from '@mosetta/server/factoryGate';
-import { PUBLIC_ORIGIN_HEADER } from '@mosetta/server/seo';
+import { PREVIEW_OVERRIDE_HEADER } from '@mosetta/server/previewOverride';
+import { ProjectAccess } from '@mosetta/server-action/access';
+import { PUBLIC_ORIGIN_HEADER, SITE_ICON_HEADER } from '@mosetta/server/seo';
 import type { IResponseCache } from '@mosetta/server/types';
-import { crossOrigin } from './gateKeeper';
+import { disabledAtPath } from '../palettes/installedServices';
+import { MOSETTA_ICON } from './siteIcon';
+import { crossOrigin, isEditingSurface, withIdentity } from './gateKeeper';
 import type { IHostConfig } from './hostConfigTypes';
 import { hostSessionOf } from './hostIdentity';
 import type { IHostSession } from './hostIdentity';
@@ -15,16 +19,24 @@ export const edgeCache = (): IResponseCache | null => {
   return store ?? null;
 };
 
+function setOptional(headers: Headers, name: string, value: string | null | undefined): void {
+  if (value == null) headers.delete(name);
+  else headers.set(name, value);
+}
+
+function withHeader(request: Request, name: string, value: string | null | undefined): Request {
+  const headers = new Headers(request.headers);
+  setOptional(headers, name, value);
+  return new Request(request, { headers });
+}
+
 /**
  * The project's public origin for the render — canonical addresses, alternates, the sitemap name
  * it, never the host the request reached us on (a client's proxy serves our pages under their
  * domain). Set only here; one arriving from outside is dropped.
  */
 export function withPublicOrigin(request: Request, publicOrigin: string): Request {
-  const headers = new Headers(request.headers);
-  headers.delete(PUBLIC_ORIGIN_HEADER);
-  if (publicOrigin) headers.set(PUBLIC_ORIGIN_HEADER, publicOrigin);
-  return new Request(request, { headers });
+  return withHeader(request, PUBLIC_ORIGIN_HEADER, publicOrigin || null);
 }
 
 export const jsonError = (status: number, code: string): Response => new Response(JSON.stringify({ error: { code } }), {
@@ -70,10 +82,7 @@ export function editorsOrGranted(
  * the registry's word, set only here — one arriving from outside is dropped.
  */
 export function withDisabledDistributions(request: Request, namespaces: readonly string[]): Request {
-  const headers = new Headers(request.headers);
-  headers.delete(DISABLED_DISTRIBUTIONS_HEADER);
-  if (namespaces.length) headers.set(DISABLED_DISTRIBUTIONS_HEADER, namespaces.join(','));
-  return new Request(request, { headers });
+  return withHeader(request, DISABLED_DISTRIBUTIONS_HEADER, namespaces.length ? namespaces.join(',') : null);
 }
 
 /**
@@ -81,10 +90,7 @@ export function withDisabledDistributions(request: Request, namespaces: readonly
  * Any incoming value from outside is always dropped.
  */
 export function withRetiredVersions(request: Request, versions: readonly string[]): Request {
-  const headers = new Headers(request.headers);
-  headers.delete(RETIRED_VERSIONS_HEADER);
-  if (versions.length) headers.set(RETIRED_VERSIONS_HEADER, versions.join(','));
-  return new Request(request, { headers });
+  return withHeader(request, RETIRED_VERSIONS_HEADER, versions.length ? versions.join(',') : null);
 }
 
 /**
@@ -92,11 +98,7 @@ export function withRetiredVersions(request: Request, versions: readonly string[
  * Any incoming value from outside is dropped.
  */
 export function withDisabledExtensions(request: Request, disabled: readonly IDisabledExtension[]): Request {
-  const headers = new Headers(request.headers);
-  headers.delete(DISABLED_EXTENSIONS_HEADER);
-  const encoded = encodeDisabledExtensions(disabled);
-  if (encoded) headers.set(DISABLED_EXTENSIONS_HEADER, encoded);
-  return new Request(request, { headers });
+  return withHeader(request, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions(disabled) || null);
 }
 
 /**
@@ -105,23 +107,39 @@ export function withDisabledExtensions(request: Request, disabled: readonly IDis
  * call comes from. Said only here — one arriving from outside is dropped.
  */
 export function withDraftAccess(request: Request, allowed: boolean): Request {
-  const headers = new Headers(request.headers);
-  headers.delete(DRAFT_ACCESS_HEADER);
-  if (allowed) headers.set(DRAFT_ACCESS_HEADER, '1');
-  return new Request(request, { headers });
+  return withHeader(request, DRAFT_ACCESS_HEADER, allowed ? '1' : null);
 }
 
-/** Marks an editing surface or private-site page so FactoryGate bypasses shared HTML caching. */
-export function withPrivatePage(request: Request, isPrivate: boolean): Request {
-  const headers = new Headers(request.headers);
-  headers.delete(PRIVATE_PAGE_HEADER);
-  if (isPrivate) headers.set(PRIVATE_PAGE_HEADER, '1');
-  return new Request(request, { headers });
+export function prepareRunnerInward(
+  admitted: Request,
+  config: Pick<IHostConfig, 'projectId' | 'scopeIds' | 'editPages' | 'publicOrigin' | 'disabledDistributions' | 'renderDisabled' | 'disabledExtensions' | 'retiredPaletteVersions'>,
+  options: { readonly hasPreview: boolean; readonly lookKey: string | null },
+): Request {
+  const url = new URL(admitted.url);
+  const identified = ProjectAccess.withContext(withIdentity(admitted, null), {
+    projectId: config.projectId ?? 'site',
+    scopeIds: config.scopeIds ?? ['common'],
+  });
+  const isPrivatePage = !url.pathname.startsWith('/api/server-action/') && isEditingSurface(url, config);
+  // withContext owns a fresh Request. Rewrapping its body for every header would chain stream transfers.
+  const { headers } = identified;
+  const disabled = disabledAtPath(url.pathname, config.disabledDistributions, config.renderDisabled);
+  const retired = config.retiredPaletteVersions;
+  setOptional(headers, PUBLIC_ORIGIN_HEADER, config.publicOrigin || null);
+  setOptional(headers, DISABLED_DISTRIBUTIONS_HEADER, disabled.length ? disabled.join(',') : null);
+  setOptional(headers, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions(config.disabledExtensions ?? []) || null);
+  setOptional(headers, RETIRED_VERSIONS_HEADER, retired?.length ? retired.join(',') : null);
+  setOptional(headers, DRAFT_ACCESS_HEADER, options.hasPreview ? '1' : null);
+  setOptional(headers, PRIVATE_PAGE_HEADER, isPrivatePage ? '1' : null);
+  setOptional(headers, PREVIEW_OVERRIDE_HEADER, options.lookKey || null);
+  headers.set(SITE_ICON_HEADER, MOSETTA_ICON);
+  return identified;
 }
 
 /** Public callback routing metadata only; no credential, person assertion or HMAC key. */
-export function withSite(request: Request, code?: ISiteCode | null): Request {
+export function withActionSite(request: Request, allowed: boolean, code?: ISiteCode | null): Request {
   const headers = new Headers(request.headers);
+  setOptional(headers, DRAFT_ACCESS_HEADER, allowed ? '1' : null);
   headers.set(SITE_HEADER, HostContextCodec.encodeSite({ origin: new URL(request.url).origin, ...(code ? { code } : {}) }));
   return new Request(request, { headers });
 }
