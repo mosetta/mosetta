@@ -129,7 +129,7 @@ async function useRegistryConnection<T>(session: ISession, work: (db: ISqlDataba
 
 interface IRegistryReads {
   readonly pool: VpsRegistryLookups<IResult>;
-  readonly authorize: (sql: string, params: readonly TValue[]) => Promise<IResult>;
+  readonly guard: (sql: string, params: readonly TValue[]) => Promise<IResult>;
 }
 
 // Authentication calls use independent autocommit statements. A slow role
@@ -166,7 +166,9 @@ class VpsEmbeddedRpc implements IDatabaseRpc {
     // The pinned libSQL build sets SQLITE_DEFAULT_FOREIGN_KEYS=1. A standalone
     // PRAGMA would use another connection and would force a primary RPC on replicas.
     const reads = this.registryReads?.();
-    if (reads && authorizationRead(sql, params)) return result(await reads.authorize(sql, params));
+    if (reads && (authorizationRead(sql, params) || VpsGuardLease.isConditionalIndexRead(sql, params))) {
+      return result(await reads.guard(sql, params));
+    }
     const pool = reads?.pool;
     if (pool && HOST_READS.get(sql) === params.length && params.every(value => typeof value === 'string')) {
       const kind = sql === SqlBrowserSessionStore.lookupStatement ? 'browser'
@@ -240,7 +242,7 @@ export class VpsEmbeddedSql {
           run((sql, params) => session.execute(sql, params))
         ))
       )), () => !this.sessions.readCapacityReached);
-      this.registryReads = { pool, authorize: (sql, params) => this.lease(session => session.execute(sql, params)) };
+      this.registryReads = { pool, guard: (sql, params) => this.lease(session => session.execute(sql, params)) };
     }
   }
 

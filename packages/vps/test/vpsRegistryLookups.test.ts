@@ -76,6 +76,66 @@ describe('short primary registry lookup series', () => {
     expect(active()).toBe(0);
   });
 
+  it('leases only the exact conditional index read on the primary host registry', async () => {
+    vi.useFakeTimers();
+    const { sql, sessions, active, execute } = server();
+    const replica = server('replica');
+    const root = sql.open('default', true);
+    const query = VpsMutableObjects.indexLookup;
+    const index = root.database.prepare(query);
+    const path = 'projects/site-a/index.json';
+    const args = [1, '["*"]', 'code', path];
+    await root.query(query, args);
+    await sql.open('app-shop').database.prepare(query).bind(...args).first();
+    await replica.sql.open('default', true).database.prepare(query).bind(...args).first();
+    await root.database.prepare(query + ' ').bind(...args).first();
+    await index.bind(0, '[]', 'code', path).first();
+    await index.bind(2, '["*"]', 'code', path).first();
+    await index.bind(1, null, 'code', path).first();
+    await index.bind(1, '["*"]', 'code').first();
+    await index.bind(1, '["*"]', 'code', 1).first();
+    expect(sessions).toEqual([]);
+    expect(replica.sessions).toEqual([]);
+    await index.bind(...args).first();
+    expect(execute).toHaveBeenLastCalledWith(query, args);
+    await root.database.prepare(SqlRegistry.userStatement).bind('owner').first();
+    expect(sessions).toEqual(['default']);
+    expect(active()).toBe(1);
+    execute.mockRejectedValueOnce(new Error('failed read'));
+    await expect(index.bind(...args).first()).rejects.toThrow('failed read');
+    expect(active()).toBe(0);
+  });
+
+  it('does not reacquire a guard for nested index lookups even when every read slot is in use', async () => {
+    vi.useFakeTimers();
+    const { sql, sessions, active, execute } = server();
+    const root = sql.open('default', true);
+    const db = root.database;
+    const full = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    let entered = 0;
+    const guards = Array.from({ length: 4 }, (_, i) => sql.withResourceDatabase(db, async scoped => {
+      if (++entered === 4) full.resolve();
+      await gate.promise;
+      const args = [1, '["*"]', 'code', `projects/site-${i}/index.json`];
+      await scoped.prepare(VpsMutableObjects.indexLookup).bind(...args).first();
+      await db.prepare(VpsMutableObjects.indexLookup).bind(...args).first();
+    }));
+    await full.promise;
+    const queued = db.prepare(VpsMutableObjects.indexLookup).bind(1, '["*"]', 'code', 'projects/other/index.json').first();
+    // A fifth independent reader waits, while a writer can still acquire and commit.
+    await root.batch([{ sql: 'UPDATE state SET version = 2', params: [] }]);
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(execute).toHaveBeenLastCalledWith('COMMIT');
+    gate.resolve();
+    await Promise.all([...guards, queued]);
+    expect(execute).toHaveBeenCalledTimes(12);
+    expect(sessions).toHaveLength(5);
+    expect(active()).toBe(4);
+    await vi.advanceTimersByTimeAsync(36);
+    expect(active()).toBe(0);
+  });
+
   it('never waits for another read slot inside four simultaneous guards', async () => {
     const { sql, sessions, active } = server();
     const db = sql.open('default', true).database;

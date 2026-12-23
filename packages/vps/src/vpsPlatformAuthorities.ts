@@ -1,8 +1,4 @@
-import {
-  identityConsumerConfigOf,
-  identityConsumerOf,
-  identityVerifierOf,
-} from '@mosetta/auth-service';
+import { identityConsumerConfigOf, identityConsumerOf, identityVerifierOf } from '@mosetta/auth-service';
 import type { IIdentityConsumerEnv } from '@mosetta/auth-service';
 import { IdentityHostAccess } from '@mosetta/auth-service/consumer';
 import type { IProjectPurgePorts } from '@mosetta/host-platform';
@@ -19,8 +15,6 @@ import { providersFor } from '@mosetta/host-platform/platform';
 import {
   createPlatformInternalHttp,
   parseStoreTemplate,
-  personalPlatformConfigOf,
-  platformContentSourcePolicyOf,
   portablePlatformConfigOf,
   portablePlatformContentFor,
   portablePlatformControlAuthorityOf,
@@ -50,6 +44,7 @@ import type { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
 import { optStr, strOr } from './vpsEnvConfig';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
 import type { IVpsProviderStrings } from './vpsProviders';
+import { VpsSourceRules } from './vpsSourceRules';
 import { VpsPermissionIndexes } from './vpsPermissionIndexes';
 import { createVpsSitePortabilityFor } from './vpsSitePortability';
 
@@ -138,24 +133,29 @@ export class VpsPlatformAuthorities {
     )
   );
 
-  readonly personalConfigOf = (): ReturnType<typeof personalPlatformConfigOf> => personalPlatformConfigOf(
-    this.platformEnvOf(),
-    () => this.opts.db.strongRegistryDb,
+  private readonly sourceRules = new VpsSourceRules();
+
+  readonly personalConfigOf = (): ReturnType<VpsSourceRules['config']> => this.sourceRules.config(this.platformEnvOf(), () => this.opts.db.strongRegistryDb);
+
+  readonly contentSourcePolicyOf = (): IRootSourcePolicyPort | undefined => (
+    personalPlatformRuntimeOf(this.personalConfigOf())?.policies()
   );
 
-  readonly contentSourcePolicyOf = (): IRootSourcePolicyPort | undefined => platformContentSourcePolicyOf(
-    this.platformEnvOf(),
-    () => this.opts.db.strongRegistryDb,
-  );
-
-  authorityCtx(platform: IPortablePlatformConfig): Parameters<typeof portablePlatformProjectMemoryFor>[1] {
-    const { db, identityConsumerEnv, fetchImpl } = this.opts;
+  private accessCtx(platform: IPortablePlatformConfig): Parameters<typeof portablePlatformResourceReadConfig>[0] {
+    const { db, identityConsumerEnv } = this.opts;
     if (!db.strongRegistryDb) throw new IdentityError('IDENTITY_UNAVAILABLE');
     return {
       database: db.strongRegistryDb,
       platform,
       verifier: identityVerifierOf(identityConsumerEnv),
       ttlMs: identityConsumerConfigOf(identityConsumerEnv).ttlMs,
+    };
+  }
+
+  authorityCtx(platform: IPortablePlatformConfig): Parameters<typeof portablePlatformProjectMemoryFor>[1] {
+    const { db, fetchImpl } = this.opts;
+    return {
+      ...this.accessCtx(platform),
       sourcePolicy: this.contentSourcePolicyOf(),
       contentFetch: fetchImpl,
       internalDatabase: db.openInternalDatabase,
@@ -214,7 +214,7 @@ export class VpsPlatformAuthorities {
   };
 
   readonly resourceReadConfigOf = (): ReturnType<typeof portablePlatformResourceReadConfig> => ({
-    ...portablePlatformResourceReadConfig(this.authorityCtx(this.platformConfigOf())),
+    ...portablePlatformResourceReadConfig(this.accessCtx(this.platformConfigOf())),
     withReadDatabase: this.opts.db.withResourceDatabase,
     permissions: this.readPermissions,
     primaryReadLease: this.opts.db.withResourceDatabase !== undefined,

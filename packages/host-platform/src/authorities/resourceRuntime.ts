@@ -107,11 +107,15 @@ export async function rootResourceRuntime(
   if (source.project.status !== 'active' || !source.sourceKey) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const registry = new SqlRegistry(config.database);
   const sessions = new SqlIdentitySessions(config.database);
-  const materialized = new MaterializedProjectAuthorization(catalogues, registry, source.sourceKey, config.providers, config.permissions, Date.now, source);
+  const providers = config.providers(source.project);
+  // Only the very same source object in this phase can use these connectors.
+  // A generation retry loads its own storage and palette ownership from the primary.
+  const providersOf = (project: IProjectRecord) => project === source.project ? providers : config.providers(project);
+  const materialized = new MaterializedProjectAuthorization(catalogues, registry, source.sourceKey, providersOf, config.permissions, Date.now, source);
   const projects = (options.reuseMaterializedSnapshot || options.materializedSnapshotSlot)
     ? createReusableProjectSource(materialized, options.materializedSnapshotSlot ?? { current: null }, reuseHorizonMs)
     : materialized;
   const current = new CurrentProjectAccess(sessions, sessions, projects, Date.now, config.ttlMs);
   const authority = new FixedCredentialResourceAuthority(originalPass, config.verifier, current, options.metadataPermission, options.sourcePolicy).authority;
-  return { proof, source, registry, sessions, projects, current, authority, providers: config.providers(source.project) };
+  return { proof, source, registry, sessions, projects, current, authority, providers };
 }

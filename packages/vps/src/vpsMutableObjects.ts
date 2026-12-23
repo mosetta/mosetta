@@ -57,6 +57,11 @@ function matchTarget(url: URL, endpoint: string): [bucket: string, key: string] 
 
 /** Joins VPS' trusted store transport and public code reader to the same primary database. */
 export class VpsMutableObjects {
+  static readonly indexLookup = `SELECT CASE WHEN etag IS NOT NULL AND (? OR etag IN (SELECT value FROM json_each(?)))
+                  THEN NULL ELSE body END AS body, body IS NOT NULL AS present,
+             etag, content_type AS contentType, cache_control AS cacheControl
+      FROM vps_mutable_objects WHERE bucket = ? AND object_key = ?`;
+
   static readonly manifestLookup = `SELECT o.body, o.etag, o.content_type AS contentType, o.cache_control AS cacheControl,
               p.id AS projectId, h.revision AS headRevision, h.generation AS headGeneration
        FROM (SELECT 1) AS _one
@@ -149,12 +154,8 @@ export class VpsMutableObjects {
     const db = this.network.indexDatabase?.() ?? this.db;
     const condition = request.headers.get('if-none-match');
     const tags = condition?.split(',').map((value) => value.trim().replace(/^W\//, '')) ?? [];
-    const row = await db.prepare(`
-      SELECT CASE WHEN etag IS NOT NULL AND (? OR etag IN (SELECT value FROM json_each(?)))
-                  THEN NULL ELSE body END AS body, body IS NOT NULL AS present,
-             etag, content_type AS contentType, cache_control AS cacheControl
-      FROM vps_mutable_objects WHERE bucket = ? AND object_key = ?
-    `).bind(Number(condition === '*'), JSON.stringify(tags), bucket, key).first<IMutableObject & { present: number }>();
+    const row = await db.prepare(VpsMutableObjects.indexLookup)
+      .bind(Number(condition === '*'), JSON.stringify(tags), bucket, key).first<IMutableObject & { present: number }>();
     // An omitted body is distinct from a tombstone. Preserve If-Match precedence and the usual headers.
     if (row) {
       if (!row.present || row.body !== null) return mutableObjectResponse(row, request);

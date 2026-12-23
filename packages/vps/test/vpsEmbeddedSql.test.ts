@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VpsPermissionIndexes } from '../src/vpsPermissionIndexes';
+import { VpsMutableObjects } from '../src/vpsMutableObjects';
 import { SqlBrowserSessionStore } from '@mosetta/auth-service';
 import { VpsDatabaseRegistry } from '../src/vpsDatabaseRegistry';
 import { VpsEmbeddedSql } from '../src/vpsEmbeddedSql';
@@ -101,6 +102,42 @@ describe('embedded VPS registry and tenant databases', () => {
     await expect(run(db => db.prepare('SELECT * FROM local_state').all())).rejects.toThrow(/no such table/);
     await expect(run(db => db.batch([]))).rejects.toThrow(/Unexpected transaction/);
     await expect(run(db => db.prepare('SELECT revision FROM rights').first())).resolves.toEqual({ revision: 2 });
+  });
+
+  it('reuses a conditional index read lease without retaining the body or validators', async () => {
+    vi.useFakeTimers();
+    const { registry, server } = setup();
+    const db = registry.strongRegistryDb!;
+    const config = resolveVpsConfig({
+      S3_INTERNAL_ENDPOINT: 'http://garage:3900', S3_MUTABLE_OBJECTS_SQL: '1',
+      S3_ACCESS_KEY_ID: 'publisher', S3_SECRET_ACCESS_KEY: 'test',
+    });
+    const legacy = vi.fn(() => Promise.resolve(new Response(null, { status: 404 })));
+    const store = new VpsMutableObjects(config, db, { fetch: legacy, now: Date.now, indexDatabase: registry.indexDatabase });
+    await store.ready();
+    const key = 'projects/alpha/index.json';
+    const read = (headers: Record<string, string>) => store.publicIndex(key, new Request('https://code.test/' + key, { headers }), legacy);
+    const seed = (body: string | null, etag: string | null) => db.prepare('INSERT OR REPLACE INTO vps_mutable_objects VALUES (?,?,?,?,?,?)')
+      .bind(config.codeBucket, key, body === null ? null : new TextEncoder().encode(body), etag, 'application/json', 'no-cache').run();
+    await seed('old', '"v1"');
+    const handles = vi.mocked(server.database).mock.calls;
+    const baseline = handles.length;
+    expect(await (await read({}))?.text()).toBe('old');
+    expect(handles).toHaveLength(baseline);
+    const headers = { 'if-none-match': 'W/"v1"' };
+    expect((await read(headers))?.status).toBe(304);
+    expect(handles.slice(baseline)).toEqual([['default', { consistency: 'primary' }]]);
+    expect((await read({ ...headers, 'if-match': '"wrong"' }))?.status).toBe(412);
+    await seed('current', '"v2"');
+    const updated = await read(headers);
+    expect(updated?.status).toBe(200);
+    expect(updated?.headers.get('etag')).toBe('"v2"');
+    expect(await updated?.text()).toBe('current');
+    await seed(null, null);
+    expect((await read({ 'if-none-match': '*' }))?.status).toBe(404);
+    expect(handles).toHaveLength(baseline + 1);
+    expect(legacy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(36);
   });
 
   it('rechecks committed index changes and prevents TEMP leakage after a warm guard', async () => {

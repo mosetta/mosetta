@@ -190,6 +190,27 @@ function withPrimary(primary: SqlResourceReadGuard, fields: Partial<IResourceSto
 }
 
 describe('action-private resource store reads', () => {
+  it('builds connectors once per source, rebuilding after a generation change and again for the read', async () => {
+    const f = await fixture();
+    const providers = vi.fn(f.runtimeConfig.providers);
+    const config = { ...f.runtimeConfig, providers };
+    const snapshot = config.permissions.snapshot.bind(config.permissions);
+    vi.spyOn(config.permissions, 'snapshot').mockImplementationOnce(async (...args) => {
+      const source = await f.catalogue.source(f.projectId);
+      expect(await f.catalogue.invalidate(f.projectId, source.sourceGeneration)).toBe(true);
+      return snapshot(...args);
+    });
+    const props = await captureResourceRead(config, f.projectId, f.program.accessToken);
+    expect(providers).toHaveBeenCalledTimes(2);
+    const response = await resourceReadFetch(config, props, new Request('https://managed-store.internal/get', {
+      method: 'POST',
+      body: JSON.stringify({ providerKey: tileHostOf(f.grant.provider), key: '_workbench/pages.json', etag: null }),
+    }), f.fetchImpl);
+    expect(response.status).toBe(200);
+    expect(providers).toHaveBeenCalledTimes(3);
+    await response.body?.cancel();
+  });
+
   it('uses saved primary ownership and a finite signed program floor, synthesizing meta from SQLite with zero R2 meta fetches', async () => {
     const f = await fixture(); const cap = await f.capability();
     const response = await cap.get(COMMON_META);

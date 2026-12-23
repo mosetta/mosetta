@@ -3,6 +3,7 @@ import {
 } from '@mosetta/tenancy';
 import { VpsStorageError } from './errors';
 import type { IVpsEmbeddedSql } from './vpsEmbeddedSql';
+import { VpsMutableObjects } from './vpsMutableObjects';
 import { VpsPermissionIndexes } from './vpsPermissionIndexes';
 
 type THandle = ReturnType<IVpsEmbeddedSql['database']>;
@@ -32,6 +33,14 @@ interface ISeries {
 /** One exclusive scheduler slot. Only a sequence of known autocommit reads
  * can leave an idle session. No lease, callback or result crosses phases. */
 export class VpsGuardLease {
+  static isConditionalIndexRead(sql: string, args?: readonly unknown[]): boolean {
+    if (sql !== VpsMutableObjects.indexLookup || args?.length !== 4) return false;
+    const [wildcard, tags, bucket, key] = args;
+    // readIndex binds an empty array for an unconditional GET. Keep that full body read independent.
+    return (wildcard === 0 || wildcard === 1) && typeof tags === 'string' && tags !== '[]'
+      && typeof bucket === 'string' && typeof key === 'string';
+  }
+
   private current?: ISeries;
 
   constructor(private readonly database: () => THandle) {}
@@ -83,7 +92,7 @@ export class VpsGuardLease {
       if (signal?.aborted) throw new VpsStorageError('Registry session cancelled');
       const run = () => work({
         execute: async (sql, args) => {
-          if (!GUARD_READS.has(sql)) {
+          if (!GUARD_READS.has(sql) && !VpsGuardLease.isConditionalIndexRead(sql, args)) {
             pure = false;
             // An unrecognized statement must start on a clean connection,
             // including TEMP, last_insert_rowid() and transaction state.
