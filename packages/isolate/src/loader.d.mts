@@ -15,6 +15,8 @@ export interface ILoaderOptions extends IIsolatePoolOptions {
   };
   /** Stop admitting new work after this many invocations. Replace the process once idle. */
   readonly maxRequestsPerProcess?: number;
+  /** Workerd only. Bounded wait for a busy site with warmOverlap, 0 (default) to 120 ms. */
+  readonly siteWaitMs?: number;
   /** Global outbound requests per invocation. Scoped capabilities are accounted separately. */
   readonly maxSubrequests?: number;
   readonly onLimit?: (kind: 'cpu' | 'memory' | 'timeout' | 'subrequests', key: string) => void;

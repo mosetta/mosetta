@@ -29,10 +29,13 @@ function codeRecord(source) {
 
 export class WorkerdLoader extends Loader {
   #executable;
+  #waiting = [];
+  #siteWaitMs;
   slots = [];
   get engine() { return 'workerd'; }
   constructor(options = {}) {
     super(options);
+    this.#siteWaitMs = integer(options.siteWaitMs ?? 0, 0, 120);
     this.#executable = resolveExecutable(options.binary, options.sha256);
   }
   async ready() {
@@ -130,16 +133,53 @@ export class WorkerdLoader extends Loader {
     });
     return slot;
   }
+  // Pending callers have no factory, slot, code or capability reservation.
+  // A wake-up is only a hint. Recheck capacity after the continuation runs.
+  #waitForSite(site, signal, limit) {
+    if (this.#waiting.length >= 16 || this.#waiting.filter(row => row.site === site).length >= 4) return;
+    if (this.calls.size < this.perSite || [...this.calls].filter(call => call.site === site).length < this.perSite) return;
+    if (this.failures.get(site)?.until > Date.now()) return;
+    const { promise, resolve } = Promise.withResolvers();
+    const start = performance.now();
+    const finish = granted => {
+      const index = this.#waiting.indexOf(row);
+      if (index < 0) return;
+      this.#waiting.splice(index, 1);
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      resolve(granted ? start : null);
+    };
+    const cancel = () => finish(false);
+    const row = { site, wake: () => finish(true), cancel };
+    const timer = setTimeout(cancel, limit);
+    this.#waiting.push(row);
+    signal.addEventListener('abort', cancel, { once: true });
+    return promise;
+  }
   async invoke(name, factory, fresh, req, entry, props) {
     if (this.closed) throw Error('Loader disposed');
     req.signal.throwIfAborted();
-    const site = this.siteOf(name),
-      now = Date.now();
-    const denied = this.checkCapacity(site, now, req, name);
+    const site = this.siteOf(name);
+    let elapsed = 0, expired = false, policy;
+    if (this.#siteWaitMs && !fresh && this.calls.size >= this.perSite) {
+      policy = this.policy(site, name, req);
+      if (policy.warmOverlap === true && !policy.fresh) {
+        const limit = Math.min(this.#siteWaitMs, integer(policy.timeoutMs ?? this.timeoutMs, 10, 3600000));
+        const pending = this.#waitForSite(site, req.signal, limit);
+        if (pending) {
+          const start = await pending;
+          req.signal.throwIfAborted();
+          if (this.closed) throw Error('Loader disposed');
+          elapsed = start === null ? limit : Math.ceil(performance.now() - start);
+          expired = elapsed >= limit;
+        }
+      }
+    }
+    const denied = this.checkCapacity(site, Date.now(), req, name, expired);
     if (denied) return denied;
-    const policy = this.policy(site, name, req);
+    policy ??= this.policy(site, name, req);
     fresh ||= policy.fresh === true;
-    const timeoutMs = integer(policy.timeoutMs ?? this.timeoutMs, 10, 3600000);
+    const timeoutMs = integer(policy.timeoutMs ?? this.timeoutMs, 10, 3600000) - elapsed;
     const selected = this.acquire(name, fresh, policy, req);
     if (!selected) {
       this.stats.rejected++;
@@ -193,6 +233,7 @@ export class WorkerdLoader extends Loader {
       this.calls.delete(call);
       slot.active--;
       slot.used = Date.now();
+      this.#waiting.find(row => row.site === site)?.wake();
     };
     try {
       const [, source] = await timed(Promise.all([slot.ready, cached.source]), signal);
@@ -260,6 +301,7 @@ export class WorkerdLoader extends Loader {
   async dispose() {
     if (this.closing) return this.closing;
     this.closed = true;
+    for (const row of [...this.#waiting]) row.cancel();
     for (const call of this.calls) call.abort.abort();
     this.closing = Promise.all(
       this.slots.map(async (s) => {
