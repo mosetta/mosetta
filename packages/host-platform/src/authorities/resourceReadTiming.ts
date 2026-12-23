@@ -26,6 +26,7 @@ function sqlPhase(sql: string): string {
   if (sql.includes('JOIN project_resource_catalogues')) return 'sql.source';
   if (sql.includes('FROM project_access_versions')) return 'sql.roles';
   if (sql.includes('FROM identity_sessions')) return 'sql.session';
+  if (sql.includes('AS version_map') && sql.includes('AS draft_list')) return 'sql.list';
   if (sql.includes('FROM project_content_versions')) return 'sql.versions';
   if (sql.includes('FROM project_content_drafts')) return 'sql.drafts';
   if (sql.includes('FROM project_content_entities')) return 'sql.entities';

@@ -240,6 +240,7 @@ export type {
   IContentEntityRecord,
   IContentForkDraftInput,
   IContentHeadRecord,
+  IContentListItem,
   IContentPaletteOrigin,
   IContentManifestPublishInput,
   IContentMoveEntityInput,

@@ -246,7 +246,7 @@ describe('action-private resource store reads', () => {
     expect(await list(context)).toEqual(expected);
     expect(events.map(event => event.attrs.phase)).toEqual(expect.arrayContaining([
       'bind.admission', 'read.admission', 'bind.permissions', 'bind.sql.catalogueCheck', 'bind.sql.source', 'bind.sql.session', 'bind.sql.roles',
-      'read.permissions', 'read.sql.catalogueCheck', 'read.sql.entities', 'read.sql.versions', 'read.sql.drafts', 'read.sql.access',
+      'read.permissions', 'read.sql.catalogueCheck', 'read.sql.list', 'read.sql.access',
     ]));
     expect(events.every(e => e.name === 'workbench.action.phase' && e.stage === 'action' && e.attrs.actionName === 'listPages'
       && e.traceId === context.traceId && e.projectId === f.projectId && e.durationMs >= 0 && Number(e.attrs.offsetMs) >= 0)).toBe(true);
