@@ -1,3 +1,4 @@
+import { channel } from 'node:diagnostics_channel';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
@@ -97,4 +98,28 @@ test('slow calls and expired waits cannot block recursive requests or replay wor
   assert.equal(count, 12);
   await again.finish();
   assert.equal(await last, 13);
+});
+
+test('the queue distinguishes overflow, early release and expired waits', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const bus = channel('mosetta.vps.window');
+  const events = [];
+  const listen = item => events.push(item);
+  bus.subscribe(listen);
+  t.after(() => bus.unsubscribe(listen));
+  const run = requestWindow(env);
+  const { finish } = fill(run);
+  const extra = Array.from({ length: 33 }, () => run(navigation(), noop, noop));
+  t.mock.timers.tick(501);
+  await Promise.all(extra);
+  await finish();
+  const count = kind => events.filter(e => e.kind === kind).length;
+  assert.equal(count('overflow'), 1);
+  assert.equal(count('entered'), 16);
+  assert.equal(count('released'), 8);
+  assert.equal(count('expired'), 24);
+  for (const e of events) {
+    assert.deepEqual(Object.keys(e), ['kind', 'ms']);
+    assert(e.ms >= 0);
+  }
 });

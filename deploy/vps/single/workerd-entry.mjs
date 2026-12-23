@@ -230,7 +230,8 @@ async function main() {
   await starting;
   if (!stopping) {
     try {
-      stopProfile = installProfile(process.env, loader, { observeMs: 110_000 });
+      const observeMs = process.env.MOSETTA_VPS_LOCAL_PROFILE === 'queues' ? 260_000 : 110_000;
+      stopProfile = installProfile(process.env, loader, { observeMs });
     } catch {
       console.error('Local host diagnostics unavailable');
     }

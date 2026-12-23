@@ -1,3 +1,10 @@
+import { channel } from 'node:diagnostics_channel';
+
+const profile = channel('mosetta.vps.window');
+function record(kind, ms) {
+  if (profile.hasSubscribers) profile.publish({ kind, ms });
+}
+
 // Smooth bursts before credentials, SQL leases or worker slots are acquired.
 // This is not a quota. Overflow and expired waits take the original path with
 // its existing limits. A slow upload or a nested call cannot monopolize a turn.
@@ -68,7 +75,11 @@ export function requestWindow(env) {
 
   return async (request, handle, observe) => {
     const key = interactive(request, suffix);
-    if (!key || queued >= maxQueued) return handle(request);
+    if (!key) return handle(request);
+    if (queued >= maxQueued) {
+      record('overflow', 0);
+      return handle(request);
+    }
     const { signal } = request;
     signal.throwIfAborted();
     let elapsed = 0;
@@ -78,6 +89,7 @@ export function requestWindow(env) {
       elapsed = performance.now() - start;
       if (!acquired) {
         signal.throwIfAborted();
+        record('expired', elapsed);
         observe(elapsed);
         return handle(request);
       }
@@ -91,9 +103,14 @@ export function requestWindow(env) {
       held = false;
       release();
     };
-    const timer = setTimeout(done, maxWaitMs);
+    const start = profile.hasSubscribers ? performance.now() : undefined;
+    const timer = setTimeout(() => {
+      if (start !== undefined) record('released', performance.now() - start);
+      done();
+    }, maxWaitMs);
     try {
       signal.throwIfAborted();
+      record('entered', elapsed);
       observe(elapsed);
       return await handle(request);
     } finally {

@@ -13,9 +13,9 @@ const snapshot = () => ({
   workers: [{ pid: 123, active: 3, keys: 5, name: 'private' }],
 });
 
-function arm(t, loader) {
+function arm(t, loader, config = env) {
   const root = mkdtempSync(join(tmpdir(), 'profile-test-'));
-  const stop = installProfile(env, loader, { root, duration: 100, poll: 10 });
+  const stop = installProfile(config, loader, { root, duration: 100, poll: 10 });
   t.after(() => {
     stop();
     rmSync(root, { recursive: true, force: true });
@@ -96,4 +96,30 @@ test('queue sampling keeps numeric intervals only and removes diagnostics listen
   assert.equal(queues[0].metrics['wait.browser'].p50, 7);
   assert.equal(queues[0].metrics['slot.writer'].p95, 4);
   for (const bus of [statement, lookup, session]) assert.equal(bus.hasSubscribers, false);
+});
+
+test('counter-only captures never start the CPU profiler or keep request information', async t => {
+  const window = channel('mosetta.vps.window');
+  const worker = channel('mosetta.isolate.transport');
+  const { dir } = arm(t, { snapshot() {
+    window.publish({ kind: 'entered', ms: 37, url: 'https://private.invalid' });
+    worker.publish({ kind: 'inline', ms: 13, meta: 'private' });
+    worker.publish({ kind: 'separate', ms: 10 });
+    worker.publish({ kind: 'prepare', ms: .01 });
+    worker.publish({ kind: 'invalid', ms: 123 });
+    return snapshot();
+  } }, { MOSETTA_VPS_LOCAL_PROFILE: 'queues' });
+  const file = join(dir, 'summary.json');
+  for (let n = 0; n < 100 && !existsSync(file); n++) await delay(25);
+  const text = readFileSync(file, 'utf8');
+  assert.doesNotMatch(text, /private|invalid|https?:/);
+  const { queues, samples, elapsed, leaf, caller } = JSON.parse(text);
+  assert.deepEqual({ samples, elapsed, leaf, caller }, { samples: 0, elapsed: 0, leaf: {}, caller: {} });
+  const row = queues[0].metrics;
+  assert.equal(row['window.entered'].p95, 37);
+  assert.equal(row['worker.inline'].total, 13);
+  assert.equal(row['worker.separate'].n, 1);
+  assert.equal(row['worker.prepare'].p50, .01);
+  assert.equal(window.hasSubscribers, false);
+  assert.equal(worker.hasSubscribers, false);
 });

@@ -85,6 +85,8 @@ function observeQueues() {
   watch('mosetta.sql.statement', ['registry', 'registrySession', 'project', 'projectSession', 'projectCommit'], 'sql.');
   watch('mosetta.vps.lookup', ['browser', 'manifest', 'project'], 'wait.');
   watch('mosetta.vps.session', ['reader', 'writer'], 'slot.');
+  watch('mosetta.vps.window', ['entered', 'overflow', 'expired', 'released'], 'window.');
+  watch('mosetta.isolate.transport', ['prepare', 'inline', 'separate'], 'worker.');
   delayMonitor.enable();
   let prior = performance.eventLoopUtilization();
   const round = n => Math.round(n * 100) / 100;
@@ -111,8 +113,7 @@ function observeQueues() {
 }
 
 async function capture(loader, duration, observeMs, signal) {
-  const { Session } = await import('node:inspector/promises');
-  const session = new Session();
+  const session = duration ? new (await import('node:inspector/promises')).Session() : null;
   const points = [];
   const started = Date.now();
   const origin = performance.now();
@@ -128,20 +129,23 @@ async function capture(loader, duration, observeMs, signal) {
     points.push({ ms, active, warm, rotations,
       workers: workers.map(({ active, keys }) => ({ active, keys })) });
   }
-  session.connect();
+  session?.connect();
   try {
     queues = observeQueues();
-    await session.post('Profiler.enable');
-    await session.post('Profiler.setSamplingInterval', { interval: 2000 });
-    await session.post('Profiler.start');
-    const until = performance.now() + duration;
-    do {
-      collect();
-      await delay(Math.min(250, until - performance.now()), undefined, { signal });
-    } while (performance.now() < until);
-    const { profile } = await session.post('Profiler.stop');
-    const elapsed = Date.now() - started;
-    const counts = aggregate(profile);
+    let counts = { samples: 0, leaf: {}, caller: {} };
+    if (session) {
+      await session.post('Profiler.enable');
+      await session.post('Profiler.setSamplingInterval', { interval: 2000 });
+      await session.post('Profiler.start');
+      const until = performance.now() + duration;
+      do {
+        collect();
+        await delay(Math.min(250, until - performance.now()), undefined, { signal });
+      } while (performance.now() < until);
+      const { profile } = await session.post('Profiler.stop');
+      counts = aggregate(profile);
+    }
+    const elapsed = session ? Date.now() - started : 0;
     // The inspector is stopped before the higher-load portion of the run.
     while (performance.now() - origin < observeMs) {
       collect();
@@ -153,20 +157,21 @@ async function capture(loader, duration, observeMs, signal) {
     return { started, elapsed, observed, sha256, ...counts, points, queues: queues.series };
   } finally {
     queues?.close();
-    session.disconnect();
+    session?.disconnect();
   }
 }
 
 // One local, operator-triggered capture per host process. No debug socket.
 // The private directory lives in the container's temporary filesystem.
 export function installProfile(env, loader, { root = tmpdir(), duration = 20000, observeMs = duration, poll = 500 } = {}) {
-  if (env.MOSETTA_VPS_LOCAL_PROFILE !== '1') return;
+  const countersOnly = env.MOSETTA_VPS_LOCAL_PROFILE === 'queues';
+  if (!countersOnly && env.MOSETTA_VPS_LOCAL_PROFILE !== '1') return;
   const abort = new AbortController();
   const dir = mkdtempSync(join(root, 'mosetta-profile-'));
   const timer = setInterval(() => {
     if (!existsSync(join(dir, 'start'))) return;
     clearInterval(timer);
-    capture(loader, duration, observeMs, abort.signal).then(result => {
+    capture(loader, countersOnly ? 0 : duration, observeMs, abort.signal).then(result => {
       const path = join(dir, 'partial');
       writeFileSync(path, JSON.stringify(result), { mode: 0o600, flag: 'wx' });
       renameSync(path, join(dir, 'summary.json'));
