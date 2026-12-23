@@ -255,3 +255,79 @@ it('reports only the lookup class and separates queue wait from the operation du
     bus.unsubscribe(receive);
   }
 });
+
+describe('backlogged primary registry reads', () => {
+  it('submits four waiting keys in order without merging identical lookups or joining late arrivals', async () => {
+    vi.useFakeTimers();
+    const first = Promise.withResolvers<string>();
+    const submitted = Promise.withResolvers<void>();
+    const ack = Promise.withResolvers<string[]>();
+    const seen: string[] = [];
+    const queue = new VpsRegistryLookups<string>(run => run(
+      (_sql, [key]) => key === 'hold' ? first.promise : Promise.resolve('new-' + key),
+      items => {
+        seen.push(...items.map(({ key }) => key));
+        submitted.resolve();
+        return ack.promise;
+      },
+    ));
+    const submit = (value: string) => queue.execute('SELECT test', [value], 'browser');
+    const held = submit('hold');
+    const earlier = ['a', 'b', 'a', 'c'].map(submit);
+    first.resolve('initial');
+    await submitted.promise;
+    const afterRevocation = submit('a');
+    ack.resolve(['old-a', 'old-b', 'revoked-a', 'old-c']);
+    expect(await Promise.all([held, ...earlier, afterRevocation])).toEqual(['initial', 'old-a', 'old-b', 'revoked-a', 'old-c', 'new-a']);
+    expect(seen).toEqual(['a', 'b', 'a', 'c']);
+    await vi.advanceTimersByTimeAsync(51);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('settles each result once and discards the lease after a failed read', async () => {
+    vi.useFakeTimers();
+    const gate = Promise.withResolvers<void>();
+    let leases = 0;
+    const read = vi.fn((_sql: string, [key]: readonly string[]) => Promise.resolve(key));
+    const group = vi.fn(() => Promise.resolve(['a', null, 'c', 'd']));
+    const queue = new VpsRegistryLookups<string>(async run => {
+      leases++;
+      await gate.promise;
+      return run(read, group);
+    });
+    const results = ['a', 'b', 'c', 'd', 'e'].map(key => queue.execute('SELECT test', [key]).catch(() => 'failed'));
+    gate.resolve();
+    expect(await Promise.all(results)).toEqual(['a', 'failed', 'c', 'd', 'e']);
+    expect(group).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(leases).toBe(2);
+    await vi.advanceTimersByTimeAsync(51);
+  });
+
+  it('never groups across a manifest or starts an expired group', async () => {
+    vi.useFakeTimers();
+    const gate = Promise.withResolvers<void>();
+    const group = vi.fn(() => Promise.resolve([]));
+    const queue = new VpsRegistryLookups<string>(async run => {
+      await gate.promise;
+      return run((_sql, [key]) => Promise.resolve(key), group);
+    });
+    const first = ['browser', 'manifest', 'browser', 'project'] as const;
+    const pending = first.map(kind => queue.execute('SELECT test', [kind], kind));
+    gate.resolve();
+    expect(await Promise.all(pending)).toEqual(first);
+    await vi.advanceTimersByTimeAsync(51);
+    const slow = Promise.withResolvers<void>();
+    const read = vi.fn(() => Promise.resolve('late'));
+    const stalled = new VpsRegistryLookups<string>(async run => {
+      await slow.promise;
+      return run(read, group);
+    });
+    const waiting = Promise.allSettled(first.map(kind => stalled.execute('SELECT test', [kind])));
+    await vi.advanceTimersByTimeAsync(2001);
+    slow.resolve();
+    expect((await waiting).every(item => item.status === 'rejected')).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    expect(group).not.toHaveBeenCalled();
+  });
+});

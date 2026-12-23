@@ -120,6 +120,7 @@ Value sql_init(Env env, Value exports) {
         { "start", NULL, start, NULL, NULL, NULL, napi_default, NULL },
         { "stop", NULL, stop, NULL, NULL, NULL, napi_default, NULL },
         { "create", NULL, create_db, NULL, NULL, NULL, napi_default, NULL },
+        { "registryReads", NULL, registry_reads, NULL, NULL, NULL, napi_default, NULL },
         { "query", NULL, query, NULL, NULL, NULL, napi_default, NULL },
         { "release", NULL, release, NULL, NULL, NULL, napi_default, NULL },
     };

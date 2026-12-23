@@ -44,6 +44,22 @@ async function useSession(binding, name, slot, callback, strong, owner) {
       if (!open || owner.closing()) throw new Error('SQL session closed');
       return scope.run(owner.pending, work);
     },
+    // Internal to the VPS registry. Older native modules, SQLite, project
+    // namespaces and replicas continue to use individual execute calls.
+    ...(owner.primary && name === 'default' && typeof binding.registryReads === 'function' ? {
+      async registryReads(items) {
+        if (!open) throw new Error('SQL session closed');
+        if (active) throw new Error('Await the previous SQL statement before starting another');
+        const start = profile.hasSubscribers ? performance.now() : undefined;
+        try {
+          active = binding.registryReads(slot, items);
+          return await active;
+        } finally {
+          active = undefined;
+          if (start !== undefined) profile.publish({ kind: 'registryGroup', ms: performance.now() - start });
+        }
+      },
+    } : {}),
     async execute(sql, args = []) {
       if (!open) throw new Error('SQL session closed');
       if (active) throw new Error('Await the previous SQL statement before starting another');
@@ -114,7 +130,7 @@ function server({ binding, port, primaryPort, engine }) {
   const pending = new Set();
   const creating = new Set();
   let closing;
-  const owner = { free, pending, closing: () => Boolean(closing) };
+  const owner = { free, pending, primary: primaryPort === 0, closing: () => Boolean(closing) };
 
   function submit(operation) {
     if (closing) return Promise.reject(new Error('SQL server closed'));

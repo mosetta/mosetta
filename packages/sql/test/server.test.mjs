@@ -189,3 +189,46 @@ test('optional timing separates database operations without disclosing query tex
     await server.close();
   }
 });
+
+native('dispatches independent primary reads with fresh state and isolated errors', async t => {
+  const server = await createServer({ path: await directory(t) });
+  const bus = channel('mosetta.sql.statement');
+  const counts = [];
+  const listener = event => counts.push(event);
+  try {
+    const db = server.database('default');
+    await db.execute('CREATE TABLE slots (id TEXT PRIMARY KEY, value TEXT)');
+    await db.execute("INSERT INTO slots VALUES ('a','alice'),('b','bob')");
+    const items = ['a', 'b', 'missing', 'a'].map(key => ({ sql: 'SELECT value FROM slots WHERE id = ?', key }));
+    await server.database('project').withSession(async session => assert.equal(session.registryReads, undefined));
+    let closed;
+    await db.withSession(async session => {
+      if (!session.registryReads) {
+        assert.deepEqual((await session.execute(items[0].sql, ['a'])).rows, [['alice']]);
+        return;
+      }
+      closed = session;
+      for (const bad of [items.slice(1), [...items,items[0]], [...items.slice(1),{sql:'DELETE FROM slots',key:'a'}],
+        [...items.slice(1),{sql:'SELECT ?; DELETE FROM slots',key:'x'}], [...items.slice(1),{sql:'SELECT ?',key:1}]]) {
+        await assert.rejects(session.registryReads(bad), /Invalid registry/);
+      }
+      bus.subscribe(listener);
+      const pending = session.registryReads(items);
+      await assert.rejects(session.execute('SELECT 1'), /previous/);
+      const out = await pending;
+      bus.unsubscribe(listener);
+      assert.equal(counts.length, 1);
+      assert.deepEqual(Object.keys(counts[0]).sort(), ['kind', 'ms']);
+      assert.equal(counts[0].kind, 'registryGroup');
+      assert.deepEqual(out.map(x => x.rows), [[['alice']], [['bob']], [], [['alice']]]);
+      assert.notEqual(out[0].rows, out[3].rows);
+      await db.execute("DELETE FROM slots WHERE id = 'a'");
+      const mixed = await session.registryReads([items[0], {sql:'SELECT * FROM missing_table WHERE id = ?',key:'bad'}, items[1], items[3]]);
+      assert.deepEqual(mixed.map(x => x?.rows ?? null), [[], null, [['bob']], []]);
+    });
+    if (closed) await assert.rejects(closed.registryReads(items), /session closed/);
+  } finally {
+    bus.unsubscribe(listener);
+    await server.close();
+  }
+});
