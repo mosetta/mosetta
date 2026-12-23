@@ -17,7 +17,7 @@ export function summarize(samples) {
   const nodes = new Map();
   const times = [];
   const dbTimes = [];
-  const phases = { gate: [], admission: [], render: [] };
+  const phases = { vpsQueue: [], gate: [], admission: [], render: [] };
   let requests = 0;
   let verifiedRequests = 0;
   let invalidResults = 0;
@@ -108,7 +108,7 @@ const counts = (map) => Object.entries(map).map(([id, n]) => `${id} × ${n}`).jo
 function rowsForStage(stage) {
   const row = (project, id, s) => [
     stage.name, project, id, s.count, s.ok, s.errors, s.invalidResults, s.workerBusy, s.requests,
-    fmt(s.p50), fmt(s.p95), fmt(s.p99), fmt(s.max), fmt(s.db.p95), fmt(s.phaseP95.gate), fmt(s.phaseP95.admission), fmt(s.phaseP95.render), counts(s.byStatus), counts(s.nodes),
+    fmt(s.p50), fmt(s.p95), fmt(s.p99), fmt(s.max), fmt(s.db.p95), fmt(s.phaseP95.vpsQueue), fmt(s.phaseP95.gate), fmt(s.phaseP95.admission), fmt(s.phaseP95.render), counts(s.byStatus), counts(s.nodes),
   ];
   return [
     row('All', 'All', stage.summary),
@@ -134,7 +134,7 @@ function tables(stages) {
       stages.map(({ name, generator: g }) => [name, ...[g.cpu, g.lagP95, g.lagMax, g.rssMb, g.concurrencyLimit,
         g.windowSeconds, g.completedInWindow, g.windowGoodput].map(fmt)])],
     ['Operations and latency in milliseconds',
-      ['Stage', 'Project', 'Case', 'Started', 'OK', 'Errors', 'Invalid 2xx', 'Worker busy', 'HTTP calls', 'p50', 'p95', 'p99', 'Max', 'DB p95', 'Gate p95', 'Admission p95', 'Render p95', 'Status', 'Node'],
+      ['Stage', 'Project', 'Case', 'Started', 'OK', 'Errors', 'Invalid 2xx', 'Worker busy', 'HTTP calls', 'p50', 'p95', 'p99', 'Max', 'DB p95', 'Host queue p95', 'Gate p95', 'Admission p95', 'Render p95', 'Status', 'Node'],
       stages.flatMap(rowsForStage)],
     ['CPU by thread group (100% per core)',
       ['Stage', 'Mean Node main', 'Peak Node main', 'Mean workerd', 'Peak workerd thread', 'Mean Tokio + libuv', 'Peak Tokio + libuv', 'Mean Tokio', 'Mean libuv', 'Mean SQL thread'],

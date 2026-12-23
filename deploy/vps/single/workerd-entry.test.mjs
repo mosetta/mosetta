@@ -435,3 +435,40 @@ test('overlapping copies isolate projects and versions and retire interrupted in
   assert.equal(pool.activeCapabilityCount, 0);
   assert.equal(pool.snapshot().active, 0);
 });
+
+test('the public window reports queue time and never intercepts cluster calls or replays a write', async t => {
+  const loader = fakeLoader();
+  const calls = [];
+  const cluster = [];
+  const app = await startWorkerdHost({ ...env, MOSETTA_CLUSTER_ROLE: 'primary', MOSETTA_VPS_REQUEST_WINDOW: '1' },
+    loader, {
+      port: 0, clusterPort: 0,
+      createHandler: (_, runtime) => Object.assign(async req => {
+        calls.push(await req.text());
+        return new Response('saved', { headers: { 'server-timing': 'render;dur=5' } });
+      }, {
+        clusterFetch: async req => {
+          cluster.push(await req.text());
+          return new Response('private');
+        },
+        internalFetch: runtime.fetchImpl, dispose: () => runtime.loader.dispose(),
+      }),
+    });
+  t.after(() => app.close());
+  async function send(server) {
+    const req = request({
+      host: '127.0.0.1', port: server.address().port, method: 'POST', path: '/api/server-action/test',
+      headers: { host: 'project.sites.invalid', 'content-length': '5' },
+    });
+    const response = once(req, 'response');
+    req.end('order');
+    const [res] = await response;
+    const chunks = [];
+    for await (const chunk of res) chunks.push(chunk);
+    return [res.headers['server-timing'], Buffer.concat(chunks).toString()];
+  }
+  assert.deepEqual(await send(app.server), ['render;dur=5, vpsQueue;dur=0', 'saved']);
+  assert.deepEqual(await send(app.cluster), [undefined, 'private']);
+  assert.deepEqual(calls, ['order']);
+  assert.deepEqual(cluster, ['order']);
+});

@@ -1,3 +1,4 @@
+import { requestWindow } from './request-window.mjs';
 import { installProfile } from './host-profile.mjs';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
@@ -47,7 +48,7 @@ function fail(res, status) {
   res.end(status === 400 ? 'Bad Request' : 'Internal Server Error');
 }
 
-async function serveRequest(handler, req, res) {
+async function serveRequest(handler, req, res, schedule) {
   const controller = new AbortController();
   const disconnect = () => controller.abort();
   req.once('error', disconnect);
@@ -60,7 +61,10 @@ async function serveRequest(handler, req, res) {
   }
   let response;
   try {
-    response = await handler(request);
+    let waited;
+    response = schedule
+      ? await schedule(request, handler, ms => { waited = Math.round(ms); })
+      : await handler(request);
     if (controller.signal.aborted || res.destroyed) {
       await response.body?.cancel();
       return;
@@ -69,6 +73,7 @@ async function serveRequest(handler, req, res) {
     for (const [name, value] of headers) {
       if (name !== 'set-cookie') res.setHeader(name, value);
     }
+    if (waited !== undefined) res.appendHeader('server-timing', 'vpsQueue;dur=' + waited);
     const cookies = headers.getSetCookie();
     if (cookies.length) res.setHeader('set-cookie', cookies);
     res.statusCode = response.status;
@@ -90,6 +95,7 @@ async function serveRequest(handler, req, res) {
 export async function startWorkerdHost(env, loader, {
   port = 9000, clusterPort = 9091, publicFetch, createHandler = createVpsHostHandler, drainMs = 10_000,
 } = {}) {
+  let schedule;
   const previousFetch = globalThis.fetch;
   const pending = new Set();
   const waitUntil = work => {
@@ -105,7 +111,7 @@ export async function startWorkerdHost(env, loader, {
   // Let Caddy (2-minute idle pool) retire sockets first. A POST on a stale
   // upstream connection can fail with EOF and cannot safely be replayed.
   const server = createServer({ keepAliveTimeout: 135_000 }, (req, res) => {
-    waitUntil(serveRequest(handler, req, res));
+    waitUntil(serveRequest(handler, req, res, schedule));
   });
   let stopping;
   function close() {
@@ -141,6 +147,7 @@ export async function startWorkerdHost(env, loader, {
     })();
   }
   try {
+    schedule = requestWindow(env);
     if (env.MOSETTA_STORAGE_ROOT) {
       // Refuse to silently initialize a missing or unverified production volume.
       const ready = ['.sealed.json', '.objects.sqlite'].every(name => {

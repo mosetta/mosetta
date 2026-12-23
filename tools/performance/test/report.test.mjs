@@ -115,9 +115,9 @@ test('reports generator measurements separately from drain and leaves missing me
 
 test('quantiles include both HTTP legs of a successful order, overload is labelled separately', () => {
   const stats = summarize([
-    { ...sample, serverTiming: 'render;dur=5, gate;dur=9, render;dur=12' },
+    { ...sample, serverTiming: 'vpsQueue;dur=4, render;dur=5, gate;dur=9, vpsQueue;dur=0, render;dur=12' },
     { ...sample, status: 503, ok: false, workerBusy: true },
   ]);
-  assert.deepEqual(stats.phaseP95, { gate: 9, render: 17, admission: null });
+  assert.deepEqual(stats.phaseP95, { vpsQueue: 4, gate: 9, render: 17, admission: null });
   assert.equal(stats.workerBusy, 1);
 });
