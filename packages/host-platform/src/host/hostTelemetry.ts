@@ -2,6 +2,7 @@ import type { IFactoryTelemetry } from '@mosetta/server/factoryGate';
 import { EXPERIMENTS_ATTR, EXPERIMENTS_PREVIEW_ATTR, RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import { HttpTelemetrySink } from '@mosetta/telemetry-core/http';
 import { TelemetryTokenService } from '@mosetta/telemetry-core/token';
+import { flushHostTrace, groupHostTraces } from './traceDelivery';
 import { HOST_PROJECT } from './hostConfigTypes';
 import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
 
@@ -54,6 +55,7 @@ export function hostTelemetryOf(env: ITelemetryEnv, options: { readonly flushInt
   let sink = sinkCache.get(cacheKey);
   if (!sink) {
     sink = new HttpTelemetrySink({ ingestUrl, secret, flushIntervalMs: options.flushIntervalMs ?? 0 });
+    groupHostTraces(sink, options.flushIntervalMs ?? 0);
     sinkCache.set(cacheKey, sink);
   }
   return { sink, tokenSecret: secret };
@@ -115,7 +117,7 @@ export async function startHostRequestTrace(
   const publish = (send: () => void): void => {
     try {
       send();
-      const flushed = telemetryHost.sink.flush?.();
+      const flushed = flushHostTrace(telemetryHost.sink);
       if (flushed) options.waitUntil?.(flushed.catch(() => undefined));
     } catch {
       // safe: neither isolate delivery nor finalizing the request may affect the response.

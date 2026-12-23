@@ -14,6 +14,7 @@ import {
 import { isEditingSurface } from './gateKeeper';
 import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
 import { asShared } from './hostPreviewDoors';
+import { flushHostTrace } from './traceDelivery';
 import { runnerPhases, workerDecision } from './hostTelemetry';
 import type { IHostRequestTraceSession } from './hostTelemetry';
 
@@ -133,7 +134,7 @@ export class HostActionTrace {
         durationMs: Math.max(0, Date.now() - this.trace.startedAt), statusCode: response.status,
       });
       this.trace.finish(this.telemetry.sink);
-      const flushed = this.telemetry.sink.flush?.().catch(() => undefined);
+      const flushed = flushHostTrace(this.telemetry.sink)?.catch(() => undefined);
       if (flushed) waitUntil?.(flushed);
       const headers = new Headers(response.headers);
       headers.set(TRACE_ID_HEADER, this.trace.traceId);
@@ -188,7 +189,7 @@ export class HostWorkbenchTrace {
         level,
       });
       this.trace.finish(this.telemetry.sink);
-      const flushed = this.telemetry.sink.flush?.().catch(() => undefined);
+      const flushed = flushHostTrace(this.telemetry.sink)?.catch(() => undefined);
       if (flushed) waitUntil?.(flushed);
       if (response.headers.get(TRACE_ID_HEADER) === this.trace.traceId) return response;
       const headers = new Headers(response.headers);
