@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SqlBrowserSessionStore } from '@mosetta/auth-service';
 import { SqlIdentitySessions, SqlResourceReadGuard } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { VpsEmbeddedSql } from '../src/vpsEmbeddedSql';
@@ -69,6 +70,30 @@ describe('exclusive guard sessions', () => {
     expect(active()).toBe(0);
     expect(await run(read)).toEqual({ n: 2 });
     await vi.runAllTimersAsync();
+  });
+
+  it('alternates host lookups and guards without carrying callers, failures or untrusted state', async () => {
+    vi.useFakeTimers();
+    const { run, sql, calls, active } = setup();
+    const db = sql.open('default').database;
+    const lookup = SqlBrowserSessionStore.lookupStatement;
+    const send = (key: string) => context.run(key, () => db.prepare(lookup).bind(key).first());
+    await send('browser');
+    await vi.advanceTimersByTimeAsync(0);
+    await context.run('guard', () => run(read));
+    await send('next');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual([[1, 'browser', 'default'], [1, 'guard', 'default'], [1, 'next', 'default']]);
+    await run(scoped => scoped.prepare(lookup).bind(42).first());
+    expect(calls.at(-1)?.[0]).toBe(2);
+    expect(active()).toBe(0);
+    await expect(send('error')).rejects.toThrow('sql error');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(active()).toBe(0);
+    expect(await run(read)).toEqual({ n: 4 });
+    await vi.advanceTimersByTimeAsync(36);
+    expect(active()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('retains the session only for exact, trusted browser and ownership reads', async () => {

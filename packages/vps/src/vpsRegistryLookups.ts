@@ -6,7 +6,6 @@ const profile = channel('mosetta.vps.lookup');
 type TLookupKind = 'browser' | 'manifest' | 'permission' | 'project';
 const MAX_LOOKUPS = 64;
 const MAX_WAIT_MS = 2_000;
-const MAX_IDLE_MS = 50;
 const MAX_SERIES_MS = 250;
 const BURST_BACKLOG = 4;
 const BURST_AGE_MS = 32;
@@ -34,8 +33,6 @@ export class VpsRegistryLookups<T> {
 
   private assisting = false;
 
-  private wake?: () => void;
-
   private yieldRequested = false;
 
   constructor(
@@ -46,7 +43,6 @@ export class VpsRegistryLookups<T> {
   /** Give the last slot back to a waiting guard as soon as the current statement settles. */
   yieldSlot(): void {
     this.yieldRequested = true;
-    this.wake?.();
   }
 
   execute(sql: string, params: readonly string[], kind: TLookupKind = 'project'): Promise<T> {
@@ -66,7 +62,6 @@ export class VpsRegistryLookups<T> {
     this.queue.push(job);
     if (!this.active) void this.start();
     else {
-      this.wake?.();
       if (!this.assisting && this.queue.length >= BURST_BACKLOG && !this.yieldRequested
         && job.created - this.queue[0].created >= BURST_AGE_MS && this.spareAvailable?.()) {
         void this.assist();
@@ -114,15 +109,8 @@ export class VpsRegistryLookups<T> {
     const end = performance.now() + MAX_SERIES_MS;
     for (let i = 0; i < MAX_LOOKUPS && performance.now() < end; i++) {
       if (assisting && !this.needsAssistance()) return;
-      if (!this.queue.length) {
-        const idle = Promise.withResolvers<void>();
-        this.wake = idle.resolve;
-        const timer = setTimeout(this.wake, MAX_IDLE_MS);
-        await idle.promise;
-        clearTimeout(timer);
-        this.wake = undefined;
-        if (this.yieldRequested || performance.now() >= end) return;
-      }
+      // Release the scheduler slot as soon as the queue drains. The
+      // connection's only idle timer belongs to the shared guard lease.
       const job = this.queue.shift();
       if (!job) return;
       clearTimeout(job.timer);

@@ -1,3 +1,4 @@
+import { SqlBrowserSessionStore } from '@mosetta/auth-service';
 import {
   SqlContentManifest, SqlIdentitySessions, SqlProjectResourceCatalogues, SqlProjectRoleStore, SqlRegistry, SqlResourceReadGuard,
 } from '@mosetta/tenancy';
@@ -10,6 +11,10 @@ type THandle = ReturnType<IVpsEmbeddedSql['database']>;
 type TSession = Pick<THandle, 'execute'> & {
   runScoped?<T>(work: () => Promise<T>): Promise<T>;
 };
+
+const HOST_READS = new Map([...SqlRegistry.lookupStatements, SqlBrowserSessionStore.lookupStatement].map(sql => [sql, 1]));
+HOST_READS.set(VpsMutableObjects.manifestLookup, 6);
+HOST_READS.set(VpsPermissionIndexes.matchStatement, 1);
 
 const GUARD_READS = new Set([
   SqlIdentitySessions.sessionStatement, SqlIdentitySessions.familyStatement, SqlProjectRoleStore.snapshotStatement, SqlRegistry.userStatement,
@@ -34,6 +39,10 @@ interface ISeries {
 /** One exclusive scheduler slot. Only a sequence of known autocommit reads
  * can leave an idle session. No lease, callback or result crosses phases. */
 export class VpsGuardLease {
+  static isHostRead(sql: string, args: readonly unknown[] | undefined): args is readonly string[] {
+    return args !== undefined && HOST_READS.get(sql) === args.length && args.every(value => typeof value === 'string');
+  }
+
   static isConditionalIndexRead(sql: string, args?: readonly unknown[]): boolean {
     if (sql !== VpsMutableObjects.indexLookup || args?.length !== 4) return false;
     const [wildcard, tags, bucket, key] = args;
@@ -93,7 +102,8 @@ export class VpsGuardLease {
       if (signal?.aborted) throw new VpsStorageError('Registry session cancelled');
       const run = () => work({
         execute: async (sql, args) => {
-          if (!GUARD_READS.has(sql) && !VpsGuardLease.isConditionalIndexRead(sql, args)) {
+          if (!GUARD_READS.has(sql) && !VpsGuardLease.isConditionalIndexRead(sql, args)
+            && !VpsGuardLease.isHostRead(sql, args)) {
             pure = false;
             // An unrecognized statement must start on a clean connection,
             // including TEMP, last_insert_rowid() and transaction state.

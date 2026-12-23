@@ -187,15 +187,20 @@ describe('short primary registry lookup series', () => {
     await vi.advanceTimersByTimeAsync(51);
   });
 
-  it('surrenders an idle lookup slot immediately when the fourth guard needs it', async () => {
+  it('hands an idle lookup connection to the next guard and leaves all four slots available', async () => {
     vi.useFakeTimers();
     const { sql, active } = server();
     const strong = sql.open('default', true).database;
     await strong.prepare(SqlBrowserSessionStore.lookupStatement).bind('id').first();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(active()).toBe(1);
     const wait = Promise.withResolvers<void>();
     const readers = Array.from({ length: 3 }, () => sql.withResourceDatabase(strong, () => wait.promise));
-    expect(active()).toBe(4);
-    await expect(sql.withResourceDatabase(strong, () => Promise.resolve(42))).resolves.toBe(42);
+    expect(active()).toBe(3);
+    await expect(sql.withResourceDatabase(strong, () => {
+      expect(active()).toBe(4);
+      return Promise.resolve(42);
+    })).resolves.toBe(42);
     expect(active()).toBe(3);
     wait.resolve();
     await Promise.all(readers);

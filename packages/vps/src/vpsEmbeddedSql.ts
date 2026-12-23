@@ -14,10 +14,6 @@ import { VpsPermissionIndexes } from './vpsPermissionIndexes';
 import { VpsGuardLease } from './vpsGuardLease';
 import { READ_LIMIT, VpsSqlSessions } from './vpsSqlSessions';
 
-const HOST_READS = new Map([...SqlRegistry.lookupStatements, SqlBrowserSessionStore.lookupStatement].map(sql => [sql, 1]));
-HOST_READS.set(VpsMutableObjects.manifestLookup, 6);
-HOST_READS.set(VpsPermissionIndexes.matchStatement, 1);
-
 type TValue = null | string | number | bigint | Uint8Array;
 
 interface IResult {
@@ -172,7 +168,7 @@ class VpsEmbeddedRpc implements IDatabaseRpc {
       return result(await reads.guard(sql, params));
     }
     const pool = reads?.pool;
-    if (pool && HOST_READS.get(sql) === params.length && params.every(value => typeof value === 'string')) {
+    if (pool && VpsGuardLease.isHostRead(sql, params)) {
       const kind = sql === SqlBrowserSessionStore.lookupStatement ? 'browser'
         : sql === VpsPermissionIndexes.matchStatement ? 'permission'
           : sql === VpsMutableObjects.manifestLookup ? 'manifest' : 'project';
@@ -239,11 +235,12 @@ export class VpsEmbeddedSql {
 
   constructor(private readonly server: IVpsEmbeddedSql) {
     if (server.role === 'primary') {
-      const pool = new VpsRegistryLookups<IResult>(run => this.independent(undefined, () => (
-        server.database('default', { consistency: 'primary' }).withSession(session => (
-          run((sql, params) => session.execute(sql, params))
-        ))
-      )), () => !this.sessions.readCapacityReached);
+      // A lookup series and a resource guard may alternate on one clean
+      // connection. The scheduler still leases each phase exclusively.
+      const pool = new VpsRegistryLookups<IResult>(
+        run => this.lease(session => run((sql, params) => session.execute(sql, params))),
+        () => !this.sessions.readCapacityReached,
+      );
       this.registryReads = { pool, guard: (sql, params) => this.lease(session => session.execute(sql, params)) };
     }
   }
