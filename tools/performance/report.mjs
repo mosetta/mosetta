@@ -19,6 +19,7 @@ export function summarize(samples) {
   const dbTimes = [];
   const phases = { gate: [], admission: [], render: [] };
   let requests = 0;
+  let verifiedRequests = 0;
   let invalidResults = 0;
   let workerBusy = 0;
   for (const sample of samples) {
@@ -27,8 +28,10 @@ export function summarize(samples) {
     byStatus[status] = (byStatus[status] ?? 0) + 1;
     const node = /(?:^|,)\s*node;(?:dur=[\d.]+;)?desc="([a-z0-9._-]{1,48})"/i.exec(sample.serverTiming)?.[1] ?? 'unknown';
     nodes.set(node, (nodes.get(node) ?? 0) + 1);
-    requests += valid(sample.requests) ? sample.requests : 1;
+    const calls = Number.isSafeInteger(sample.requests) && sample.requests > 0 ? sample.requests : 1;
+    requests += calls;
     if (sample.ok && valid(sample.ms)) {
+      verifiedRequests += calls;
       times.push(sample.ms);
       // A checked order has two HTTP legs. Sum like phases within the operation.
       for (const key of Object.keys(phases)) {
@@ -43,7 +46,7 @@ export function summarize(samples) {
   const errors = count - ok;
   return {
     phaseP95: Object.fromEntries(Object.entries(phases).map(([key, values]) => [key, distribution(values).p95])),
-    count, ok, errors, errorRate: rate(errors, count), workerBusy, invalidResults, requests,
+    count, ok, errors, errorRate: rate(errors, count), workerBusy, invalidResults, requests, verifiedRequests,
     ...distribution(times), db: { count: dbTimes.length, ...distribution(dbTimes) }, byStatus, nodes: Object.fromEntries(nodes),
   };
 }
@@ -61,6 +64,10 @@ function hostSummary(host = []) {
   };
   const mean = (...xs) => xs.reduce((sum, n) => sum + n, 0) / xs.length;
   return {
+    ...(host.some(item => valid(item.steal)) ? {
+      avgSteal: aggregate('steal', mean), avgIoWait: aggregate('ioWait', mean),
+      avgTokio: aggregate('tokioCpu', mean), avgUv: aggregate('uvCpu', mean), avgSql: aggregate('sqlCpu', mean),
+    } : {}),
     avgMain: aggregate('mainCpu', mean), peakMain: aggregate('mainCpu'),
     avgNative: aggregate('nativeCpu', mean), peakNative: aggregate('nativeCpu'),
     avgWorker: aggregate('workerCpu', mean), peakWorkerThread: aggregate('hottestWorker'),
@@ -74,6 +81,7 @@ function hostSummary(host = []) {
 function generatorSummary(generator) {
   const keys = ['cpu', 'lagP95', 'lagMax', 'rssMb', 'concurrencyLimit', 'completedInWindow', 'windowSeconds'];
   const result = Object.fromEntries(keys.map((key) => [key, valid(generator?.[key]) ? generator[key] : null]));
+  if (valid(generator?.verifiedInWindow)) result.verifiedInWindow = generator.verifiedInWindow;
   result.windowGoodput = result.completedInWindow === null ? null : rate(result.completedInWindow, result.windowSeconds);
   return result;
 }
@@ -86,6 +94,8 @@ function stageSummary({ name, seconds, target, scheduled, dropped, peakActive, e
     name: label(name), seconds, target, scheduled, dropped, peakActive, elapsed, sustainable,
     generator: load, startedPerSecond: rate(summary.count, load.windowSeconds ?? seconds), goodput: rate(summary.ok, elapsed),
     requestsPerSecond: rate(summary.requests, elapsed),
+    verifiedHttpPerSecond: rate(summary.verifiedRequests, elapsed),
+    verifiedWindowPerSecond: valid(generator?.verifiedInWindow) ? rate(generator.verifiedInWindow, load.windowSeconds) : null,
     host: hostSummary(host), summary, byProject: byGroup(samples, 'project'), byCase: byGroup(samples, 'caseId'),
     byProjectCase: Object.fromEntries(Object.entries(Object.groupBy(samples, (s) => label(s.project)))
       .map(([project, group]) => [project, byGroup(group, 'caseId')])),
@@ -113,10 +123,10 @@ function rowsForStage(stage) {
 function tables(stages) {
   return [
     ['Load and completion',
-      ['Stage', 'Target/s', 'Scheduled', 'Dropped', 'Started/s', 'OK/s', 'HTTP/s', 'Peak active', 'Elapsed s', 'Error %', 'p95 ms', 'Outcome'],
+      ['Stage', 'Target/s', 'Scheduled', 'Dropped', 'Started/s', 'OK/s', 'HTTP/s', 'Verified HTTP/s', 'Verified in window/s', 'Peak active', 'Elapsed s', 'Error %', 'p95 ms', 'Outcome'],
       stages.map((s) => [
         s.name, s.target, s.scheduled, s.dropped, fmt(s.startedPerSecond), fmt(s.goodput), fmt(s.requestsPerSecond),
-        s.peakActive, fmt(s.elapsed), s.summary.count ? fmt(s.summary.errorRate * 100) : '—', fmt(s.summary.p95),
+        fmt(s.verifiedHttpPerSecond), fmt(s.verifiedWindowPerSecond), s.peakActive, fmt(s.elapsed), s.summary.count ? fmt(s.summary.errorRate * 100) : '—', fmt(s.summary.p95),
         s.dropped ? 'Missed starts' : !s.summary.count ? 'No data' : s.sustainable ? 'Within limits' : 'Outside limits',
       ])],
     ['Load generator',
@@ -127,12 +137,12 @@ function tables(stages) {
       ['Stage', 'Project', 'Case', 'Started', 'OK', 'Errors', 'Invalid 2xx', 'Worker busy', 'HTTP calls', 'p50', 'p95', 'p99', 'Max', 'DB p95', 'Gate p95', 'Admission p95', 'Render p95', 'Status', 'Node'],
       stages.flatMap(rowsForStage)],
     ['CPU by thread group (100% per core)',
-      ['Stage', 'Mean Node main', 'Peak Node main', 'Mean workerd', 'Peak workerd thread', 'Mean Tokio + libuv', 'Peak Tokio + libuv'],
+      ['Stage', 'Mean Node main', 'Peak Node main', 'Mean workerd', 'Peak workerd thread', 'Mean Tokio + libuv', 'Peak Tokio + libuv', 'Mean Tokio', 'Mean libuv', 'Mean SQL thread'],
       stages.map(({ name, host: h }) => [name, ...[h.avgMain, h.peakMain, h.avgWorker, h.peakWorkerThread,
-        h.avgNative, h.peakNative].map(fmt)])],
+        h.avgNative, h.peakNative, h.avgTokio, h.avgUv, h.avgSql].map(fmt)])],
     ['Host resources',
-      ['Stage', 'Samples', 'Avg CPU %', 'Peak CPU %', 'Avg edge CPU %', 'Peak edge CPU %', 'Min available MiB', 'Peak edge anon MiB', 'Peak edge read MiB/s', 'Peak edge write MiB/s'],
-      stages.map(({ name, host: h }) => [name, h.count, ...[h.avgCpu, h.peakCpu, h.avgEdgeCpu, h.peakEdgeCpu,
+      ['Stage', 'Samples', 'Avg CPU %', 'Peak CPU %', 'Mean steal %', 'Mean I/O wait %', 'Avg edge CPU %', 'Peak edge CPU %', 'Min available MiB', 'Peak edge anon MiB', 'Peak edge read MiB/s', 'Peak edge write MiB/s'],
+      stages.map(({ name, host: h }) => [name, h.count, ...[h.avgCpu, h.peakCpu, h.avgSteal, h.avgIoWait, h.avgEdgeCpu, h.peakEdgeCpu,
         h.minFreeMb, h.peakRssMb, h.peakReadMb, h.peakWriteMb].map(fmt)])],
   ];
 }
@@ -157,6 +167,28 @@ function markdownTable([title, headers, rows]) {
   return [`## ${title}\n`, line(headers), line(headers.map(() => '---')), ...rows.map(line)].join('\n');
 }
 
+// Throughput and the latency SLO are separate results. Never use an aborted
+// window, a partial order or a setup/cleanup failure to confirm capacity.
+export function confirmed100(report) {
+  const load = report.stages.at(-2), recovery = report.stages.at(-1);
+  if (report.profile !== 'capacity-100.mix-v2' || !report.cleanup || !report.revisionVerified
+      || report.stopReason !== 'configured upper bound' || load?.name !== 'load-90'
+      || load.target !== 90 || load.scheduled !== 5400 || !(load.seconds >= 59.998 && load.elapsed >= 59.998)
+      || load.dropped !== 0 || load.summary.ok !== 5400 || load.summary.errors !== 0
+      || !(load.verifiedHttpPerSecond >= 100 && load.verifiedWindowPerSecond >= 100)
+      || recovery?.name !== 'recovery' || recovery.summary.ok !== 20 || recovery.summary.errors !== 0
+      || recovery.dropped !== 0 || recovery.scheduled !== 20) return false;
+  // Freeze the mix-v2 work budget. Each owner must independently read
+  // back every order and see the complete set of project-specific cases.
+  const expected = { 'catalog.ssr': 15, 'catalog.read': 767, 'catalog.order': 384,
+    'editor.content.list-pages': 767, 'workbench.open': 767 };
+  return ['A', 'B'].every(id => load.byProject[id]?.ok === 2700 && Object.entries(expected).every(([key, n]) => {
+    const item = load.byProjectCase[id]?.[key];
+    return item?.ok === n && item.requests === (key === 'catalog.order' ? n * 2 : n);
+  }))
+    && report.stages.every(s => !s.summary.invalidResults && !s.summary.errors && !s.dropped);
+}
+
 export function writeReport(directory, report) {
   const stages = report.stages.map(stageSummary);
   const data = {
@@ -164,10 +196,16 @@ export function writeReport(directory, report) {
     topology: label(report.topology), fixture: label(report.fixture), stages,
     stopReason: report.stopReason ? label(report.stopReason) : null, cleanup: report.cleanup === true,
   };
+  if (data.profile === 'capacity-100.mix-v2') {
+    data.revisionVerified = report.revisionVerified === true;
+    data.confirmed100 = confirmed100(data);
+  }
   const title = `Performance · ${data.profile}`;
   const intro = [
     `${data.startedAt} · ${data.topology} · ${data.version} · ${data.fixture}`,
     `Stop reason · ${data.stopReason ?? 'None'} · Cleanup ${data.cleanup ? 'confirmed' : 'unconfirmed'}`,
+    ...(data.confirmed100 === undefined ? [] : [`100 verified HTTP/s for 60 s · ${data.confirmed100 ? 'confirmed' : 'unconfirmed'}`]),
+    'Verified HTTP/s includes all requests of fully validated operations, including drain time. The window column counts only operations completed within the load window.',
     'A stage passes with p95 below 500 ms, errors below 0.1% and no dropped operations. Dropped work limits conclusions about capacity.',
     'Started/s and Window OK/s count starts and successful completions during the load window. OK/s and HTTP/s include time spent waiting for outstanding requests after the window closes.',
     'Operation latency percentiles use successful operations only. Start lag measures how late operations started. Status and node counts describe operation samples. A dash means no data.',

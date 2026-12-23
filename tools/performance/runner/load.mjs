@@ -25,6 +25,7 @@ export async function stageRun({ name, target, seconds, projects, cases, ids, wa
   const start = performance.now();
   const deadline = start + seconds * 1000;
   let completedInWindow = 0;
+  let verifiedInWindow = 0;
   let stop = null;
   let rssMb = 0;
   async function perform(slot) {
@@ -38,7 +39,10 @@ export async function stageRun({ name, target, seconds, projects, cases, ids, wa
       result = { status: 0, ok: false };
     }
     const now = performance.now();
-    if (result.ok && now <= deadline && !stop) completedInWindow++;
+    if (result.ok && now <= deadline && !stop) {
+      completedInWindow++;
+      verifiedInWindow += Number.isSafeInteger(result.requests) && result.requests > 0 ? result.requests : 1;
+    }
     stage.samples.push({ ...result, caseId, project: project.marker, ms: now - before });
     stop ??= stopCondition(stage);
   }
@@ -74,7 +78,7 @@ export async function stageRun({ name, target, seconds, projects, cases, ids, wa
   const used = process.cpuUsage(cpu);
   lags.sort((a, b) => a - b);
   stage.generator = {
-    cpu: (used.user + used.system) / (10000 * stage.elapsed), concurrencyLimit, completedInWindow,
+    cpu: (used.user + used.system) / (10000 * stage.elapsed), concurrencyLimit, completedInWindow, verifiedInWindow,
     windowSeconds, rssMb, lagP95: lags[Math.ceil(lags.length * 0.95) - 1] ?? null, lagMax: lags.at(-1) ?? null,
   };
   stage.seconds = windowSeconds;

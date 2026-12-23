@@ -3,9 +3,16 @@ import { writeReport } from '../report.mjs';
 import { stageRun } from './load.mjs';
 import { mixV1, mixV2 } from './catalog.mjs';
 
-export const profiles = ['smoke', 'steady', 'capacity', 'isolation', 'capacity-v1'];
+export const profiles = ['smoke', 'steady', 'capacity', 'isolation', 'capacity-v1', 'capacity-100'];
+
+export function ramp(profile) {
+  const rates = [2, 5, 10, 15, 20, 30, 40, 60, 80];
+  if (profile === 'capacity-100') return [...rates.map(rate => [rate, 20]), [90, 60]];
+  return [...rates, 120, 160, 240, 320].map(rate => [rate, 20]);
+}
 
 export async function experiment({ projects, cases, profile, selection, watch, signal, report, out, sequence = 0 }) {
+  if (profile === 'capacity-100' && selection) throw new Error('The 100 HTTP/s target requires the complete mix');
   const ids = selection ? [selection] : profile === 'capacity-v1' ? mixV1 : mixV2;
   let index = sequence;
   async function run(name, target, seconds, isolation = false) {
@@ -33,8 +40,8 @@ export async function experiment({ projects, cases, profile, selection, watch, s
   let reason = 'configured upper bound';
   let previous = null;
   const isolation = profile === 'isolation';
-  for (const rate of [2, 5, 10, 15, 20, 30, 40, 60, 80, 120, 160, 240, 320]) {
-    const { result, stop } = await run('load-' + rate, rate, 20, isolation);
+  for (const [rate, seconds] of ramp(profile)) {
+    const { result, stop } = await run('load-' + rate, rate, seconds, isolation);
     if (stop) {
       reason = stop;
       break;
