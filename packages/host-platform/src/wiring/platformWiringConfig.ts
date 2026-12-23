@@ -1,4 +1,6 @@
 import { collectorBinding } from '../palettes/installedServices';
+import { parseTrustedServiceSources } from '../palettes/systemPaletteOwners';
+import type { TTrustedServiceSources } from '../palettes/systemPaletteOwners';
 import type { IPaletteService } from '../host/paletteService';
 import type { ITranslator } from '@mosetta/content/i18n-host';
 import { Errors } from '@mosetta/core';
@@ -75,6 +77,8 @@ export interface IPortablePlatformEnv extends ITelemetryEnv {
   readonly API?: IHttpFetcher;
   /** Optional explicit public API origin override (e.g. `http://api.local:8787` on dev/VPS). */
   readonly API_ORIGIN?: string;
+  /** Optional JSON map overriding trusted same-instance system palette sources. */
+  readonly TRUSTED_SERVICE_SOURCES?: string;
 }
 
 export interface IPortablePlatformConfig {
@@ -104,6 +108,8 @@ export interface IPortablePlatformConfig {
   readonly telemetry?: IHostTelemetry | null;
   /** Optional portable site archive export/import factory per project. */
   readonly sitePortabilityFor?: (project: IProjectRecord) => ISitePortabilityHere | null;
+  /** Optional explicit trusted same-instance system palette sources. */
+  readonly trustedServiceSources?: TTrustedServiceSources;
 }
 
 export interface IPlatformPorts {
@@ -237,5 +243,6 @@ export function portablePlatformConfigOf(
     paletteService: collectorBinding(env),
     telemetry: hostTelemetryOf(env, { flushIntervalMs: ports.telemetryFlushIntervalMs }),
     sitePortabilityFor: ports.sitePortabilityFor,
+    trustedServiceSources: parseTrustedServiceSources(env.TRUSTED_SERVICE_SOURCES),
   };
 }

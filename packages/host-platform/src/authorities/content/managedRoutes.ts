@@ -1,9 +1,9 @@
 import { isReservedRoute } from '@mosetta/content/endpoints';
 import { underFrozenRoute } from '@mosetta/content/paths';
 import { parsePattern } from '@mosetta/core/internal';
-import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import type { IContentEntityRecord } from '@mosetta/tenancy';
-import { WORKBENCH_EDITOR_SLOTS } from '../platform/platformWorkbenchSeed';
+import { isTrustedSystemPaletteSource } from '../../palettes/systemPaletteOwners';
+import { WORKBENCH_EDITOR_SLOTS, WORKBENCH_RESERVED_SEGMENTS } from '../platform/platformWorkbenchSeed';
 
 export function managedRouteKey(pattern: string): string {
   const { segments, query } = parsePattern(pattern);
@@ -30,17 +30,38 @@ export function isManagedRoute(pattern: unknown): pattern is string {
   }
 }
 
-// Only platform releases can occupy these literal slots inside the locked shell.
-// An exact route, draft, or any other locked parent still takes precedence.
-const WORKBENCH_SLOTS = new Map([
-  ...[...WORKBENCH_EDITOR_SLOTS.values()]
-    .filter((pattern) => pattern !== '/workbench/{...rest}')
-    .map((pattern) => [pattern, '@mosetta/editor'] as const),
-  ['/workbench/media', '@mosetta/media-library'],
-  ['/workbench/experiments', '@mosetta/experiments'],
-  ['/workbench/forge', '@mosetta/forge'],
-  ...['', '/events', '/metrics', '/catalog'].map((suffix) => [`/workbench/telemetry${suffix}`, '@mosetta/telemetry'] as const),
-]);
+const EDITOR_ONLY_PATTERNS = new Set(
+  [...WORKBENCH_EDITOR_SLOTS.values()].filter((pattern) => pattern !== '/workbench/{...rest}'),
+);
+
+/**
+ * Decides whether `release` may occupy a route under the locked `/workbench/{...rest}` shell.
+ * Core editor routes (`pages`, `prefabs`, `palettes`, `api`, `domains`, `secrets`, `scopes`,
+ * `people`, `roles`, `memory`, `assistant`, `{kind}`, `{kind}/{name}`, `{...rest}`) remain
+ * reserved for trusted `@mosetta/editor` releases; any other literal `/workbench/<slug>(/*)`
+ * slot is open to any connected palette (first-party or external) once approved by the owner.
+ */
+function canOccupyWorkbenchSlot(
+  pattern: string,
+  release?: { readonly source?: string; readonly palette: string },
+): boolean {
+  let parsed: ReturnType<typeof parsePattern>;
+  try {
+    parsed = parsePattern(pattern);
+  } catch {
+    // safe: invalid route patterns cannot claim a workbench slot.
+    return false;
+  }
+  if (parsed.query.length > 0 || parsed.segments.length < 2) return false;
+  const [root, first] = parsed.segments;
+  if (root?.kind !== 'literal' || root.text !== 'workbench') return false;
+  if (EDITOR_ONLY_PATTERNS.has(pattern)) {
+    return release?.palette === '@mosetta/editor' && isTrustedSystemPaletteSource(release.source, '@mosetta/editor');
+  }
+  if (first?.kind !== 'literal') return false;
+  if (WORKBENCH_RESERVED_SEGMENTS.has(first.text)) return false;
+  return Boolean(release?.palette);
+}
 
 export function managedRouteConflicts(
   entities: readonly IContentEntityRecord[],
@@ -51,7 +72,7 @@ export function managedRouteConflicts(
   let shell: string | undefined;
   for (const entity of entities) {
     if (entity.kind !== 'pages') continue;
-    const live = entity.versions.find((release) => release.rev === entity.liveRev)?.pattern;
+    const live = entity.versions.find((record) => record.rev === entity.liveRev)?.pattern;
     if (live && entity.locked) {
       try {
         if (entity.name === 'workbench' && (!entity.paletteOrigin || entity.paletteOrigin.palette === '@mosetta/editor') && live === '/workbench/{...rest}') shell = live;
@@ -73,6 +94,5 @@ export function managedRouteConflicts(
   }
   return (pattern) => keys.has(pattern) || keys.has(managedRouteKey(pattern))
     || frozen.some((route) => underFrozenRoute(pathOf(pattern), route))
-    || Boolean(shell && underFrozenRoute(pathOf(pattern), shell)
-      && (release?.source !== PRIMARY_TILE_HOST || WORKBENCH_SLOTS.get(pattern) !== release.palette));
+    || Boolean(shell && underFrozenRoute(pathOf(pattern), shell) && !canOccupyWorkbenchSlot(pattern, release));
 }

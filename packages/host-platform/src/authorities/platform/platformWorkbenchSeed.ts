@@ -1,6 +1,25 @@
 import { parseBlueprintRef } from '@mosetta/core/naming';
 import type { IContentPaletteOrigin, IProjectTemplateEntry } from '@mosetta/tenancy';
+import { SYSTEM_PALETTE_OWNERS } from '../../palettes/systemPaletteOwners';
 import type { IProjectTemplateEntity } from './platformTemplate';
+
+/** Canonical project subdomain owning `@mosetta/editor` and the Workbench shell. */
+export const CANONICAL_EDITOR_PROJECT = SYSTEM_PALETTE_OWNERS['@mosetta/editor'];
+
+/** First-level `/workbench/<segment>` slugs reserved exclusively for core `@mosetta/editor` routes. */
+export const WORKBENCH_RESERVED_SEGMENTS: ReadonlySet<string> = new Set([
+  'pages',
+  'prefabs',
+  'palettes',
+  'api',
+  'domains',
+  'secrets',
+  'scopes',
+  'people',
+  'roles',
+  'memory',
+  'assistant',
+]);
 
 interface IWorkbenchTemplate {
   readonly configurationId: string;

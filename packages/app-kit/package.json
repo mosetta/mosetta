@@ -21,6 +21,7 @@
     "./markdown/parser": "./src/markdownParser.ts",
     "./markdown.css": "./css/markdown.css",
     "./format": "./src/format.ts",
+    "./install": "./src/install.ts",
     "./react": "./src/react.ts"
   },
   "peerDependencies": {

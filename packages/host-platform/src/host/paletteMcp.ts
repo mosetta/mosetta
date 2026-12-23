@@ -5,11 +5,12 @@ import { PRIMARY_TILE_HOST, tileHostOf } from '@mosetta/stores';
 import type { IHostConfig } from './hostConfigTypes';
 import { mayHere, maySomewhere } from './people';
 import { COLLECTOR, FORGE } from '../palettes/installedServices';
+import { isTrustedSystemPaletteSource } from '../palettes/systemPaletteOwners';
 
 const names = new Map<string, string>([FORGE, COLLECTOR].flatMap(({ palette, tools }) => tools.map((name) => [name, palette] as const)));
 
 type TMcpProject = Pick<IHostConfig, 'projectId' | 'providers' | 'actionCapabilityAdmission' | 'disabledDistributions'
-  | 'disabledExtensions' | 'people' | 'scopeIds' | 'paletteService' | 'siteCode'>;
+  | 'disabledExtensions' | 'people' | 'scopeIds' | 'paletteService' | 'siteCode' | 'trustedServiceSources'>;
 
 /** The shared base catalog is visible before a project opts into either service. */
 export function requiresPaletteConsent(palette: string): boolean {
@@ -57,7 +58,7 @@ async function approvedAction(access: IAccess, moduleId: string, action: IDescri
   const provider = config.providers.find((entry) => entry.store === 'private-code' && entry.palettes?.includes(ref.pkg));
   const source = provider ? tileHostOf(provider) : PRIMARY_TILE_HOST;
   if (toolsDisabled(config, ref.pkg, source)) return null;
-  if (requiresPaletteConsent(ref.pkg) && source !== PRIMARY_TILE_HOST) return null;
+  if (requiresPaletteConsent(ref.pkg) && !isTrustedSystemPaletteSource(source, ref.pkg, config.trustedServiceSources)) return null;
   if (!config.actionCapabilityAdmission) return null;
   const outcome = await config.actionCapabilityAdmission({
     moduleId, actionName: action.name, source: { store: 'provider-private', path: moduleId, provider: source },

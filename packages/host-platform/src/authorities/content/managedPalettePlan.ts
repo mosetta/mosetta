@@ -1,7 +1,6 @@
 import type { IPageDoc, IPrefabDoc, TContentKind } from '@mosetta/content';
 import { contentBlobOf } from '@mosetta/content/manifest';
 import { formatPrefabRef, parsePrefabRef } from '@mosetta/core/naming';
-import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import type { IContentEntityRecord, IContentPaletteOrigin } from '@mosetta/tenancy';
 import { managedRouteConflicts, managedRouteKey } from './managedRoutes';
 import { SystemPageError } from './systemPageArtifacts';
@@ -33,17 +32,18 @@ export interface IManagedPageSelection {
 export const managedEntryKey = ({ kind, name }: { readonly kind: TContentKind; readonly name: string }): string => `${kind}/${name}`;
 export const managedEntryPattern = (entry: ISystemPageEntry): string | null => entry.kind === 'pages' ? (entry.document as IPageDoc).pattern : null;
 
-/** Legacy locked Workbench slots handed off from `@mosetta/editor` to dedicated system palettes. */
+/** Legacy locked Workbench slots handed off from `@mosetta/editor` to dedicated palettes, or locked `/workbench/*` source migrations. */
 export function isLegacySlotHandoff(
   entity: IContentEntityRecord,
   release: { readonly source?: string; readonly palette: string },
 ): boolean {
-  if (release.source !== PRIMARY_TILE_HOST || release.palette !== '@mosetta/media-library') return false;
-  if (entity.kind !== 'pages' || entity.name !== 'workbenchMedia' || !entity.locked) return false;
-  if (entity.paletteOrigin?.palette !== '@mosetta/editor' || entity.paletteOrigin.entry !== 'workbenchMedia'
-    || entity.paletteOrigin.routeOverride) return false;
+  if (entity.kind !== 'pages' || !entity.locked || !entity.paletteOrigin || entity.paletteOrigin.routeOverride) return false;
   const live = entity.versions.find((record) => record.rev === entity.liveRev);
-  return live?.pattern === '/workbench/media';
+  if (release.palette === '@mosetta/media-library' && entity.name === 'workbenchMedia'
+    && entity.paletteOrigin.palette === '@mosetta/editor' && entity.paletteOrigin.entry === 'workbenchMedia') {
+    return live?.pattern === '/workbench/media';
+  }
+  return entity.paletteOrigin.palette === release.palette && Boolean(live?.pattern?.startsWith('/workbench/'));
 }
 
 function originsOf(
@@ -52,14 +52,10 @@ function originsOf(
 ): Map<string, IContentEntityRecord> {
   const result = new Map<string, IContentEntityRecord>();
   for (const entity of entities) {
-    if (isLegacySlotHandoff(entity, release)) {
-      result.set(managedEntryKey({ kind: entity.kind, name: entity.paletteOrigin!.entry }), entity);
-    }
-  }
-  for (const entity of entities) {
-    if (entity.paletteOrigin?.palette === release.palette) {
-      result.set(managedEntryKey({ kind: entity.kind, name: entity.paletteOrigin.entry }), entity);
-    }
+    const owned = entity.paletteOrigin?.palette === release.palette;
+    if (!owned && !isLegacySlotHandoff(entity, release)) continue;
+    const key = managedEntryKey({ kind: entity.kind, name: entity.paletteOrigin!.entry });
+    if (owned || !result.has(key)) result.set(key, entity);
   }
   return result;
 }
@@ -111,10 +107,12 @@ function isConflictingRetry(options: {
 }): boolean {
   const { item, existing, release, name } = options;
   const origin = existing?.paletteOrigin;
-  if (!origin || isLegacySlotHandoff(existing, release)) return false;
-  return origin.version !== release.version
-    || (item.newName !== undefined && item.newName !== name)
+  if (!origin) return false;
+  const renamesOrReroutes = (item.newName !== undefined && item.newName !== name)
     || (item.pattern !== undefined && item.pattern !== origin.routeOverride);
+  if (renamesOrReroutes) return true;
+  if (isLegacySlotHandoff(existing, release)) return false;
+  return origin.version !== release.version;
 }
 
 function reservePlacement(options: {

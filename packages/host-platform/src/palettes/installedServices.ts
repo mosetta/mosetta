@@ -1,6 +1,7 @@
-import { PRIMARY_TILE_HOST } from '@mosetta/stores';
 import type { IProjectRecord } from '@mosetta/tenancy';
 import type { IPaletteService } from '../host/paletteService';
+import { findTrustedPalettePolicy } from './systemPaletteOwners';
+import type { TTrustedServiceSources } from './systemPaletteOwners';
 
 /** Reserved tool names remain reserved even on installations without a service binding. */
 export const COLLECTOR = {
@@ -28,10 +29,13 @@ export function collectorBinding(env: {
 
 /** Consent is independent of the user's on/off switches. Until granted, omit service guests
  * from render closures while keeping the full catalogue available in the installation UI. */
-export function renderDisabledOf(project: Pick<IProjectRecord, 'paletteCapabilities' | 'disabledDistributions'>): readonly string[] {
+export function renderDisabledOf(
+  project: Pick<IProjectRecord, 'paletteCapabilities' | 'disabledDistributions'>,
+  trustedServiceSources?: TTrustedServiceSources,
+): readonly string[] {
   const disabled = new Set(project.disabledDistributions);
   for (const { palette } of [COLLECTOR, FORGE]) {
-    const policy = project.paletteCapabilities?.find((row) => row.source === PRIMARY_TILE_HOST && row.palette === palette);
+    const policy = findTrustedPalettePolicy(project.paletteCapabilities, palette, trustedServiceSources);
     if (!policy?.required.includes('host.outbound') || !policy.granted.includes('host.outbound')) disabled.add(palette);
   }
   return [...disabled];

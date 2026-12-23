@@ -54,6 +54,12 @@ export { apiCallerJson, apiIdentityFailure } from './platform/apiAccess';
 export type { IApiIdentity } from './platform/apiAccess';
 export { SITE_WORD_RE, frontDoorOf, serveFrontDoor, serveSiteFront, siteFrontOf } from './platform/frontDoor';
 export type { IFrontDoor, ISiteFront, TSiteForward } from './platform/frontDoor';
+export {
+  WELL_KNOWN_CATALOG_PATH,
+  catalogDiscoveryForProject,
+  handleCatalogDiscovery,
+} from './platform/catalogDiscovery';
+export type { ICatalogDiscoveryDocument } from './platform/catalogDiscovery';
 export { DISTRIBUTIONS_PATH, handlePalettesSwitch } from './platform/palettesSwitch';
 export type { IPalettesHere } from './platform/palettesSwitch';
 export { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './platform/externalTileHostsHttp';
