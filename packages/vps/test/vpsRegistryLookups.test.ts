@@ -141,6 +141,72 @@ describe('short primary registry lookup series', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('borrows only one spare slot after sustained waiting and releases it without an idle timer', async () => {
+    vi.useFakeTimers();
+    const held = Promise.withResolvers<string>();
+    const next = Promise.withResolvers<string>();
+    const keys: string[] = [];
+    let active = 0;
+    let peak = 0;
+    let slots = false;
+    const queue = new VpsRegistryLookups<string>(async run => {
+      peak = Math.max(peak, ++active);
+      try {
+        await run((_sql, [key]) => {
+          keys.push(key);
+          if (key === 'a') return held.promise;
+          if (key === 'b') return next.promise;
+          return Promise.resolve(key);
+        });
+      } finally {
+        active--;
+      }
+    }, () => slots);
+    const send = (key: string) => queue.execute('trusted', [key]);
+    const pending = ['a', 'b', 'c', 'd', 'e'].map(send);
+    await vi.advanceTimersByTimeAsync(33);
+    pending.push(send('f'));
+    expect(active).toBe(1);
+    slots = true;
+    pending.push(send('g'), send('h'));
+    expect(keys).toEqual(['a', 'b']);
+    expect(peak).toBe(2);
+    next.resolve('b');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(active).toBe(1);
+    held.resolve('a');
+    expect(await Promise.all(pending)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
+    expect(keys.join('')).toBe('abcdefgh');
+    await vi.advanceTimersByTimeAsync(51);
+    expect(active).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the original reader and every queued job when acquiring a spare fails', async () => {
+    vi.useFakeTimers();
+    let leases = 0;
+    const held = Promise.withResolvers<string>();
+    const keys: string[] = [];
+    const queue = new VpsRegistryLookups<string>(async run => {
+      if (++leases === 2) throw new Error('unavailable');
+      await run((_sql, [key]) => {
+        keys.push(key);
+        return key === 'a' ? held.promise : Promise.resolve(key);
+      });
+    }, () => true);
+    const send = (key: string) => queue.execute('trusted', [key]);
+    const pending = ['a', 'b', 'c', 'd', 'e'].map(send);
+    expect(leases).toBe(1);
+    await vi.advanceTimersByTimeAsync(35);
+    pending.push(send('f'));
+    expect(leases).toBe(2);
+    held.resolve('a');
+    expect(await Promise.all(pending)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    expect(keys.join('')).toBe('abcdef');
+    await vi.advanceTimersByTimeAsync(51);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('bounds pending requests and rejects overdue lookups before executing them', async () => {
     vi.useFakeTimers();
     const block = Promise.withResolvers<void>();

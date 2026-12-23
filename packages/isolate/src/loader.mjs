@@ -165,6 +165,7 @@ export class WorkerdLoader extends Loader {
       notify('timeout');
     }, timeoutMs);
     const cached = generation(slot, name, factory, fresh);
+    let reserved = true;
     // Ordinary named workers keep application state across a reader disconnect.
     // Only generations opted into the metered copy pool retire interrupted IDs.
     if (policy.warmOverlap === true) cached.pooled = true;
@@ -183,7 +184,7 @@ export class WorkerdLoader extends Loader {
         broker.codes.delete(code.id);
         if (exclusive && cached.pooled && (failed || canceled || signal.aborted)) retireCode(slot, name, cached, code);
       }
-      cached.active--;
+      if (reserved) cached.active--;
       this.calls.delete(call);
       slot.active--;
       slot.used = Date.now();
@@ -205,6 +206,10 @@ export class WorkerdLoader extends Loader {
           cached.spares.add(code);
           this.observe('overlap-new', req);
         } else {
+          // A one-shot call still occupies its process and site until EOF. It
+          // no longer needs a reservation on this named generation, though.
+          reserved = false;
+          cached.active--;
           fresh = true;
           code = codeRecord(source);
           this.observe('overlap-fresh', req);

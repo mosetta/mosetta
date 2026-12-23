@@ -4,6 +4,8 @@ const MAX_LOOKUPS = 64;
 const MAX_WAIT_MS = 2_000;
 const MAX_IDLE_MS = 50;
 const MAX_SERIES_MS = 250;
+const BURST_BACKLOG = 4;
+const BURST_AGE_MS = 32;
 
 interface ILookup<T> {
   readonly sql: string;
@@ -25,11 +27,16 @@ export class VpsRegistryLookups<T> {
 
   private active = false;
 
+  private assisting = false;
+
   private wake?: () => void;
 
   private yieldRequested = false;
 
-  constructor(private readonly lease: TLease<T>) {}
+  constructor(
+    private readonly lease: TLease<T>,
+    private readonly spareAvailable?: () => boolean,
+  ) {}
 
   /** Give the last slot back to a waiting guard as soon as the current statement settles. */
   yieldSlot(): void {
@@ -49,8 +56,28 @@ export class VpsRegistryLookups<T> {
     }, MAX_WAIT_MS);
     this.queue.push(job);
     if (!this.active) void this.start();
-    else this.wake?.();
+    else {
+      this.wake?.();
+      if (!this.assisting && this.queue.length >= BURST_BACKLOG && !this.yieldRequested
+        && job.created - this.queue[0].created >= BURST_AGE_MS && this.spareAvailable?.()) {
+        void this.assist();
+      }
+    }
     return promise;
+  }
+
+  // A busy event loop can serialize independent reads behind a single completion.
+  // Borrow one existing read slot only for a sustained backlog, never for idle time.
+  private async assist(): Promise<void> {
+    this.assisting = true;
+    try {
+      await this.lease(read => this.series(read, true));
+    } catch {
+      // safe: an acquisition failure leaves queued jobs with the original reader.
+      // Each dispatched statement settles its own result before session release.
+    } finally {
+      this.assisting = false;
+    }
   }
 
   private async start(): Promise<void> {
@@ -68,10 +95,16 @@ export class VpsRegistryLookups<T> {
     }
   }
 
-  private async series(read: TRead<T>): Promise<void> {
-    this.yieldRequested = false;
+  private needsAssistance(): boolean {
+    // Leave the next job for the original reader and never hold the last guard slot idle.
+    return !this.yieldRequested && this.queue.length >= 2 && Boolean(this.spareAvailable?.());
+  }
+
+  private async series(read: TRead<T>, assisting = false): Promise<void> {
+    if (!assisting) this.yieldRequested = false;
     const end = performance.now() + MAX_SERIES_MS;
     for (let i = 0; i < MAX_LOOKUPS && performance.now() < end; i++) {
+      if (assisting && !this.needsAssistance()) return;
       if (!this.queue.length) {
         const idle = Promise.withResolvers<void>();
         this.wake = idle.resolve;

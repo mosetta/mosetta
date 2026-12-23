@@ -218,7 +218,7 @@ export class VpsEmbeddedSql {
         server.database('default', { consistency: 'primary' }).withSession(session => (
           run((sql, params) => session.execute(sql, params))
         ))
-      )));
+      )), () => !this.sessions.readCapacityReached);
     }
   }
 
