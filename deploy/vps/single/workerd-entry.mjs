@@ -200,10 +200,7 @@ export function workerPolicy(options, env = {}) {
 async function main() {
   const options = workerdOptions(process.env);
   const { WorkerdLoader } = await import('@mosetta/node-host');
-  const loader = new WorkerdLoader({
-    maxSubrequests: 50, ...options, policy: workerPolicy(options, process.env),
-    siteWaitMs: process.env.MOSETTA_WORKERD_PROJECT_COPIES === '1' ? 120 : 0,
-  });
+  const loader = new WorkerdLoader({ maxSubrequests: 50, ...options, policy: workerPolicy(options, process.env) });
   const starting = startWorkerdHost(process.env, loader);
   let stopProfile;
   let stopping = false;

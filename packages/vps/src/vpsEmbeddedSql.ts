@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SqlBrowserSessionStore } from '@mosetta/auth-service';
 import { SqlRegistry } from '@mosetta/tenancy';
-import type { TRegistryGroup } from './vpsRegistryLookups';
 import { VpsRegistryLookups } from './vpsRegistryLookups';
 import { Errors } from '@mosetta/core';
 import {
@@ -27,7 +26,6 @@ interface IResult {
 }
 
 interface ISession {
-  readonly registryReads?: TRegistryGroup<IResult>;
   execute(sql: string, args?: readonly TValue[]): Promise<IResult>;
 }
 
@@ -220,7 +218,7 @@ export class VpsEmbeddedSql {
     if (server.role === 'primary') {
       this.lookups = new VpsRegistryLookups(run => this.independent(undefined, () => (
         server.database('default', { consistency: 'primary' }).withSession(session => (
-          run((sql, params) => session.execute(sql, params), session.registryReads)
+          run((sql, params) => session.execute(sql, params))
         ))
       )), () => !this.sessions.readCapacityReached);
     }

@@ -82,7 +82,7 @@ function observeQueues() {
     bus.subscribe(take);
     subscriptions.push(() => bus.unsubscribe(take));
   }
-  watch('mosetta.sql.statement', ['registry', 'registrySession', 'registryGroup', 'project', 'projectSession', 'projectCommit'], 'sql.');
+  watch('mosetta.sql.statement', ['registry', 'registrySession', 'project', 'projectSession', 'projectCommit'], 'sql.');
   watch('mosetta.vps.lookup', ['browser', 'manifest', 'project'], 'wait.');
   watch('mosetta.vps.session', ['reader', 'writer'], 'slot.');
   delayMonitor.enable();

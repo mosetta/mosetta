@@ -21,9 +21,7 @@ interface ILookup<T> {
 }
 
 type TRead<T> = (sql: string, params: readonly string[]) => Promise<T>;
-export type TRegistryGroup<T> = (items: readonly { readonly sql: string; readonly key: string }[]) => Promise<readonly (T | null)[]>;
-type TLease<T> = (run: (read: TRead<T>, group?: TRegistryGroup<T>) => Promise<void>) => Promise<void>;
-const GROUP_SIZE = 4;
+type TLease<T> = (run: (read: TRead<T>) => Promise<void>) => Promise<void>;
 
 /** Consecutive trusted, parameterized SELECTs can share one primary connection.
  * Execute every statement at its own autocommit boundary, including identical
@@ -77,7 +75,7 @@ export class VpsRegistryLookups<T> {
   private async assist(): Promise<void> {
     this.assisting = true;
     try {
-      await this.lease((read, group) => this.series(read, true, group));
+      await this.lease(read => this.series(read, true));
     } catch {
       // safe: an acquisition failure leaves queued jobs with the original reader.
       // Each dispatched statement settles its own result before session release.
@@ -89,7 +87,7 @@ export class VpsRegistryLookups<T> {
   private async start(): Promise<void> {
     this.active = true;
     try {
-      while (this.queue.length) await this.lease((read, group) => this.series(read, false, group));
+      while (this.queue.length) await this.lease(read => this.series(read));
     } catch (error) {
       // safe: propagate acquisition failures to all waiters without replaying completed reads.
       for (const job of this.queue.splice(0)) {
@@ -106,65 +104,7 @@ export class VpsRegistryLookups<T> {
     return !this.yieldRequested && this.queue.length >= 2 && Boolean(this.spareAvailable?.());
   }
 
-  // Never wait to fill a group. Only the first four queued primary reads
-  // can travel together, and a manifest (potentially a large blob) stays
-  // on the ordinary path. The native worker still runs separate SELECTs.
-  private canGroup(): boolean {
-    if (this.queue.length < GROUP_SIZE || this.yieldRequested) return false;
-    for (let i = 0; i < GROUP_SIZE; i++) {
-      const job = this.queue[i];
-      if (job.kind === 'manifest' || job.params.length !== 1 || job.params[0].length > 2048) return false;
-    }
-    return performance.now() - this.queue[0].created < MAX_WAIT_MS;
-  }
-
-  private async dispatchGroup(group: TRegistryGroup<T>, assisting: boolean): Promise<boolean> {
-    const jobs = this.queue.splice(0, GROUP_SIZE);
-    for (const job of jobs) clearTimeout(job.timer);
-    try {
-      if (profile.hasSubscribers) {
-        const now = performance.now();
-        for (const job of jobs) profile.publish({ kind: job.kind, ms: now - job.created, assisting });
-      }
-      const values = await group(jobs.map(job => ({ sql: job.sql, key: job.params[0] })));
-      if (values.length !== GROUP_SIZE) throw new VpsStorageError('Invalid registry response');
-      let healthy = true;
-      for (const [i, job] of jobs.entries()) {
-        const result = values[i];
-        if (result == null) {
-          healthy = false;
-          job.reject(new VpsStorageError('Registry lookup failed'));
-        } else job.resolve(result);
-      }
-      return healthy;
-    } catch (error) {
-      // safe: all submitted reads settle once. Discard this lease on any failure.
-      for (const job of jobs) job.reject(error);
-      return false;
-    }
-  }
-
-  private async dispatchOne(read: TRead<T>, assisting: boolean): Promise<boolean> {
-    const job = this.queue.shift();
-    if (!job) return false;
-    clearTimeout(job.timer);
-    const wait = performance.now() - job.created;
-    if (wait >= MAX_WAIT_MS) {
-      job.reject(new VpsStorageError('Registry lookup wait ended'));
-      return true;
-    }
-    try {
-      if (profile.hasSubscribers) profile.publish({ kind: job.kind, ms: wait, assisting });
-      job.resolve(await read(job.sql, job.params));
-      return true;
-    } catch (error) {
-      // safe: propagate the error to this caller, then discard the failed session.
-      job.reject(error);
-      return false;
-    }
-  }
-
-  private async series(read: TRead<T>, assisting: boolean, group?: TRegistryGroup<T>): Promise<void> {
+  private async series(read: TRead<T>, assisting = false): Promise<void> {
     if (!assisting) this.yieldRequested = false;
     const end = performance.now() + MAX_SERIES_MS;
     for (let i = 0; i < MAX_LOOKUPS && performance.now() < end; i++) {
@@ -178,11 +118,23 @@ export class VpsRegistryLookups<T> {
         this.wake = undefined;
         if (this.yieldRequested || performance.now() >= end) return;
       }
-      if (group && i + GROUP_SIZE <= MAX_LOOKUPS && this.canGroup()) {
-        if (!(await this.dispatchGroup(group, assisting))) return;
-        i += GROUP_SIZE - 1;
-      } else if (!(await this.dispatchOne(read, assisting))) return;
-      if (this.yieldRequested) return;
+      const job = this.queue.shift();
+      if (!job) return;
+      clearTimeout(job.timer);
+      const wait = performance.now() - job.created;
+      if (wait >= MAX_WAIT_MS) {
+        job.reject(new VpsStorageError('Registry lookup wait ended'));
+        continue;
+      }
+      try {
+        if (profile.hasSubscribers) profile.publish({ kind: job.kind, ms: wait, assisting });
+        job.resolve(await read(job.sql, job.params));
+        if (this.yieldRequested) return;
+      } catch (error) {
+        // safe: propagate the error to this caller, then discard the failed session.
+        job.reject(error);
+        return;
+      }
     }
   }
 }

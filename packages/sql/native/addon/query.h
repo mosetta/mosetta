@@ -13,13 +13,8 @@ extern void sql_run(Job *);
 extern void sql_drop(Job *);
 extern Value sql_output(Job *, Env, int32_t *);
 
-// A normal operation uses one job. An existing primary session may
-// dispatch four independent registry SELECTs without a JS round trip
-// between them. Every job owns a distinct statement and result.
-enum { READ_GROUP = 4 };
 typedef struct {
-    Job *jobs[READ_GROUP];
-    unsigned count;
+    Job *job;
     napi_deferred defer;
     napi_async_work work;
 } Task;
@@ -86,39 +81,17 @@ Value js_result(Env e, Value cols, Value rows, uint64_t affected, Value id, Valu
 
 static void run(Env e, void *data) {
     (void)e;
-    Task *t = data;
-    for (unsigned i = 0; i < t->count; ++i) sql_run(t->jobs[i]);
-}
-
-// Keep a failed SELECT local to its caller. A conversion failure or
-// cancelled work rejects the whole group. No statement is resubmitted.
-static Value group_output(Env e, Task *t) {
-    Value a = js_array(e, t->count);
-    if (!a) return NULL;
-    for (unsigned i = 0; i < t->count; ++i) {
-        int32_t failed = 0;
-        Value item = sql_output(t->jobs[i], e, &failed);
-        if (!item) return NULL;
-        if (failed && napi_get_null(e, &item) != napi_ok) return NULL;
-        if (!js_set(e, a, i, item)) return NULL;
-    }
-    return a;
-}
-
-static void drop_task(Env e, Task *t) {
-    if (t->work) napi_delete_async_work(e, t->work);
-    for (unsigned i = 0; i < t->count; ++i) sql_drop(t->jobs[i]);
-    free(t);
+    sql_run(((Task *)data)->job);
 }
 
 static void complete(Env e, napi_status status, void *data) {
     Task *t = data;
     int32_t failed = 0;
-    Value result = NULL;
-    if (status == napi_ok)
-        result = t->count == 1 ? sql_output(t->jobs[0], e, &failed) : group_output(e, t);
+    Value result = status == napi_ok ? sql_output(t->job, e, &failed) : NULL;
     napi_deferred defer = t->defer;
-    drop_task(e, t);
+    napi_delete_async_work(e, t->work);
+    sql_drop(t->job);
+    free(t);
     if (!failed && result) {
         napi_resolve_deferred(e, defer, result);
         return;
@@ -135,19 +108,17 @@ static void complete(Env e, napi_status status, void *data) {
     napi_reject_deferred(e, defer, error);
 }
 
-static Value schedule(Env e, Job **jobs, unsigned count) {
+static Value schedule(Env e, Job *job) {
     Task *t = calloc(1, sizeof(Task));
     Value promise, label;
-    if (t) {
-        t->count = count;
-        for (unsigned i = 0; i < count; ++i) t->jobs[i] = jobs[i];
-    }
+    if (t) t->job = job;
     if (t && napi_create_string_utf8(e, "mosetta.sql", NAPI_AUTO_LENGTH, &label) == napi_ok &&
         napi_create_promise(e, &t->defer, &promise) == napi_ok &&
         napi_create_async_work(e, NULL, label, run, complete, t, &t->work) == napi_ok &&
         napi_queue_async_work(e, t->work) == napi_ok) return promise;
-    if (t) drop_task(e, t);
-    else for (unsigned i = 0; i < count; ++i) sql_drop(jobs[i]);
+    if (t && t->work) napi_delete_async_work(e, t->work);
+    sql_drop(job);
+    free(t);
     napi_throw_error(e, NULL, "Unable to queue SQL job");
     return NULL;
 }
@@ -242,45 +213,10 @@ static Value submit(Env e, napi_callback_info info, bool create) {
             goto bad;
         }
     }
-    return schedule(e, &job, 1);
+    return schedule(e, job);
 bad:
     return invalid(e, "Invalid namespace, SQL, parameters or session slot");
 }
 
 static Value create_db(Env e, napi_callback_info info) { return submit(e, info, true); }
 static Value query(Env e, napi_callback_info info) { return submit(e, info, false); }
-
-// Internal fast path. The VPS host matches exact statements before
-// dispatch. Accept only four single-string lookups on the default DB.
-static Value registry_reads(Env e, napi_callback_info info) {
-    size_t argc = 3, remaining = 32768;
-    Value args[3];
-    Job *jobs[READ_GROUP];
-    uint32_t slot, n, built = 0;
-    if (napi_get_cb_info(e, info, &argc, args, NULL, NULL) != napi_ok || argc != 2 ||
-        !integer(e, args[0], 7, &slot) || napi_get_array_length(e, args[1], &n) != napi_ok ||
-        n != READ_GROUP) goto bad;
-    for (unsigned i = 0; i < READ_GROUP; ++i) {
-        Value item, sql, key;
-        napi_valuetype type;
-        size_t len;
-        if (napi_get_element(e, args[1], i, &item) != napi_ok ||
-            napi_get_named_property(e, item, "sql", &sql) != napi_ok ||
-            napi_get_named_property(e, item, "key", &key) != napi_ok ||
-            napi_typeof(e, key, &type) != napi_ok || type != napi_string) goto bad;
-        char *text = string(e, sql, &len);
-        if (!text || len > 32768 || strlen(text) != len || strncmp(text, "SELECT ", 7) || strchr(text, ';')) {
-            free(text);
-            goto bad;
-        }
-        Job *job = sql_new(e, "default", 7, text, len, slot, false);
-        free(text);
-        if (!job) goto bad;
-        jobs[built++] = job;
-        if (!bind_one(e, job, key, &remaining)) goto bad;
-    }
-    return schedule(e, jobs, READ_GROUP);
-bad:
-    for (unsigned i = 0; i < built; ++i) sql_drop(jobs[i]);
-    return invalid(e, "Invalid registry reads or unavailable session");
-}
