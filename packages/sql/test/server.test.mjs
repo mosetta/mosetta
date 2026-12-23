@@ -1,3 +1,4 @@
+import { channel } from 'node:diagnostics_channel';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -120,6 +121,35 @@ for (const engine of ['sqlite', 'libsql']) {
     } finally { await server.close(); }
   });
 
+  check('a continuation preserves its caller context and cannot close its own lease', async t => {
+    const server = await createServer({ path: await directory(t), engine });
+    const db = await server.createDatabase('default');
+    const ready = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const lease = db.withSession(session => {
+      ready.resolve(session);
+      return resume.promise;
+    });
+    const session = await ready.promise;
+    const { AsyncLocalStorage } = await import('node:async_hooks');
+    const context = new AsyncLocalStorage();
+    try {
+      await context.run('second', () => session.runScoped(async () => {
+        await assert.rejects(server.close(), /outside/);
+        assert.equal(context.getStore(), 'second');
+      }));
+      const stopping = server.close();
+      assert.throws(() => session.runScoped(() => {}), /closed/);
+      resume.resolve();
+      await stopping;
+      assert.throws(() => session.runScoped(() => {}), /closed/);
+    } finally {
+      resume.resolve();
+      await lease;
+      await server.close();
+    }
+  });
+
   check('close drains accepted work and invalidates handles across restarts', async t => {
     const path = await directory(t);
     const server = await createServer({ path, engine });
@@ -136,3 +166,26 @@ for (const engine of ['sqlite', 'libsql']) {
     } finally { await next.close(); }
   });
 }
+
+test('optional timing separates database operations without disclosing query text or interfering with failures', async t => {
+  const server = await createServer({ path: await directory(t), engine: 'sqlite' });
+  const bus = channel('mosetta.sql.statement');
+  const events = [];
+  const receive = event => events.push(event);
+  bus.subscribe(receive);
+  try {
+    const db = await server.createDatabase('private_name');
+    assert.deepEqual((await db.execute('select ? as private_field', ['private_value'])).rows, [['private_value']]);
+    await db.withSession(async tx => {
+      await tx.execute('BEGIN IMMEDIATE');
+      await tx.execute('COMMIT');
+    });
+    await assert.rejects(db.execute('select * from private_missing'));
+    assert.deepEqual(events.map(e => e.kind), ['project', 'projectSession', 'projectCommit', 'project']);
+    assert(events.every(e => e.ms >= 0 && Number.isFinite(e.ms)));
+    assert.doesNotMatch(JSON.stringify(events), /private/);
+  } finally {
+    bus.unsubscribe(receive);
+    await server.close();
+  }
+});

@@ -73,6 +73,11 @@ export interface IContentEntityRecord {
   readonly drafts: readonly IContentDraftRecord[];
 }
 
+export interface IContentListItem extends Omit<IContentEntityRecord, 'versions' | 'drafts'> {
+  readonly livePattern: string | null;
+  readonly drafts: readonly Pick<IContentDraftRecord, 'draftId' | 'seq' | 'baseRev' | 'createdAt' | 'title' | 'pattern'>[];
+}
+
 export interface IContentSeedVersion {
   readonly rev: number;
   readonly status: TRevisionStatus;

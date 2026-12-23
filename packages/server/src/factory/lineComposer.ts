@@ -1,5 +1,6 @@
 import type { ILineInstruction } from '@mosetta/router/core';
 import { ServerProtocolError } from '../errors';
+import { LruCache } from '../internal/lruCache';
 import type { ServerTiming } from '../serverTiming';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
 import type { IWorkerCode, TWorkerModule } from '../types';
@@ -8,6 +9,9 @@ import type { ArtifactStore } from './artifactStore';
 import { buildIsolateName, buildWorkerCode } from './recomposeCodec';
 import { ARTIFACT_LRU, COMPOSE_WAIT_MS } from './shared';
 import type { StoreResolver } from './shared';
+
+/** Lazy loader for recomposed extra modules — invoked only on composition miss or isolate reload. */
+export type TExtraModulesLoader = () => Promise<{ readonly modules: Record<string, TWorkerModule>; readonly key: string } | null>;
 
 /** Prepared composition metadata returned by `LineCompositionCache.prepare()`. */
 export interface IPreparedComposition {
@@ -32,6 +36,7 @@ interface IPrepareContext {
   readonly epoch: string;
   readonly extraModules: Record<string, TWorkerModule> | null;
   readonly extraKey: string | null;
+  readonly loadExtraModules?: TExtraModulesLoader | null;
   readonly outbound: unknown;
   readonly runtimeId: string;
   readonly timing: ServerTiming | null;
@@ -52,6 +57,15 @@ function shouldBundleAction(actionBundle: IActionBundle | null): boolean {
   return actionBundle !== null && Object.keys(actionBundle.tiles).length > 1;
 }
 
+function resolveExtraModules(
+  extraModules: Record<string, TWorkerModule> | null,
+  extraKey: string | null | undefined,
+  loadExtraModules: TExtraModulesLoader | null | undefined,
+): Promise<{ readonly modules: Record<string, TWorkerModule>; readonly key: string | null } | null> {
+  if (extraModules !== null) return Promise.resolve({ modules: extraModules, key: extraKey ?? null });
+  return loadExtraModules ? loadExtraModules() : Promise.resolve(null);
+}
+
 function canReuseEntry(entry: ICachedComposition | undefined, actionBundle: IActionBundle | null): entry is ICachedComposition {
   if (!entry) return false;
   return !actionBundle || Boolean(entry.admittedTargets?.has(actionBundle.targetId));
@@ -63,7 +77,7 @@ function canReuseEntry(entry: ICachedComposition | undefined, actionBundle: IAct
  * and verified materialized assets.
  */
 export class LineCompositionCache {
-  private readonly entries = new Map<string, ICachedComposition>();
+  private readonly entries = new LruCache<string, ICachedComposition>(ARTIFACT_LRU);
 
   private readonly composing = new Map<string, number>();
 
@@ -80,21 +94,15 @@ export class LineCompositionCache {
 
   createWorkerCodeFactory(
     compositionKey: string,
-    ctx: {
-      readonly iso: ILineInstruction;
-      readonly actionBundle: IActionBundle | null;
-      readonly resolver: StoreResolver;
-      readonly epoch: string;
-      readonly extraModules: Record<string, TWorkerModule> | null;
-      readonly ready: Record<string, TWorkerModule> | null;
-      readonly assets: readonly IMaterializedStoreAsset[];
-      readonly outbound: unknown;
-    },
+    ctx: IPrepareContext & IPreparedComposition,
   ): () => Promise<IWorkerCode> {
     return async (): Promise<IWorkerCode> => {
       let composedModules = ctx.ready;
       if (!composedModules) {
-        const reloaded = await this.composeModules(ctx.iso, ctx.actionBundle, { resolver: ctx.resolver, epoch: ctx.epoch });
+        const [reloaded, extra] = await Promise.all([
+          this.composeModules(ctx.iso, ctx.actionBundle, { resolver: ctx.resolver, epoch: ctx.epoch }),
+          resolveExtraModules(ctx.extraModules, ctx.extraKey, ctx.loadExtraModules),
+        ]);
         if (reloaded instanceof Response) {
           throw new ServerProtocolError({ appErrorType: 'COMPOSITION_FAILED', message: `composition failed (${reloaded.status})`, status: 502 });
         }
@@ -102,7 +110,19 @@ export class LineCompositionCache {
           this.entries.delete(compositionKey);
           throw new ServerProtocolError({ appErrorType: 'MATERIALIZED_ASSETS_CHANGED', message: 'Materialized source assets changed during code reload', status: 502 });
         }
-        composedModules = mergeExtraModules(reloaded.modules, ctx.extraModules);
+        composedModules = mergeExtraModules(reloaded.modules, extra?.modules ?? null);
+        if (ctx.loadExtraModules) {
+          // The loader has already selected the name. Never bind different code to it after eviction.
+          const workerCode = buildWorkerCode(ctx.iso, composedModules, ctx.outbound);
+          const name = await buildIsolateName({
+            scope: ctx.scope, iso: ctx.iso, workerCode, runtimeId: ctx.runtimeId, extraKey: extra?.key,
+          });
+          if (name !== ctx.workerName) {
+            if (this.entries.peek(compositionKey)?.workerName === ctx.workerName) this.entries.delete(compositionKey);
+            throw new ServerProtocolError({ appErrorType: 'COMPOSITION_FAILED', message: 'Site modules changed during code reload', status: 502 });
+          }
+          return workerCode;
+        }
       }
       return buildWorkerCode(ctx.iso, composedModules, ctx.outbound);
     };
@@ -139,28 +159,21 @@ export class LineCompositionCache {
     const mine = Date.now();
     this.composing.set(compositionKey, mine);
     try {
-      const result = await this.composeModules(ctx.iso, ctx.actionBundle, { resolver: ctx.resolver, epoch: ctx.epoch });
+      const [result, loadedExtra] = await Promise.all([
+        this.composeModules(ctx.iso, ctx.actionBundle, { resolver: ctx.resolver, epoch: ctx.epoch }),
+        resolveExtraModules(ctx.extraModules, ctx.extraKey, ctx.loadExtraModules),
+      ]);
       if (result instanceof Response) return result;
+      const effectiveExtraKey = loadedExtra?.key ?? null;
       const assets = this.store.assetsOf(result.modules);
-      const composedModules = mergeExtraModules(result.modules, ctx.extraModules);
+      const composedModules = mergeExtraModules(result.modules, loadedExtra?.modules ?? null);
       const workerCode = buildWorkerCode(ctx.iso, composedModules, ctx.outbound);
       const workerName = await buildIsolateName({
-        scope: ctx.scope,
-        iso: ctx.iso,
-        actionBundle: ctx.actionBundle,
-        workerCode,
-        runtimeId: ctx.runtimeId,
-        extraKey: ctx.extraKey,
+        scope: ctx.scope, iso: ctx.iso, actionBundle: ctx.actionBundle,
+        workerCode, runtimeId: ctx.runtimeId, extraKey: effectiveExtraKey,
       });
-      this.entries.set(compositionKey, {
-        workerName,
-        assets,
-        admittedTargets: result.admittedTargets,
-        isBundled: result.isBundled,
-      });
-      if (this.entries.size > ARTIFACT_LRU) {
-        const first = this.entries.keys().next().value!;
-        this.entries.delete(first);
+      if (ctx.extraModules !== null || !ctx.loadExtraModules || effectiveExtraKey === ctx.extraKey) {
+        this.entries.set(compositionKey, { workerName, assets, admittedTargets: result.admittedTargets, isBundled: result.isBundled });
       }
       return { ready: composedModules, workerName, assets, isBundled: result.isBundled };
     } finally {

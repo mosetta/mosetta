@@ -9,7 +9,7 @@
 // Anything unlisted simply emits nothing. No root facet → scriptEntries null: the page cannot
 // boot.
 import type { IVariantSlotSwitch, IExtensionSlotTarget, TExtensionSlotMap } from '@mosetta/core/internal';
-import { entityFilePath, artifactPath, resolveClosure, isCssEntityId, isPackageEntityId } from './router/closure';
+import { entityFilePath, artifactPath, walkClosure, isCssEntityId, isPackageEntityId } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
 import { depCdnPath, formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
 import { versionedUrl } from '@mosetta/runtime/resolver';
@@ -66,31 +66,43 @@ export function byDepCdnOf(catalog: TTileDescriptors): ReadonlyMap<string, strin
 function resolveCatalogEdges(
   deps: readonly string[] | undefined,
   catalog: TTileDescriptors,
-  byCdn: ReadonlyMap<string, string>,
+  byCdn: () => ReadonlyMap<string, string>,
 ): readonly string[] {
   if (!deps?.length) return [];
   return deps.map((dep) => {
     if (dep in catalog) return dep;
     const cdn = depCdnPath(dep);
-    return (cdn && byCdn.get(cdn)) ?? dep;
+    return (cdn && byCdn().get(cdn)) ?? dep;
   });
+}
+
+// Only unresolved package aliases require an index of the whole catalog.
+function lazyCdnIndex(catalog: TTileDescriptors): () => ReadonlyMap<string, string> {
+  let index: ReadonlyMap<string, string> | undefined;
+  return () => index ??= byDepCdnOf(catalog);
+}
+
+function edgesOf(catalog: TTileDescriptors, includeLazy: boolean): (id: string) => readonly string[] {
+  const byCdn = lazyCdnIndex(catalog);
+  return (id) => {
+    const entity = Object.hasOwn(catalog, id) ? catalog[id] : undefined;
+    const eager = resolveCatalogEdges(entity?.dependencies, catalog, byCdn);
+    return includeLazy && entity?.lazyDependencies?.length
+      ? [...eager, ...resolveCatalogEdges(entity.lazyDependencies, catalog, byCdn)]
+      : eager;
+  };
 }
 
 /** the catalog's eager edges in closure-graph form (used for preloads and stylesheets) */
 export function graphOf(catalog: TTileDescriptors): TDependencyGraph {
-  const byCdn = byDepCdnOf(catalog);
-  return Object.fromEntries(Object.entries(catalog).map(([id, e]) => [id, resolveCatalogEdges(e.dependencies, catalog, byCdn)]));
+  const edges = edgesOf(catalog, false);
+  return Object.fromEntries(Object.keys(catalog).map(id => [id, edges(id)]));
 }
 
 /** the catalog's full edges (eager + lazy dynamic-import deps, used for envelope slices & SSR isolates) */
 export function fullGraphOf(catalog: TTileDescriptors): TDependencyGraph {
-  const byCdn = byDepCdnOf(catalog);
-  return Object.fromEntries(Object.entries(catalog).map(([id, e]) => [
-    id,
-    e.lazyDependencies?.length
-      ? [...resolveCatalogEdges(e.dependencies, catalog, byCdn), ...resolveCatalogEdges(e.lazyDependencies, catalog, byCdn)]
-      : resolveCatalogEdges(e.dependencies, catalog, byCdn),
-  ]));
+  const edges = edgesOf(catalog, true);
+  return Object.fromEntries(Object.keys(catalog).map(id => [id, edges(id)]));
 }
 
 // A css entity has no JS artifact; package entities (js and css) form the cascade's
@@ -217,7 +229,7 @@ export function mosaicTileSlice(page: unknown, catalog: TTileDescriptors): TTile
     if (scriptId && scriptId in catalog) roots.add(scriptId);
   }
   const slice: Record<string, ITileDescriptor> = {};
-  for (const id of resolveClosure([...roots], fullGraphOf(catalog))) {
+  for (const id of walkClosure([...roots], edgesOf(catalog, true))) {
     if (catalog[id]) slice[id] = catalog[id];
   }
   return slice;
@@ -256,7 +268,7 @@ export function collectBrowserBoot(page: unknown, catalog: TTileDescriptors, sou
   const scriptEntries = collectScriptEntries(page, catalog);
   const eager = collectEagerRefs(doc);
   const roots = [...eager, ...(scriptEntries ? scriptEntries.entryIds : [])];
-  const closure = resolveClosure(roots, graphOf(catalog));
+  const closure = walkClosure(roots, edgesOf(catalog, false));
   // every url here is CONTENT-ADDRESSED (`?v=<hash>`, see versionedUrl in the runtime resolver):
   // the browser loader derives the same urls from the envelope's catalog slice, so a preload and
   // the script that uses it are one address — and new bytes are always a new address

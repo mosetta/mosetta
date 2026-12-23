@@ -1,10 +1,10 @@
 {
   "generatedAt": "2026-12-21T21:12:00.000Z",
-  "totalFiles": 103,
+  "totalFiles": 104,
   "summary": {
     "local-build": 28,
     "local-runtime": 32,
-    "local-server": 31,
+    "local-server": 32,
     "stage-parity-candidate": 12,
     "exclusive": 7
   },
@@ -178,6 +178,16 @@
       "testCount": 1,
       "prGate": true,
       "stageParityNote": "Exercise archive import through the CLI."
+    },
+    {
+      "file": "test/devPaletteSandbox.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Offline palette sandbox in mosetta dev: SSR stage, .editor.tsx discovery, SQLite actions, devSecrets, and workbench compatibility."
     },
     {
       "file": "test/devProjectMemoryNative.test.mjs",

@@ -1,11 +1,10 @@
-// Out-of-monorepo tarball smoke test (P0.2).
-// Packs every @mosetta/* package in the external developer dependency closure into npm tarballs
-// (`pnpm pack`), installs them into a clean directory under os.tmpdir() outside the monorepo, and
-// runs the full real CLI journey: `mosetta init` -> `pnpm install` -> `mosetta build` (with
-// typecheck) -> starter Vitest suite -> `mosetta add tile --server` (its starter test joins the
-// suite) -> build again -> `mosetta dev` -> SSR `/` -> 401 `/workbench` guide -> local developer login ->
-// `POST /__mosetta_dev__/tiles` -> live rebuild + new SQLite server action -> clean shutdown ->
-// `mosetta eject workbench`.
+// Out-of-monorepo tarball smoke test (P0.2 / PM-0120).
+// Packs every @mosetta/* package in the thin external developer dependency closure into npm tarballs
+// (`pnpm pack`, without `@mosetta/editor`), installs them into a clean directory under os.tmpdir()
+// outside the monorepo, and runs the full real CLI journey: `mosetta init` -> `pnpm install` ->
+// `mosetta build` (with typecheck) -> starter Vitest suite -> `mosetta add tile --server` (its
+// starter test joins the suite) -> build again -> `mosetta dev` offline palette sandbox (no login) ->
+// SSR stage render -> live rebuild + SQLite server action -> clean shutdown -> `mosetta eject workbench`.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -35,7 +34,6 @@ const CLOSURE_ROOTS = [
   '@mosetta/react',
   '@mosetta/settings',
   '@mosetta/server-action',
-  '@mosetta/editor',
   '@mosetta/testing',
 ];
 
@@ -51,8 +49,6 @@ function collectWorkspaceClosure(roots) {
   const byName = new Map();
   const packages = fs.readdirSync(PACKAGES_DIR, { withFileTypes: true })
     .filter((entry) => entry.isDirectory()).map((entry) => path.join(PACKAGES_DIR, entry.name));
-  // Exercise the same external editor archive as the VPS seed and integration fixtures.
-  packages.push(fs.realpathSync(path.join(REPO_ROOT, 'node_modules/@mosetta/editor')));
   for (const pkgDir of packages) {
     const pkgPath = path.join(pkgDir, 'package.json');
     if (!fs.existsSync(pkgPath)) continue;
@@ -280,8 +276,10 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
     expect(fs.existsSync(path.join(appDir, 'package.json'))).toBe(true);
     expect(fs.existsSync(path.join(appDir, 'README.md'))).toBe(true);
     expect(fs.existsSync(path.join(appDir, 'AGENTS.md'))).toBe(true);
-    // pnpm settings live in the workspace file, in the form every pnpm of 9, 10 and 11+ reads
+    // Thin scaffold: no @mosetta/editor in devDependencies and no local pages/workbench/
     const scaffoldedPkg = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
+    expect(scaffoldedPkg.devDependencies?.['@mosetta/editor']).toBeUndefined();
+    expect(fs.existsSync(path.join(appDir, 'pages', 'workbench'))).toBe(false);
     expect(scaffoldedPkg.pnpm?.onlyBuiltDependencies).toBeUndefined();
     const scaffoldedWorkspace = fs.readFileSync(path.join(appDir, 'pnpm-workspace.yaml'), 'utf8');
     expect(scaffoldedWorkspace).toContain('packages:');
@@ -380,57 +378,55 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
 
     try {
 
-      // 4a. SSR `/` renders starter Hero + Counter
-      const homeRes = await fetch(`${origin}/`);
-      expect(homeRes.status, `mosetta dev answered to the first SSR:\n${devLogs.join('').slice(-4000)}`).toBe(200);
-      const homeHtml = await homeRes.text();
-      expect(homeHtml).toContain('Welcome to my-app');
-      expect(homeHtml).toContain('Clicks');
-      expect(homeHtml).toContain('"ssrRendered":true');
+      // 4a. Unlinked `mosetta dev` opens the offline palette sandbox directly on `/` with zero login
+      const sandboxRes = await fetch(`${origin}/`);
+      expect(sandboxRes.status, `mosetta dev answered on /:\n${devLogs.join('').slice(-4000)}`).toBe(200);
+      const sandboxHtml = await sandboxRes.text();
+      expect(sandboxHtml).toContain('Offline Sandbox');
+      expect(sandboxHtml).toContain('mosetta link https://...');
 
-      // 4b. Unauthenticated `/workbench` returns friendly 401 HTML guide
-      const unauthWbRes = await fetch(`${origin}/workbench`, {
-        headers: { accept: 'text/html' },
-      });
-      expect(unauthWbRes.status).toBe(401);
-      const guideHtml = await unauthWbRes.text();
-      expect(guideHtml).toContain('developer-login.url');
-      expect(guideHtml).toContain('mosetta dev --open');
+      // 4b. Sandbox catalog exposes starter tiles including hero's .editor.tsx and counter's .server.ts
+      const catalogRes = await fetch(`${origin}/__mosetta_sandbox__/catalog.json`);
+      expect(catalogRes.status).toBe(200);
+      const catalog = await catalogRes.json();
+      expect(catalog.tiles.map((t) => t.name)).toEqual(expect.arrayContaining(['hero', 'counter', 'sampleCard']));
+      expect(catalog.tiles.find((t) => t.name === 'hero')?.hasEditor).toBe(true);
+      expect(catalog.tiles.find((t) => t.name === 'counter')?.hasServer).toBe(true);
 
-      // 4c. Sign in using the one-time developer-login.url -> `/workbench` renders 200
-      const loginUrl = fs.readFileSync(loginUrlPath, 'utf8').trim();
-      const loginRes = await fetch(loginUrl, { redirect: 'manual' });
-      expect(loginRes.status).toBe(303);
-      const cookie = extractCookieHeader(loginRes);
-      expect(cookie).toBeTruthy();
-
-      const authWbRes = await fetch(`${origin}/workbench`, {
-        headers: { accept: 'text/html', cookie },
-      });
-      expect(authWbRes.status).toBe(200);
-
-      // 4d. Create a full-stack tile via dev UI endpoint `POST /__mosetta_dev__/tiles`
-      const createTileRes = await fetch(`${origin}/__mosetta_dev__/tiles`, {
+      // 4c. Sandbox SSR stage renders hero with real SSR + hydration without login
+      const stageInit = await fetch(`${origin}/__mosetta_sandbox__/stage`, {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          cookie,
-          origin,
-          'sec-fetch-site': 'same-origin',
-        },
-        body: JSON.stringify({ name: 'pricingCard', server: true }),
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tileRef: 'my-app@0.0.1/hero',
+          settings: { heading: 'Welcome to my-app', lead: 'Offline sandbox SSR check' },
+          theme: 'light',
+        }),
       });
-      expect(createTileRes.status).toBe(201);
-      const createdTile = await createTileRes.json();
-      expect(createdTile.ok).toBe(true);
-      expect(createdTile.files).toEqual(expect.arrayContaining([
-        'tiles/pricingCard/pricingCard.component.tsx',
-        'tiles/pricingCard/pricingCard.server.ts',
-      ]));
-      // the workbench's own tile creation is not the CLI's: it brings no test along
-      expect(createdTile.files).not.toContain('tests/pricingCard.test.ts');
+      expect(stageInit.status).toBe(200);
+      const { stageUrl } = await stageInit.json();
+      const stageRes = await fetch(`${origin}${stageUrl}`);
+      expect(stageRes.status).toBe(200);
+      const stageHtml = await stageRes.text();
+      expect(stageHtml).toContain('Welcome to my-app');
+      expect(stageHtml).toContain('"ssrRendered":true');
 
-      // 4e. Wait for live rebuild and invoke the newly created SQLite server action
+      // 4d. Local SQLite server action works directly in sandbox mode (read + bump + sampleCard)
+      const bumpRes = await fetch(`${origin}/api/server-action/my-app@0.0.1/counter/server/bump`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ key: 'sandbox', step: 2 }),
+      });
+      expect(bumpRes.status).toBe(200);
+      expect(await bumpRes.json()).toEqual({ key: 'sandbox', count: 2 });
+
+      // 4e. Adding a full-stack tile triggers a live rebuild and exposes its SQLite server action
+      await runCmd(appMosettaBin, ['add', 'tile', 'pricingCard', '--server'], {
+        cwd: appDir,
+        env: pnpmEnv,
+        timeout: 120_000,
+      });
+
       await pollUntil(async () => {
         const manifestRes = await fetch(`${origin}/${releaseManifestKeyOf('my-app', '0.0.1')}`);
         if (!manifestRes.ok) return false;
@@ -447,7 +443,7 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
       expect(actionRes.status).toBe(200);
       expect(await actionRes.json()).toEqual({ key: 'pro', total: 5 });
 
-      // 4f. Graceful shutdown via SIGINT removes lock & one-time login file
+      // 4f. Graceful shutdown via SIGINT removes lock & login file
       const exited = new Promise((resolve) => devChild.once('exit', (code, signal) => resolve({ code, signal })));
       devChild.kill('SIGINT');
       const exitInfo = await exited;

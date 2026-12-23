@@ -1,8 +1,5 @@
-// What the FACTORY GATE lays now that there is no router: a request is a server action
-// (its tile, by the path), the preview of a blueprint draft (`?previewToken`), or a page of the
-// site — and a page of the site, whichever it is, goes to the SITE LINE of the project's root
-// renderer, laid with the closure of everything the published site uses (the blueprint manifest,
-// `roots.json`). Pure functions of data the gate holds itself; no tile decides where a request goes.
+// FactoryGate routes an action, a draft preview or a page. Renderers receive the site's
+// published dependency closure from the blueprint manifest. Tiles cannot choose the route.
 import { actionGrantBinding, capabilityBinding, publicBaseOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { CATALOG_MODULE, CATALOG_MODULE_ENV, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
@@ -282,7 +279,12 @@ export function siteLineInstruction(opts: ISiteLineInstructionOptions): ILineIns
   return {
     cacheId: `${preview ? SITE_PREVIEW_PREFIX : SITE_PREFIX}${engine}:${set.hash}${override ? `+o:${override.key}` : ''}`,
     modules: { [ISOLATE_ENTRY_MODULE]: privateRef(engine, snap), ...set.siblings },
-    sources: { [CATALOG_MODULE]: `export default ${JSON.stringify(snap.entities)};` },
+    // A warm composition needs only the module name. Its immutable snapshot is read on materialization.
+    sources: {
+      get [CATALOG_MODULE]() {
+        return `export default ${JSON.stringify(snap.entities)};`;
+      },
+    },
     data: {
       PROVIDERS: snap.sources?.length ? snap.sources.map(({ key, publicBase }) => ({ key, publicBase })) : [{ publicBase: publicBaseOf(registry) }],
       [CATALOG_MODULE_ENV]: CATALOG_MODULE,

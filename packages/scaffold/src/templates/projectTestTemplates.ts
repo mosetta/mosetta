@@ -109,11 +109,11 @@ import { renderTile } from '@mosetta/testing';
 import welcomeTile from '../tiles/welcome/welcome.component';
 
 describe('welcome tile component', () => {
-  it('renders the project heading and workbench link', async () => {
+  it('renders the project heading and docs link', async () => {
     const view = await renderTile(welcomeTile);
     try {
       expect(view.query('.welcome__title')?.textContent).toBe(${JSON.stringify(packageName)});
-      expect(view.query('a')?.getAttribute('href')).toBe('/workbench');
+      expect(view.query('a')?.getAttribute('href')).toBe('https://docs.mosetta.dev');
     } finally {
       await view.unmount();
     }

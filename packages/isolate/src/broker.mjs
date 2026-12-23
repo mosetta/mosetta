@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { channel } from 'node:diagnostics_channel';
 import { Readable } from 'node:stream';
 import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
@@ -6,6 +7,7 @@ import { pack, unpack, PacketLimitError, headersOf } from './wire.mjs';
 import { collect } from './rpc.mjs';
 import { methodsFor } from './capability.mjs';
 
+const profile = channel('mosetta.isolate.transport');
 export const uid = () => crypto.randomUUID();
 function bounded(value, mib, label) {
   try {
@@ -80,6 +82,7 @@ export class Broker {
     this.codes.set(id, record.bytes);
   }
   prepare(ticket, scope, input, req, props) {
+    const started = profile.hasSubscribers ? performance.now() : undefined;
     const caps = [],
       data = [];
     for (const [key, value] of Object.entries(props.bindings ?? {})) {
@@ -99,6 +102,7 @@ export class Broker {
       props: { ...props, bindings: Object.fromEntries(data) },
     };
     this.invocations.set(ticket, bounded(meta, 2, 'Request metadata'));
+    if (started !== undefined) profile.publish({ kind: 'prepare', ms: performance.now() - started });
   }
   async route(req, res) {
     const [, path, id, op] = req.url.split('/');

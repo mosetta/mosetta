@@ -451,7 +451,9 @@ describe('PM-0050 O(1) SQL authorization and security batch invariants', () => {
     expect(counts.get('/@acme/ui@1.0.0/manifest.json')).toBe(1);
 
     // Subsequent sequential fresh snapshot -> 1 conditional index GET (304) + 0 manifest GETs
-    const next = await catalogues.snapshot(providers, [], true);
+    const codes: number[] = [];
+    const next = await catalogues.snapshot(providers, [], true, code => codes.push(code));
+    expect(codes).toEqual([304]);
     expect(next.entries.length).toBeGreaterThan(0);
     expect(counts.get('/index.json')).toBe(2);
     expect(counts.get('/@acme/ui@1.0.0/manifest.json')).toBe(1);

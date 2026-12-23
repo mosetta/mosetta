@@ -6,6 +6,8 @@ import type {
   IBrowserSessionSlotStorage,
 } from './browserSessionTypes';
 
+export const SESSION_LOOKUP_SQL = 'SELECT * FROM browser_session WHERE slot_id = ?';
+
 export interface ISqlBrowserSessionSlotOptions {
   readonly db: ISqlDatabase;
   readonly slotId: string;
@@ -32,7 +34,7 @@ export class SqlBrowserSessionSlot implements IBrowserSessionSlotStorage {
 
   async readSession(): Promise<IBrowserSessionRow | null> {
     await this.ensureSchema();
-    return this.db.prepare('SELECT * FROM browser_session WHERE slot_id = ?').bind(this.slotId).first<IBrowserSessionRow>();
+    return this.db.prepare(SESSION_LOOKUP_SQL).bind(this.slotId).first<IBrowserSessionRow>();
   }
 
   async insertSessionIfEmpty(row: IBrowserSessionRow): Promise<boolean> {

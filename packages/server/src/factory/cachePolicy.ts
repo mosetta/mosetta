@@ -10,9 +10,7 @@ import { languagesOfConfig } from '../internal/httpHelpers';
 import { PatternRouter } from '../Router';
 import type { TTileDescriptors } from '../scriptEntries';
 import { PUBLIC_ORIGIN_HEADER, SITE_ICON_HEADER } from '../seo';
-import { manifestAtLatestTools } from '../siteComposition';
 import { inwardHeaders, MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER, PRIVATE_PAGE_HEADER, RENDER_CONTROL_HEADER } from './boundaryHeaders';
-import type { SiteKnowledge } from './siteKnowledge';
 
 const routeMatcher = new PatternRouter();
 
@@ -190,31 +188,8 @@ export function isPrivateSiteRoute(input: IRoutePrivacyInput, route = routeFor(i
   return Boolean(route && isMatchedRoutePrivate(input, route));
 }
 
-/** Convenience wrapper used by `chooseLineFor` to classify a chosen site line with aligned catalog tools. */
-export function siteLinePolicy(input: {
-  readonly request: Request;
-  readonly url: URL;
-  readonly preview: boolean;
-  readonly selector: string;
-  readonly overrideKey: string | null;
-  readonly hasViewKey: boolean;
-  readonly manifest: ISiteManifest | null | undefined;
-  readonly written: IBlueprintManifest | null | undefined;
-  readonly knowledge: SiteKnowledge;
-}): { isPrivate: boolean; variantIds?: readonly string[] } {
-  const catalogAt = input.overrideKey ? `${input.selector}|${input.overrideKey}` : input.selector;
-  const catalog = input.knowledge.keptCatalog(catalogAt);
-  const roots = input.written ? manifestAtLatestTools(input.written, catalog, undefined) : null;
-  const policy = {
-    request: input.request,
-    url: input.url,
-    preview: input.preview,
-    hasOverride: input.overrideKey !== null,
-    hasViewKey: input.hasViewKey,
-    manifest: input.manifest,
-    roots,
-    catalog,
-  };
+/** Classify the route against the exact roots and catalog selected for this render. */
+export function siteLinePolicy(policy: IRoutePrivacyInput): { isPrivate: boolean; variantIds?: readonly string[] } {
   const route = routeFor(policy);
   return { isPrivate: isPrivateSiteRoute(policy, route), variantIds: route?.variants };
 }

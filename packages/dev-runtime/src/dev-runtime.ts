@@ -76,6 +76,10 @@ export type {
 export { createMemoryFetcher, createPrefixedMemoryFetcher, toMemoryFileMap } from './memoryFetcher';
 export type { IMemoryFetcherOptions, TMemoryFileInit, TMemoryFileValue } from './memoryFetcher';
 export { createDevSecrets, createDevSecretsFactory, devSecretOf, devSecretsThrough } from './devSecrets';
+export { resolveDevSandboxMode } from './devSandbox';
+export type { IResolveDevSandboxOptions } from './devSandbox';
+export { buildSandboxCatalog } from './sandbox/sandboxCatalog';
+export type { ISandboxCatalog, ISandboxEntityEntry, ISandboxTileEntry } from './sandbox/sandboxCatalog';
 export { createNodeDevRuntime, DEFAULT_DEV_RUNTIME_ORIGIN, startNodeDevServer, serveDev } from './devServer';
 export type {
   IDevContentProfileConfig,

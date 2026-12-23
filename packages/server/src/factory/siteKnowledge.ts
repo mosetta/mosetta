@@ -90,8 +90,8 @@ export class SiteKnowledge {
   private readonly coalesce = new CoalesceGate(SITE_CACHE_MAX * 4);
 
   /** the catalog kept for a site (or a look of it) — the one its isolates were composed against */
-  keptCatalog(at: string): TTileDescriptors {
-    return this.lastCatalogBySite.peek(at) ?? {};
+  keptCatalog(at: string, epoch: string): TTileDescriptors {
+    return this.lastCatalogBySite.get(`${at}\0${epoch}`) ?? {};
   }
 
   pageDraftOverridesOf(request: Request, manager: StoreConnectors): Promise<string | null> {
@@ -102,20 +102,23 @@ export class SiteKnowledge {
   async tileDescriptorFor(query: ITileDescriptorQuery): Promise<IFactoryTileDescriptor | null> {
     const { manager, registry, selector, epoch, override = null, neededVersions = null } = query;
     const at = override ? `${selector}|${override.key}` : selector;
+    const catalogKey = `${at}\0${epoch}`;
     const versionsKey = neededVersionsKey(neededVersions);
     const cacheKey = `${at}\0${versionsKey}`;
     const readFresh = (): IFactoryTileDescriptor | undefined => {
-      const wildcard = this.siteTileDescriptors.peek(`${at}\0*`);
-      if (wildcard && wildcard.epoch === epoch) return wildcard.snap;
-      const kept = this.siteTileDescriptors.peek(cacheKey);
-      return kept && kept.epoch === epoch ? kept.snap : undefined;
+      const wildcard = this.siteTileDescriptors.get(`${at}\0*`);
+      const kept = wildcard?.epoch === epoch ? wildcard : this.siteTileDescriptors.get(cacheKey);
+      if (kept?.epoch !== epoch) return undefined;
+      if (!this.lastCatalogBySite.has(catalogKey)) this.lastCatalogBySite.set(catalogKey, kept.snap.catalog);
+      return kept.snap;
     };
     return this.coalesce.run(`desc:${cacheKey}\0${epoch}`, async () => {
       const merged = await mergeSiteCatalogs({ manager, registry, selector, override, neededVersions, manifestCache: this.manifestCache });
       if (!merged) return this.siteTileDescriptors.peek(cacheKey)?.snap ?? null;
       if (!merged.incompleteOverlay) {
         this.siteTileDescriptors.set(cacheKey, { epoch, snap: merged.snap });
-        this.lastCatalogBySite.set(at, merged.snap.catalog);
+        const prev = this.lastCatalogBySite.peek(catalogKey);
+        this.lastCatalogBySite.set(catalogKey, prev ? { ...prev, ...merged.snap.catalog } : merged.snap.catalog);
       }
       return merged.snap;
     }, readFresh);

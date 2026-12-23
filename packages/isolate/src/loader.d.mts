@@ -26,7 +26,7 @@ export interface ILoaderOptions extends IIsolatePoolOptions {
   /** @deprecated Use bindingMethods or capability(). */
   readonly bindingType?: (key: string) => TBindingType | null;
   readonly policy?: (site: string, key: string, request: Request) =>
-    IIsolateLimits & { readonly fresh?: boolean; readonly group?: string };
+    IIsolateLimits & { readonly fresh?: boolean; readonly group?: string; readonly warmOverlap?: boolean };
 }
 
 export interface IWorkerSource<TOutbound = { fetch(request: Request): Promise<Response> | Response } | null> {
@@ -54,6 +54,8 @@ declare class Loader {
   readonly activeCapabilityCount: number;
   readonly warmIsolateCount: number;
   warmIsolateKeys(): string[];
+  /** Consume the host decision for one request. No worker identity or project data is returned. */
+  takeAdmission(request: Request): string | undefined;
   snapshot(): IIsolateSnapshot;
   dispose(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;

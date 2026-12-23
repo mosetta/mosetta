@@ -115,9 +115,24 @@ test('reports generator measurements separately from drain and leaves missing me
 
 test('quantiles include both HTTP legs of a successful order, overload is labelled separately', () => {
   const stats = summarize([
-    { ...sample, serverTiming: 'render;dur=5, gate;dur=9, render;dur=12' },
+    { ...sample, serverTiming: 'vpsQueue;dur=4, render;dur=5, gate;dur=9, vpsQueue;dur=0, render;dur=12' },
     { ...sample, status: 503, ok: false, workerBusy: true },
   ]);
-  assert.deepEqual(stats.phaseP95, { gate: 9, render: 17, admission: null });
+  assert.deepEqual(stats.phaseP95, { vpsQueue: 4, gate: 9, render: 17, admission: null });
   assert.equal(stats.workerBusy, 1);
+});
+
+test('means split verified HTTP calls from operation time and omit partial order results', () => {
+  const stats = summarize([
+    { ok: true, status: 200, ms: 51, httpMs: [50] },
+    { ok: true, status: 200, ms: 123, requests: 2, httpMs: [20, 100] },
+    { ok: false, status: 503, ms: 200, requests: 2, httpMs: [180, 20] },
+  ]);
+  assert.equal(stats.mean, 87);
+  assert.deepEqual(stats.http, { count: 3, mean: 170 / 3, p50: 50, p95: 100, p99: 100, max: 100 });
+  const partial = summarize([{ ok: true, status: 200, ms: 101, requests: 2, httpMs: [100] }]);
+  assert.equal(partial.http.count, 0);
+  assert.equal(partial.http.mean, null);
+  assert.equal(partial.mean, 101);
+  assert.equal(summarize([]).mean, null);
 });

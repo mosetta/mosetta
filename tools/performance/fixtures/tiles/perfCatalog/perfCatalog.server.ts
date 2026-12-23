@@ -30,9 +30,11 @@ class ListCatalog extends ServerAction<{ i: number }, ICatalog> {
   }
 }
 
+const markers = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'] as const;
+
 interface ICommand {
   op: 'seed' | 'order' | 'receipt';
-  marker: 'A' | 'B';
+  marker: typeof markers[number];
   i: number;
   hot: boolean;
 }
@@ -67,13 +69,13 @@ class CatalogOrder extends ServerAction<ICommand, IAnswer> {
   createSchema({ builder }: ICreateSchema) {
     return builder.object({
       op: builder.enum(['seed', 'order', 'receipt']),
-      marker: builder.enum(['A', 'B']),
+      marker: builder.enum(markers),
       i: builder.number().int().nonnegative(),
       hot: builder.boolean(),
     }).strict();
   }
 
-  private async seed(marker: 'A' | 'B') {
+  private async seed(marker: typeof markers[number]) {
     // Each product starts with one prior sale. Negative order ids are reserved for this history.
     await this.db.migrate([{ name: 'catalog-v1', sql: `
       CREATE TABLE categories(id INTEGER PRIMARY KEY, catalog TEXT NOT NULL);

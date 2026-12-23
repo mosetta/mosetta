@@ -5,7 +5,7 @@ import { gateKeeper, withIdentity } from './gateKeeper';
 import { runUnmeasured } from './hostActionTelemetry';
 import type { HostActionTrace, TActionMeasure } from './hostActionTelemetry';
 import type { IHostConfig } from './hostConfigTypes';
-import { boundedHostConfig, visitorBounds, withDraftAccess, withSite } from './hostHeaders';
+import { boundedHostConfig, visitorBounds, withActionSite } from './hostHeaders';
 import { readablePreview } from './hostPreviewDoors';
 import { limitActionGrants } from './projectCapabilityAdmission';
 
@@ -48,7 +48,7 @@ async function admitServerCachedAction(
 ): Promise<IRequestExecution | Response> {
   const gated = await options.measure('admission.gate', () => gateActionRequest(selected, config));
   if (gated instanceof Response) return gated;
-  const anonymous = withSite(withDraftAccess(withIdentity(gated, null), false), config.siteCode);
+  const anonymous = withActionSite(withIdentity(gated, null), false, config.siteCode);
   return limitActionGrants({ request: anonymous, callerOutbound: null }, options.admission instanceof Response ? undefined : options.admission);
 }
 
@@ -74,7 +74,7 @@ async function admitStandardAction(
   const identified = await admitIdentity(gated, config, measure);
   trace?.admit(identified);
   const draftAccess = await measure('admission.preview', () => resolveDraftAccess(gated, identified, config));
-  const inward = withSite(withDraftAccess(identified, draftAccess), config.siteCode);
+  const inward = withActionSite(identified, draftAccess, config.siteCode);
   const granted = await config.execution?.(inward, target, measure, resolvedAdmission?.evaluation) ?? { request: inward };
   return limitActionGrants(granted, resolvedAdmission);
 }

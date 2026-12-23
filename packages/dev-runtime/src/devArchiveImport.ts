@@ -7,8 +7,8 @@ import { restoreDevArchiveDatabase } from './devArchiveDatabase';
 import { DevArchiveError } from './devArchiveError';
 import { acquireDevProfileWriter, ensureDevProfileDirectory } from './devProfileWriter';
 
-const ARCHIVE_DIRECTORY = 'archive';
-const METADATA_FILE = 'site-archive.json';
+export const DEV_ARCHIVE_DIR = 'archive';
+export const DEV_ARCHIVE_METADATA_FILE = 'site-archive.json';
 export const DEV_ARCHIVE_MEDIA_DIR = 'archive-media';
 const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
 
@@ -28,14 +28,14 @@ export async function readInstalledDevArchive(stateDir: string | undefined): Pro
   metadata: IDevSiteArchiveMetadata;
 } | null> {
   if (!stateDir || stateDir === ':memory:') return null;
-  const directory = path.join(stateDir, ARCHIVE_DIRECTORY);
+  const directory = path.join(stateDir, DEV_ARCHIVE_DIR);
   const info = await fs.lstat(directory).catch((error: unknown) => {
     if (isMissing(error)) return null;
     throw error;
   });
   if (!info) return null;
   if (!info.isDirectory()) throw new DevArchiveError(`Not a local archive directory: ${directory}`);
-  const file = path.join(directory, METADATA_FILE);
+  const file = path.join(directory, DEV_ARCHIVE_METADATA_FILE);
   if (!(await fs.lstat(file)).isFile()) throw new DevArchiveError('Missing local archive metadata');
   const metadata = JSON.parse(await fs.readFile(file, 'utf8')) as IDevSiteArchiveMetadata;
   if (metadata.version !== 1) throw new DevArchiveError('Unsupported local archive metadata');
@@ -67,7 +67,7 @@ export async function importDevSiteArchive(root: string, filename: string): Prom
   try {
     const stateDir = path.join(writer.directory, 'state');
     ensureDevProfileDirectory(stateDir);
-    const directory = path.join(stateDir, ARCHIVE_DIRECTORY);
+    const directory = path.join(stateDir, DEV_ARCHIVE_DIR);
     if (await readInstalledDevArchive(stateDir)) throw new DevArchiveError('This checkout already has an imported site');
     const staging = await fs.mkdtemp(path.join(stateDir, '.archive-'));
     try {
@@ -87,7 +87,7 @@ export async function importDevSiteArchive(root: string, filename: string): Prom
         ensureDevProfileDirectory(database);
         restoreDevArchiveDatabase(path.join(database, 'dev.sqlite'), plan.appDatabase);
       }
-      await writeArchiveFile(staging, METADATA_FILE, JSON.stringify(plan.metadata));
+      await writeArchiveFile(staging, DEV_ARCHIVE_METADATA_FILE, JSON.stringify(plan.metadata));
       await fs.rename(staging, directory);
       return { directory, sourceSubdomain: plan.manifest.subdomain, contentFilesRestored, mediaFilesRestored, appDatabaseRestored: Boolean(plan.appDatabase) };
     } finally {

@@ -6,7 +6,7 @@ const origin = 'https://stress-perf-a-0123456789.mosetta.link';
 const site = { subdomain: new URL(origin).hostname.split('.')[0], origin };
 const response = data => ({ status: 200, ok: true, text: JSON.stringify(data) });
 
-async function fixture() {
+async function fixture(matrix = false) {
   const events = [];
   const state = { bad: false, other: false, events };
   const rpc = {
@@ -16,7 +16,7 @@ async function fixture() {
       events.push(name);
       const reference = site.subdomain + '@0.0.1/perfCatalog/component';
       const parsed = {
-        list_blocks: { blocks: [{ reference }] },
+        list_blocks: { blocks: [{ reference }, { reference: reference.replace('perfCatalog', 'perfSimple') }] },
         create_page: { draftId: 'draft', target: 'target' },
         publish_page: { ok: true },
       }[name];
@@ -26,7 +26,7 @@ async function fixture() {
   };
   const row = id => ({
     id, catalog: state.other ? 'Catalog-B' : 'Catalog-A', price: 100 + id * 17 % 10000,
-    name: 'Item-A-' + id, stock: 999997, sold: state.bad ? 2 : 3,
+    name: (state.other ? 'Item-B-' : 'Item-A-') + id, stock: 999997, sold: state.bad ? 2 : 3,
   });
   const client = {
     target: { id: 'stage-vps', siteOrigin: () => origin, apiOrigin: 'https://api.mosetta.link' },
@@ -35,6 +35,13 @@ async function fixture() {
     async request(url, init) {
       const endpoint = url.split('/').at(-1);
       const args = JSON.parse(init.body ?? '{}');
+      if (endpoint === 'noOp') return response({ i: args.i });
+      if (endpoint === 'point') return response({ dbMs: 1, product: row(1 + args.i % 4096) });
+      if (url.startsWith(origin + '/simple')) {
+        const query = new URL(url).searchParams.get('i');
+        const text = '<h1>Simple-A-' + (query ?? 'cached') + '</h1><script>{"ssrRendered":true}</script>';
+        return { text, status: 200, serverTiming: state.render ? 'cache;dur=0, render;dur=2' : 'cache;dur=1' };
+      }
       if (args.write) {
         const server = args.write['tiles/perfCatalog/perfCatalog.server.ts'];
         assert.ok(server.includes('caller?.id === "leased-owner"'));
@@ -53,7 +60,7 @@ async function fixture() {
       return response({ ok: true, dbMs: 1 });
     },
   };
-  return { state, palette: await deployPalette({ client, site, token: 'test', marker: 'A' }) };
+  return { state, palette: await deployPalette({ client, site, token: 'test', marker: 'A', matrix }) };
 }
 
 test('the same catalog case verifies all categories, independent writes, contention and stock readback', async () => {
@@ -76,4 +83,18 @@ test('the same catalog case verifies all categories, independent writes, content
 
 test('reject a palette setup for another installation', async () => {
   await assert.rejects(deployPalette({ client: { target: { id: 'stage-cf' } }, site, marker: 'A' }));
+});
+
+test('matrix requires independent cache and live SSR paths and checks the product from this site', async () => {
+  const { state, palette } = await fixture(true);
+  assert.equal(state.events.filter(name => name === 'publish_page').length, 2);
+  assert.ok((await palette.noOp(17)).ok);
+  assert.ok((await palette.point(4096)).ok);
+  state.other = true;
+  assert.equal((await palette.point(4096)).ok, false);
+  assert.ok((await palette.cached(7)).ok);
+  assert.equal((await palette.simple(7)).ok, false);
+  state.render = true;
+  assert.equal((await palette.cached(7)).ok, false);
+  assert.ok((await palette.simple(7)).ok);
 });

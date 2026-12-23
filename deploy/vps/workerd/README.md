@@ -46,11 +46,20 @@ loader failure remains a 502, including when the client has already disconnected
 | MOSETTA_WORKERD_MAX_REQUESTS_PER_PROCESS | 8192 | Stop assigning calls, then replace the idle process |
 | MOSETTA_WORKERD_MAX_SUBREQUESTS | 50 | Global fetch calls per invocation, separate from scoped RPC |
 | MOSETTA_WORKERD_MAX_ACTIVE | 16 | Active calls per process, including streams |
+| MOSETTA_WORKERD_PROJECT_COPIES | 0 | Set to 1 to reuse multiple isolated copies of a published project worker on concurrent requests |
 | MOSETTA_WORKERD_TIMEOUT_MS | 60000 | Wall time through stream completion |
+
+Enable project copies only on hosts where applications can run on multiple instances. Module globals are local to each copy and may disappear after an interruption. Keep durable application state in storage. Each copy consumes a warm slot. Copies of a published SSR worker or custom action stay within the original project and code version. Each invocation keeps its own grants and outbound budget. The switch leaves preview workers, overrides and privileged profiles unchanged.
 
 Trusted code publishing and assistant operations inherit the existing VPS extended timeouts and CPU ceilings. Explicit CPU and time settings cap them as well. The host resolves these settings from trusted worker identities. Each resource profile needs a compatible process. When all slots are occupied, new work may receive 503 with Retry-After. A guest hitting a resource limit before response headers normally receives 546. A cutoff after headers can interrupt the stream. Requests with possible side effects are never retried automatically.
 
 To roll back, restore the previous image and matching Compose configuration. No runtime switch enables Deno in the new image. This change introduces no data migration. A failed runtime check blocks startup so an operator can diagnose it.
+
+## Optional local CPU diagnostics
+
+Set `MOSETTA_VPS_LOCAL_PROFILE=1` on a diagnostic node to arm a single 20-second sample per process. The default is off. The host creates a private `mosetta-profile-*` directory under the temporary directory. From inside the container, create an empty file named `start` there. Read `summary.json` once it appears. Remove the files after use. The host does not open an inspector port.
+
+The summary reports the executable bundle digest, numeric source positions, runtime categories, active calls, warm slots and rotations. Leaf counts identify the sampled work. Caller counts attribute a sample to its closest host frame where available. Both views count the same samples. Match positions only against the exact bundle and keep measurements with profiling enabled separate from capacity results. No user code, project identifiers or raw profiles are exported.
 
 ## Limits of this candidate
 
