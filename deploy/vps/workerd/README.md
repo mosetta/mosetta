@@ -46,7 +46,10 @@ loader failure remains a 502, including when the client has already disconnected
 | MOSETTA_WORKERD_MAX_REQUESTS_PER_PROCESS | 8192 | Stop assigning calls, then replace the idle process |
 | MOSETTA_WORKERD_MAX_SUBREQUESTS | 50 | Global fetch calls per invocation, separate from scoped RPC |
 | MOSETTA_WORKERD_MAX_ACTIVE | 16 | Active calls per process, including streams |
+| MOSETTA_WORKERD_PROJECT_COPIES | 0 | Set to 1 to reuse multiple isolated copies of a published project worker on concurrent requests |
 | MOSETTA_WORKERD_TIMEOUT_MS | 60000 | Wall time through stream completion |
+
+Enable project copies only on hosts where applications can run on multiple instances. Module globals are local to each copy and may disappear after an interruption. Keep durable application state in storage. Each copy consumes a warm slot. Copies of a published SSR worker or custom action stay within the original project and code version. Each invocation keeps its own grants and outbound budget. The switch leaves preview workers, overrides and privileged profiles unchanged.
 
 Trusted code publishing and assistant operations inherit the existing VPS extended timeouts and CPU ceilings. Explicit CPU and time settings cap them as well. The host resolves these settings from trusted worker identities. Each resource profile needs a compatible process. When all slots are occupied, new work may receive 503 with Retry-After. A guest hitting a resource limit before response headers normally receives 546. A cutoff after headers can interrupt the stream. Requests with possible side effects are never retried automatically.
 
