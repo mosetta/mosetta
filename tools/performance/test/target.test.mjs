@@ -60,3 +60,19 @@ test('a failed receipt removes both legs from verified throughput', t => {
   assert.equal(result.verifiedHttpPerSecond, 6166 / 60.2);
   assert.equal(result.summary.invalidResults, 1);
 });
+
+test('minute ramp checks the full mix at intermediate rates without promoting a lower or aborted step', async t => {
+  assert.deepEqual(ramp('capacity-minute').slice(0, 5), ramp('capacity').slice(0, 5));
+  assert.deepEqual(ramp('capacity-minute').slice(5), [30, 40, 50, 60, 70, 80, 90].map(rate => [rate, 60]));
+  await assert.rejects(experiment({ profile: 'capacity-minute', selection: 'workbench.open' }), /complete mix/);
+  const dir = output(t);
+  const data = writeReport(dir, {
+    profile: 'capacity-minute.mix-v2', cleanup: true, revisionVerified: true, stopReason: 'configured upper bound',
+    stages: [stage('load-40', 40, 60), stage('load-90', 90, 60), stage('recovery', 2, 10)],
+  });
+  assert.equal(data.confirmed100, true);
+  const [lower, target, recovery] = data.stages;
+  assert.equal(confirmed100({ ...data, stages: [lower, recovery] }), false);
+  assert.equal(confirmed100({ ...data, stages: [{ ...lower, dropped: 1 }, target, recovery] }), false);
+  assert.equal(confirmed100({ ...data, stages: [lower, { ...target, seconds: 15 }, recovery] }), false);
+});

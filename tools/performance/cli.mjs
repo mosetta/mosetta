@@ -41,12 +41,12 @@ const cases = await discover();
 if (command === 'list') {
   for (const item of cases.values()) console.log(item.id, item.title);
 } else if (command === 'run' && values.target === 'stage-vps' && profiles.includes(values.profile)
-  && !(values.profile === 'capacity-100' && selection)
+  && !(['capacity-100', 'capacity-minute'].includes(values.profile) && selection)
   && positionals.length <= 2 && (!selection || cases.has(selection))) {
   await checkWindow(true);
   await live();
 } else {
-  throw new Error('Use list or run [case-id] --target stage-vps --profile smoke|steady|capacity|isolation|capacity-v1|capacity-100 [--out dir] [--browser]');
+  throw new Error('Use list or run [case-id] --target stage-vps --profile smoke|steady|capacity|isolation|capacity-v1|capacity-100|capacity-minute [--out dir] [--browser]');
 }
 
 async function live() {

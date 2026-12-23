@@ -169,9 +169,11 @@ function markdownTable([title, headers, rows]) {
 
 // Throughput and the latency SLO are separate results. Never use an aborted
 // window, a partial order or a setup/cleanup failure to confirm capacity.
+const minuteProfiles = new Set(['capacity-100.mix-v2', 'capacity-minute.mix-v2']);
+
 export function confirmed100(report) {
   const load = report.stages.at(-2), recovery = report.stages.at(-1);
-  if (report.profile !== 'capacity-100.mix-v2' || !report.cleanup || !report.revisionVerified
+  if (!minuteProfiles.has(report.profile) || !report.cleanup || !report.revisionVerified
       || report.stopReason !== 'configured upper bound' || load?.name !== 'load-90'
       || load.target !== 90 || load.scheduled !== 5400 || !(load.seconds >= 59.998 && load.elapsed >= 59.998)
       || load.dropped !== 0 || load.summary.ok !== 5400 || load.summary.errors !== 0
@@ -196,7 +198,7 @@ export function writeReport(directory, report) {
     topology: label(report.topology), fixture: label(report.fixture), stages,
     stopReason: report.stopReason ? label(report.stopReason) : null, cleanup: report.cleanup === true,
   };
-  if (data.profile === 'capacity-100.mix-v2') {
+  if (minuteProfiles.has(data.profile)) {
     data.revisionVerified = report.revisionVerified === true;
     data.confirmed100 = confirmed100(data);
   }

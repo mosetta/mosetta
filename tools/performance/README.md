@@ -12,6 +12,7 @@ pnpm perf run catalog.read --target stage-vps --profile steady
 pnpm perf run --target stage-vps --profile capacity --out /tmp/feature-capacity
 pnpm perf run --target stage-vps --profile isolation
 pnpm perf run --target stage-vps --profile capacity-100 --out /tmp/feature-100
+pnpm perf run --target stage-vps --profile capacity-minute --out /tmp/feature-minute
 ```
 
 Local tests do not need credentials. Live runs are for operators of the Mosetta VPS stage. They require a free stage, GitHub CLI access to check active runs, the stage sign-in secret, the stage account pool, and the vps10gb SSH alias with access to Docker and the Caddy network namespace. The manual **Performance** workflow runs from main and shares the stage deployment lock. Do not start a canary or a second local run during measurement. Never point this workflow at customer sites.
@@ -28,6 +29,8 @@ Mix-v2 reserves one anonymous catalog render every four seconds per site. It rot
 Use capacity-v1 to reproduce the initial guest-heavy workload. The mix-v1 schedule is 30% uncached catalog SSR, 20% aggregate reads, 10% orders with readback, 20% authenticated Workbench HTML and 20% page lists. The contended order case is opt-in. The mix is synthetic. A run measures these two projects on one primary with the peer still connected. It does not estimate universal visitor counts.
 
 ## Verify 100 HTTP requests per second
+
+Use **capacity-minute** to locate the highest clean one-minute step below the target. It runs the full two-project mix with 20-second steps through 20 operations/s, then one minute each at 30, 40, 50, 60, 70, 80 and 90 operations/s until a guard stops the run. Count only full minutes with every start and result verified. Check recovery, cleanup and the revision before drawing conclusions. The p95 threshold is reported separately. Only the final 90 operations/s step can confirm 100 HTTP/s.
 
 Use **capacity-100** with no operation filter. The first nine steps use the ordinary capacity ramp through 80 operations/s. The final step schedules 90 operations/s for a minute on the same two projects. Each project has 2,700 operations including 384 orders with independent readbacks. The ceiling is 6,168 validated HTTP calls across both projects. Failed operations contribute zero verified calls, including an order whose receipt check failed. The usual backpressure and safety stops apply throughout.
 
