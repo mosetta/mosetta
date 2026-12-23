@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { ITelemetryEvent } from '@mosetta/telemetry-core';
 import { ClientTelemetry } from '@mosetta/telemetry-core/client';
 import { HttpTelemetrySink } from '@mosetta/telemetry-core/http';
 import { TelemetryTokenService } from '@mosetta/telemetry-core/token';
 import { TELEMETRY_BEACON_PATH, hostCapabilitiesOf, hostNeedsEditors, readSourceMap, createProjectMapReader } from '../../host-platform/src/host';
 import type { IHostConfig } from '../../host-platform/src/host';
 import { tryCommandDoor } from '../../host-platform/src/host/hostDoors';
+import { startHostRequestTrace } from '../../host-platform/src/host/hostTelemetry';
+import { finishRunnerResponse } from '../../host-platform/src/host/hostActionTelemetry';
+import { applyGateTelemetry } from '../../server/src/factory/gateTelemetry';
 import { fetchPaletteService, paletteDatabaseId } from '../../host-platform/src/host/paletteService';
 
 const secret = 'fixture-source-map-service-token';
@@ -47,6 +51,62 @@ describe('private artifact source maps', () => {
 });
 
 describe('first-party telemetry', () => {
+  it.each(['action', 'ssr'])('keeps %s phase durations distinct from elapsed time and removes arbitrary headers', async (stage) => {
+    const events: ITelemetryEvent[] = [];
+    const sink = { emit(batch: readonly ITelemetryEvent[]) {
+      events.push(...batch);
+    } };
+    const config = { projectId, telemetry: { sink } } as unknown as IHostConfig;
+    const isAction = stage === 'action';
+    const path = isAction ? '/api/server-action/@demo/shop@1.0.0/cart/server/read' : '/shop';
+    const request = new Request('https://site.test' + path + '?secret=private-query', { method: isAction ? 'POST' : 'GET' });
+    const session = await startHostRequestTrace(request, config, { enabled: true, isAction });
+    const raw = new Response('ok', { headers: {
+      'content-type': isAction ? 'application/json' : 'text/html',
+      'server-timing': 'admission;dur=7, render;dur=81;desc="private-detail", render;dur=91, extra;dur=6, cache;dur=-5',
+    } });
+    const answer = await applyGateTelemetry(request, raw, session.factoryTelemetry);
+    const response = finishRunnerResponse(answer, session, { shared: false });
+    expect(await response.text()).toBe('ok');
+    expect(events.filter(event => event.name === 'runner.phase')).toMatchObject([
+      { projectId, stage, traceId: session.trace?.traceId, attrs: { phase: 'admission' }, durationMs: 7 },
+      { projectId, stage, traceId: session.trace?.traceId, attrs: { phase: 'render' }, durationMs: 81 },
+    ]);
+    for (const name of ['request.end', isAction ? 'action.call' : 'ssr.render']) {
+      expect(events.filter(event => event.name === name)).toHaveLength(1);
+    }
+    expect(JSON.stringify(events)).not.toMatch(/private-query|private-detail/);
+  });
+
+  it('does not record phases for other content types, oversized timings or absent sinks', async () => {
+    const emit = vi.fn();
+    const config = { projectId, telemetry: { sink: { emit } } } as unknown as IHostConfig;
+    const request = new Request('https://site.test/');
+    for (const [type, timing, telemetry] of [
+      ['text/plain', 'render;dur=1', config.telemetry],
+      ['text/html', 'render;dur=1, ' + 'x'.repeat(4096), config.telemetry],
+      ['text/html', 'render;dur=1', null],
+    ] as const) {
+      const session = await startHostRequestTrace(request, { ...config, telemetry }, { enabled: true });
+      const response = new Response('ok', { headers: { 'content-type': type, 'server-timing': timing } });
+      finishRunnerResponse(response, session, { shared: false });
+      expect(session.trace?.toEvents().some(event => event.name === 'runner.phase')).toBe(false);
+    }
+    expect(emit).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps both isolate delivery and the response independent of a failed sink', async () => {
+    const emit = vi.fn(() => {
+      throw new Error('collector unavailable');
+    });
+    const config = { projectId, telemetry: { sink: { emit } } } as unknown as IHostConfig;
+    const session = await startHostRequestTrace(new Request('https://site.test/'), config, { enabled: true });
+    await session.factoryTelemetry?.emitEvents?.(session.trace!.toEvents());
+    const response = finishRunnerResponse(new Response('ok'), session, { shared: false });
+    expect(await response.text()).toBe('ok');
+    expect(emit).toHaveBeenCalledTimes(2);
+  });
+
   it('passes a sanitized signed browser batch through an arbitrary HTTP sink without exposing a reader', async () => {
     const transport = vi.fn((_url: RequestInfo | URL, _init?: RequestInit) => Promise.resolve(Response.json({})));
     const sink = new HttpTelemetrySink({ ingestUrl: 'https://collector.test', secret, fetchImpl: transport });

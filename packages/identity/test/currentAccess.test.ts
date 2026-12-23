@@ -444,3 +444,64 @@ describe('coherent private mutation authorization', () => {
     expect(result.current).not.toHaveProperty('catalogue');
   });
 });
+
+describe('concurrent expiry of verified decisions', () => {
+  it('cannot repopulate an old decision after a forced denial', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    const prior = await f.authority.read(proof, 'project');
+    const pending = Promise.withResolvers<typeof prior>();
+    const old = f.rootCache.readUsing(proof, 'project', { read: () => pending.promise });
+    f.rights([]);
+    const fresh = await f.rootCache.read(proof, 'project', { fresh: true });
+    expect(fresh.may).toEqual([]);
+    pending.resolve(prior);
+    await old;
+    expect(await f.rootCache.read(proof, 'project')).toEqual(fresh);
+  });
+
+  it('uses the waiting request’s own authority after a failed or uncacheable load', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    const prior = await f.authority.read(proof, 'project');
+    for (const failed of [true, false]) {
+      const cache = new CurrentProjectAccessCache(null, f.clock);
+      const pending = Promise.withResolvers<typeof prior>();
+      const first = cache.readUsing(proof, 'project', { read: () => pending.promise });
+      const own = vi.fn(() => Promise.resolve({ ...prior, may: [] }));
+      const second = cache.readUsing(proof, 'project', { read: own });
+      expect(own).not.toHaveBeenCalled();
+      if (failed) {
+        pending.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
+        await expect(first).rejects.toMatchObject({ status: 503 });
+      } else {
+        pending.resolve({ ...prior, cacheable: false });
+        await first;
+      }
+      expect((await second).may).toEqual([]);
+      expect(own).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('rechecks the proof after waiting and separates projects and token identities', async () => {
+    const f = fixture();
+    const { proof } = await f.open();
+    const another = await f.open();
+    const prior = await f.authority.read(proof, 'project');
+    const pending = Promise.withResolvers<typeof prior>();
+    const first = f.rootCache.readUsing(proof, 'project', { read: () => pending.promise });
+    const other = vi.fn(() => Promise.reject(new IdentityError('FORBIDDEN')));
+    const checks = [
+      f.rootCache.readUsing(proof, 'other', { read: other }),
+      f.rootCache.readUsing(another.proof, 'project', { read: other }),
+    ];
+    expect(other).toHaveBeenCalledTimes(2);
+    await Promise.allSettled(checks);
+    const later = f.rootCache.readUsing(proof, 'project', { read: other });
+    pending.resolve(prior);
+    await first;
+    f.time(proof.expiresAt * 1000 - f.clock());
+    await expect(later).rejects.toMatchObject({ code: 'INVALID_PASS' });
+    expect(other).toHaveBeenCalledTimes(2);
+  });
+});

@@ -125,6 +125,7 @@ export class FactoryGate {
       secrets: secrets ?? null,
       database: database ?? null,
       telemetry: createTelemetryGrant(telemetry),
+      onWorkerDecision: telemetry?.onWorkerDecision,
       actions: actionGrants ?? this.actionGrants,
       actionsKey: actionGrants ? actionGrants.map((g) => g.name).sort().join(',') : null,
       outbound: outbound ?? null,

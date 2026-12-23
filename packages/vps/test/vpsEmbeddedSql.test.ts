@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { VpsPermissionIndexes } from '../src/vpsPermissionIndexes';
+import { VpsMutableObjects } from '../src/vpsMutableObjects';
+import { SqlBrowserSessionStore } from '@mosetta/auth-service';
 import { VpsDatabaseRegistry } from '../src/vpsDatabaseRegistry';
 import { VpsEmbeddedSql } from '../src/vpsEmbeddedSql';
 import type { IVpsEmbeddedSql } from '../src/vpsEmbeddedSql';
@@ -16,6 +19,7 @@ const fixture = {
 
 const directories: string[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -78,6 +82,146 @@ function setup(role: 'primary' | 'worker' = 'primary') {
 }
 
 describe('embedded VPS registry and tenant databases', () => {
+  it('leases one connection per resource step, sees live changes and discards state even on failure', async () => {
+    const { registry } = setup();
+    expect(setup('worker').registry.withResourceDatabase).toBeUndefined();
+    const run = registry.withResourceDatabase!;
+    const strong = registry.strongRegistryDb!;
+    await strong.prepare('CREATE TABLE rights (revision INTEGER)').run();
+    await strong.prepare('INSERT INTO rights VALUES (1)').run();
+    const later = await run(async db => {
+      await db.prepare('CREATE TEMP TABLE local_state (n INTEGER)').run();
+      const read = db.prepare('SELECT revision FROM rights');
+      expect(await read.first()).toEqual({ revision: 1 });
+      await strong.prepare('UPDATE rights SET revision=2').run();
+      const pair = await Promise.all([read.first(), db.prepare('SELECT count(*) AS n FROM local_state').first()]);
+      expect(pair).toEqual([{ revision: 2 }, { n: 0 }]);
+      return read;
+    });
+    await expect(later.first()).rejects.toThrow(/closed/);
+    await expect(run(db => db.prepare('SELECT * FROM local_state').all())).rejects.toThrow(/no such table/);
+    await expect(run(db => db.batch([]))).rejects.toThrow(/Unexpected transaction/);
+    await expect(run(db => db.prepare('SELECT revision FROM rights').first())).resolves.toEqual({ revision: 2 });
+  });
+
+  it('reuses a conditional index read lease without retaining the body or validators', async () => {
+    vi.useFakeTimers();
+    const { registry, server } = setup();
+    const db = registry.strongRegistryDb!;
+    const config = resolveVpsConfig({
+      S3_INTERNAL_ENDPOINT: 'http://garage:3900', S3_MUTABLE_OBJECTS_SQL: '1',
+      S3_ACCESS_KEY_ID: 'publisher', S3_SECRET_ACCESS_KEY: 'test',
+    });
+    const legacy = vi.fn(() => Promise.resolve(new Response(null, { status: 404 })));
+    const store = new VpsMutableObjects(config, db, { fetch: legacy, now: Date.now, indexDatabase: registry.indexDatabase });
+    await store.ready();
+    const key = 'projects/alpha/index.json';
+    const read = (headers: Record<string, string>) => store.publicIndex(key, new Request('https://code.test/' + key, { headers }), legacy);
+    const seed = (body: string | null, etag: string | null) => db.prepare('INSERT OR REPLACE INTO vps_mutable_objects VALUES (?,?,?,?,?,?)')
+      .bind(config.codeBucket, key, body === null ? null : new TextEncoder().encode(body), etag, 'application/json', 'no-cache').run();
+    await seed('old', '"v1"');
+    const handles = vi.mocked(server.database).mock.calls;
+    const baseline = handles.length;
+    expect(await (await read({}))?.text()).toBe('old');
+    expect(handles).toHaveLength(baseline);
+    const headers = { 'if-none-match': 'W/"v1"' };
+    expect((await read(headers))?.status).toBe(304);
+    expect(handles.slice(baseline)).toEqual([['default', { consistency: 'primary' }]]);
+    expect((await read({ ...headers, 'if-match': '"wrong"' }))?.status).toBe(412);
+    await seed('current', '"v2"');
+    const updated = await read(headers);
+    expect(updated?.status).toBe(200);
+    expect(updated?.headers.get('etag')).toBe('"v2"');
+    expect(await updated?.text()).toBe('current');
+    await seed(null, null);
+    expect((await read({ 'if-none-match': '*' }))?.status).toBe(404);
+    expect(handles).toHaveLength(baseline + 1);
+    expect(legacy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(36);
+  });
+
+  it('rechecks committed index changes and prevents TEMP leakage after a warm guard', async () => {
+    vi.useFakeTimers();
+    const { registry, server } = setup();
+    const db = registry.strongRegistryDb!;
+    const run = registry.withResourceDatabase!;
+    await db.prepare('CREATE TABLE vps_mutable_objects(bucket,object_key,etag,body)').run();
+    await db.prepare('INSERT INTO vps_mutable_objects VALUES (?,?,?,?)').bind('b', 'key', 'v1', 'data').run();
+    const read = () => run(lease => lease.prepare(VpsPermissionIndexes.matchStatement)
+      .bind(JSON.stringify([['b', 'key', 'v1']])).first());
+    const start = vi.mocked(server.database).mock.calls.length;
+    expect(await read()).toEqual({ matched: 1 });
+    await db.prepare('UPDATE vps_mutable_objects SET etag = ?').bind('v2').run();
+    expect(await read()).toEqual({ matched: 0 });
+    expect(vi.mocked(server.database).mock.calls.length).toBe(start + 1);
+    await run(lease => lease.prepare('CREATE TEMP TABLE scratch(value)').run());
+    expect(vi.mocked(server.database).mock.calls.length).toBe(start + 2);
+    await expect(run(lease => lease.prepare('SELECT value FROM scratch').all())).rejects.toThrow(/no such table/);
+  });
+
+  it('sees committed session revocations across short lookups and never reuses temporary RPC state', async () => {
+    const { registry } = setup();
+    const strong = registry.strongRegistryDb!;
+    const rpc = registry.registryRpc!;
+    await rpc.query(`CREATE TABLE browser_session(slot_id TEXT PRIMARY KEY, revision INTEGER);
+      INSERT INTO browser_session VALUES ('a',1),('b',5)`, []);
+    const lookup = (slot: string) => strong.prepare(SqlBrowserSessionStore.lookupStatement).bind(slot).first();
+    const first = await Promise.all([lookup('a'), lookup('b')]);
+    expect(first).toEqual([{ slot_id: 'a', revision: 1 }, { slot_id: 'b', revision: 5 }]);
+    await strong.batch([strong.prepare('DELETE FROM browser_session WHERE slot_id=?').bind('a')]);
+    await rpc.query(`CREATE TEMP TABLE browser_session(slot_id TEXT PRIMARY KEY, revision INTEGER);
+      INSERT INTO browser_session VALUES ('a',7)`, []);
+    expect(await lookup('a')).toBeNull();
+    expect(await lookup('b')).toEqual({ slot_id: 'b', revision: 5 });
+  });
+
+  it('scopes index reads to the current resource operation and clears detached continuations', async () => {
+    const { registry } = setup();
+    const run = registry.withResourceDatabase!;
+    const detached: Promise<unknown>[] = [];
+    let finish!: () => void;
+    const wait = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const pair = await Promise.all([1, 2].map(n => run(async db => {
+      expect(registry.indexDatabase()).toBe(db);
+      await db.prepare('SELECT ? AS n').bind(n).first();
+      expect(registry.indexDatabase()).toBe(db);
+      detached.push(wait.then(registry.indexDatabase));
+      return db;
+    })));
+    expect(pair[0]).not.toBe(pair[1]);
+    expect(registry.indexDatabase()).toBeUndefined();
+    finish();
+    expect(await Promise.all(detached)).toEqual([undefined, undefined]);
+  });
+
+  it('waits for a read lease at capacity while allowing registry writes', async () => {
+    const { registry } = setup();
+    const run = registry.withResourceDatabase!;
+    const strong = registry.strongRegistryDb!;
+    const wait = Promise.withResolvers<void>();
+    const readers = Array.from({ length: 4 }, () => run(async db => {
+      expect(db).not.toBe(strong);
+      await wait.promise;
+    }));
+    const next = vi.fn((db: typeof strong) => {
+      expect(db).not.toBe(strong);
+      expect(registry.indexDatabase()).toBe(db);
+      return db.prepare('SELECT count(*) AS n FROM writes').first();
+    });
+    const queued = run(next);
+    try {
+      await strong.batch([strong.prepare('CREATE TABLE writes (n INTEGER)')]);
+      expect(next).not.toHaveBeenCalled();
+    } finally {
+      wait.resolve();
+      await Promise.all(readers);
+    }
+    expect(await queued).toEqual({ n: 0 });
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
   it('uses a replica for ordinary lookups, primary for both strong handles, and the protected tenant path', async () => {
     const { registry, http, server } = setup('worker');
     const local = registry.registryDb!;

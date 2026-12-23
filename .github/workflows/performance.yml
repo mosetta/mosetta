@@ -4,12 +4,12 @@ on:
     inputs:
       profile:
         type: choice
-        options: [smoke, steady, capacity, isolation, capacity-v1]
+        options: [smoke, steady, capacity, isolation, capacity-v1, capacity-100, capacity-minute, matrix]
         default: smoke
         description: Bounded test on the stage primary
       operation:
         type: string
-        description: Optional case ID (empty selects mix-v1)
+        description: Optional case ID (empty selects the profile mix; matrix accepts comma-separated IDs)
         default: ''
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
       cancel-in-progress: false
     environment: stage-vps
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,7 +53,7 @@ jobs:
         run: |
           args=()
           if [[ -n "$OPERATION" ]]; then
-            [[ "$OPERATION" =~ ^[a-z][a-z0-9.-]+$ ]]
+            [[ "$OPERATION" =~ ^[a-z][a-z0-9.-]+(,[a-z][a-z0-9.-]+)*$ ]]
             args+=("$OPERATION")
           fi
           node tools/performance/cli.mjs run "${args[@]}" --profile "$PROFILE" --target stage-vps --out "$RUNNER_TEMP/performance"

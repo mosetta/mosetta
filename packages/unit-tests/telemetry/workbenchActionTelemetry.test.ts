@@ -4,7 +4,11 @@ import type { ITelemetryEvent } from '@mosetta/telemetry-core';
 import { serveHost } from '../../host-platform/src/host';
 import type { IHostConfig } from '../../host-platform/src/host';
 import { withIdentity } from '../../host-platform/src/host/gateKeeper';
+import { ProjectAccess } from '../../server-action/src/access/access';
 import { hostSessionOf } from '../../host-platform/src/host/hostIdentity';
+import { HostActionTrace } from '../../host-platform/src/host/hostActionTelemetry';
+import type { TActionMeasure } from '../../host-platform/src/host/hostActionTelemetry';
+import { applyGateTelemetry, createTelemetryGrant } from '../../server/src/factory/gateTelemetry';
 import { HostContextCodec, IDENTITY_HEADER } from '../../server-action/src/core/core';
 import type { FactoryGate } from '../../server/src/FactoryGate';
 import { firstParty, hostIdentityFixture } from '../platform/hostIdentityFixture';
@@ -22,6 +26,8 @@ async function fixture(host: 'project' | 'cabinet' = 'project') {
   const outsiderCookie = await identity.cookie(identity.bob, origin);
   const secret = 'local-workbench-telemetry-fixture';
   const events: ITelemetryEvent[] = [];
+  const traces: TActionMeasure['listTrace'][] = [];
+  const action = { status: 200, provider: 'host', name: '', decision: '' };
   const sink = { emit: (batch: readonly ITelemetryEvent[]) => {
     events.push(...batch);
   } };
@@ -46,24 +52,43 @@ async function fixture(host: 'project' | 'cabinet' = 'project') {
     const moduleId = pathname.slice('/api/server-action/'.length, pathname.lastIndexOf('/'));
     const routed = await args[8]!(request, {
       moduleId,
-      source: { store: 'provider-private', path: 'content.js', integrity: 'sha256-fixture' },
+      actionName: action.name || pathname.slice(pathname.lastIndexOf('/') + 1),
+      source: { store: 'provider-private', path: 'content.js', integrity: 'sha256-fixture', provider: action.provider },
       endpoint: null,
     });
     if (routed instanceof Response) return routed;
     expect(args[9]?.clientConfigFor).toBeUndefined();
-    return Response.json({
+    args[9]?.onWorkerDecision?.(action.decision);
+    const grant = createTelemetryGrant(args[9])?.({ side: 'server' });
+    const checkpoint = {
+      name: 'workbench.list.phase', durationMs: 4.5, attrs: { phase: 'read', extra: 'editor-secret' },
+      projectId: 'spoofed-project', traceId: 'spoofed-trace', host: 'spoofed-host', message: 'editor-secret',
+    } as unknown as ITelemetryEvent;
+    await grant?.emit([checkpoint, checkpoint, { ...checkpoint, name: 'action.ok', attrs: { phase: 'total' } },
+      { ...checkpoint, attrs: { phase: 'private' } }, { ...checkpoint, attrs: { phase: 'filter' }, durationMs: 3 }]);
+    await args[9]?.emitEvents?.([Number.NaN, -1, Number.MAX_VALUE].map(durationMs => ({
+      ...checkpoint, attrs: { phase: 'total' }, durationMs,
+    })));
+    const answer = Response.json({
       ok: !!HostContextCodec.parseCaller(routed.request.headers.get(IDENTITY_HEADER)),
     }, {
+      status: action.status,
       headers: {
         'server-timing': 'epoch;dur=12, generation;dur=15, render;dur=431, other;dur=949;desc="timing-description-marker"',
       },
     });
+    return applyGateTelemetry(request, answer, args[9]);
   });
   const gate = { fetch: runner } as unknown as FactoryGate;
   const serve = async (request: Request, telemetry = config.telemetry): Promise<Response> => {
     const after: Promise<unknown>[] = [];
     const adapter = identity.adapter(request, projectId);
-    const eventConfig: IHostConfig = { ...config, telemetry, identity: adapter };
+    const eventConfig: IHostConfig = { ...config, telemetry, identity: adapter,
+      execution: (inward, _target, measure) => {
+        traces.push(measure?.listTrace);
+        return Promise.resolve({ request: inward });
+      },
+    };
     const cabinetConfig: IHostConfig = {
       ...eventConfig,
       platformExecution: async (selected, target) => {
@@ -85,7 +110,7 @@ async function fixture(host: 'project' | 'cabinet' = 'project') {
     await Promise.all(after);
     return response;
   };
-  return { events, serve, cookie, outsiderCookie, projectId };
+  return { events, serve, cookie, outsiderCookie, projectId, traces, action };
 }
 
 function call(action: string, headers: Record<string, string>, query = ''): Request {
@@ -123,7 +148,29 @@ describe('protected server-action telemetry through the host and sink', () => {
       expect.objectContaining({ name: tracePrefix + 'phase', attrs: expect.objectContaining({ phase: 'runner.render' }), durationMs: 431 }),
     ]));
     expect(events.some((event) => event.attrs.phase === 'runner.other')).toBe(false);
-    expect(JSON.stringify(events)).not.toMatch(/request-(body|query)-marker|timing-description-marker|octocat|mosetta-session/);
+    expect(held.traces).toEqual([{ traceId: trace, startedAt: expect.any(Number), host: 'acme.mosetta.app' }]);
+    expect(events.filter(e => String(e.attrs.phase).startsWith('editor.')).map(e => [e.attrs, e.durationMs])).toEqual([
+      [{ actionName: 'listPages', phase: 'editor.read' }, 4.5],
+      [{ actionName: 'listPages', phase: 'editor.filter' }, 3],
+    ]);
+    expect(events.every(e => e.name.startsWith(tracePrefix))).toBe(true);
+    expect(JSON.stringify(events)).not.toMatch(/request-(body|query)-marker|timing-description-marker|octocat|mosetta-session|editor-secret|spoofed/);
+  });
+
+  it('counts only fixed worker decisions for an authorized list and does not expose them in response headers', async () => {
+    const held = await fixture();
+    held.action.status = 503;
+    held.action.decision = 'system-busy';
+    const response = await held.serve(call('listPages', firstParty(held.cookie)));
+    expect(response.status).toBe(503);
+    expect([...response.headers.values()].join(' ')).not.toContain('system-busy');
+    held.action.decision = 'private-worker-key';
+    await held.serve(call('listPages', firstParty(held.cookie)));
+    expect(held.events.filter(event => event.name === 'worker.admission')).toMatchObject([{
+      projectId: held.projectId, traceId: response.headers.get(TRACE_ID_HEADER),
+      stage: 'action', attrs: { reason: 'system-busy' }, durationMs: 0,
+    }]);
+    expect(JSON.stringify(held.events)).not.toContain('private-worker-key');
   });
 
   it('leaves guest and neighboring action behavior intact and emits no events', async () => {
@@ -147,6 +194,46 @@ describe('protected server-action telemetry through the host and sink', () => {
     expect(neighbor.headers.has(TRACE_ID_HEADER)).toBe(false);
 
     expect(held.events).toEqual([]);
+    expect(held.traces.every(trace => trace === undefined)).toBe(true);
+  });
+
+  it('publishes no private phases for a rejected, mismatched or external action', async () => {
+    const held = await fixture();
+    held.action.provider = 'ext/other';
+    await held.serve(call('listPages', firstParty(held.cookie)));
+    held.action.provider = 'host';
+    held.action.name = 'saveDraft';
+    await held.serve(call('listPages', firstParty(held.cookie)));
+    expect(held.traces).toEqual([undefined, undefined]);
+    held.action.name = 'listPages';
+    for (const status of [401, 403]) {
+      held.action.status = status;
+      expect((await held.serve(call('listPages', firstParty(held.cookie)))).status).toBe(status);
+    }
+    expect(held.events).toEqual([]);
+  });
+
+  it('withholds private read metadata when the project or allowance does not match', () => {
+    for (const [projectId, permission] of [['other', 'content.read'], ['acme', 'site.remove']]) {
+      const emit = vi.fn();
+      const trace = new HostActionTrace({ actionName: 'listPages', moduleId: actionModule }, { sink: { emit } },
+        { host: new URL(origin).host, projectId: 'acme' });
+      const request = call('listPages', {
+        [IDENTITY_HEADER]: JSON.stringify({ id: 'member', may: [{ projectId, permission, scopeId: '*' }] }),
+      });
+      trace.admit(ProjectAccess.withContext(request, { projectId, scopeIds: ['common'] }));
+      expect(trace.measure.listTrace).toBeUndefined();
+      trace.finish(Response.json({}));
+      expect(emit).not.toHaveBeenCalled();
+    }
+  });
+
+  it('omits protected read metadata when telemetry is disabled', async () => {
+    const held = await fixture();
+    const response = await held.serve(call('listPages', firstParty(held.cookie)), null);
+    expect(response.headers.has(TRACE_ID_HEADER)).toBe(false);
+    expect(held.events).toEqual([]);
+    expect(held.traces).toEqual([undefined]);
   });
 
   it('preserves the action response when the telemetry sink fails', async () => {

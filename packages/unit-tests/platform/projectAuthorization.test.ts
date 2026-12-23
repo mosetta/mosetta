@@ -105,3 +105,33 @@ describe('primary registry access revision', () => {
     expect(first.expiresAtMs).toBe(1_800_000_010_000);
   });
 });
+
+it('limits index checks to the selected authorization call and preserves the shared catalogue deadline', async () => {
+  const f = await fixture();
+  const fetchIndex = vi.fn(() => Promise.resolve(Response.json({ version: 1, palettes: {} }, { headers: { ETag: '"v1"' } })));
+  const shared = new ProjectPermissionCatalogues(fetchIndex, f.now);
+  const match = vi.fn(() => Promise.resolve(true));
+  const projects = new RegistryProjectAuthorization(f.registry, () => f.providers, shared, f.now, undefined, match);
+  const read = (fresh: boolean) => projects.read(f.alice.id, f.projectId, fresh);
+  const first = await shared.snapshot(f.providers, [], true);
+  f.time(9_000);
+  expect((await read(false)).expiresAtMs).toEqual(first.expiresAtMs);
+  expect(match).not.toHaveBeenCalled();
+  f.time(10_000);
+  const renewed = await read(false);
+  expect(renewed.checkedAtMs).toEqual(f.now());
+  expect(renewed.expiresAtMs).toEqual(f.now() + 10_000);
+  expect(match).toHaveBeenCalledTimes(1);
+  expect(fetchIndex).toHaveBeenCalledTimes(1);
+  await read(true);
+  expect(match).toHaveBeenCalledTimes(2);
+  await shared.snapshot(f.providers, [], true);
+  expect(match).toHaveBeenCalledTimes(2);
+  expect(fetchIndex).toHaveBeenCalledTimes(2);
+  match.mockRejectedValueOnce(new Error('unavailable'));
+  await expect(read(true)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+  expect(fetchIndex).toHaveBeenCalledTimes(2);
+  match.mockResolvedValueOnce(false);
+  await read(false);
+  expect(fetchIndex).toHaveBeenCalledTimes(3);
+});

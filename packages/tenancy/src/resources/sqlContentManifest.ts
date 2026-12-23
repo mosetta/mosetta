@@ -31,11 +31,13 @@ import type {
   TCreatePreviewLeaseDirectResult,
 } from './contentManifest/mutationTypes';
 import { ContentManifestPublishStore } from './contentManifest/publishStore';
+import { ContentManifestListStore } from './contentManifest/listStore';
 import { ContentManifestReadStore } from './contentManifest/readStore';
 import type {
   IContentDraftRecord,
   IContentEntityRecord,
   IContentHeadRecord,
+  IContentListItem,
   IContentPaletteOrigin,
   IContentSeedDraft,
   IContentSeedEntity,
@@ -56,6 +58,7 @@ export type {
   IContentEntityRecord,
   IContentForkDraftInput,
   IContentHeadRecord,
+  IContentListItem,
   IContentPaletteOrigin,
   IContentManifestPublishInput,
   IContentMoveEntityInput,
@@ -87,6 +90,11 @@ export type {
  * Every authorized mutation runs in one atomic `db.batch()` gated by live SQLite authority guards.
  */
 export class SqlContentManifest {
+  static readonly entityStatements = Object.freeze([
+    ContentManifestListStore.listStatement(true), ContentManifestListStore.listStatement(false),
+    ...ContentManifestReadStore.entityStatements(true), ...ContentManifestReadStore.entityStatements(false),
+  ]);
+
   private readonly seedStore: ContentManifestSeedStore;
 
   private readonly draftStore: ContentManifestDraftStore;
@@ -99,6 +107,8 @@ export class SqlContentManifest {
 
   private readonly headStore: ContentManifestHeadStore;
 
+  private readonly listStore: ContentManifestListStore;
+
   private readonly readStore: ContentManifestReadStore;
 
   constructor(db: ISqlDatabase, now: () => number = Date.now) {
@@ -109,6 +119,7 @@ export class SqlContentManifest {
     this.publishStore = new ContentManifestPublishStore(db, guard, now);
     this.lifecycleStore = new ContentManifestEntityLifecycleStore(db, guard, now);
     this.headStore = new ContentManifestHeadStore(db, guard, now);
+    this.listStore = new ContentManifestListStore(db);
     this.readStore = new ContentManifestReadStore(db);
   }
 
@@ -203,6 +214,11 @@ export class SqlContentManifest {
   /** Read the manifest head row for a project, or `null` if never initialized. */
   readHead(projectId: string): Promise<IContentHeadRecord | null> {
     return this.readStore.readHead(projectId);
+  }
+
+  /** List metadata without document locations, digests or parsed dependency trees. */
+  listSummaries(projectId: string, kind?: TContentKind): Promise<readonly IContentListItem[]> {
+    return this.listStore.listSummaries(projectId, kind);
   }
 
   /** List all live entities of a kind for a project, with ownership, meta, versions, and drafts. */

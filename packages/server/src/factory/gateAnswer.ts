@@ -156,9 +156,9 @@ async function switchToEngine(
     readAlready,
   });
   if (handed instanceof Response) return handed;
-  options.state.iso = handed;
+  options.state.iso = handed.iso;
   options.state.engine = options.next;
-  const nextKeys = options.keysOf(handed);
+  const nextKeys = options.keysOf(handed.iso);
   options.state.cacheKey = nextKeys.cacheKey;
   options.state.etagSeed = nextKeys.etagSeed;
   const found = await matchEdgeCache(deps, ctx.timing, { key: options.state.cacheKey, ifNoneMatch: options.ifNoneMatch });

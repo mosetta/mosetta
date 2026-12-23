@@ -14,6 +14,8 @@ export interface IStoreIndexCacheEntry {
 }
 
 export interface IStoreCatalogCaches {
+  /** Count completed index checks without exposing URLs or validators. */
+  readonly onIndex?: (status: number) => void;
   /** Optional ETag cache for `index.json` via conditional GET (304 skips JSON parse). */
   readonly indexCache?: Map<string, IStoreIndexCacheEntry>;
   /** Optional cache for immutable `<pkg>@<ver>/manifest.json` release artifacts keyed by URL (only populated when server sends ETag). */
@@ -61,6 +63,7 @@ export async function readStoreIndexCached(
   const res = handle.conditionalGet && known
     ? await handle.conditionalGet(STORE_INDEX_KEY, known.etag)
     : await handle.get(STORE_INDEX_KEY);
+  caches.onIndex?.(res.status);
   if (res.status === 304 && known) {
     await res.body?.cancel();
     return { index: known.index, etag: known.etag };

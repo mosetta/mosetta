@@ -9,8 +9,8 @@ import { holdsLook, lookCookie } from './previewOverride';
 import { hostSessionOf } from './hostIdentity';
 import type { IHostSession } from './hostIdentity';
 import type { IHostConfig } from './hostConfigTypes';
-import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
-import type { IProjectAllowance } from '@mosetta/server-action/access';
+import { PROJECT_ACCESS_HEADER, ProjectAccess } from '@mosetta/server-action/access';
+import type { IProjectAccessContext, IProjectAllowance } from '@mosetta/server-action/access';
 
 /** what the gate reads: the host's config */
 export type TGateConfig = IHostConfig;
@@ -51,6 +51,7 @@ const wantsHtml = (request: Request): boolean => request.method === 'GET' && (re
 export type TVisitor = 'anonymous' | 'not-editor';
 
 export interface IGateKeeperVerdict {
+  readonly admittedProjectId?: string;
   /** the answer to send instead — null lets the request through */
   readonly response: Response | null;
   /** the person, when the request is admitted with one */
@@ -245,21 +246,24 @@ export async function gateKeeper(request: Request, config: TGateConfig, options:
     if (url.pathname.startsWith(ACTIONS_PREFIX)) return { response: null, session, visitor: 'not-editor' };
     return { response: new Response(`${session.login} is not an editor of this project`, { status: 403 }), session };
   }
-  return { response: null, session };
+  return { response: null, session, admittedProjectId: caller!.current.projectId };
+}
+
+function cleanRoutingHeaders(request: Request): Headers {
+  const headers = new Headers(request.headers);
+  for (const name of [IDENTITY_HEADER, SERVICE_CALL_HEADER, SITE_HEADER, BLOCK_GIVEN_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, PUBLISH_TARGET_HEADER, PROJECT_ACCESS_HEADER, PRIVATE_PAGE_HEADER, RETIRED_VERSIONS_HEADER, 'x-mosetta-variants', 'x-mosetta-variants-preview', 'x-mosetta-vouched']) headers.delete(name);
+  for (const name of [...headers.keys()]) if (name.startsWith('x-mosetta-service-')) headers.delete(name);
+  return headers;
 }
 
 /** Remove externally supplied host routing words before FactoryGate makes any routing decision. */
 export function stripHostRouting(request: Request): Request {
-  const headers = new Headers(request.headers);
-  for (const name of [IDENTITY_HEADER, SERVICE_CALL_HEADER, SITE_HEADER, BLOCK_GIVEN_HEADER, BLOCK_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, PUBLISH_TARGET_HEADER, PROJECT_ACCESS_HEADER, PRIVATE_PAGE_HEADER, RETIRED_VERSIONS_HEADER, 'x-mosetta-variants', 'x-mosetta-variants-preview', 'x-mosetta-vouched']) headers.delete(name);
-  for (const name of [...headers.keys()]) if (name.startsWith('x-mosetta-service-')) headers.delete(name);
-  return new Request(request, { headers });
+  return new Request(request, { headers: cleanRoutingHeaders(request) });
 }
 
 /** Safe metadata only; the selected Authorization credential never reaches a palette. */
 export function withIdentity(request: Request, session: IHostSession | null, may?: readonly IProjectAllowance[]): Request {
-  const clean = stripHostRouting(request);
-  const headers = new Headers(clean.headers);
+  const headers = cleanRoutingHeaders(request);
   headers.delete('authorization');
   if (session) {
     const identity = JSON.stringify({
@@ -275,5 +279,16 @@ export function withIdentity(request: Request, session: IHostSession | null, may
     // Headers use ByteString; escape UTF-16 code units while preserving the JSON wire contract.
     headers.set(IDENTITY_HEADER, identity.replace(/[\u0080-\uffff]/g, (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')));
   }
-  return new Request(clean, { headers });
+  return new Request(request, { headers });
+}
+
+/** Bind the target on the new request owned by withIdentity, before exposing it to any caller. */
+export function withProjectIdentity(
+  ...args: [request: Request, session: IHostSession | null, context: IProjectAccessContext, may?: readonly IProjectAllowance[]]
+): Request {
+  const [request, session, context, may] = args;
+  const inward = withIdentity(request, session, may);
+  const valid = ProjectAccess.context(context);
+  if (valid) inward.headers.set(PROJECT_ACCESS_HEADER, JSON.stringify(valid));
+  return inward;
 }

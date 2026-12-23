@@ -8,10 +8,12 @@ const ssh = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAlive
   '-o', 'ServerAliveCountMax=3', 'vps10gb', 'python3 -u -c "import base64;exec(base64.b64decode(\'' + script + '\'))"'];
 
 export function hostsFor(origins) {
-  if (origins.length !== 2 || !origins.every((origin, i) => new RegExp(
-    '^https://stress-perf-' + ['a', 'b'][i] + '-[a-f0-9]{10}\\.mosetta\\.link$',
-  ).test(origin))) throw new Error('Expected two distinct stage fixtures');
-  return origins.map(origin => new URL(origin).hostname);
+  if (!Array.isArray(origins) || ![2, 10].includes(origins.length)) throw new Error('Expected two or ten stage fixtures');
+  return Array.from(origins, (origin, index) => {
+    const match = typeof origin === 'string' && /^https:\/\/stress-perf-([a-j])-[a-f0-9]{10}\.mosetta\.link$/.exec(origin);
+    if (!match || match[1] !== 'abcdefghij'[index]) throw new Error('Expected ordered stage fixtures');
+    return new URL(origin).hostname;
+  });
 }
 
 export function preflight() {

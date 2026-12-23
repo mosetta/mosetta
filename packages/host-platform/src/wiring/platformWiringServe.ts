@@ -5,6 +5,7 @@ import type { IHostContext, IPreviewResourceGrant } from '@mosetta/server/storeC
 import type { IProjectRecord } from '@mosetta/tenancy';
 import type { personalPlatformRuntimeOf } from '../authorities/personal/personalPlatform';
 import type { IRootPreviewConfig, IRootPreviewReadConfig } from '../authorities/previewAuthority';
+import type { IListTrace } from '../bridges/internalProps';
 import type { IRootResourceRuntimeConfig } from '../authorities/resourceRuntime';
 import type { IRootPlatformAuthorityBinding } from '../bridges/platformAuthorityPort';
 import type { IRootSourcePolicies } from '../bridges/sourceBindings';
@@ -91,7 +92,7 @@ export interface IPlatformServeOptions {
     readonly identity: IStandaloneHostIdentity | null;
     readonly ctx?: IHostContext;
   }) => NonNullable<IHostConfig['serviceCall']>;
-  readonly bindResourceRead?: (ctx: IHostContext | undefined, projectId: string, originalPass: string) => Promise<{ fetch(request: Request): Promise<Response> }>;
+  readonly bindResourceRead?: (...args: [ctx: IHostContext | undefined, projectId: string, originalPass: string, listTrace?: IListTrace]) => Promise<{ fetch(request: Request): Promise<Response> }>;
   readonly bindPreview?: (
     ...args: [ctx: IHostContext | undefined, projectId: string, selected: string, grant: IPreviewResourceGrant]
   ) => Promise<{ readonly reader: { fetch(request: Request): Promise<Response> }; readonly isolationKey: string }>;

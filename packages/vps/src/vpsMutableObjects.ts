@@ -13,12 +13,14 @@ import type { IVpsResolvedConfig } from './vpsTypes';
 
 const JSON_TYPE = 'application/json; charset=utf-8';
 const READ_METHODS = new Set(['GET', 'HEAD']);
+const PROJECT_INDEX = /^projects\/[a-z0-9][a-z0-9-]*\/index\.json$/;
 
 const unavailable = (): Response => new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } });
 
 interface INetwork {
   readonly fetch: typeof fetch;
   readonly now: () => number;
+  readonly indexDatabase?: () => ISqlDatabase | undefined;
 }
 
 function manifestVersionOf(object: IMutableObject): { revision: number; generation: string } | null {
@@ -55,6 +57,18 @@ function matchTarget(url: URL, endpoint: string): [bucket: string, key: string] 
 
 /** Joins VPS' trusted store transport and public code reader to the same primary database. */
 export class VpsMutableObjects {
+  static readonly indexLookup = `SELECT CASE WHEN etag IS NOT NULL AND (? OR etag IN (SELECT value FROM json_each(?)))
+                  THEN NULL ELSE body END AS body, body IS NOT NULL AS present,
+             etag, content_type AS contentType, cache_control AS cacheControl
+      FROM vps_mutable_objects WHERE bucket = ? AND object_key = ?`;
+
+  static readonly manifestLookup = `SELECT o.body, o.etag, o.content_type AS contentType, o.cache_control AS cacheControl,
+              p.id AS projectId, h.revision AS headRevision, h.generation AS headGeneration
+       FROM (SELECT 1) AS _one
+       LEFT JOIN vps_mutable_objects o ON o.bucket = ? AND o.object_key = ?
+       LEFT JOIN projects p ON p.id = ? AND p.storage_prefix = ? AND COALESCE(p.storage_bucket, ?) = ? AND p.ready = 1 AND p.status = 'active'
+       LEFT JOIN project_content_heads h ON h.project_id = p.id`;
+
   private clock?: Promise<void>;
 
   private readonly raw: S3Client;
@@ -126,9 +140,30 @@ export class VpsMutableObjects {
 
   publicIndex(key: string, request: Request, legacy: TReadLegacyObject): Promise<Response> | null {
     if (!isCodePointer(key) || !READ_METHODS.has(request.method)) return null;
+    if (request.method === 'GET' && PROJECT_INDEX.test(key)) {
+      return this.readIndex(request, this.cfg.codeBucket, key, legacy).catch(() => unavailable());
+    }
     return this.objects.read(this.cfg.codeBucket, key, legacy)
       .then((object) => mutableObjectResponse(object, request))
       .catch(() => unavailable());
+  }
+
+  /** Keep validators and bytes in one snapshot. Only the initial lookup can borrow the request's connection. */
+  private async readIndex(...[request, bucket, key, legacy]: [Request, string, string, TReadLegacyObject]): Promise<Response> {
+    await this.objects.ready();
+    const db = this.network.indexDatabase?.() ?? this.db;
+    const condition = request.headers.get('if-none-match');
+    const tags = condition?.split(',').map((value) => value.trim().replace(/^W\//, '')) ?? [];
+    const row = await db.prepare(VpsMutableObjects.indexLookup)
+      .bind(Number(condition === '*'), JSON.stringify(tags), bucket, key).first<IMutableObject & { present: number }>();
+    // An omitted body is distinct from a tombstone. Preserve If-Match precedence and the usual headers.
+    if (row) {
+      if (!row.present || row.body !== null) return mutableObjectResponse(row, request);
+      const validated = mutableObjectResponse({ ...row, body: new Uint8Array() }, request);
+      if (validated.status === 304 || validated.status === 412) return validated;
+    }
+    // On a missing row or changed validator, read actual bytes through the normal primary/legacy path.
+    return mutableObjectResponse(await this.objects.read(bucket, key, legacy), request);
   }
 
   async tryFetch(req: Request): Promise<Response | null> {
@@ -155,6 +190,9 @@ export class VpsMutableObjects {
   private async respond(req: Request, bucket: string, key: string): Promise<Response> {
     const legacy = () => this.raw.get(bucket, key);
     if (READ_METHODS.has(req.method)) {
+      if (bucket === this.cfg.codePrivateBucket && req.method === 'GET' && PROJECT_INDEX.test(key)) {
+        return this.readIndex(req, bucket, key, legacy);
+      }
       const object = bucket === this.cfg.projectsBucket
         ? await this.readManifest(bucket, key, legacy)
         : await this.objects.read(bucket, key, legacy);
@@ -180,14 +218,8 @@ export class VpsMutableObjects {
     readonly head: { readonly revision: number; readonly generation: string } | null;
   }> {
     await this.objects.ready();
-    const row = await this.db.prepare(
-      `SELECT o.body, o.etag, o.content_type AS contentType, o.cache_control AS cacheControl,
-              p.id AS projectId, h.revision AS headRevision, h.generation AS headGeneration
-       FROM (SELECT 1) AS _one
-       LEFT JOIN vps_mutable_objects o ON o.bucket = ? AND o.object_key = ?
-       LEFT JOIN projects p ON p.id = ? AND p.storage_prefix = ? AND COALESCE(p.storage_bucket, ?) = ? AND p.ready = 1 AND p.status = 'active'
-       LEFT JOIN project_content_heads h ON h.project_id = p.id`,
-    ).bind(bucket, key, key.split('/')[1], key.slice(0, -'manifest.json'.length), this.cfg.projectsBucket, bucket).first<{
+    const row = await this.db.prepare(VpsMutableObjects.manifestLookup)
+      .bind(bucket, key, key.split('/')[1], key.slice(0, -'manifest.json'.length), this.cfg.projectsBucket, bucket).first<{
       body: Uint8Array | ArrayBuffer | null;
       etag: string | null;
       contentType: string | null;

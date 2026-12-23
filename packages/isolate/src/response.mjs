@@ -34,7 +34,7 @@ export function stream(body, signal, finish, closeOnAbort = false) {
         } catch (e) {
           signal.removeEventListener('abort', abort);
           c.error(e);
-          finish();
+          finish(true);
         }
       },
       cancel(reason) {

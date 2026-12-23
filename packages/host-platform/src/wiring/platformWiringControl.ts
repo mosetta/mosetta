@@ -19,6 +19,7 @@ import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../bridges/sou
 import { PortablePlatformAuthority } from '../orchestrators/platformAuthority';
 import type { IPlatformStartServices } from '../orchestrators/platformStart';
 import { projectPermissions } from '../permissions/projectPermissions';
+import type { TPermissionIndexCheck } from '../permissions/projectPermissions';
 import { contentStoreOf, providersFor } from '../platform/provisioning';
 import { platformDistributions } from './projectWiring';
 import type { IPortablePlatformConfig, IRootProjectTemplateData } from './platformWiringConfig';
@@ -110,6 +111,8 @@ export function portablePlatformControlAuthorityOf(options: IPortablePlatformCon
 
 /** Portable project authorization source served by platform over secret-guarded internal HTTP. */
 export function portableProjectAuthorizationSourceOf(options: {
+  /** Call-local verification only. Keep the catalogue shared with consent and mutation checks. */
+  readonly indexCheck?: TPermissionIndexCheck;
   readonly database: () => ISqlDatabase | null;
   readonly platform: () => Pick<IPortablePlatformConfig, 'registry' | 'storeTemplate' | 'projectsDomain' | 'platformDomain' | 'cabinetOrigin'>;
 }): IProjectAuthorizationBinding {
@@ -147,7 +150,7 @@ export function portableProjectAuthorizationSourceOf(options: {
         }
         const config = options.platform();
         return await new RegistryProjectAuthorization(
-          config.registry, (project) => providersFor(config.storeTemplate, project), projectPermissions, Date.now, accountCreate,
+          config.registry, (project) => providersFor(config.storeTemplate, project), projectPermissions, Date.now, accountCreate, options.indexCheck,
         ).read(personId, projectId, fresh);
       } catch {
         throw new IdentityError('IDENTITY_UNAVAILABLE');

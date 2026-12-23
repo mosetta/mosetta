@@ -1,11 +1,10 @@
 import type { TContentKind } from '@mosetta/content';
-import type { IContentEntityRecord, SqlContentManifest } from '@mosetta/tenancy';
+import type { IContentListItem, SqlContentManifest } from '@mosetta/tenancy';
 import { available } from './resourceReadAuthority';
 import type { FixedCredentialStoreReadAuthority } from './resourceReadAuthority';
 
-function workbenchListEntry(entity: IContentEntityRecord) {
+function workbenchListEntry(entity: IContentListItem) {
   const { resourceId, incarnation, accessVersion } = entity.ownership;
-  const live = entity.versions.find((version) => version.rev === entity.liveRev);
   return {
     name: entity.name,
     target: { resourceId, incarnation, accessVersion },
@@ -20,11 +19,11 @@ function workbenchListEntry(entity: IContentEntityRecord) {
         ...(draft.title === null ? {} : { title: draft.title }),
         pattern: entity.kind === 'pages' ? draft.pattern : null,
       })),
-    livePattern: entity.kind === 'pages' && live?.pattern ? live.pattern : null,
+    livePattern: entity.kind === 'pages' && entity.livePattern ? entity.livePattern : null,
   };
 }
 
-function isLiveWorkbenchCandidate(entity: IContentEntityRecord, projectId: string): boolean {
+function isLiveWorkbenchCandidate(entity: IContentListItem, projectId: string): boolean {
   const held = entity.ownership;
   return !entity.deleted && held.projectId === projectId && held.kind === entity.kind
     && held.state === 'live' && held.scopeId !== null;
@@ -35,7 +34,7 @@ export async function readWorkbenchList(
   manifests: SqlContentManifest, authority: FixedCredentialStoreReadAuthority, kind: TContentKind,
 ): Promise<Response> {
   authority.checkpoint();
-  const entities = await available(() => manifests.listEntities(authority.projectId, kind));
+  const entities = await available(() => manifests.listSummaries(authority.projectId, kind));
   const candidates = entities.filter((entity) => isLiveWorkbenchCandidate(entity, authority.projectId));
   const allowed = await authority.confirmReadableBatch(candidates.map((entity) => entity.ownership));
   const pages = candidates
@@ -50,7 +49,7 @@ export async function readWorkbenchAll(
   manifests: SqlContentManifest, authority: FixedCredentialStoreReadAuthority,
 ): Promise<Response> {
   authority.checkpoint();
-  const entities = await available(() => manifests.listAllEntities(authority.projectId));
+  const entities = await available(() => manifests.listSummaries(authority.projectId));
   const candidates = entities.filter((entity) => isLiveWorkbenchCandidate(entity, authority.projectId));
   const allowed = await authority.confirmReadableBatch(candidates.map((entity) => entity.ownership));
   const pages: ReturnType<typeof workbenchListEntry>[] = [];

@@ -13,6 +13,7 @@ import { BLOCK_WORD_MAX, MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER, text } from 
 import type { SiteKnowledge } from './siteKnowledge';
 
 export interface IFactoryTelemetry {
+  readonly onWorkerDecision?: (reason: string) => void;
   readonly trace: RequestTrace;
   readonly projectId?: string;
   readonly emitEvents?: (events: readonly ITelemetryEvent[]) => Promise<void> | void;

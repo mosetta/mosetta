@@ -169,12 +169,16 @@ export class ContentManifestMappers {
     versions: readonly IContentVersionRecord[],
     drafts: readonly IContentDraftRecord[],
   ): IContentEntityRecord {
+    const versionMap: Record<string, TRevisionStatus> = {};
+    for (const version of versions) versionMap[String(version.rev)] = version.status;
+    return { ...ContentManifestMappers.headerOf(row, versionMap), versions, drafts };
+  }
+
+  static headerOf(row: IEntityJoinedRow, versionMap: IContentMeta['versions']): Omit<IContentEntityRecord, 'versions' | 'drafts'> {
     const ownership = SqlResourceOwnership.of(row);
     const names = ContentManifestMappers.parseNamesJson(row.names_json);
     const locked = row.locked === 1;
     const paletteOrigin = row.palette_origin_json ? JSON.parse(row.palette_origin_json) as IContentPaletteOrigin : undefined;
-    const versionMap: Record<string, TRevisionStatus> = {};
-    for (const version of versions) versionMap[String(version.rev)] = version.status;
     const meta: IContentMeta = {
       scopeId: ownership.scopeId ?? '',
       accessVersion: ownership.accessVersion,
@@ -198,8 +202,6 @@ export class ContentManifestMappers {
       names,
       deleted: row.deleted === 1,
       meta,
-      versions,
-      drafts,
     };
   }
 }

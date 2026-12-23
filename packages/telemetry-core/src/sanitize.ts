@@ -40,23 +40,27 @@ export interface IErrorFingerprintParts {
 }
 
 function stripControlChars(text: string): string {
+  // The usual case is an already clean ID, URL or attribute. Keep its
+  // original backing string instead of rebuilding it one code unit at a time.
   let out = '';
+  let start = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    out += code < 32 && code !== 9 && code !== 10 && code !== 13 ? ' ' : text[i];
+    if (code >= 32 || code === 9 || code === 10 || code === 13) continue;
+    out += text.slice(start, i) + ' ';
+    start = i + 1;
   }
-  return out;
+  return start ? out + text.slice(start) : text;
 }
 
 function redactRawText(value: unknown, maxLength: number): string {
-  if (typeof value !== 'string') return '';
+  if (typeof value !== 'string' || !value) return '';
   const cleaned = stripControlChars(value.replace(SECRET_RE, '[REDACTED]')).trim();
   return cleaned.length > maxLength ? cleaned.slice(0, maxLength) : cleaned;
 }
 
 function pickShort(primary: unknown, fallback: unknown, max: number): string {
-  const val = primary !== undefined ? primary : fallback;
-  return redactRawText(typeof val === 'string' ? val : '', max);
+  return redactRawText(primary !== undefined ? primary : fallback, max);
 }
 
 function normalizeErrorTemplate(message: string): string {

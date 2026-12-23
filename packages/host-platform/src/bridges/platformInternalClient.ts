@@ -171,8 +171,8 @@ export class PlatformInternalClient {
 
   resourceReadAuthority(ctx?: IHostContext): IResourceReadAuthorityBinding {
     return {
-      bindStore: async (projectId: string, originalPass: string): Promise<IManagedStoreReadPort> => {
-        const props = IdentityReplies.value(await this.postReply<IResourceReadInvocationProps>('/resource-read/bind', { projectId, originalPass }));
+      bindStore: async (projectId, originalPass, listTrace): Promise<IManagedStoreReadPort> => {
+        const props = IdentityReplies.value(await this.postReply<IResourceReadInvocationProps>('/resource-read/bind', { projectId, originalPass, listTrace }));
         const local = (ctx?.exports as ILocalProxyExports | undefined)?.ResourceReadInvocation;
         if (typeof local === 'function') return local({ props });
         return { fetch: (request: Request) => this.fetchResourceRead(props, request) };
