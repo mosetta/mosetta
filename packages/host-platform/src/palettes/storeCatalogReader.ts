@@ -78,18 +78,41 @@ function appendIndexPrefabs<T extends ITileDescriptorLike>(
   }
 }
 
-function mergeManifestResults<T extends ITileDescriptorLike>(
-  manifests: readonly (readonly T[] | null)[],
-  index: IStoreIndex,
-  options: IReadStoreCatalogOptions,
-): T[] | null {
-  if (manifests.some((list) => list === null)) return null;
+/** A missing optional index contributes no descriptors. A missing manifest
+ * remains an uncached empty list so the next load can observe its arrival. */
+export interface IStoreManifestSet<T extends ITileDescriptorLike> {
+  readonly index: IStoreIndex | null;
+  readonly manifests: readonly (readonly T[])[];
+}
+
+export function mergeStoreManifests<T extends ITileDescriptorLike>(
+  { manifests, index }: IStoreManifestSet<T>,
+  options: IReadStoreCatalogOptions = {},
+): T[] {
   const byId = new Map<string, T>();
-  for (const entity of manifests.flat()) {
-    if (entity?.id && !byId.has(entity.id)) byId.set(entity.id, entity);
+  for (const list of manifests) {
+    for (const entity of list) {
+      if (entity?.id && !byId.has(entity.id)) byId.set(entity.id, entity);
+    }
   }
-  if (options.includePrefabs) appendIndexPrefabs(byId, index, options.allowedPalettes);
+  if (index && options.includePrefabs) appendIndexPrefabs(byId, index, options.allowedPalettes);
   return [...byId.values()];
+}
+
+/** Check every mutable index before using the selected immutable manifest arrays. */
+export async function readStoreManifests<T extends ITileDescriptorLike = ITileDescriptorLike>(
+  handle: IStoreGetHandle,
+  options: IReadStoreCatalogOptions,
+): Promise<IStoreManifestSet<T> | null> {
+  const loaded: Awaited<ReturnType<typeof readStoreIndexCached>> = options.validatedIndex ?? await readStoreIndexCached(handle, options);
+  if (!loaded.index) return loaded.missing && options.allowMissing ? { index: null, manifests: [] } : null;
+  const manifestKeys = collectStoreManifestKeys(loaded.index, options);
+  // Only consult/populate immutable release manifest cache when the store itself signals ETag-backed versioning.
+  const manifestCache = loaded.etag ? options.manifestCache : undefined;
+  const manifests = await Promise.all(
+    manifestKeys.map((key) => readReleaseManifestCached<T>(handle, key, manifestCache)),
+  );
+  return manifests.every(list => list !== null) ? { index: loaded.index, manifests } : null;
 }
 
 /** Reads `index.json` + matching `<pkg>@<ver>/manifest.json` files from a single code store handle. */
@@ -97,15 +120,8 @@ export async function readStoreCatalog<T extends ITileDescriptorLike = ITileDesc
   handle: IStoreGetHandle,
   options: IReadStoreCatalogOptions = {},
 ): Promise<T[] | null> {
-  const loaded: Awaited<ReturnType<typeof readStoreIndexCached>> = options.validatedIndex ?? await readStoreIndexCached(handle, options);
-  if (!loaded.index) return loaded.missing && options.allowMissing ? [] : null;
-  const manifestKeys = collectStoreManifestKeys(loaded.index, options);
-  // Only consult/populate immutable release manifest cache when the store itself signals ETag-backed versioning.
-  const manifestCache = loaded.etag ? options.manifestCache : undefined;
-  const manifests = await Promise.all(
-    manifestKeys.map((key) => readReleaseManifestCached<T>(handle, key, manifestCache)),
-  );
-  return mergeManifestResults(manifests, loaded.index, options);
+  const loaded = await readStoreManifests<T>(handle, options);
+  return loaded && mergeStoreManifests(loaded, options);
 }
 
 /** Reads released palette version IDs and shared dependency IDs from `index.json` + `deps/index.json`. */

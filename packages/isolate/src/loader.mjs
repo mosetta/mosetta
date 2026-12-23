@@ -1,3 +1,4 @@
+import { channel } from 'node:diagnostics_channel';
 import { checkBinary, identity, resolveExecutable, supportsPackagedWorkerd } from './executable.mjs';
 import { timed, stream } from './response.mjs';
 import { RuntimeProcess } from './process.mjs';
@@ -7,6 +8,8 @@ import { Loader, integer, busy } from './loader-base.mjs';
 import { NodeWorkerLoader } from './node-loader.mjs';
 export { NodeWorkerLoader };
 export { capability } from './capability.mjs';
+
+const rotations = channel('mosetta.isolate.rotation');
 
 export function resolveEngine(engine = 'workerd') {
   if (engine === 'node' || engine === 'workerd') return engine;
@@ -96,6 +99,16 @@ export class WorkerdLoader extends Loader {
     if (prev) {
       this.slots.splice(this.slots.indexOf(prev), 1);
       this.stats.rotations++;
+      if (rotations.hasSubscribers) {
+        const sameProfile = prev.group === group;
+        const kind = prev.runtime.dead ? 'dead' : prev.admitted >= this.maxRequestsPerProcess ? 'quota'
+          : sameProfile ? 'capacity' : 'group';
+        rotations.publish({
+          kind, sameProfile, active: prev.active, admitted: prev.admitted,
+          maxRequests: Number.isFinite(this.maxRequestsPerProcess) ? this.maxRequestsPerProcess : null,
+          warm: warmCount(prev), retired: prev.retired,
+        });
+      }
     }
     const runtime = new RuntimeProcess({
       cpuMs,

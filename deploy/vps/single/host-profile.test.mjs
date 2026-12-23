@@ -123,3 +123,33 @@ test('counter-only captures never start the CPU profiler or keep request informa
   assert.equal(window.hasSubscribers, false);
   assert.equal(worker.hasSubscribers, false);
 });
+
+test('rotation counts include every event and only bounded, anonymous details', async t => {
+  const rotations = channel('mosetta.isolate.rotation');
+  assert.equal(rotations.hasSubscribers, false);
+  let sent = false;
+  const { dir } = arm(t, { snapshot() {
+    if (!sent) {
+      sent = true;
+      const base = { kind: 'quota', sameProfile: true, active: 0, admitted: 8192,
+        maxRequests: 8192, warm: 11, retired: 1, pid: 123, key: 'private' };
+      rotations.publish({ ...base, kind: 'private' });
+      rotations.publish({ ...base, warm: 'private' });
+      rotations.publish({ ...base, kind: 'group', sameProfile: false, maxRequests: null });
+      for (let i = 0; i < 40; i++) rotations.publish(base);
+    }
+    return snapshot();
+  } }, { MOSETTA_VPS_LOCAL_PROFILE: 'queues' });
+  const file = join(dir, 'summary.json');
+  for (let n = 0; n < 100 && !existsSync(file); n++) await delay(25);
+  const text = readFileSync(file, 'utf8');
+  assert.doesNotMatch(text, /private|pid/);
+  const { queues: [row] } = JSON.parse(text);
+  assert.deepEqual(row.rotations.counts, { dead: 0, quota: 40, capacity: 0, group: 1 });
+  assert.equal(row.rotations.events.length, 32);
+  const { ms, ...details } = row.rotations.events[0];
+  assert.ok(ms >= 0 && ms <= row.ms);
+  assert.deepEqual(details, { kind: 'group', sameProfile: false, active: 0, admitted: 8192,
+    maxRequests: null, warm: 11, retired: 1 });
+  assert.equal(rotations.hasSubscribers, false);
+});

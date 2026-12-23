@@ -7,8 +7,8 @@ import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { ConnectorHandle, IStoreConnector } from '@mosetta/stores';
 import { ProjectLookupCoalescer } from '@mosetta/tenancy';
 import { HostPlatformValidationError } from '../errors';
-import { allowedPalettesOf, readStoreCatalog } from '../palettes/storeCatalogReader';
-import type { IStoreIndexCacheEntry } from '../palettes/storeCatalogReader';
+import { allowedPalettesOf, mergeStoreManifests, readStoreManifests } from '../palettes/storeCatalogReader';
+import type { IStoreIndexCacheEntry, IStoreManifestSet } from '../palettes/storeCatalogReader';
 
 export type TPermissionIndexCheck = (items: readonly { provider: IStoreConnector; etag: string }[]) => Promise<boolean>;
 
@@ -32,9 +32,18 @@ export class ProjectPermissionsUnavailable extends AppError {
   }
 }
 
+interface ICompiledCatalogue {
+  readonly inputs: readonly (symbol | null)[];
+  readonly entries: readonly IPermissionDefinition[];
+}
+
 /** The same merged, current catalogue feeds role editing and every expansion of stored roles. */
 export class ProjectPermissionCatalogues {
   private readonly kept = new Map<string, { at: number; entries: readonly IPermissionDefinition[] }>();
+
+  // Cache only the identity of a manifest array. Eviction or replacement of
+  // its bytes forces a new token without retaining the old descriptors here.
+  private readonly manifestIds = new WeakMap<readonly ITileDescriptorLike[], symbol>();
 
   private readonly indexCache = new Map<string, IStoreIndexCacheEntry>();
 
@@ -42,7 +51,9 @@ export class ProjectPermissionCatalogues {
 
   private readonly coalescer = new ProjectLookupCoalescer();
 
-  private readonly warmKeys = new Set<string>();
+  // The coalescer marker may retain the pure compilation, never a checked
+  // timestamp. Concurrent refreshes must check their own inputs before reuse.
+  private readonly warmKeys = new Map<string, ICompiledCatalogue | undefined>();
 
   constructor(
     private readonly fetchImpl: typeof fetch = (input, init) => fetch(input, init),
@@ -78,9 +89,26 @@ export class ProjectPermissionCatalogues {
     return await check(items) ? captured : undefined;
   }
 
+  private manifestIdsOf(stores: readonly IStoreManifestSet<ITileDescriptorLike>[]): (symbol | null)[] {
+    const ids: (symbol | null)[] = [];
+    for (const store of stores) {
+      for (const manifest of store.manifests) {
+        let id = this.manifestIds.get(manifest);
+        if (!id) {
+          id = Symbol();
+          this.manifestIds.set(manifest, id);
+        }
+        ids.push(id);
+      }
+      ids.push(null);
+    }
+    return ids;
+  }
+
   private async fetchEntries(sources: readonly IStoreConnector[], disabled: readonly string[], options: {
     readonly onIndex?: (status: number, grouped?: boolean) => void;
     readonly check?: TPermissionIndexCheck;
+    readonly key: string;
   }): Promise<readonly IPermissionDefinition[]> {
     const { onIndex, check = this.validateIndexes?.bind(this) } = options;
     const hosts = tileHostsOf(sources);
@@ -95,13 +123,13 @@ export class ProjectPermissionCatalogues {
       : undefined;
     const parts = await Promise.all(selected.map(async (pair, index) => {
       const { host } = pair;
-      const read = async (kind: 'public-code' | 'private-code'): Promise<ITileDescriptorLike[]> => {
+      const read = async (kind: 'public-code' | 'private-code'): Promise<IStoreManifestSet<ITileDescriptorLike>> => {
         const store = pair[kind];
-        if (!store && kind === 'private-code') return [];
+        if (!store && kind === 'private-code') return { index: null, manifests: [] };
         if (!store) throw new ProjectPermissionsUnavailable();
         const validatedIndex = validated?.get(store.provider);
         if (validatedIndex) onIndex?.(304, true);
-        const list = await readStoreCatalog(store, {
+        const list = await readStoreManifests(store, {
           onIndex, validatedIndex,
           allowedPalettes: allowedPalettesOf(sources, host, kind),
           neededVersions: new Map(),
@@ -114,7 +142,19 @@ export class ProjectPermissionCatalogues {
       const [publicSide, privateSide] = await Promise.all([read('public-code'), read('private-code')]);
       return { key: host, public: publicSide, private: privateSide };
     }));
-    return PermissionCatalogue.fromDescriptors(mergeTileHosts(parts).public.entities, disabled).entries();
+    // A fresh check still reads every index and consults the manifest cache.
+    // Only deterministic compilation for this exact provider key, store order
+    // and set of immutable inputs is reusable. Roles and sessions stay live.
+    const inputs = this.ttlMs ? this.manifestIdsOf(parts.flatMap(part => [part.public, part.private])) : [];
+    const prior = this.warmKeys.get(options.key);
+    if (prior && inputs.length === prior.inputs.length && inputs.every((id, i) => id === prior.inputs[i])) return prior.entries;
+    const merged = mergeTileHosts(parts.map(part => ({
+      key: part.key, public: mergeStoreManifests(part.public), private: mergeStoreManifests(part.private),
+    })));
+    const entries = PermissionCatalogue.fromDescriptors(merged.public.entities, disabled).entries();
+    if (this.warmKeys.size >= 128 && !this.warmKeys.has(options.key)) this.warmKeys.delete(this.warmKeys.keys().next().value!);
+    this.warmKeys.set(options.key, inputs.length && inputs.length <= 512 ? { inputs, entries } : undefined);
+    return entries;
   }
 
   async snapshot(
@@ -129,12 +169,7 @@ export class ProjectPermissionCatalogues {
     // Discard an expired value before I/O. A failed refresh never serves the old definitions.
     this.kept.delete(key);
     try {
-      const load = async (): Promise<readonly IPermissionDefinition[]> => {
-        const loaded = await this.fetchEntries(sources, disabled, { onIndex, check });
-        if (this.warmKeys.size >= 128 && !this.warmKeys.has(key)) this.warmKeys.delete(this.warmKeys.values().next().value!);
-        this.warmKeys.add(key);
-        return loaded;
-      };
+      const load = () => this.fetchEntries(sources, disabled, { key, onIndex, check });
       const entries = this.warmKeys.has(key)
         ? await load()
         : await this.coalescer.run(key, load);

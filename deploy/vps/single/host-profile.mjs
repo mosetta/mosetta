@@ -57,7 +57,7 @@ export function aggregate(profile) {
 
 // Only fixed metric names and numbers survive a capture. Keep a bounded
 // sample for interval percentiles and count every completion separately.
-function observeQueues() {
+function observeQueues(origin) {
   const delayMonitor = monitorEventLoopDelay({ resolution: 10 });
   const series = [];
   const entries = new Map();
@@ -87,6 +87,22 @@ function observeQueues() {
   watch('mosetta.vps.session', ['reader', 'writer'], 'slot.');
   watch('mosetta.vps.window', ['entered', 'overflow', 'expired', 'released'], 'window.');
   watch('mosetta.isolate.transport', ['prepare', 'inline', 'separate'], 'worker.');
+  // Rotations are counts, not latency samples. Only keep the first few details per interval.
+  const bus = channel('mosetta.isolate.rotation');
+  let rotations;
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  function onRotation(sample) {
+    const { kind, sameProfile, active, admitted, maxRequests, warm, retired } = sample ?? {};
+    if (!['dead', 'quota', 'capacity', 'group'].includes(kind) || typeof sameProfile !== 'boolean'
+      || ![active, admitted, warm, retired].every(count) || !(maxRequests === null || count(maxRequests))) return;
+    rotations ??= { counts: { dead: 0, quota: 0, capacity: 0, group: 0 }, events: [] };
+    rotations.counts[kind]++;
+    if (rotations.events.length < 32) rotations.events.push({
+      ms: Math.round(performance.now() - origin), kind, sameProfile, active, admitted, maxRequests, warm, retired,
+    });
+  }
+  bus.subscribe(onRotation);
+  subscriptions.push(() => bus.unsubscribe(onRotation));
   delayMonitor.enable();
   let prior = performance.eventLoopUtilization();
   const round = n => Math.round(n * 100) / 100;
@@ -100,7 +116,8 @@ function observeQueues() {
     const now = performance.eventLoopUtilization();
     const busy = round(100 * performance.eventLoopUtilization(now, prior).utilization);
     prior = now;
-    series.push({ ms, busy, loopMax: round(delayMonitor.max / 1e6), assisted, metrics });
+    series.push({ ms, busy, loopMax: round(delayMonitor.max / 1e6), assisted, metrics, ...(rotations && { rotations }) });
+    rotations = undefined;
     entries.clear();
     delayMonitor.reset();
     assisted = 0;
@@ -131,7 +148,7 @@ async function capture(loader, duration, observeMs, signal) {
   }
   session?.connect();
   try {
-    queues = observeQueues();
+    queues = observeQueues(origin);
     let counts = { samples: 0, leaf: {}, caller: {} };
     if (session) {
       await session.post('Profiler.enable');
