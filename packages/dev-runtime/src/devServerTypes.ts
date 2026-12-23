@@ -13,6 +13,7 @@ import type { IDevLoaderOptions } from './devServerLoader';
 import type { INodeWorkerLoaderOptions } from './isolateLoader';
 import type { IMemoryBuildStore } from './memoryBuildStore';
 import type { TMemoryFileInit } from './memoryFetcher';
+import type { SandboxStageStore } from './sandbox/sandboxStage';
 
 /** The one project a dev host serves — its database's name in `.mosetta/database/`. */
 export const DEV_PROJECT = 'dev';
@@ -90,6 +91,7 @@ export interface IDevEnv extends IRenderEnv, IContentEnv, IDevContentEnv, IDevSe
   readonly MEDIA?: IFetcher;
   readonly DEV_ARCHIVE_MEDIA?: IFetcher;
   readonly DEV_PALETTES?: ILocalPalettePlatform;
+  readonly DEV_SANDBOX?: boolean;
 }
 
 export interface IDevContentProfileConfig {
@@ -115,6 +117,7 @@ export interface IDevRuntimeOptions extends IDevExecutionOptions {
   readonly databaseDir?: string;
   readonly providersJson?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
+  readonly sandbox?: boolean;
   readonly publicFetch?: (request: Request) => Promise<Response>;
   readonly log?: (line: string) => void;
 }
@@ -136,6 +139,7 @@ export interface IMemoryDevRuntimeOptions extends IDevExecutionOptions {
   readonly providerOrigin?: string;
   readonly providersJson?: string;
   readonly contentProfile?: (Omit<IDevContentProfileConfig, 'stateDir'> & { readonly stateDir?: string }) | null;
+  readonly sandbox?: boolean;
   readonly maxWarmIsolates?: number;
   readonly log?: (line: string) => void;
 }
@@ -185,6 +189,7 @@ export interface IDevRuntimeState {
   shutdownSignal?: AbortSignal;
   dispatch?: (request: Request) => Promise<Response>;
   telemetry?: IDevTelemetryState;
+  sandboxStages?: SandboxStageStore;
 }
 
 export interface IDevRuntimeFetchers {

@@ -336,9 +336,11 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
     expect(pkg.scripts.test).toBe('vitest run');
     expect(pkg.scripts.push).toBe('mosetta push');
     expect(pkg.scripts['push:draft']).toBe('mosetta push --draft');
-    expect(pkg.devDependencies['@mosetta/editor']).toBeDefined();
+    expect(pkg.devDependencies['@mosetta/editor']).toBeUndefined();
+    expect(pkg.devDependencies['@mosetta/cli']).toBeDefined();
     expect(pkg.devDependencies['@mosetta/testing']).toBeDefined();
     expect(pkg.devDependencies.vitest).toBeDefined();
+    expect(files.has('pages/workbench/page.json')).toBe(false);
     // pnpm reads its settings from the workspace file, never from package.json (ignored since pnpm 11)
     expect(pkg.pnpm).toBeUndefined();
     const workspace = files.get('pnpm-workspace.yaml')!;
@@ -368,13 +370,14 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
     expect(readme).toContain(`\`${template}\``);
     expect(readme).toContain('pnpm install');
     expect(readme).toContain('pnpm dev');
-    expect(readme).toContain('/workbench');
+    expect(readme).toContain('offline palette sandbox');
     expect(readme).toContain('npx mosetta dev --open');
+    expect(readme).toContain('npx mosetta link');
     expect(readme).toContain('npx mosetta add tile');
     expect(readme).toContain('import { z } from \'@mosetta/settings\'');
     expect(readme).toContain('pnpm test');
-    expect(readme).toContain('/workbench/palettes');
-    expect(readme).toContain('+ New tile');
+    expect(readme).not.toContain('/workbench/palettes');
+    expect(readme).not.toContain('+ New tile');
     expect(readme).toContain('npx mosetta secret put API_KEY --local');
     expect(readme).toContain('.mosetta/secrets.json');
     expect(readme).toContain('npx mosetta login');
@@ -428,8 +431,10 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
   it('includes template-specific pages and server tiles', () => {
     const starter = projectScaffold.generate({ name: 'demo', template: 'starter' });
     expect(starter.has('tiles/hero/hero.component.tsx')).toBe(true);
+    expect(starter.has('tiles/hero/hero.editor.tsx')).toBe(true);
     expect(starter.has('tiles/counter/counter.server.ts')).toBe(true);
     expect(starter.has('pages/home/versions/1.json')).toBe(true);
+    expect(starter.has('pages/workbench/page.json')).toBe(false);
 
     const blank = projectScaffold.generate({ name: 'demo', template: 'blank' });
     expect(blank.has('tiles/welcome/welcome.component.tsx')).toBe(true);

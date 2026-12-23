@@ -121,7 +121,6 @@ export class ProjectBaseTemplates {
       },
       devDependencies: {
         '@mosetta/cli': 'latest',
-        '@mosetta/editor': 'latest',
         '@mosetta/testing': 'latest',
         '@types/react': '^19.0.0',
         '@types/react-dom': '^19.0.0',
