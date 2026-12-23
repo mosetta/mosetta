@@ -1,7 +1,8 @@
 import { createContentSchemas, endpointIssues } from '@mosetta/content';
 import type { IPageDoc, IPrefabDoc, TContentKind } from '@mosetta/content';
 import { endpointSpecOf, isReservedRoute } from '@mosetta/content/endpoints';
-import { parseReleaseManifest, parseStoreIndex, releaseManifestKeyOf } from '@mosetta/core/catalog';
+import { compareSemverStrings, parseReleaseManifest, parseStoreIndex, releaseManifestKeyOf } from '@mosetta/core/catalog';
+import { formatTileId, parseBlueprintRef, parseTileId } from '@mosetta/core/naming';
 import { IdentityError } from '@mosetta/identity';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import { publicBaseOf, StoreConnectors, tileHostsOf } from '@mosetta/stores';
@@ -198,17 +199,34 @@ export async function systemPageBundle(input: ISystemPageBundleInput): Promise<{
   const [{ digest, entries }, catalog] = await Promise.all([
     loadBundle(handle, palette, input.command), availableCatalogs(stores, input.providers, input.disabled),
   ]);
+  const liveEditorVersion = palette === '@mosetta/editor' ? null : [...catalog.byId.keys()]
+    .map(parseTileId)
+    .filter((tile): tile is NonNullable<ReturnType<typeof parseTileId>> => tile?.pkg === '@mosetta/editor')
+    .map((tile) => tile.version)
+    .sort((a, b) => compareSemverStrings(b, a))[0] ?? null;
   const assets = new Set<string>();
-  const resolveLink = (text: string): string => text.replace(/mosetta-palette-asset:([a-f0-9]{64}\.(?:png|jpe?g|webp|svg|avif|gif))|mosetta-palette-cabinet:/g, (_value, file: string | undefined) => {
-    if (file) {
-      const base = publicBaseOf(input.providers, source);
-      if (!base) throw new SystemPageError('INVALID_BUNDLE', 'No public code address for palette assets');
-      assets.add(file);
-      return new URL(`${baseKey}/site-assets/${file}`, base).href;
+  const resolveLink = (text: string): string => {
+    if (liveEditorVersion && text.startsWith('@mosetta/editor@')) {
+      const ref = parseBlueprintRef(text);
+      if (ref && ref.pkg === '@mosetta/editor' && ref.version !== 'live' && ref.version !== liveEditorVersion) {
+        const currentId = formatTileId(ref);
+        const liveId = formatTileId({ ...ref, version: liveEditorVersion });
+        if (!catalog.byId.has(currentId) && catalog.byId.has(liveId)) {
+          return text.replace(`@mosetta/editor@${ref.version}/`, `@mosetta/editor@${liveEditorVersion}/`);
+        }
+      }
     }
-    if (!input.cabinetOrigin) throw new SystemPageError('INVALID_BUNDLE', 'The cabinet has no public origin');
-    return input.cabinetOrigin;
-  });
+    return text.replace(/mosetta-palette-asset:([a-f0-9]{64}\.(?:png|jpe?g|webp|svg|avif|gif))|mosetta-palette-cabinet:/g, (_value, file: string | undefined) => {
+      if (file) {
+        const base = publicBaseOf(input.providers, source);
+        if (!base) throw new SystemPageError('INVALID_BUNDLE', 'No public code address for palette assets');
+        assets.add(file);
+        return new URL(`${baseKey}/site-assets/${file}`, base).href;
+      }
+      if (!input.cabinetOrigin) throw new SystemPageError('INVALID_BUNDLE', 'The cabinet has no public origin');
+      return input.cabinetOrigin;
+    });
+  };
   const prepared = entries.map((entry) => preparePageBundleEntry(entry, { resolveLink }));
   const artifacts = await pageArtifacts(prepared, catalog, input);
   await Promise.all([

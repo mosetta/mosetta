@@ -142,7 +142,8 @@ function dependencyClosure(entities: readonly IExternalCatalogEntity[], raw: unk
     if (entity.id !== id || !SHA256.test(entity.integrity ?? '')) throw new ExternalCatalogError(`Missing SHA-256 integrity for ${id}`);
     const dependencies = stringList(entity.dependencies);
     const lazyDependencies = stringList(entity.lazyDependencies);
-    selected.set(id, { id, integrity: entity.integrity, dependencies, lazyDependencies, assets: [] });
+    const reference = entity.reference && typeof entity.reference === 'object' ? entity.reference : undefined;
+    selected.set(id, { id, ...(reference ? { reference } : {}), integrity: entity.integrity, dependencies, lazyDependencies, assets: [] });
     if (selected.size > MAX_RELEASE_FILES) throw new ExternalCatalogError('The release contains too many files');
     pending.push(...dependencies, ...lazyDependencies);
   }

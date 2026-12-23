@@ -1,14 +1,48 @@
 import { MOSETTA_RELEASE_CATALOG } from '../palettes/externalCatalog';
-import type { ConnectorHandle, IStoreConnector } from '@mosetta/stores';
+import { ConnectorHandle } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
 import type { IProjectRecord } from '@mosetta/tenancy';
 import { externalReadStore, readExternalManifest } from '../palettes/externalCodeStore';
 import { installedPaletteOffersOf, paletteReleaseOffersOf } from '../palettes/paletteReleaseOffers';
 import { readPaletteServerVersions } from '../palettes/paletteServerVersions';
+import { providersFor } from '../platform/provisioning';
 import type { IExternalTileHostsHere } from '../platform/externalTileHostsHttp';
 import type { IPaletteCapabilitiesHere } from '../platform/paletteCapabilitiesHttp';
 import type { IPaletteExtensionsHere } from '../platform/paletteExtensionsHttp';
 import type { IPaletteServerVersionsHere } from '../platform/paletteServerVersionsHttp';
 import type { IPortablePlatformConfig } from './platformWiringConfig';
+
+const SAME_INSTANCE_PRIVATE_RE = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\/private\/(.+)$/;
+const RESTRICTED_PRIVATE_CATALOG_OWNERS = new Set(['platform', 'editor']);
+
+function sameInstancePrivateFetchOf(
+  codeBase: string,
+  storeTemplate: readonly unknown[] | undefined,
+  baseFetch: typeof fetch | undefined,
+): typeof fetch | undefined {
+  if (!storeTemplate || !codeBase.startsWith('https://')) return baseFetch;
+  const parsedBase = new URL(codeBase.endsWith('/') ? codeBase : `${codeBase}/`);
+  if (!parsedBase.pathname.startsWith('/projects/')) return baseFetch;
+  const projectsOrigin = new URL('/projects/', parsedBase).href;
+  const fallback = (baseFetch ?? fetch).bind(globalThis);
+  return (input, init) => {
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (!rawUrl.startsWith(projectsOrigin)) return fallback(input, init);
+    const match = SAME_INSTANCE_PRIVATE_RE.exec(rawUrl.slice(projectsOrigin.length));
+    if (!match) return fallback(input, init);
+    const [, owner, key] = match;
+    if (RESTRICTED_PRIVATE_CATALOG_OWNERS.has(owner) || key.includes('..') || key.startsWith('/') || /%2e/i.test(key)) {
+      return Promise.resolve(new Response(null, { status: 404 }));
+    }
+    const probe: IProjectRecord = {
+      id: `private-catalog-${owner}`, subdomain: owner, namespace: owner, status: 'active', mode: 'shared',
+      storage: { bucket: null, prefix: `projects/${owner}/` }, palettes: [owner], paletteOwners: { [owner]: owner },
+      servedPalettes: [], disabledDistributions: [], publicOrigin: null, createdAt: '', ready: true,
+    };
+    const privateStore = providersFor(storeTemplate, probe).find((p) => p.store === 'private-code' && p.source === owner);
+    return privateStore ? new ConnectorHandle(privateStore, fallback).get(key) : fallback(input, init);
+  };
+}
 
 function trustedCatalogBasesOf(codeBase: string): Set<string> {
   const trustedBases = new Set([MOSETTA_RELEASE_CATALOG]);
@@ -27,6 +61,7 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
   readonly providers: readonly IStoreConnector[];
   readonly codeBase: string;
   readonly catalogFetch?: typeof fetch;
+  readonly storeTemplate?: readonly unknown[];
   readonly mirror?: ConnectorHandle;
 }): {
   readonly externalTileHosts: IExternalTileHostsHere;
@@ -34,14 +69,15 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
   readonly paletteExtensions: IPaletteExtensionsHere;
   readonly paletteServerVersions: IPaletteServerVersionsHere;
 } {
-  const { providers, codeBase, catalogFetch } = input;
+  const { providers, codeBase, catalogFetch, storeTemplate } = input;
   const store = input.mirror ?? externalReadStore(providers, catalogFetch);
   const trustedBases = trustedCatalogBasesOf(codeBase);
+  const externalFetch = sameInstancePrivateFetchOf(codeBase, storeTemplate, catalogFetch);
   const existingOffers = installedPaletteOffersOf(providers.filter((provider) => !provider.source?.startsWith('ext/')), undefined, catalogFetch);
   const invalidateProject = () => platform.invalidatePublicProject?.(project.subdomain);
   const externalTileHosts: IExternalTileHostsHere = {
     store,
-    fetchImpl: catalogFetch,
+    fetchImpl: externalFetch,
     trustedBases,
     invalidate: invalidateProject,
     consented: (host) => project.paletteCapabilities?.some((policy) => (

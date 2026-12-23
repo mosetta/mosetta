@@ -138,7 +138,7 @@ export function projectConfigFor(
     paletteService: platform.paletteService,
     telemetry: platform.telemetry ?? null,
     palettes: codeBase ? palettesOf(platform, project, codeBase) : null,
-    ...projectPalettePorts(platform, project, { providers, codeBase, catalogFetch: ports.catalogFetch }),
+    ...projectPalettePorts(platform, project, { providers, codeBase, catalogFetch: ports.catalogFetch, storeTemplate: platform.storeTemplate }),
     sitePortability: platform.sitePortabilityFor?.(project) ?? null,
     domains: domainsOf(platform, project, scheme),
     members: membersOf(platform, project),
