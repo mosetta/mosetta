@@ -7,6 +7,7 @@ import type { IHostConfig } from '../host/hostConfigTypes';
 import type { TPeople } from '../host/people';
 import { renderDisabledOf } from '../palettes/installedServices';
 import { projectPermissions } from '../permissions/projectPermissions';
+import { catalogDiscoveryForProject } from '../platform/catalogDiscovery';
 import type { IPalettesHere } from '../platform/palettesSwitch';
 import type { IProjectConfig } from '../platform/project';
 import { hostOf, providersFor } from '../platform/provisioning';
@@ -159,7 +160,9 @@ export function projectConfigFor(
     disabledDistributions: project.disabledDistributions ?? [],
     disabledExtensions: project.disabledExtensions,
     retiredPaletteVersions: project.retiredPaletteVersions ?? [],
-    renderDisabled: renderDisabledOf(project),
+    renderDisabled: renderDisabledOf(project, platform.trustedServiceSources),
+    trustedServiceSources: platform.trustedServiceSources,
+    catalogDiscovery: catalogDiscoveryForProject(project, providers, project.publicOrigin ?? `${scheme}://${host}`),
     databaseGrant: ports.databaseGrant,
     clientIp: ports.clientIp,
   };

@@ -1,3 +1,15 @@
+export {
+  SYSTEM_PALETTE_OWNERS,
+  SYSTEM_SITE_PALETTES,
+  canonicalPaletteOwnerOf,
+  findTrustedPalettePolicy,
+  isTrustedSystemPaletteSource,
+  paletteOfSystemSite,
+  parseTrustedServiceSources,
+  resolveTrustedPaletteSource,
+  trustedPaletteSourceKeysOf,
+} from './palettes/systemPaletteOwners';
+export type { TTrustedServiceSources } from './palettes/systemPaletteOwners';
 export { ExternalTileHostPolicy } from './palettes/externalTileHostPolicy';
 export { paletteReleaseOffersOf } from './palettes/paletteReleaseOffers';
 export type { IPaletteActionOffer, IPaletteReleaseOffers, TReadExternalPaletteOffers } from './palettes/paletteReleaseOffers';

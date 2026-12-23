@@ -93,7 +93,7 @@ export async function assemblePlatformEventConfig(
     strongProject ??= context.freshRegistry
       ? Promise.resolve(project)
       : options.platformConfig({ freshRegistry: true }).registry.byId(project.id)
-  ));
+  ), { trustedServiceSources: platform.trustedServiceSources });
   const bindResourceRead = options.bindResourceRead ?? defaultResourceReadBinder(options.resourceReadConfig);
   const bindPreview = options.bindPreview ?? defaultPreviewBinder(options.previewReadConfig);
   const preview = hostPreviewOf(request, project.id, identity, {

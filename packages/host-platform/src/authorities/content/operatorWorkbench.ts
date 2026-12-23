@@ -4,6 +4,7 @@ import { StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { SqlContentManifest, SqlRegistry } from '@mosetta/tenancy';
 import type { IContentEntityRecord, IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
+import { isTrustedSystemPaletteSource } from '../../palettes/systemPaletteOwners';
 import { WORKBENCH_ADDED_SLOTS, workbenchOrigin } from '../platform/platformWorkbenchSeed';
 import { systemPageBundle, systemPageCommand } from './systemPageBundle';
 import type { ISystemPageCommand, ISystemPageEntry } from './systemPageBundle';
@@ -59,8 +60,10 @@ async function publishNextWorkbench(input: {
   const manifests = new SqlContentManifest(database);
   const head = await manifests.readHead(project.id);
   if (!head) throw new IdentityError('IDENTITY_UNAVAILABLE');
-  // No external providers, private user palettes, or attached third-party code at this boundary.
-  const providers = input.providers(project).filter((entry) => !entry.source);
+  // Keep only primary host connectors and the canonical trusted editor source; no third-party code.
+  const providers = input.providers(project).filter((entry) => (
+    !entry.source || isTrustedSystemPaletteSource(entry.source, '@mosetta/editor')
+  ));
   const provider = providers.find((one) => one.store === 'content' && one.intent === 'read-write');
   if (!provider) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const store = new StoreCapabilityCore({ provider, mode: 'read-write' }, input.fetch);

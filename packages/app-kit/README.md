@@ -12,6 +12,9 @@ tree-shakeable subpaths so server code never pulls in React:
   on the server with zero React dependency.
 - **`@mosetta/app-kit/format`** (0 deps, browser + server) — `formatBytes`, `formatDuration`,
   `formatRelativeTime`, `formatDate`, `toCsv`, and SSR-safe `downloadBlob`.
+- **`@mosetta/app-kit/install`** (0 deps, browser + server) — `InstallDeepLink`,
+  `parseInstallDeepLink`, `buildPlatformInstallUrl`, `buildWorkbenchInstallUrl`,
+  `normalizeCatalogBaseUrl`, `deriveProjectCatalogUrl`, and read-only `discoverCatalogFromProject`.
 - **`@mosetta/app-kit/react`** (`react` peer) — `useActionMutation`, `useRevisionSync` (HTTP
   `409`/`412` conflict handling, `traceId` extraction, and optional cache invalidation),
   `useCursorList`, SSR-safe `createLocalStore<T>` + `useLocalStore`, `useClipboardCopy`,

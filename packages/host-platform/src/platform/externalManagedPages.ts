@@ -17,11 +17,11 @@ export function externalManagedPagesOf(options: {
   readonly origin: string;
 }): Pick<IExternalTileHostsHere, 'reviewPages' | 'installPages' | 'connectPages' | 'upgradePages'> {
   const { project, store, origin } = options;
-  const bundleOf = (release: IExternalCatalogRelease, assetBase = release.url) => ({
+  const bundleOf = (release: IExternalCatalogRelease, assetBase = release.url, source?: string) => ({
     palette: release.pin.palette, version: release.pin.version,
     bytes: release.pages ?? new TextEncoder().encode(JSON.stringify({
       format: 1, palette: release.pin.palette, version: release.pin.version, entries: [],
-    })), assetBase,
+    })), assetBase, ...(source ? { source } : {}),
   });
   const writerFor = (host: IExternalTileHostRecord) => {
     if (!host.pin || !store) throw new IdentityError('IDENTITY_UNAVAILABLE');
@@ -39,7 +39,7 @@ export function externalManagedPagesOf(options: {
   };
   return {
     reviewPages(release) {
-      return inspectManagedPalettePages({ database: options.database(), project }, bundleOf(release));
+      return inspectManagedPalettePages({ database: options.database(), project }, bundleOf(release, release.url, 'ext/review'));
     },
     async installPages(release, selection, host) {
       if (!release.pages) throw new SystemPageError('INVALID_BUNDLE', 'The release has no page bundle');
@@ -49,7 +49,7 @@ export function externalManagedPagesOf(options: {
         SELECT 1 FROM project_external_tile_hosts WHERE project_id = ? AND id = ? AND enabled = 1
           AND pin_json = ? AND allow_server_actions = ?
       )`).bind(project.id, host.id, JSON.stringify(host.pin), Number(host.allowServerActions))];
-      await installManagedPalettePages({ ...writer, guards }, bundleOf(release, writer.assetBase), parseManagedPageSelection(selection));
+      await installManagedPalettePages({ ...writer, guards }, bundleOf(release, writer.assetBase, `ext/${host.id}`), parseManagedPageSelection(selection));
     },
     async connectPages(release, selection, label) {
       const chosen = parseManagedPageSelection(selection);
@@ -60,7 +60,7 @@ export function externalManagedPagesOf(options: {
         prepareExternalTileHostAdd(writer.database, host),
         writer.database.prepare('INSERT INTO project_io_assert (required) SELECT NULL WHERE changes() <> 1'),
       ];
-      await installManagedPalettePages({ ...writer, guards }, bundleOf(release, writer.assetBase), chosen);
+      await installManagedPalettePages({ ...writer, guards }, bundleOf(release, writer.assetBase, `ext/${host.id}`), chosen);
       return host;
     },
     async upgradePages(release, host, upgrade: NonNullable<IUpdateExternalTileHostPatch['upgrade']>) {
@@ -69,7 +69,7 @@ export function externalManagedPagesOf(options: {
         prepareExternalTileHostUpgrade(writer.database, project.id, host.id, upgrade),
         writer.database.prepare('INSERT INTO project_io_assert (required) SELECT NULL WHERE changes() <> 1'),
       ];
-      const receipt = await upgradeManagedPalettePages({ ...writer, guards }, bundleOf(release, writer.assetBase));
+      const receipt = await upgradeManagedPalettePages({ ...writer, guards }, bundleOf(release, writer.assetBase, `ext/${host.id}`));
       return receipt.some(({ operation }) => operation !== 'unchanged');
     },
   };

@@ -10,6 +10,18 @@ import type { IPaletteExtensionsHere } from '../platform/paletteExtensionsHttp';
 import type { IPaletteServerVersionsHere } from '../platform/paletteServerVersionsHttp';
 import type { IPortablePlatformConfig } from './platformWiringConfig';
 
+function trustedCatalogBasesOf(codeBase: string): Set<string> {
+  const trustedBases = new Set([MOSETTA_RELEASE_CATALOG]);
+  if (!codeBase.startsWith('https://')) return trustedBases;
+  const normalizedBase = codeBase.endsWith('/') ? codeBase : `${codeBase}/`;
+  trustedBases.add(normalizedBase);
+  const parsedBase = new URL(normalizedBase);
+  if (parsedBase.pathname.startsWith('/projects/')) {
+    trustedBases.add(new URL('/projects/', parsedBase).href);
+  }
+  return trustedBases;
+}
+
 /** Binds palette catalog and capability changes to the same project and invalidation event. */
 export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'registry' | 'invalidatePublicProject'>, project: IProjectRecord, input: {
   readonly providers: readonly IStoreConnector[];
@@ -24,8 +36,7 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
 } {
   const { providers, codeBase, catalogFetch } = input;
   const store = input.mirror ?? externalReadStore(providers, catalogFetch);
-  const trustedBases = new Set([MOSETTA_RELEASE_CATALOG]);
-  if (codeBase.startsWith('https://')) trustedBases.add(codeBase.endsWith('/') ? codeBase : `${codeBase}/`);
+  const trustedBases = trustedCatalogBasesOf(codeBase);
   const existingOffers = installedPaletteOffersOf(providers.filter((provider) => !provider.source?.startsWith('ext/')), undefined, catalogFetch);
   const invalidateProject = () => platform.invalidatePublicProject?.(project.subdomain);
   const externalTileHosts: IExternalTileHostsHere = {

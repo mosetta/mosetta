@@ -7,6 +7,7 @@ import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import { publicBaseOf, StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector, ConnectorHandle } from '@mosetta/stores';
 import { allowedPalettesOf } from '../../palettes/storeCatalogReader';
+import { paletteOfSystemSite, SYSTEM_SITE_PALETTES } from '../../palettes/systemPaletteOwners';
 import { readBoundedResponseBody } from '../resourceReadAuthority';
 import { validateContentDocument } from './contentExecutorHelpers';
 import { availableCatalogs, checkPageArtifact, pageArtifacts, readSystemPageJson, SystemPageError } from './systemPageArtifacts';
@@ -14,7 +15,7 @@ import { availableCatalogs, checkPageArtifact, pageArtifacts, readSystemPageJson
 const SCHEMAS = createContentSchemas(serverSchemaBuilder);
 const MAX_ENTRIES = 256;
 const VERSION = /^\d{1,8}\.\d{1,8}\.\d{1,8}$/;
-const SITE_NAMES = new Set(['platform', 'docs', 'landing', 'assistant']);
+const SITE_NAMES = new Set(Object.keys(SYSTEM_SITE_PALETTES));
 
 export interface ISystemPageCommand {
   readonly site: string;
@@ -190,7 +191,7 @@ async function loadBundle(handle: ConnectorHandle, palette: string, command: ISy
 
 export async function systemPageBundle(input: ISystemPageBundleInput): Promise<{ readonly digest: string; readonly entries: readonly ISystemPageEntry[]; readonly variantTiles: ReadonlyMap<string, string> }> {
   const { version, site } = input.command;
-  const palette = '@mosetta/' + site;
+  const palette = paletteOfSystemSite(site) ?? `@mosetta/${site}`;
   const stores = new StoreConnectors(input.providers, input.fetch);
   const { source, handle } = await selectRelease(stores, input.providers, { palette, version });
   const baseKey = `${palette}@${version}`;

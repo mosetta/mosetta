@@ -8,6 +8,7 @@ import { StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreCapability, IStoreConnector } from '@mosetta/stores';
 import { resolveDocumentMediaRefs, SqlContentManifest, SqlMediaLibrary, SqlRegistry } from '@mosetta/tenancy';
 import type { IContentEntityRecord, IContentPaletteOrigin, IProjectRecord, ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
+import { paletteOfSystemSite } from '../../palettes/systemPaletteOwners';
 import { putImmutableBlob, syncSiteManifest } from './manifestSync';
 import { SystemPageError } from './systemPageArtifacts';
 import { systemEntryEndpoint, systemPageBundle, systemPageCommand } from './systemPageBundle';
@@ -197,8 +198,9 @@ export async function publishSystemPages(input: {
 }): Promise<ISystemPageReceipt> {
   const { command, database } = input;
   const registry = new SqlRegistry(database);
+  const palette = paletteOfSystemSite(command.site) ?? `@mosetta/${command.site}`;
   const [project, registered, cabinet] = await Promise.all([
-    registry.bySubdomain(command.site), registry.palette('@mosetta/' + command.site), registry.bySubdomain('platform'),
+    registry.bySubdomain(command.site), registry.palette(palette), registry.bySubdomain('platform'),
   ]);
   if (!project || project.status !== 'active' || !project.ready || project.mode !== 'shared') {
     throw new SystemPageError('NO_SYSTEM_SITE', `System site ${command.site} is not ready`, 404);
