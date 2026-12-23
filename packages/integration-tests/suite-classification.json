@@ -1,10 +1,10 @@
 {
   "generatedAt": "2026-12-21T21:12:00.000Z",
-  "totalFiles": 103,
+  "totalFiles": 104,
   "summary": {
     "local-build": 28,
     "local-runtime": 32,
-    "local-server": 31,
+    "local-server": 32,
     "stage-parity-candidate": 12,
     "exclusive": 7
   },
@@ -438,6 +438,16 @@
       "testCount": 2,
       "prGate": true,
       "stageParityNote": "Keep in PR-gate as fast hermetic Web Crypto / JWKS cross-isolate guard; track alongside stage auth parity."
+    },
+    {
+      "file": "test/isolateCostAndIsolation.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": true,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Real workerd content-addressed isolate cardinality and cross-tenant/cross-user isolation (PM-0101); stays in PR-gate."
     },
     {
       "file": "test/isolateRequestGrants.test.mjs",

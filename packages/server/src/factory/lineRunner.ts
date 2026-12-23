@@ -61,6 +61,10 @@ interface IRunLineInput {
   readonly extraKey: string | null;
 }
 
+function allRefsPinned(refs: readonly IArtifactRef[]): boolean {
+  return refs.length > 0 && refs.every((ref) => Boolean(ref.integrity));
+}
+
 export class LineRunner {
   private readonly loader: IWorkerLoader | null;
 
@@ -97,11 +101,13 @@ export class LineRunner {
     const out = iso.cacheId.startsWith('sa:') && grants.outbound ? '1' : '0';
     if (actionBundle && Object.keys(actionBundle.tiles).length > 1) {
       const src = await actionBundleSourceIdentity(actionBundle, resolver);
-      return `sa-bundle:${actionBundle.trustedSystem ? 'sys' : this.scope}:${actionBundle.release}:${src}:${epoch}:out=${out}`;
+      const epochPart = allRefsPinned(Object.values(actionBundle.tiles)) ? '' : `:${epoch}`;
+      return `sa-bundle:${actionBundle.trustedSystem ? 'sys' : this.scope}:${actionBundle.release}:${src}${epochPart}:out=${out}`;
     }
     if (iso.cacheId.startsWith('sa:')) {
       const src = await instructionSourceIdentity(iso, resolver);
-      return `sa-single:${actionBundle?.trustedSystem ? 'sys' : this.scope}:${iso.cacheId}:${src}:${epoch}:out=${out}`;
+      const epochPart = allRefsPinned(Object.values(iso.modules)) ? '' : `:${epoch}`;
+      return `sa-single:${actionBundle?.trustedSystem ? 'sys' : this.scope}:${iso.cacheId}:${src}${epochPart}:out=${out}`;
     }
     const suffix = await extraModulesSuffix(extraModules, extraKey);
     return `site:${this.scope}|${selector}:${epoch}:${iso.cacheId}${suffix}`;
