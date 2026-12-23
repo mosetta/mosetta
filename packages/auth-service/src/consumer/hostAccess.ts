@@ -10,10 +10,9 @@ import type {
 } from '@mosetta/identity';
 import { IdentityReplies } from '@mosetta/host-platform/internal';
 import { BROWSER_SESSION_COOKIE } from '@mosetta/server-action/core';
-import { ProjectAccess } from '@mosetta/server-action/access';
 import { splitPath } from '@mosetta/server/routes';
 import { cookieValues } from '@mosetta/host-platform/tokens';
-import { hostSessionOf, RECOVERY_PATH, withIdentity } from '@mosetta/host-platform/host';
+import { hostSessionOf, RECOVERY_PATH, withProjectIdentity } from '@mosetta/host-platform/host';
 import type { IHostConfig, IHostIdentity, IHostSession } from '@mosetta/host-platform/host';
 import { IdentityBrowserHttp, BROWSER_IDENTITY_PATH } from '../browser/browserHttp';
 import { AuthErrorBoundary } from '../errors';
@@ -273,10 +272,9 @@ export class IdentityHostAccess implements IHostIdentity {
     // The editor navigation exception never grants callback authority to a custom handler
     // matched at an editor URL. Explicit Bearer selection remains independent of cookies.
     const caller = await this.callbackCaller();
-    return ProjectAccess.withContext(
-      withIdentity(request, hostSessionOf(caller), caller?.current.may),
-      { projectId: this.projectId, scopeIds: caller?.current.scopeIds ?? [] },
-    );
+    return withProjectIdentity(request, hostSessionOf(caller), {
+      projectId: this.projectId, scopeIds: caller?.current.scopeIds ?? [],
+    }, caller?.current.may);
   }
 
   static failure(error: unknown): Response {

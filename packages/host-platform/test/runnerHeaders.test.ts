@@ -5,6 +5,7 @@ import { PUBLIC_ORIGIN_HEADER, SITE_ICON_HEADER } from '@mosetta/server/seo';
 import { ProjectAccess, PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
 import { DRAFT_ACCESS_HEADER, IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import { prepareRunnerInward, withActionSite } from '../src/host/hostHeaders';
+import { withIdentity, withProjectIdentity } from '../src/host/gateKeeper';
 import { MOSETTA_ICON } from '../src/host/siteIcon';
 
 const config = { projectId: 'shop', scopeIds: ['common', 'common'], publicOrigin: 'https://shop.example', editPages: ['/workbench'] };
@@ -31,6 +32,32 @@ describe('project host request headers', () => {
     expect(first.headers.get(SITE_ICON_HEADER)).toBe(MOSETTA_ICON);
     expect(first.headers.get(DISABLED_DISTRIBUTIONS_HEADER)).toBe('x');
     expect(first.headers.get(RETIRED_VERSIONS_HEADER)).toBe('x@1');
+  });
+
+  it('keeps the same bounded identity, scope validation and one-shot request body as the two-step path', async () => {
+    const session = { sub: 'person', via: 'browser', login: 'Маша', iat: 1, exp: 5, kind: 'session' as const,
+      sessionId: 'session', tokenId: 'token', through: ['bridge'] };
+    const controller = new AbortController();
+    const make = () => new Request('https://shop.example/api/server-action/test', {
+      method: 'POST', headers, body: 'payload', signal: controller.signal,
+    });
+    const project = { projectId: 'shop', scopeIds: ['one', 'one', 'two'] };
+    const expected = ProjectAccess.withContext(withIdentity(make(), session, []), project);
+    const source = make();
+    const actual = withProjectIdentity(source, session, project, []);
+    expect([...actual.headers]).toEqual([...expected.headers]);
+    expect(actual.headers.has('authorization')).toBe(false);
+    expect(actual.headers.has('x-mosetta-service-extra')).toBe(false);
+    expect(ProjectAccess.read(actual)).toEqual({ projectId: 'shop', scopeIds: ['one', 'two'] });
+    expect(source.headers.get(PROJECT_ACCESS_HEADER)).toBe('forged');
+    expect(await actual.text()).toBe(await expected.text());
+    await expect(source.text()).rejects.toThrow();
+    controller.abort();
+    expect(actual.signal.aborted).toBe(true);
+    const invalid = withProjectIdentity(make(), null, { projectId: '', scopeIds: ['one'] });
+    expect(invalid.headers.has(PROJECT_ACCESS_HEADER)).toBe(false);
+    expect(invalid.headers.has(IDENTITY_HEADER)).toBe(false);
+    await invalid.body?.cancel();
   });
 
   it('preserves the POST bytes and abort signal across the runner and action boundaries', async () => {

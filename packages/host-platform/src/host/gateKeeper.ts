@@ -9,8 +9,8 @@ import { holdsLook, lookCookie } from './previewOverride';
 import { hostSessionOf } from './hostIdentity';
 import type { IHostSession } from './hostIdentity';
 import type { IHostConfig } from './hostConfigTypes';
-import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
-import type { IProjectAllowance } from '@mosetta/server-action/access';
+import { PROJECT_ACCESS_HEADER, ProjectAccess } from '@mosetta/server-action/access';
+import type { IProjectAccessContext, IProjectAllowance } from '@mosetta/server-action/access';
 
 /** what the gate reads: the host's config */
 export type TGateConfig = IHostConfig;
@@ -280,4 +280,15 @@ export function withIdentity(request: Request, session: IHostSession | null, may
     headers.set(IDENTITY_HEADER, identity.replace(/[\u0080-\uffff]/g, (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')));
   }
   return new Request(request, { headers });
+}
+
+/** Bind the target on the new request owned by withIdentity, before exposing it to any caller. */
+export function withProjectIdentity(
+  ...args: [request: Request, session: IHostSession | null, context: IProjectAccessContext, may?: readonly IProjectAllowance[]]
+): Request {
+  const [request, session, context, may] = args;
+  const inward = withIdentity(request, session, may);
+  const valid = ProjectAccess.context(context);
+  if (valid) inward.headers.set(PROJECT_ACCESS_HEADER, JSON.stringify(valid));
+  return inward;
 }

@@ -1,9 +1,8 @@
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityPrivatePort, TIdentityInvocationFactory } from '@mosetta/identity';
-import { ProjectAccess } from '@mosetta/server-action/access';
 import type { IRequestExecution, IExecutionTarget } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
-import { withIdentity } from './gateKeeper';
+import { withProjectIdentity } from './gateKeeper';
 import { hostSessionOf } from './hostIdentity';
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
 import type { IRootSourceInvocationProps } from '../bridges/sourceBindings';
@@ -66,7 +65,7 @@ export function personalExecutionOf(
         admission: bound.admission, sourcePolicy: bound,
         clientAddress: clientIp ? clientIp(request) ?? null : request.headers.get('cf-connecting-ip') };
       // Safe metadata is informational; every personal I/O independently checks the real pass.
-      inward = ProjectAccess.withContext(withIdentity(request, hostSessionOf(selected), []), { projectId, scopeIds: [] });
+      inward = withProjectIdentity(request, hostSessionOf(selected), { projectId, scopeIds: [] }, []);
       return (create as (options: { props: IRootPersonalInvocationProps }) => IIdentityPrivatePort)({ props });
     });
     if (!port || !inward) throw new IdentityError('INVALID_PASS');

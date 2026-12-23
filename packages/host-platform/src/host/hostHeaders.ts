@@ -4,12 +4,11 @@ import { DRAFT_ACCESS_HEADER, HostContextCodec, SITE_HEADER } from '@mosetta/ser
 import type { ISiteCode } from '@mosetta/server-action/core';
 import { DISABLED_DISTRIBUTIONS_HEADER, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions, PRIVATE_PAGE_HEADER, RETIRED_VERSIONS_HEADER } from '@mosetta/server/factoryGate';
 import { PREVIEW_OVERRIDE_HEADER } from '@mosetta/server/previewOverride';
-import { ProjectAccess } from '@mosetta/server-action/access';
 import { PUBLIC_ORIGIN_HEADER, SITE_ICON_HEADER } from '@mosetta/server/seo';
 import type { IResponseCache } from '@mosetta/server/types';
 import { disabledAtPath } from '../palettes/installedServices';
 import { MOSETTA_ICON } from './siteIcon';
-import { crossOrigin, isEditingSurface, withIdentity } from './gateKeeper';
+import { crossOrigin, isEditingSurface, withProjectIdentity } from './gateKeeper';
 import type { IHostConfig } from './hostConfigTypes';
 import { hostSessionOf } from './hostIdentity';
 import type { IHostSession } from './hostIdentity';
@@ -116,12 +115,12 @@ export function prepareRunnerInward(
   options: { readonly hasPreview: boolean; readonly lookKey: string | null },
 ): Request {
   const url = new URL(admitted.url);
-  const identified = ProjectAccess.withContext(withIdentity(admitted, null), {
+  const identified = withProjectIdentity(admitted, null, {
     projectId: config.projectId ?? 'site',
     scopeIds: config.scopeIds ?? ['common'],
   });
   const isPrivatePage = !url.pathname.startsWith('/api/server-action/') && isEditingSurface(url, config);
-  // withContext owns a fresh Request. Rewrapping its body for every header would chain stream transfers.
+  // withProjectIdentity owns a fresh Request. Rewrapping its body for every header would chain stream transfers.
   const { headers } = identified;
   const disabled = disabledAtPath(url.pathname, config.disabledDistributions, config.renderDisabled);
   const retired = config.retiredPaletteVersions;
