@@ -123,3 +123,87 @@ test('the queue distinguishes overflow, early release and expired waits', async 
     assert(e.ms >= 0);
   }
 });
+
+const paced = { ...env, MOSETTA_VPS_SLOW_STARTS: '1' };
+const action = (name = 'write', site = 'one', signal) =>
+  new Request('https://' + site + '.sites.test/api/server-action/' + name, {
+    method: 'POST', headers: { 'content-length': '3' }, body: 'abc', signal,
+  });
+
+test('slow action pacing is opt-in and leaves fast and unrelated work eligible', async t => {
+  assert.throws(() => requestWindow({ ...env, MOSETTA_VPS_SLOW_STARTS: 'bad' }), /configuration/);
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const run = requestWindow(paced), hold = Promise.withResolvers();
+  const active = [action(), action()].map(req => run(req, () => hold.promise, noop));
+  assert.equal(await run(action(), () => 123, noop), 123);
+  now = 125;
+  const body = action('write?query=ignored');
+  const waits = [];
+  const wait = run(body, r => r.text(), ms => waits.push(ms));
+  await tick();
+  assert.equal(body.bodyUsed, false);
+  assert.equal(await run(action('read'), () => 7, noop), 7);
+  assert.equal(await run(action('write', 'two'), () => 9, noop), 9);
+  assert.equal(await run(navigation(), () => 11, noop), 11);
+  now = 345;
+  hold.resolve();
+  assert.equal(await wait, 'abc');
+  assert.deepEqual(waits, [220]);
+  await Promise.all(active);
+});
+
+test('aborts and throws do not drop a sibling or dispatch a cancelled request', async () => {
+  const run = requestWindow(paced), hold = Promise.withResolvers();
+  const active = Array.from({ length: 7 }, () => run(navigation(), () => hold.promise, noop));
+  const ctl = new AbortController();
+  const cancelled = run(action('write', 'one', ctl.signal), () => assert.fail(), noop);
+  ctl.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  const started = [];
+  const failed = run(action(), () => { started.push(1); throw Error('expected'); }, noop);
+  const next = run(navigation(), () => { started.push(2); return 5; }, noop);
+  assert.deepEqual(started, []);
+  hold.resolve();
+  await assert.rejects(failed, /expected/);
+  assert.equal(await next, 5);
+  assert.deepEqual(started, [1, 2]);
+  await Promise.all(active);
+});
+
+test('a nested action can progress after the pacing deadline with exactly one attempt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const run = requestWindow(paced), hold = Promise.withResolvers();
+  const active = Array.from({ length: 6 }, () => run(navigation(), () => hold.promise, noop));
+  let attempts = 0;
+  const parent = run(navigation(), () => run(action(), () => ++attempts, noop), noop);
+  t.mock.timers.tick(3599);
+  await tick();
+  assert.equal(attempts, 0);
+  t.mock.timers.tick(1);
+  assert.equal(await parent, 1);
+  hold.resolve();
+  await Promise.all(active);
+  assert.equal(attempts, 1);
+});
+
+test('overflow keeps the ordinary checks; counter labels never contain route data', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [], bus = channel('mosetta.vps.window');
+  const take = e => events.push(e);
+  bus.subscribe(take);
+  t.after(() => bus.unsubscribe(take));
+  const run = requestWindow(paced), hold = Promise.withResolvers();
+  const active = Array.from({ length: 7 }, () => run(navigation(), () => hold.promise, noop));
+  let grants = 0;
+  const delayed = Array.from({ length: 32 }, () => run(action('private'), () => ++grants, noop));
+  assert.equal(grants, 0);
+  const result = await run(action('private'), () => new Response(null, { status: 403 }), noop);
+  assert.equal(result.status, 403);
+  assert.equal(events.filter(e => e.kind === 'spill').length, 1);
+  hold.resolve();
+  await Promise.all([...active, ...delayed]);
+  assert.equal(grants, 32);
+  assert.doesNotMatch(JSON.stringify(events), /private|one|sites/);
+  assert(events.every(e => Object.keys(e).length === 2 && Number.isFinite(e.ms)));
+});

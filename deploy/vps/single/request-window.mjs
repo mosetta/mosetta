@@ -23,7 +23,90 @@ function interactive(request, suffix) {
   const url = new URL(request.url);
   if (!url.hostname.endsWith(suffix) || url.pathname.startsWith('/__mosetta')) return;
   if (request.method === 'POST' && !url.pathname.startsWith('/api/server-action/')) return;
-  return url.hostname;
+  return url;
+}
+
+// A slow operation can outlive its ordinary window turn. Pace additional
+// calls *before* reading credentials or acquiring SQL or isolate resources.
+// Origin and path are scheduling hints only. Alternate spellings, overflow
+// and nested calls still pass all normal site, identity and worker limits.
+function slowStarts() {
+  const bySite = new Map();
+  let waiting = 0, tracked = 0;
+
+  function busy(site, action) {
+    if (site.calls.size >= 7) return true;
+    if (!action || site.calls.size < 2) return false;
+    let same = 0, first;
+    for (const call of site.calls) {
+      if (call.action !== action) continue;
+      first ??= call.start;
+      if (++same === 2) return performance.now() - first >= 120;
+    }
+    return false;
+  }
+
+  function take(site, action) {
+    const call = { action, start: performance.now() };
+    site.calls.add(call);
+    tracked++;
+    return () => {
+      site.calls.delete(call);
+      tracked--;
+      // A slow route must not hold up an eligible sibling. Hand off before
+      // resuming the promise so that a fresh arrival cannot take its place.
+      const next = site.queue.find(item => !busy(site, item.action));
+      if (next) next.grant();
+      if (!site.calls.size && !site.queue.length) bySite.delete(site.name);
+    };
+  }
+
+  function defer(site, action, signal) {
+    const turn = Promise.withResolvers();
+    function finish(granted) {
+      const index = site.queue.indexOf(job);
+      if (index < 0) return;
+      site.queue.splice(index, 1);
+      waiting--;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      turn.resolve(granted ? take(site, action) : undefined);
+    }
+    const job = { action, grant: () => finish(true) };
+    const cancel = () => finish(false);
+    const timer = setTimeout(cancel, 3600);
+    site.queue.push(job);
+    waiting++;
+    signal.addEventListener('abort', cancel, { once: true });
+    return turn.promise;
+  }
+
+  return async (url, request, dispatch) => {
+    const { signal } = request;
+    signal.throwIfAborted();
+    const name = url.hostname;
+    if (tracked >= 64 || url.pathname.length > 2048) return dispatch(0);
+    const action = request.method === 'POST' ? url.pathname : null;
+    const site = bySite.get(name) ?? { name, calls: new Set(), queue: [] };
+    bySite.set(name, site);
+    let release, elapsed = 0;
+    if (busy(site, action)) {
+      if (waiting >= 64 || site.queue.length >= 32) {
+        record('spill', 0);
+        return dispatch(0);
+      }
+      const start = performance.now();
+      release = await defer(site, action, signal);
+      elapsed = performance.now() - start;
+    } else release = take(site, action);
+    try {
+      signal.throwIfAborted();
+      if (elapsed) record(release ? 'paced' : 'resumed', elapsed);
+      return await dispatch(elapsed);
+    } finally {
+      release?.();
+    }
+  };
 }
 
 export function requestWindow(env) {
@@ -31,6 +114,9 @@ export function requestWindow(env) {
   if (env.MOSETTA_VPS_REQUEST_WINDOW !== '1' || !env.PROJECTS_DOMAIN?.trim()) {
     throw new Error('Invalid VPS request window configuration');
   }
+  const mode = env.MOSETTA_VPS_SLOW_STARTS ?? '0';
+  if (mode !== '0' && mode !== '1') throw new Error('Invalid VPS slow start configuration');
+  const pace = mode === '1' ? slowStarts() : undefined;
   const suffix = '.' + env.PROJECTS_DOMAIN.trim().toLowerCase();
   const queues = new Map();
   let active = 0, queued = 0;
@@ -74,10 +160,17 @@ export function requestWindow(env) {
   }
 
   return async (request, handle, observe) => {
-    const key = interactive(request, suffix);
-    if (!key) return handle(request);
+    const url = interactive(request, suffix);
+    if (!url) return handle(request);
+    return pace
+      ? pace(url, request, delay => dispatch(url.hostname, request, handle, observe, delay))
+      : dispatch(url.hostname, request, handle, observe, 0);
+  };
+
+  async function dispatch(key, request, handle, observe, delay) {
     if (queued >= maxQueued) {
       record('overflow', 0);
+      if (delay) observe(delay);
       return handle(request);
     }
     const { signal } = request;
@@ -90,7 +183,7 @@ export function requestWindow(env) {
       if (!acquired) {
         signal.throwIfAborted();
         record('expired', elapsed);
-        observe(elapsed);
+        observe(elapsed + delay);
         return handle(request);
       }
     } else active++;
@@ -111,11 +204,11 @@ export function requestWindow(env) {
     try {
       signal.throwIfAborted();
       record('entered', elapsed);
-      observe(elapsed);
+      observe(elapsed + delay);
       return await handle(request);
     } finally {
       clearTimeout(timer);
       done();
     }
-  };
+  }
 }
