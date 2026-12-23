@@ -78,7 +78,7 @@ function generatorSummary(generator) {
   return result;
 }
 
-function stageSummary({ name, seconds, target, scheduled, dropped, peakActive, elapsed, host, generator, samples }) {
+export function stageSummary({ name, seconds, target, scheduled, dropped, peakActive, elapsed, host, generator, samples }) {
   const summary = summarize(samples);
   const load = generatorSummary(generator);
   const sustainable = summary.ok > 0 && summary.p95 < 500 && summary.errorRate < 0.001 && dropped === 0;
