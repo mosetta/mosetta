@@ -110,19 +110,19 @@ export class McpSiteCaller {
   }
 
   /** Returns a cached lookup for the platform's newest editor content module id, refreshed once a minute. */
-  static latestEditorContent(
-    codeBase: string,
-    fetchImpl: (url: string) => Promise<Response> = (url) => fetch(url),
-  ): () => Promise<string | null> {
-    const catalogUrl = `${codeBase.endsWith('/') ? codeBase : `${codeBase}/`}${STORE_INDEX_KEY}`;
+  static latestEditorContent(codeBase: string, fetchImpl: (url: string) => Promise<Response> = (url) => fetch(url)): () => Promise<string | null> {
+    const base = codeBase.endsWith('/') ? codeBase : `${codeBase}/`;
+    const catalogUrl = `${base}${STORE_INDEX_KEY}`;
+    const editorUrl = base.endsWith('/projects/platform/') ? `${base.slice(0, -'platform/'.length)}editor/${STORE_INDEX_KEY}` : null;
     let kept: { at: number; id: string | null } | null = null;
     return async () => {
-      if (!kept || Date.now() - kept.at > EDITOR_TTL_MS) {
-        const res = await fetchImpl(catalogUrl);
-        if (!res.ok) throw McpProtocolError.catalogUnavailable(res.status);
-        kept = { at: Date.now(), id: McpSiteCaller.editorContentModuleOf(await res.json()) };
-      }
-      return kept.id;
+      if (kept && Date.now() - kept.at <= EDITOR_TTL_MS) return kept.id;
+      const res = await fetchImpl(catalogUrl);
+      if (!res.ok) throw McpProtocolError.catalogUnavailable(res.status);
+      let id = McpSiteCaller.editorContentModuleOf(await res.json());
+      if (!id && editorUrl) id = await fetchImpl(editorUrl).then((r) => (r.ok ? r.json().then(McpSiteCaller.editorContentModuleOf) : null)).catch(() => null);
+      kept = { at: Date.now(), id };
+      return id;
     };
   }
 

@@ -213,8 +213,7 @@ export async function migratePaletteProjectsInSql(db, options) {
     `SELECT id, subdomain FROM projects WHERE mode = 'shared' AND status = 'active' AND ready = 1`,
   ).all();
   for (const row of sharedProjects.results ?? []) {
-    const brands = row.subdomain === 'platform' ? ['@mosetta/editor'] : ['@mosetta/editor', '@mosetta/ui-kit-react'];
-    for (const brand of brands) {
+    for (const brand of ['@mosetta/editor', '@mosetta/ui-kit-react']) {
       if (row.subdomain === PALETTE_OWNER_BY_BRAND.get(brand)) continue;
       const attached = await db.prepare('SELECT 1 AS ok FROM palette_attachments WHERE project_id = ? AND brand = ?')
         .bind(row.id, brand).first();

@@ -16,6 +16,7 @@ import { projectPermissions } from '../permissions/projectPermissions';
 import { frontDoorOf, serveFrontDoor, serveSiteFront, siteFrontOf } from '../platform/frontDoor';
 import { serveProject } from '../platform/project';
 import type { IProjectConfig } from '../platform/project';
+import { SYSTEM_PALETTE_OWNERS } from '../palettes/systemPaletteOwners';
 import { contentStoreOf, platformDistributionsOf, providersFor, removalStoresOf } from '../platform/provisioning';
 import type { IPlatformDistribution, IProvisioning } from '../platform/provisioning';
 import { portableHostConfigOf } from './hostWiring';
@@ -44,15 +45,37 @@ export interface IProjectPorts extends IHostPorts {
 }
 
 const DISTRIBUTIONS_TTL_MS = 60_000;
+const DECENTRALIZED_SWITCHABLE_OWNERS = [...new Set(
+  Object.values(SYSTEM_PALETTE_OWNERS).filter((owner) => owner !== 'platform' && owner !== 'docs' && owner !== 'landing'),
+)];
 
-/** Reads the platform's public catalog of distributions and caches it for one minute. */
+/** Reads the platform's public catalog of distributions (merging decentralized owner catalogs) and caches it for one minute. */
 export function platformDistributions(base: string, context: 'setup' | 'installed' = 'setup'): () => Promise<readonly IPlatformDistribution[]> {
   let kept: { at: number; list: readonly IPlatformDistribution[] } | null = null;
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const projectsPrefix = normalizedBase.endsWith('/projects/platform/')
+    ? normalizedBase.slice(0, -'platform/'.length)
+    : null;
   return async () => {
     if (kept && Date.now() - kept.at < DISTRIBUTIONS_TTL_MS) return kept.list;
-    const res = await fetch(`${base}${STORE_INDEX_KEY}`);
+    const res = await fetch(`${normalizedBase}${STORE_INDEX_KEY}`);
     if (!res.ok) throw new HostPlatformUnavailableError(`the platform's catalog: ${res.status}`);
-    kept = { at: Date.now(), list: platformDistributionsOf(await res.json(), base, context) };
+    const platformJson = await res.json() as { version?: number; palettes?: Record<string, unknown> };
+    const mergedPalettes: Record<string, unknown> = { ...(platformJson?.palettes ?? {}) };
+    if (projectsPrefix) {
+      const extras = await Promise.all(DECENTRALIZED_SWITCHABLE_OWNERS.map(async (owner) => {
+        const extraRes = await fetch(`${projectsPrefix}${owner}/${STORE_INDEX_KEY}`).catch(() => null);
+        if (!extraRes?.ok) return null;
+        return extraRes.json().catch(() => null) as Promise<{ palettes?: Record<string, unknown> } | null>;
+      }));
+      for (const extra of extras) {
+        if (!extra?.palettes) continue;
+        for (const [pkg, info] of Object.entries(extra.palettes)) {
+          if (!Object.hasOwn(mergedPalettes, pkg)) mergedPalettes[pkg] = info;
+        }
+      }
+    }
+    kept = { at: Date.now(), list: platformDistributionsOf({ ...platformJson, palettes: mergedPalettes }, normalizedBase, context) };
     return kept.list;
   };
 }
