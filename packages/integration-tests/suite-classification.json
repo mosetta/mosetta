@@ -1,10 +1,10 @@
 {
   "generatedAt": "2026-12-21T21:12:00.000Z",
-  "totalFiles": 104,
+  "totalFiles": 105,
   "summary": {
     "local-build": 28,
     "local-runtime": 32,
-    "local-server": 32,
+    "local-server": 33,
     "stage-parity-candidate": 12,
     "exclusive": 7
   },
