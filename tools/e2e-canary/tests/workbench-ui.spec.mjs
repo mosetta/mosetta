@@ -989,6 +989,7 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await ownerPage.getByTestId('workbench-nav-people').click();
         const invitesBox = ownerPage.getByTestId('project-invitations');
         await expect(invitesBox).toBeVisible({ timeout: 30_000 });
+        await expect(invitesBox.getByTestId('invitations-table').or(invitesBox.getByText('No invitations yet.'))).toBeVisible({ timeout: 30_000 });
         const pendingWriter = invitesBox.locator('[data-test-id="invitation-row"][data-state="pending"]')
           .filter({ hasText: 'Editorial Writer' });
         const revokedWriter = invitesBox.locator('[data-test-id="invitation-row"][data-state="revoked"]')
@@ -1072,6 +1073,7 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         // Invite Editor with "Editorial Reviewer", accept, then Owner assigns Owner/revokes role and removes Editor.
         await ownerPage.getByTestId('workbench-nav-people').click();
         const invitesBox2 = ownerPage.getByTestId('project-invitations');
+        await expect(invitesBox2.getByTestId('invitations-table')).toBeVisible({ timeout: 30_000 });
         const inviteContainer2 = usesInviteModal ? ownerPage.getByTestId('invite-modal') : invitesBox2;
         if (usesInviteModal) {
           await ownerPage.getByTestId('invite-open').click();
@@ -1105,6 +1107,8 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         // Owner manages existing member roles: assign another role, revoke previous role, remove member.
         await ownerPage.reload({ waitUntil: 'domcontentloaded' });
         await expect(ownerPage.getByTestId('workbench-people')).toBeVisible({ timeout: 30_000 });
+        // Let the initial GET /__mosetta__/invitations settle before mutating roles and advancing access revision.
+        await expect(ownerPage.getByTestId('invitations-table')).toBeVisible({ timeout: 30_000 });
         const editorCard = ownerPage.locator('tr[data-test-id="person-row"]').filter({ hasNotText: 'Owner' }).first();
         await expect(editorCard).toBeVisible({ timeout: 30_000 });
         await editorCard.getByTestId('person-manage').click();
