@@ -157,6 +157,23 @@ describe('source identity and pinned artifact materialization', () => {
     expect(f.deliveries.at(-1)?.[PLATFORM_BINDING]).toBeNull();
   });
 
+  it('reuses pinned ServerAction compositions across unrelated epoch bumps while invalidating unpinned refs', async () => {
+    const f = world();
+    const pinned = f.instruction(await sriOf(CODE_A));
+    expect((await f.runner.runLine(pinned, request(), f.resolver, 'fixed', 'epoch-1', [], f.grants)).status).toBe(200);
+    expect((await f.runner.runLine(pinned, request(), f.resolver, 'fixed', 'epoch-2', [], f.grants)).status).toBe(200);
+    expect(f.resolver.reads).toHaveBeenCalledTimes(1);
+    expect(f.created).toHaveLength(1);
+
+    const unpinned = f.instruction();
+    expect((await f.runner.runLine(unpinned, request(), f.resolver, 'fixed', 'epoch-1', [], f.grants)).status).toBe(200);
+    f.resolver.code = CODE_B;
+    const afterEpoch = await f.runner.runLine(unpinned, request(), f.resolver, 'fixed', 'epoch-2', [], f.grants);
+    expect(afterEpoch.status).toBe(200);
+    expect((await afterEpoch.json()).source).toBe(CODE_B);
+    expect(f.created).toHaveLength(2);
+  });
+
   it('reuses content-addressed isolates for Cabinet renderers without per-request loadOnce', async () => {
     const f = world();
     const site = (version: number): ILineInstruction => ({ cacheId: `site:@mosetta/cabinet@0.0.${version}/main/ssr:set`,
