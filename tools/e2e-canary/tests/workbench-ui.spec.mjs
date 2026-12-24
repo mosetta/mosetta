@@ -994,7 +994,10 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         const revokedWriter = invitesBox.locator('[data-test-id="invitation-row"][data-state="revoked"]')
           .filter({ hasText: 'Editorial Writer' });
         const revokeNewInvitation = pendingWriter.getByTestId('invitation-revoke');
-        const usesInviteModal = await ownerPage.getByTestId('invite-open').isVisible().catch(() => false);
+        const inviteOpenBtn = ownerPage.getByTestId('invite-open');
+        const legacyRolesField = invitesBox.getByLabel('Roles to offer');
+        await expect(inviteOpenBtn.or(legacyRolesField)).toBeVisible({ timeout: 30_000 });
+        const usesInviteModal = await inviteOpenBtn.isVisible().catch(() => false);
         const createWriterInvitation = async () => {
           const scopeContainer = usesInviteModal ? ownerPage.getByTestId('invite-modal') : invitesBox;
           if (usesInviteModal) {
@@ -1081,6 +1084,14 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await expect(created2).toBeVisible({ timeout: 30_000 });
         const inviteHref = await created2.locator('a.wb-access__url').getAttribute('href');
         expect(inviteHref).toBeTruthy();
+        if (usesInviteModal) {
+          await inviteContainer2.getByRole('button', { name: 'Dismiss link' }).click();
+          await expect(inviteContainer2).toBeHidden({ timeout: 15_000 });
+        }
+        // Let the post-create invitations refresh settle before the second user accepts and advances access revision.
+        await expect(
+          invitesBox2.locator('[data-test-id="invitation-row"][data-state="pending"]').filter({ hasText: 'Editorial Reviewer' }),
+        ).toHaveCount(1, { timeout: 30_000 });
 
         editorContext = await browser.newContext(
           editorCreds.storageState ? { storageState: editorCreds.storageState } : {},

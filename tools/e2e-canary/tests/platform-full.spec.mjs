@@ -317,6 +317,14 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         await expect(createdBanner).toBeVisible({ timeout: 30_000 });
         const inviteHref = await createdBanner.locator('a.wb-access__url').getAttribute('href');
         expect(inviteHref).toBeTruthy();
+        if (usesInviteModal) {
+          await inviteContainer.getByRole('button', { name: 'Dismiss link' }).click();
+          await expect(inviteContainer).toBeHidden({ timeout: 15_000 });
+        }
+        // Let the post-create invitations refresh settle before the second user accepts and advances access revision.
+        await expect(
+          invitesBox.locator('[data-test-id="invitation-row"][data-state="pending"]').filter({ hasText: 'Blog Editor' }),
+        ).toHaveCount(1, { timeout: 30_000 });
 
         // Second user (Editor) signs in via WorkOS in an isolated BrowserContext and accepts the invite.
         editorContext = await browser.newContext(
