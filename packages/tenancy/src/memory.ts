@@ -162,25 +162,15 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve(true);
   }
 
-  palette(brand: string): Promise<IPaletteRecord | null> {
-    return Promise.resolve(this.paletteStore.palette(brand));
-  }
+  palette = (brand: string): Promise<IPaletteRecord | null> => Promise.resolve(this.paletteStore.palette(brand));
 
-  paletteById(id: string): Promise<IPaletteRecord | null> {
-    return Promise.resolve(this.paletteStore.paletteById(id));
-  }
+  paletteById = (id: string): Promise<IPaletteRecord | null> => Promise.resolve(this.paletteStore.paletteById(id));
 
-  scopes(projectId: string): Promise<IProjectScope[]> {
-    return Promise.resolve(this.scopeStore.scopes(projectId));
-  }
+  scopes = (projectId: string): Promise<IProjectScope[]> => Promise.resolve(this.scopeStore.scopes(projectId));
 
-  scope(projectId: string, scopeId: string): Promise<IProjectScope | null> {
-    return Promise.resolve(this.scopeStore.scope(projectId, scopeId));
-  }
+  scope = (projectId: string, scopeId: string): Promise<IProjectScope | null> => Promise.resolve(this.scopeStore.scope(projectId, scopeId));
 
-  createScope(projectId: string, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> {
-    return Promise.resolve(this.scopeStore.createScope(projectId, fields, accessRevision));
-  }
+  createScope = (projectId: string, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> => Promise.resolve(this.scopeStore.createScope(projectId, fields, accessRevision));
 
   updateScope(...args: [projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number]): Promise<TScopeWriteResult> {
     const [projectId, scopeId, revision, fields, accessRevision] = args;
@@ -205,9 +195,9 @@ export class MemoryRegistry implements IProjectRegistry {
     return ensured.ok ? ensured.palette : null;
   }
 
-  attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean> {
-    return Promise.resolve(this.paletteStore.attachServed(projectId, brand, servedBy));
-  }
+  attachPalette = (projectId: string, brand: string, ownerSubdomain: string): Promise<boolean> => Promise.resolve(this.paletteStore.attachPalette(projectId, brand, ownerSubdomain));
+
+  attachServed = (projectId: string, brand: string, servedBy: string): Promise<boolean> => Promise.resolve(this.paletteStore.attachServed(projectId, brand, servedBy));
 
   detachServed(projectId: string, brand: string): Promise<void> {
     this.paletteStore.detachServed(projectId, brand);

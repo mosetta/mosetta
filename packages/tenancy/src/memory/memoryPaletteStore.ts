@@ -104,6 +104,17 @@ export class MemoryPaletteStore {
     return { ok: true, palette, synced: false };
   }
 
+  attachPalette(projectId: string, brand: string, ownerSubdomain: string): boolean {
+    const palette = this.palettes.get(brand);
+    if (!this.ports.projects.has(projectId) || !palette || palette.projectId === projectId) return false;
+    const owner = this.ports.projects.get(palette.projectId);
+    if (!owner || owner.subdomain !== ownerSubdomain || owner.status !== 'active') return false;
+    const attached = this.attachments.get(projectId) ?? [];
+    if (attached.includes(brand)) return false;
+    this.attachments.set(projectId, [...attached, brand]);
+    return true;
+  }
+
   attachServed(projectId: string, brand: string, servedBy: string): boolean {
     const palette = this.palettes.get(brand);
     if (!this.ports.projects.has(projectId) || !palette || palette.projectId === projectId) return false;

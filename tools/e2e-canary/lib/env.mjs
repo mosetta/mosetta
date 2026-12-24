@@ -79,6 +79,7 @@ export function loadCanaryEnv(raw = process.env) {
     frontOrigin: originOf(domains.platform),
     authOrigin: originOf(`auth.${domains.platform}`),
     apiOrigin: originOf(`api.${domains.platform}`),
+    codeOrigin: originOf(`code.${domains.platform}`),
     idpOrigin: target === 'local' ? originOf(`idp.${domains.platform}`) : null,
     projectsDomain: domains.projects,
     siteOrigin: (subdomain) => originOf(`${subdomain}.${domains.projects}`),

@@ -2,9 +2,18 @@ import { MOSETTA_RELEASE_CATALOG } from '../palettes/externalCatalog';
 import { ConnectorHandle } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { IProjectRecord } from '@mosetta/tenancy';
+import { requiresPaletteConsent } from '../host/paletteMcp';
 import { externalReadStore, readExternalManifest } from '../palettes/externalCodeStore';
 import { installedPaletteOffersOf, paletteReleaseOffersOf } from '../palettes/paletteReleaseOffers';
 import { readPaletteServerVersions } from '../palettes/paletteServerVersions';
+import {
+  parseSameInstanceHostId,
+  resolveSameInstanceCapabilitySource,
+  resolveSameInstancePaletteOwner,
+  sameInstanceHostRecordOf,
+  sameInstanceProjectsOriginOf,
+} from '../palettes/sameInstancePalette';
+import type { TTrustedServiceSources } from '../palettes/systemPaletteOwners';
 import { providersFor } from '../platform/provisioning';
 import type { IExternalTileHostsHere } from '../platform/externalTileHostsHttp';
 import type { IPaletteCapabilitiesHere } from '../platform/paletteCapabilitiesHttp';
@@ -56,6 +65,80 @@ function trustedCatalogBasesOf(codeBase: string): Set<string> {
   return trustedBases;
 }
 
+function sameInstancePaletteActions(input: {
+  readonly platform: Pick<IPortablePlatformConfig, 'registry' | 'invalidatePublicProject'>;
+  readonly project: IProjectRecord;
+  readonly codeBase: string;
+  readonly trustedServiceSources?: TTrustedServiceSources;
+  readonly invalidateProject: () => void;
+}): Pick<IExternalTileHostsHere, 'resolveSameInstanceOwner' | 'attachSameInstance' | 'approveSameInstance'> {
+  const { platform, project, codeBase, trustedServiceSources, invalidateProject } = input;
+  return {
+    resolveSameInstanceOwner: (release) => resolveSameInstancePaletteOwner({
+      codeBase,
+      catalogUrl: release.url,
+      palette: release.pin.palette,
+      trustedSources: trustedServiceSources,
+    }),
+    attachSameInstance: async (release, owner, label) => {
+      const attached = await platform.registry.attachPalette(project.id, release.pin.palette, owner);
+      if (!attached) return null;
+      invalidateProject();
+      return sameInstanceHostRecordOf({
+        projectId: project.id,
+        owner,
+        url: release.url,
+        label,
+        allowServerActions: !requiresPaletteConsent(release.pin.palette),
+        pin: release.pin,
+      });
+    },
+    approveSameInstance: (id) => {
+      const owner = parseSameInstanceHostId(id);
+      if (!owner) return Promise.resolve(null);
+      const brand = project.palettes?.find((name) => project.paletteOwners?.[name] === owner);
+      if (!brand) return Promise.resolve(null);
+      const hasPolicy = project.paletteCapabilities?.some((policy) => policy.source === owner && policy.palette === brand) ?? false;
+      if (!hasPolicy) return Promise.resolve('CONSENT_REQUIRED');
+      invalidateProject();
+      const projectsOrigin = sameInstanceProjectsOriginOf(codeBase);
+      return Promise.resolve(sameInstanceHostRecordOf({
+        projectId: project.id,
+        owner,
+        url: projectsOrigin ? `${projectsOrigin}${owner}/` : codeBase,
+        label: null,
+        allowServerActions: true,
+      }));
+    },
+  };
+}
+
+function paletteCapabilitiesPortOf(input: {
+  readonly platform: Pick<IPortablePlatformConfig, 'registry'>;
+  readonly project: IProjectRecord;
+  readonly offers: ReturnType<typeof installedPaletteOffersOf>;
+  readonly invalidateProject: () => void;
+}): IPaletteCapabilitiesHere {
+  const { platform, project, offers, invalidateProject } = input;
+  return {
+    offers: (selection) => offers({ ...selection, source: resolveSameInstanceCapabilitySource(selection.source) }),
+    policy: (source, palette) => {
+      const key = resolveSameInstanceCapabilitySource(source) ?? source;
+      return project.paletteCapabilities?.find((one) => one.source === key && one.palette === palette);
+    },
+    external: (source) => {
+      const key = resolveSameInstanceCapabilitySource(source);
+      return key !== source ? undefined : project.externalTileHosts?.find(({ id }) => source === `ext/${id}`);
+    },
+    put: async (selection, revision) => {
+      const source = resolveSameInstanceCapabilitySource(selection.source) ?? selection.source;
+      const saved = await platform.registry.paletteCapabilities.put(project.id, { ...selection, source }, revision);
+      if (saved) invalidateProject();
+      return saved;
+    },
+  };
+}
+
 /** Binds palette catalog and capability changes to the same project and invalidation event. */
 export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'registry' | 'invalidatePublicProject'>, project: IProjectRecord, input: {
   readonly providers: readonly IStoreConnector[];
@@ -63,13 +146,14 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
   readonly catalogFetch?: typeof fetch;
   readonly storeTemplate?: readonly unknown[];
   readonly mirror?: ConnectorHandle;
+  readonly trustedServiceSources?: TTrustedServiceSources;
 }): {
   readonly externalTileHosts: IExternalTileHostsHere;
   readonly paletteCapabilities: IPaletteCapabilitiesHere;
   readonly paletteExtensions: IPaletteExtensionsHere;
   readonly paletteServerVersions: IPaletteServerVersionsHere;
 } {
-  const { providers, codeBase, catalogFetch, storeTemplate } = input;
+  const { providers, codeBase, catalogFetch, storeTemplate, trustedServiceSources } = input;
   const store = input.mirror ?? externalReadStore(providers, catalogFetch);
   const trustedBases = trustedCatalogBasesOf(codeBase);
   const externalFetch = sameInstancePrivateFetchOf(codeBase, storeTemplate, catalogFetch);
@@ -92,8 +176,8 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
       return pub && priv ? paletteReleaseOffersOf(pub, priv, palette, pin.version) : null;
     },
     list: () => platform.registry.externalTileHosts.list(project.id),
-    add: async (input) => {
-      const result = await platform.registry.externalTileHosts.add(project.id, input);
+    add: async (addInput) => {
+      const result = await platform.registry.externalTileHosts.add(project.id, addInput);
       if (result.ok) invalidateProject();
       return result;
     },
@@ -107,18 +191,10 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
       if (removed) invalidateProject();
       return removed;
     },
+    ...sameInstancePaletteActions({ platform, project, codeBase, trustedServiceSources, invalidateProject }),
   };
   const offers = installedPaletteOffersOf(providers, externalTileHosts.releaseOffers, catalogFetch);
-  const paletteCapabilities: IPaletteCapabilitiesHere = {
-    offers,
-    policy: (source, palette) => project.paletteCapabilities?.find((one) => one.source === source && one.palette === palette),
-    external: (source) => project.externalTileHosts?.find(({ id }) => source === `ext/${id}`),
-    put: async (selection, revision) => {
-      const saved = await platform.registry.paletteCapabilities.put(project.id, selection, revision);
-      if (saved) invalidateProject();
-      return saved;
-    },
-  };
+  const paletteCapabilities = paletteCapabilitiesPortOf({ platform, project, offers, invalidateProject });
   const paletteExtensions: IPaletteExtensionsHere = {
     offers,
     disabled: () => project.disabledExtensions ?? [],

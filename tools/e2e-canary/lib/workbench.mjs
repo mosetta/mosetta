@@ -189,3 +189,39 @@ export async function setSiteSecretsInWorkbench(page, siteOrigin, entries) {
     }
   }
 }
+
+/**
+ * Connects a decentralized same-instance palette via `/workbench/palettes/new` Install Deep-link
+ * when it is not already present on the site's tile palettes list.
+ */
+export async function ensurePaletteConnectedViaDeepLink(page, {
+  siteOrigin,
+  codeOrigin,
+  ownerSubdomain,
+  palette,
+  installPages = false,
+}) {
+  await page.goto(`${siteOrigin}/workbench`, { waitUntil: 'domcontentloaded' });
+  await page.getByTestId('workbench-nav-distributions').click();
+  await expect(page.getByTestId('distributions')).toBeVisible({ timeout: 30_000 });
+  const card = page.locator(`[data-test-id="distribution-card"][data-distribution="${palette}"]`);
+  if (await card.isVisible().catch(() => false)) return false;
+
+  const catalogUrl = `${codeOrigin}/projects/${ownerSubdomain}/`;
+  const deepLink = `${siteOrigin}/workbench/palettes/new?${new URLSearchParams({ catalog: catalogUrl, palette }).toString()}`;
+  await page.goto(deepLink, { waitUntil: 'domcontentloaded' });
+  const review = page.getByTestId('external-tile-host-review');
+  await expect(review).toBeVisible({ timeout: 45_000 });
+  if (!installPages) {
+    const checkboxes = review.getByTestId('palette-install-content-include');
+    const count = await checkboxes.count();
+    for (let i = 0; i < count; i++) {
+      if (await checkboxes.nth(i).isChecked()) {
+        await checkboxes.nth(i).uncheck();
+      }
+    }
+  }
+  await review.getByTestId('external-tile-host-install').click();
+  await expect(review.getByTestId('external-tile-host-installed')).toBeVisible({ timeout: 45_000 });
+  return true;
+}

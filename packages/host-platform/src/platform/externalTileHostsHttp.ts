@@ -30,6 +30,15 @@ export interface IExternalTileHostsHere {
   readonly installPages?: (release: IExternalCatalogRelease, selection: unknown, host: IExternalTileHostRecord) => Promise<void>;
   readonly connectPages?: (release: IExternalCatalogRelease, selection: unknown, label: string | null) => Promise<IExternalTileHostRecord | null>;
   readonly upgradePages?: (release: IExternalCatalogRelease, host: IExternalTileHostRecord, upgrade: NonNullable<IUpdateExternalTileHostPatch['upgrade']>) => Promise<boolean>;
+  readonly resolveSameInstanceOwner?: (release: IExternalCatalogRelease) => string | null;
+  readonly connectSameInstancePages?: (input: {
+    readonly release: IExternalCatalogRelease;
+    readonly owner: string;
+    readonly selection: unknown;
+    readonly label: string | null;
+  }) => Promise<IExternalTileHostRecord | null>;
+  readonly attachSameInstance?: (release: IExternalCatalogRelease, owner: string, label: string | null) => Promise<IExternalTileHostRecord | null>;
+  readonly approveSameInstance?: (id: string) => Promise<IExternalTileHostRecord | 'CONSENT_REQUIRED' | null>;
   readonly invalidate?: () => void;
   readonly releaseOffers?: (palette: string, source: string, version?: string) => Promise<IPaletteReleaseOffers | null>;
 }
@@ -140,6 +149,26 @@ async function addConnection(context: IExternalReviewContext, release: IExternal
   return json(201, { host: added.host, hosts: await here.list(), ...actor });
 }
 
+async function connectSameInstanceRelease(
+  context: IExternalReviewContext,
+  release: IExternalCatalogRelease,
+  owner: string,
+): Promise<Response> {
+  const { here, actor, body } = context;
+  const label = stringOf(body.label) || null;
+  const withPages = body.pages !== undefined
+    ? await here.connectSameInstancePages?.({ release, owner, selection: body.pages, label })
+    : null;
+  if (withPages) {
+    here.invalidate?.();
+    return json(201, { host: withPages, hosts: await here.list(), ...actor });
+  }
+  const attached = await here.attachSameInstance?.(release, owner, label);
+  if (!attached) return fail(404, 'PALETTE_NOT_FOUND', 'Same-instance palette project is unavailable');
+  here.invalidate?.();
+  return json(201, { host: attached, hosts: await here.list(), ...actor });
+}
+
 async function connectRelease(context: IExternalReviewContext, catalog: ExternalCatalog, release: IExternalCatalogRelease): Promise<Response> {
   const { here, actor, body } = context;
   const { pin, url } = release;
@@ -153,6 +182,8 @@ async function connectRelease(context: IExternalReviewContext, catalog: External
     return json(200, { host: duplicate, hosts: attached, ...actor });
   }
   if (duplicate) return fail(409, 'DUPLICATE_URL', `Palette ${pin.palette} is already connected`);
+  const sameOwner = here.resolveSameInstanceOwner?.(release) ?? null;
+  if (sameOwner) return connectSameInstanceRelease(context, release, sameOwner);
   const store = here.store!;
   await catalog.copy(release, (file) => putExternalFile(store, pin, file));
   return addConnection(context, release);
@@ -173,7 +204,8 @@ async function handleCatalog(context: IExternalReviewContext): Promise<Response>
   const release = await catalog.inspect(url, stringOf(body.palette), stringOf(body.version));
   if (body.operation === 'inspect') return reviewRelease(context, release);
   if (body.integrity !== release.pin.integrity) return fail(409, 'RELEASE_CHANGED', 'The release changed. Review it again before connecting.');
-  if (!here.store) return fail(503, 'STORE_UNAVAILABLE', 'The project cannot store the release');
+  const sameOwner = !body.upgradeId ? (here.resolveSameInstanceOwner?.(release) ?? null) : null;
+  if (!sameOwner && !here.store) return fail(503, 'STORE_UNAVAILABLE', 'The project cannot store the release');
   return body.upgradeId ? upgradeRelease(context, catalog, release) : connectRelease(context, catalog, release);
 }
 
@@ -202,13 +234,24 @@ function patchOf(body: Record<string, unknown> | null): IUpdateExternalTileHostP
   };
 }
 
+async function patchSameInstance(here: IExternalTileHostsHere, actor: IExternalActor, id: string): Promise<Response | null> {
+  if (!here.approveSameInstance) return null;
+  if (!actor.owner) return fail(403, 'OWNER_ONLY', 'Only a project owner manages external server actions');
+  const approved = await here.approveSameInstance(id);
+  if (approved === 'CONSENT_REQUIRED') return fail(409, 'CONSENT_REQUIRED', 'Review and save the capabilities of this pinned release first');
+  return approved ? json(200, { host: approved, hosts: await here.list(), ...actor }) : null;
+}
+
 async function handlePatch(request: Request, here: IExternalTileHostsHere, actor: IExternalActor): Promise<Response> {
   const body = await readJsonBody(request);
   const id = stringOf(body?.id);
   if (!id) return fail(400, 'BAD_REQUEST', 'A catalog connection is required');
   const host = (await here.list()).find((entry) => entry.id === id);
-  if (!host) return fail(404, 'NOT_FOUND', 'External catalog connection not found');
   const patch = patchOf(body);
+  if (!host) {
+    const sameInstance = patch.allowServerActions === true ? await patchSameInstance(here, actor, id) : null;
+    return sameInstance ?? fail(404, 'NOT_FOUND', 'External catalog connection not found');
+  }
   if (!actor.owner && (patch.allowServerActions !== undefined || (patch.enabled === true && host.allowServerActions))) {
     return fail(403, 'OWNER_ONLY', 'Only a project owner manages external server actions');
   }

@@ -74,6 +74,8 @@ export type { TScopeChange, TScopeMutationResult } from './scopeRegistry';
 export { MemoryRegistry } from './memory';
 export type { IMemoryRegistryOptions } from './memory';
 export { SqlRegistry } from './sql';
+export { preparePaletteAttachmentAdd } from './sql/sqlPaletteStore';
+export type { ISqlPaletteAttachmentInput } from './sql/sqlPaletteStore';
 export { ProjectLookupCoalescer } from './sql/projectLookupCoalescer';
 export type { ISqlDatabase, ISqlStatement } from './sql';
 export { CachedRegistry } from './cached';

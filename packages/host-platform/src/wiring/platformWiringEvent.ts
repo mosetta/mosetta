@@ -111,6 +111,7 @@ export async function assemblePlatformEventConfig(
         ...externalManagedPagesOf({
           database: () => options.resourceReadConfig().database, project, providers: config.providers,
           store: config.externalTileHosts.store ?? null, fetch: options.contentFetch(), origin: url.origin,
+          storeTemplate: platform.storeTemplate, codeBase: config.providerOrigin, trustedServiceSources: platform.trustedServiceSources,
         }),
       },
     } : {}),

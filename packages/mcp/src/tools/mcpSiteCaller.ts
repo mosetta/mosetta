@@ -240,7 +240,7 @@ export class McpSiteCaller {
   async pageRootOf(site: string): Promise<string> {
     const components = await this.componentsOf(site);
     const roots = McpSiteCaller.latestBy(
-      components.filter((component) => component.isRoot),
+      components.filter((component) => component.isRoot && (!component.internal || component.reference.namespace === EDITOR_NAMESPACE)),
       (component) => `${component.reference.namespace}/${component.reference.name}`,
       (component) => component.reference.version,
     );

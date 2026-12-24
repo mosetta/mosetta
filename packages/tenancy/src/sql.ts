@@ -136,10 +136,14 @@ export class SqlRegistry implements IProjectRegistry {
     };
   }
 
-  async setStatus(id: string, status: TProjectStatus): Promise<boolean> {
-    const changed = SqlHelpers.changed(await this.db.prepare('UPDATE projects SET status = ? WHERE id = ?').bind(status, id).run()) > 0;
+  private async updateProjectColumn(id: string, sql: string, value: string | null): Promise<boolean> {
+    const changed = SqlHelpers.changed(await this.db.prepare(sql).bind(value, id).run()) > 0;
     if (changed) this.coalescer.clear();
     return changed;
+  }
+
+  setStatus(id: string, status: TProjectStatus): Promise<boolean> {
+    return this.updateProjectColumn(id, 'UPDATE projects SET status = ? WHERE id = ?', status);
   }
 
   async remove(id: string): Promise<boolean> {
@@ -159,37 +163,27 @@ export class SqlRegistry implements IProjectRegistry {
     return removed;
   }
 
-  async setPublicOrigin(id: string, origin: string | null): Promise<boolean> {
+  setPublicOrigin(id: string, origin: string | null): Promise<boolean> {
     const value = origin === null ? null : asPublicOrigin(origin);
-    if (origin !== null && value === null) return false;
-    const changed = SqlHelpers.changed(await this.db.prepare('UPDATE projects SET public_origin = ? WHERE id = ?').bind(value, id).run()) > 0;
-    if (changed) this.coalescer.clear();
-    return changed;
+    if (origin !== null && value === null) return Promise.resolve(false);
+    return this.updateProjectColumn(id, 'UPDATE projects SET public_origin = ? WHERE id = ?', value);
   }
 
-  async setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean> {
+  setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean> {
     const value = asDisabledDistributions(namespaces);
-    if (value === null) return false;
-    const changed = SqlHelpers.changed(await this.db.prepare('UPDATE projects SET disabled_distributions = ? WHERE id = ?').bind(value.length ? JSON.stringify(value) : null, id).run()) > 0;
-    if (changed) this.coalescer.clear();
-    return changed;
+    if (value === null) return Promise.resolve(false);
+    return this.updateProjectColumn(id, 'UPDATE projects SET disabled_distributions = ? WHERE id = ?', value.length ? JSON.stringify(value) : null);
   }
 
-  async setRetiredPaletteVersions(id: string, versions: readonly string[]): Promise<boolean> {
+  setRetiredPaletteVersions(id: string, versions: readonly string[]): Promise<boolean> {
     const value = asRetiredPaletteVersions(versions);
-    if (value === null) return false;
-    const changed = SqlHelpers.changed(await this.db.prepare('UPDATE projects SET retired_palette_versions = ? WHERE id = ?').bind(value.length ? JSON.stringify(value) : null, id).run()) > 0;
-    if (changed) this.coalescer.clear();
-    return changed;
+    if (value === null) return Promise.resolve(false);
+    return this.updateProjectColumn(id, 'UPDATE projects SET retired_palette_versions = ? WHERE id = ?', value.length ? JSON.stringify(value) : null);
   }
 
-  palette(brand: string): Promise<IPaletteRecord | null> {
-    return this.paletteStore.palette(brand);
-  }
+  palette = (brand: string): Promise<IPaletteRecord | null> => this.paletteStore.palette(brand);
 
-  paletteById(id: string): Promise<IPaletteRecord | null> {
-    return this.paletteStore.paletteById(id);
-  }
+  paletteById = (id: string): Promise<IPaletteRecord | null> => this.paletteStore.paletteById(id);
 
   async ensurePalette(
     ...args: [projectId: string, brand: string, paletteId?: string, options?: { readonly allowPlatformReserved?: boolean }]
@@ -201,6 +195,12 @@ export class SqlRegistry implements IProjectRegistry {
 
   async ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {
     const res = await this.paletteStore.ensureOwnPalette(projectId);
+    if (res) this.coalescer.clear();
+    return res;
+  }
+
+  async attachPalette(projectId: string, brand: string, ownerSubdomain: string): Promise<boolean> {
+    const res = await this.paletteStore.attachPalette(projectId, brand, ownerSubdomain);
     if (res) this.coalescer.clear();
     return res;
   }
@@ -239,17 +239,11 @@ export class SqlRegistry implements IProjectRegistry {
     return results.map((row) => ({ user: { id: row.id, via: row.via, login: row.login }, ...SqlRegistryMappers.grantOf(row) }));
   }
 
-  scopes(projectId: string): Promise<IProjectScope[]> {
-    return this.userAndScopeStore.scopes(projectId);
-  }
+  scopes = (projectId: string): Promise<IProjectScope[]> => this.userAndScopeStore.scopes(projectId);
 
-  scope(projectId: string, scopeId: string): Promise<IProjectScope | null> {
-    return this.userAndScopeStore.scope(projectId, scopeId);
-  }
+  scope = (projectId: string, scopeId: string): Promise<IProjectScope | null> => this.userAndScopeStore.scope(projectId, scopeId);
 
-  createScope(projectId: string, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> {
-    return this.userAndScopeStore.createScope(projectId, fields, accessRevision);
-  }
+  createScope = (projectId: string, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> => this.userAndScopeStore.createScope(projectId, fields, accessRevision);
 
   updateScope(
     ...args: [projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number]
@@ -280,19 +274,11 @@ export class SqlRegistry implements IProjectRegistry {
     return new ProjectRoleRegistry(new SqlProjectRoleStore(this.db), operations).change(projectId, revision, actor, change);
   }
 
-  signIn(identity: IIdentity): Promise<IUserRecord> {
-    return this.userAndScopeStore.signIn(identity);
-  }
+  signIn = (identity: IIdentity): Promise<IUserRecord> => this.userAndScopeStore.signIn(identity);
 
-  personAt(issuer: string, login: string): Promise<IUserRecord> {
-    return this.userAndScopeStore.personAt(issuer, login);
-  }
+  personAt = (issuer: string, login: string): Promise<IUserRecord> => this.userAndScopeStore.personAt(issuer, login);
 
-  user(user: IUserRef): Promise<IUserRecord | null> {
-    return this.userAndScopeStore.user(user);
-  }
+  user = (user: IUserRef): Promise<IUserRecord | null> => this.userAndScopeStore.user(user);
 
-  setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord | null> {
-    return this.userAndScopeStore.setProjectLimit(user, limit);
-  }
+  setProjectLimit = (user: IUserRef, limit: number): Promise<IUserRecord | null> => this.userAndScopeStore.setProjectLimit(user, limit);
 }

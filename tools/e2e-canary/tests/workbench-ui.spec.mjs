@@ -7,7 +7,7 @@ import { acceptInvitationInBrowser, mintProjectProgramToken, signInWithWorkOs } 
 import { createSiteInCabinet, retireLeftoverCanarySites, retireSiteInCabinet, verifyCabinetSiteSettings, waitForVpsFixture } from '../lib/cabinet.mjs';
 import { verifyCabinetNewSiteLayout } from '../lib/cabinetLayout.mjs';
 import { verifyMcpSession } from '../lib/paletteDeploy.mjs';
-import { insertFromBlockPicker, openSelectedBlockSettings, pickSelectOption, publishCurrentDraft, selectWorkbenchScope, waitForCanvasReady, waitForDraftSaved } from '../lib/workbench.mjs';
+import { ensurePaletteConnectedViaDeepLink, insertFromBlockPicker, openSelectedBlockSettings, pickSelectOption, publishCurrentDraft, selectWorkbenchScope, waitForCanvasReady, waitForDraftSaved } from '../lib/workbench.mjs';
 
 async function publishWhileListedInAnotherSession({ browser, ownerPage, ownerCreds, env, siteOrigin }) {
   const otherContext = await browser.newContext(ownerCreds.storageState ? { storageState: ownerCreds.storageState } : {});
@@ -597,6 +597,23 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
       });
 
       await test.step('5. @ui:workbench.canvas.kits-and-media Kits coverage: theme, themeSwitch, video, blog-kit (articleList), i18n-kit (i18n + languages) & /__mosetta__/translate', async () => {
+        if (env.target !== 'prod') {
+          await ensurePaletteConnectedViaDeepLink(ownerPage, {
+            siteOrigin,
+            codeOrigin: env.codeOrigin,
+            ownerSubdomain: 'blog-kit',
+            palette: '@mosetta/blog-kit',
+            installPages: false,
+          });
+          await ensurePaletteConnectedViaDeepLink(ownerPage, {
+            siteOrigin,
+            codeOrigin: env.codeOrigin,
+            ownerSubdomain: 'i18n-kit',
+            palette: '@mosetta/i18n-kit',
+            installPages: false,
+          });
+          await ownerPage.goto(`${siteOrigin}/workbench`, { waitUntil: 'domcontentloaded' });
+        }
         await ownerPage.getByTestId('workbench-nav-pages').click();
         await ownerPage.getByTestId('pages-panel-create').click();
         const modal = ownerPage.getByTestId('pages-create-modal');

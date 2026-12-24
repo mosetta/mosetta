@@ -199,20 +199,26 @@ export async function systemPageBundle(input: ISystemPageBundleInput): Promise<{
   const [{ digest, entries }, catalog] = await Promise.all([
     loadBundle(handle, palette, input.command), availableCatalogs(stores, input.providers, input.disabled),
   ]);
-  const liveEditorVersion = palette === '@mosetta/editor' ? null : [...catalog.byId.keys()]
-    .map(parseTileId)
-    .filter((tile): tile is NonNullable<ReturnType<typeof parseTileId>> => tile?.pkg === '@mosetta/editor')
-    .map((tile) => tile.version)
-    .sort((a, b) => compareSemverStrings(b, a))[0] ?? null;
+  const liveSharedVersions = new Map<string, string>();
+  for (const sharedPkg of ['@mosetta/editor', '@mosetta/ui-kit-react']) {
+    if (palette === sharedPkg) continue;
+    const latest = [...catalog.byId.keys()]
+      .map(parseTileId)
+      .filter((tile): tile is NonNullable<ReturnType<typeof parseTileId>> => tile?.pkg === sharedPkg)
+      .map((tile) => tile.version)
+      .sort((a, b) => compareSemverStrings(b, a))[0];
+    if (latest) liveSharedVersions.set(sharedPkg, latest);
+  }
   const assets = new Set<string>();
   const resolveLink = (text: string): string => {
-    if (liveEditorVersion && text.startsWith('@mosetta/editor@')) {
+    if (liveSharedVersions.size && text.startsWith('@mosetta/')) {
       const ref = parseBlueprintRef(text);
-      if (ref && ref.pkg === '@mosetta/editor' && ref.version !== 'live' && ref.version !== liveEditorVersion) {
+      const liveVersion = ref ? liveSharedVersions.get(ref.pkg) : undefined;
+      if (ref && liveVersion && ref.version !== 'live' && ref.version !== liveVersion) {
         const currentId = formatTileId(ref);
-        const liveId = formatTileId({ ...ref, version: liveEditorVersion });
+        const liveId = formatTileId({ ...ref, version: liveVersion });
         if (!catalog.byId.has(currentId) && catalog.byId.has(liveId)) {
-          return text.replace(`@mosetta/editor@${ref.version}/`, `@mosetta/editor@${liveEditorVersion}/`);
+          return text.replace(`${ref.pkg}@${ref.version}/`, `${ref.pkg}@${liveVersion}/`);
         }
       }
     }
