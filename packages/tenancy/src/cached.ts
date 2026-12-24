@@ -158,6 +158,12 @@ export class CachedRegistry implements IProjectRegistry {
     return result;
   }
 
+  async attachPalette(projectId: string, brand: string, ownerSubdomain: string): Promise<boolean> {
+    const result = await this.inner.attachPalette(projectId, brand, ownerSubdomain);
+    if (result) this.cache.clear();
+    return result;
+  }
+
   async attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean> {
     const result = await this.inner.attachServed(projectId, brand, servedBy);
     this.cache.clear();

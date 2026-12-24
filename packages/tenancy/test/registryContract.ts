@@ -328,6 +328,29 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       expect(await registry.byId(shop.project.id)).toMatchObject({ palettes: ['shop'], servedPalettes: [] });
     });
 
+    it('another active site\'s palette attached as trusted same-instance code populates paletteOwners with servedPalettes empty', async () => {
+      const registry = await make();
+      const alice = await signedPerson(registry, 'Alice');
+      await registry.setProjectLimit(alice, 3);
+      const shop = await registry.create({ subdomain: 'shop', owner: alice, status: 'active' });
+      const experiments = await registry.create({ subdomain: 'experiments', owner: alice, status: 'active' });
+      const draftOwner = await registry.create({ subdomain: 'inactive-kit', owner: alice, status: 'provisioning' });
+      if (!shop.ok || !experiments.ok || !draftOwner.ok) throw new Error('not created');
+      await registry.ensurePalette(experiments.project.id, '@mosetta/experiments', undefined, { allowPlatformReserved: true });
+      await registry.ensurePalette(draftOwner.project.id, '@mosetta/forge', undefined, { allowPlatformReserved: true });
+
+      expect(await registry.attachPalette(shop.project.id, '@mosetta/experiments', 'wrong-owner')).toBe(false);
+      expect(await registry.attachPalette(shop.project.id, '@mosetta/forge', 'inactive-kit'), 'inactive owner is rejected').toBe(false);
+      expect(await registry.attachPalette(experiments.project.id, '@mosetta/experiments', 'experiments'), 'cannot self-attach').toBe(false);
+      expect(await registry.attachPalette(shop.project.id, '@mosetta/experiments', 'experiments')).toBe(true);
+      expect(await registry.attachPalette(shop.project.id, '@mosetta/experiments', 'experiments'), 'duplicate attach is a no-op').toBe(false);
+      expect(await registry.byId(shop.project.id)).toMatchObject({
+        palettes: ['@mosetta/experiments'],
+        servedPalettes: [],
+        paletteOwners: { '@mosetta/experiments': 'experiments' },
+      });
+    });
+
     it('a limit is never negative or fractional', async () => {
       const registry = await make();
       const alice = await signedPerson(registry, 'Alice');

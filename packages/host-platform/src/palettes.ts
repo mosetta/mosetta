@@ -1,4 +1,13 @@
 export {
+  SAME_INSTANCE_HOST_PREFIX,
+  parseSameInstanceHostId,
+  resolveSameInstanceCapabilitySource,
+  resolveSameInstancePaletteOwner,
+  sameInstanceHostIdOf,
+  sameInstanceHostRecordOf,
+  sameInstanceProjectsOriginOf,
+} from './palettes/sameInstancePalette';
+export {
   SYSTEM_PALETTE_OWNERS,
   SYSTEM_SITE_PALETTES,
   canonicalPaletteOwnerOf,

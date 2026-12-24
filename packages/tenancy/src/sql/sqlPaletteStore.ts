@@ -6,9 +6,28 @@ import { TenancyStorageError } from '../errors';
 import { PaletteClaimPolicy } from '../palettePolicy';
 import type { TPaletteClaimFailure } from '../palettePolicy';
 import { SqlHelpers } from './database';
-import type { ISqlDatabase } from './database';
+import type { ISqlDatabase, ISqlStatement } from './database';
 import { SqlRegistryMappers } from './mappers';
 import type { IPaletteRow } from './mappers';
+
+export interface ISqlPaletteAttachmentInput {
+  readonly projectId: string;
+  readonly brand: string;
+  readonly ownerSubdomain: string;
+  readonly attachedAt: string;
+}
+
+/** Prepares an atomic `palette_attachments` insert for a same-instance palette owned by another active project. */
+export function preparePaletteAttachmentAdd(db: ISqlDatabase, input: ISqlPaletteAttachmentInput): ISqlStatement {
+  return db.prepare(
+    'INSERT INTO palette_attachments (project_id, brand, attached_at) '
+    + 'SELECT p.id, t.brand, ? FROM projects p '
+    + 'JOIN tile_palettes t ON t.brand = ? '
+    + 'JOIN projects owner ON owner.id = t.project_id '
+    + 'WHERE p.id = ? AND t.project_id <> p.id AND owner.subdomain = ? AND owner.status = \'active\' '
+    + 'ON CONFLICT (project_id, brand) DO NOTHING',
+  ).bind(input.attachedAt, input.brand, input.projectId, input.ownerSubdomain);
+}
 
 export interface ISqlPaletteStorePorts {
   readonly db: ISqlDatabase;
@@ -111,6 +130,16 @@ export class SqlPaletteStore {
     if (!project) return null;
     const ensured = await this.ensurePalette(projectId, project.namespace);
     return ensured.ok ? ensured.palette : null;
+  }
+
+  async attachPalette(projectId: string, brand: string, ownerSubdomain: string): Promise<boolean> {
+    const done = await preparePaletteAttachmentAdd(this.ports.db, {
+      projectId,
+      brand,
+      ownerSubdomain,
+      attachedAt: this.ports.now(),
+    }).run();
+    return SqlHelpers.changed(done) > 0;
   }
 
   async attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean> {

@@ -417,6 +417,7 @@ describe('platformWiringProject', () => {
       scopes: vi.fn().mockResolvedValue([]),
       changeRoles: vi.fn().mockResolvedValue({ ok: true }),
       setDisabledDistributions: vi.fn().mockResolvedValue(undefined),
+      attachPalette: vi.fn().mockResolvedValue(true),
       attachServed: vi.fn().mockResolvedValue(undefined),
       detachServed: vi.fn().mockResolvedValue(undefined),
       domains: {

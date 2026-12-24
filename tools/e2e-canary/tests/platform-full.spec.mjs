@@ -153,16 +153,33 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         await settingsButton.click();
         await expect(settingsPopover).toBeVisible({ timeout: 20_000 });
         await expect(settingsButton).toHaveAttribute('aria-pressed', 'true');
-        const uploadInput = settingsPopover.locator('input[type="file"][data-field="upload"]');
-        await expect(uploadInput).toBeAttached({ timeout: 20_000 });
-        await uploadInput.setInputFiles({
-          name: `canary-${runTag}.png`,
-          mimeType: 'image/png',
-          buffer: SYNTHETIC_PNG,
-        });
+        const pickerUploadBtn = settingsPopover.getByTestId('media-upload-src');
+        const legacyUploadInput = settingsPopover.locator('input[type="file"][data-field="upload"]');
+        await expect(pickerUploadBtn.or(legacyUploadInput)).toBeAttached({ timeout: 20_000 });
+        const usesMediaPicker = await pickerUploadBtn.isVisible().catch(() => false);
+        if (usesMediaPicker) {
+          await pickerUploadBtn.click();
+          const uploadModal = ownerPage.getByTestId('media-upload-modal');
+          await expect(uploadModal).toBeVisible({ timeout: 15_000 });
+          await uploadModal.getByTestId('media-file').setInputFiles({
+            name: `canary-${runTag}.png`,
+            mimeType: 'image/png',
+            buffer: SYNTHETIC_PNG,
+          });
+          await uploadModal.getByTestId('media-upload-submit').click();
+          await expect(uploadModal).toBeHidden({ timeout: 45_000 });
+        } else {
+          await legacyUploadInput.setInputFiles({
+            name: `canary-${runTag}.png`,
+            mimeType: 'image/png',
+            buffer: SYNTHETIC_PNG,
+          });
+        }
 
-        // Wait until the uploaded private media reference appears and "Publish this picture" button becomes visible.
-        const publishPictureBtn = settingsPopover.getByRole('button', { name: /Publish this picture/i });
+        // Wait until the uploaded private media reference appears and Publish button becomes visible.
+        const publishPictureBtn = usesMediaPicker
+          ? settingsPopover.getByTestId('media-publish-src')
+          : settingsPopover.getByRole('button', { name: /Publish this picture/i });
         await expect(publishPictureBtn).toBeVisible({ timeout: 45_000 });
         await waitForDraftSaved(ownerPage);
 

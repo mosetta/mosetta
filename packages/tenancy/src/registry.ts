@@ -97,6 +97,12 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
    */
   ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null>;
   /**
+   * Another same-instance active project's palette attached to this project's site as trusted code
+   * (`served_by = NULL`, mounting both public and private code from the owner project).
+   * Returns false when the project, palette, or owner subdomain does not match, or it is already attached.
+   */
+  attachPalette(projectId: string, brand: string, ownerSubdomain: string): Promise<boolean>;
+  /**
    * Another project's palette attached to the project's site as a SERVICE its publisher serves:
    * the site takes its public code only. false — no such project or palette.
    */

@@ -3,7 +3,7 @@ import { signInWithWorkOs } from '../lib/auth.mjs';
 import { retireSiteInCabinet, waitForVpsFixture } from '../lib/cabinet.mjs';
 import { expectTextContrast, inWorkbenchThemes } from '../lib/contrast.mjs';
 import { loadCanaryEnv, requireAccount, uniqueSubdomain } from '../lib/env.mjs';
-import { pickSelectOption, publishCurrentDraft } from '../lib/workbench.mjs';
+import { ensurePaletteConnectedViaDeepLink, pickSelectOption, publishCurrentDraft } from '../lib/workbench.mjs';
 
 const stageTargets = new Set(['stage', 'stage-cf', 'stage-vps']);
 const blog = '@mosetta/blog-kit';
@@ -180,6 +180,13 @@ test('Wave 1 palette installation, server policy, managed content and release up
     attemptedCreate = true;
     await createWaveSite(page, env, subdomain);
     await waitForVpsFixture(page, env, origin);
+    await ensurePaletteConnectedViaDeepLink(page, {
+      siteOrigin: origin,
+      codeOrigin: env.codeOrigin,
+      ownerSubdomain: 'blog-kit',
+      palette: blog,
+      installPages: false,
+    });
     await openPalette(page, origin, blog);
 
     await test.step('@ui:workbench.distributions.native-managed-content Review and install the Blog kit at both sizes and themes', async () => {

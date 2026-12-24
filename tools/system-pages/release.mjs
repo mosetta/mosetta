@@ -41,17 +41,21 @@ async function build(app, dist, { palette, project, target, cabinet, api }) {
   }
 }
 
-async function pack(app, dist, palette, version) {
+async function pack(app, dist, palette, version, cabinetOrigin) {
   const directory = path.join(dist, 'public', `${palette}@${version}`);
   const release = await readJson(path.join(directory, 'manifest.json'));
   if (release.pkg !== palette || release.release !== version) throw new Error('Build the matching palette version before packing its pages');
   const { editorVersion, uiVersion, workbench } = await sharedVersions(app);
   const files = new Map();
   const module = await import(pathToFileURL(path.join(app, 'system-pages.mjs')).href);
+  const resolvedCabinet = (cabinetOrigin ?? process.env.MOSETTA_CABINET ?? '').trim().replace(/\/+$/, '') || undefined;
+  const domain = resolvedCabinet ? new URL(resolvedCabinet).hostname.replace(/^platform\./, '') : undefined;
   const declaration = await module.systemPages({
     version,
     editorVersion,
     uiVersion,
+    ...(domain ? { domain } : {}),
+    ...(resolvedCabinet ? { cabinetOrigin: resolvedCabinet } : {}),
     assetUrl(file) {
       const bytes = readFileSync(file);
       const suffix = path.extname(file).toLowerCase();
@@ -107,7 +111,7 @@ if (values.help || positionals.length === 0) {
   if (!apps.has(site) || palette !== '@mosetta/' + site || !versionRe.test(version)) throw new Error('Unknown system palette or version');
   const dist = path.resolve(app, values.dist ?? 'dist');
   if (command === 'build') await build(app, dist, { palette, project: site, ...values });
-  else if (command === 'pack') await pack(app, dist, palette, version);
+  else if (command === 'pack') await pack(app, dist, palette, version, values.cabinet);
   else await flush({ site, version }, {
     api: values.api,
     plan: values.plan,
