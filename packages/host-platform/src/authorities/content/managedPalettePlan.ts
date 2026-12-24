@@ -1,6 +1,6 @@
 import type { IPageDoc, IPrefabDoc, TContentKind } from '@mosetta/content';
 import { contentBlobOf } from '@mosetta/content/manifest';
-import { formatPrefabRef, parseBlueprintRef, parsePrefabRef } from '@mosetta/core/naming';
+import { formatPrefabRef, formatTileId, parseBlueprintRef, parsePrefabRef } from '@mosetta/core/naming';
 import type { IContentEntityRecord, IContentPaletteOrigin } from '@mosetta/tenancy';
 import { managedRouteConflicts, managedRouteKey } from './managedRoutes';
 import { SystemPageError } from './systemPageArtifacts';
@@ -62,21 +62,36 @@ function originsOf(
 
 const EDITOR_SHELL_TILES = new Set(['page', 'hostFallback']);
 
+function resolveLiveTileReference(value: string, input: {
+  readonly release: IManagedPaletteRelease;
+  readonly editorVersion?: string;
+  readonly liveSharedVersions?: ReadonlyMap<string, string>;
+  readonly catalogById?: ReadonlyMap<string, unknown>;
+}): string | null {
+  const tile = parseBlueprintRef(value);
+  if (!tile || tile.pkg === input.release.palette || tile.facet !== 'component' || tile.version === 'live') return null;
+  if (tile.pkg === '@mosetta/editor' && input.editorVersion && EDITOR_SHELL_TILES.has(tile.tile)) {
+    return `@mosetta/editor@${input.editorVersion}/${tile.tile}`;
+  }
+  const liveVersion = input.liveSharedVersions?.get(tile.pkg);
+  if (!liveVersion || tile.version === liveVersion || !input.catalogById) return null;
+  if (input.catalogById.has(formatTileId(tile)) || !input.catalogById.has(formatTileId({ ...tile, version: liveVersion }))) return null;
+  return `${tile.pkg}@${liveVersion}/${tile.tile}`;
+}
+
 function rebindPrefabs(entry: ISystemPageEntry, input: {
   readonly release: IManagedPaletteRelease;
   readonly namespace: string;
   readonly declaredPrefabs: ReadonlySet<string>;
   readonly placedPrefabs: ReadonlyMap<string, string>;
   readonly editorVersion?: string;
+  readonly liveSharedVersions?: ReadonlyMap<string, string>;
+  readonly catalogById?: ReadonlyMap<string, unknown>;
 }): ISystemPageEntry {
   const document = JSON.parse(JSON.stringify(entry.document), (key, value: unknown): unknown => {
     if ((key !== 'reference' && key !== 'fallback') || typeof value !== 'string') return value;
-    if (input.editorVersion && input.release.palette !== '@mosetta/editor') {
-      const tile = parseBlueprintRef(value);
-      if (tile && tile.pkg === '@mosetta/editor' && tile.facet === 'component' && EDITOR_SHELL_TILES.has(tile.tile)) {
-        return `@mosetta/editor@${input.editorVersion}/${tile.tile}`;
-      }
-    }
+    const upgraded = resolveLiveTileReference(value, input);
+    if (upgraded) return upgraded;
     const prefab = parsePrefabRef(value);
     if (!prefab || prefab.pkg !== input.release.palette || !input.declaredPrefabs.has(prefab.name)) return value;
     const placed = input.placedPrefabs.get(prefab.name);
@@ -184,6 +199,8 @@ export function makeManagedPaletteChanges(input: {
   readonly namespace: string;
   readonly release: IManagedPaletteRelease;
   readonly selection?: IManagedPageSelection;
+  readonly liveSharedVersions?: ReadonlyMap<string, string>;
+  readonly catalogById?: ReadonlyMap<string, unknown>;
 }): ISystemPageChange[] {
   const { entries, entities, namespace, release, selection } = input;
   const byKey = new Map(entries.map((entry) => [managedEntryKey(entry), entry]));
@@ -212,5 +229,13 @@ export function makeManagedPaletteChanges(input: {
   const editorVersion = release.palette !== '@mosetta/editor'
     ? entities.find((entity) => entity.kind === 'pages' && entity.liveRev !== null && entity.paletteOrigin?.palette === '@mosetta/editor')?.paletteOrigin?.version
     : undefined;
-  return placements.map((placement) => placementChanges(placement, { declaredPrefabs, placedPrefabs, namespace, release, editorVersion }));
+  return placements.map((placement) => placementChanges(placement, {
+    declaredPrefabs,
+    placedPrefabs,
+    namespace,
+    release,
+    editorVersion,
+    liveSharedVersions: input.liveSharedVersions,
+    catalogById: input.catalogById,
+  }));
 }
