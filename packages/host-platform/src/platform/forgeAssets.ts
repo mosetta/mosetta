@@ -10,7 +10,9 @@ const FORGE = '@mosetta/forge';
 const ASSETS = new Map([
   ['worker.bundle.mjs', 'text/javascript; charset=utf-8'],
   ['esbuild.wasm', 'application/wasm'],
+  ['esbuild.wasm.gz', 'application/gzip'],
   ['typescript.esm.mjs', 'text/javascript; charset=utf-8'],
+  ['typescript.esm.mjs.gz', 'application/gzip'],
   ['ts-libs.tgz', 'application/gzip'],
 ]);
 const manifests = new Map<string, readonly ITileDescriptorLike[]>();
