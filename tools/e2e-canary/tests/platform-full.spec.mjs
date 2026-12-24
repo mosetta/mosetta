@@ -300,6 +300,7 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         await ownerPage.getByTestId('workbench-nav-people').click();
         const invitesBox = ownerPage.getByTestId('project-invitations');
         await expect(invitesBox).toBeVisible({ timeout: 30_000 });
+        await expect(invitesBox.getByTestId('invitations-table').or(invitesBox.getByText('No invitations yet.'))).toBeVisible({ timeout: 30_000 });
         const inviteOpenBtn = ownerPage.getByTestId('invite-open');
         const legacyRolesField = invitesBox.getByLabel('Roles to offer');
         await expect(inviteOpenBtn.or(legacyRolesField)).toBeVisible({ timeout: 30_000 });
@@ -462,6 +463,7 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         // Owner removes Editor from People page.
         await ownerPage.getByTestId('workbench-nav-people').click();
         await expect(ownerPage.getByTestId('workbench-people')).toBeVisible({ timeout: 30_000 });
+        await expect(ownerPage.getByTestId('invitations-table')).toBeVisible({ timeout: 30_000 });
         const editorCard = ownerPage.getByTestId('person-row').filter({ hasText: /Blog Editor/i }).first();
         await expect(editorCard).toBeVisible({ timeout: 30_000 });
         await editorCard.getByTestId('person-manage').click();
