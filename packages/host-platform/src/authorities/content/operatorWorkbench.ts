@@ -60,9 +60,11 @@ async function publishNextWorkbench(input: {
   const manifests = new SqlContentManifest(database);
   const head = await manifests.readHead(project.id);
   if (!head) throw new IdentityError('IDENTITY_UNAVAILABLE');
-  // Keep only primary host connectors and the canonical trusted editor source; no third-party code.
+  // Keep only primary host connectors and the canonical trusted editor + ui-kit sources; no third-party code.
   const providers = input.providers(project).filter((entry) => (
-    !entry.source || isTrustedSystemPaletteSource(entry.source, '@mosetta/editor')
+    !entry.source
+    || isTrustedSystemPaletteSource(entry.source, '@mosetta/editor')
+    || isTrustedSystemPaletteSource(entry.source, '@mosetta/ui-kit-react')
   ));
   const provider = providers.find((one) => one.store === 'content' && one.intent === 'read-write');
   if (!provider) throw new IdentityError('IDENTITY_UNAVAILABLE');
