@@ -2,7 +2,8 @@ import { MAX_PUBLISHED_BYTES, pageReferences, prefabAsPage, publishedFormOf } fr
 import type { IPageDoc, IPrefabDoc, TContentKind } from '@mosetta/content';
 import { contentBlobOf } from '@mosetta/content/manifest';
 import { mediaReferences } from '@mosetta/content/media';
-import { parseBlueprintRef } from '@mosetta/core/naming';
+import { compareSemverStrings } from '@mosetta/core/catalog';
+import { parseBlueprintRef, parseTileId } from '@mosetta/core/naming';
 import { IdentityError } from '@mosetta/identity';
 import { StoreCapabilityCore, StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -141,12 +142,30 @@ export async function inspectManagedPalettePages(context: IManagedPaletteReader,
   return managedPageOffers(bundle, entities);
 }
 
+function liveSharedVersionsOf(
+  catalog: Awaited<ReturnType<typeof availableCatalogs>>,
+  ownPalette: string,
+): Map<string, string> {
+  const result = new Map<string, string>();
+  for (const sharedPkg of ['@mosetta/editor', '@mosetta/ui-kit-react']) {
+    if (ownPalette === sharedPkg) continue;
+    const latest = [...catalog.byId.keys()]
+      .map(parseTileId)
+      .filter((tile): tile is NonNullable<ReturnType<typeof parseTileId>> => tile?.pkg === sharedPkg)
+      .map((tile) => tile.version)
+      .sort((a, b) => compareSemverStrings(b, a))[0];
+    if (latest) result.set(sharedPkg, latest);
+  }
+  return result;
+}
+
 async function verifyChanges(context: IManagedPaletteWriter, input: {
   readonly release: IManagedPaletteRelease;
   readonly changes: readonly ISystemPageChange[];
   readonly livePrefabs: ReadonlySet<string>;
+  readonly catalog: Awaited<ReturnType<typeof availableCatalogs>>;
 }): Promise<ReadonlyMap<string, string> | undefined> {
-  const { release, changes, livePrefabs } = input;
+  const { release, changes, livePrefabs, catalog } = input;
   const entries = changes.filter((change) => change.operation !== 'unchanged').map((change) => change.incoming);
   if (!entries.length) return;
   for (const entry of entries) {
@@ -159,9 +178,6 @@ async function verifyChanges(context: IManagedPaletteWriter, input: {
       throw new SystemPageError('INVALID_DOCUMENT', `Palette content contains site media in ${managedEntryKey(entry)}`);
     }
   }
-  const disabled = new Set(context.project.disabledDistributions);
-  disabled.delete(release.palette);
-  const catalog = await availableCatalogs(new StoreConnectors(context.providers, context.fetch), context.providers, disabled);
   const artifacts = await pageArtifacts(entries, catalog, { namespace: context.project.namespace, existingPrefabs: livePrefabs });
   await Promise.all([
     ...[...artifacts].map(checkPageArtifact),
@@ -173,13 +189,25 @@ async function verifyChanges(context: IManagedPaletteWriter, input: {
 async function applyManagedPalettePages(context: IManagedPaletteWriter, release: IManagedPaletteRelease, selection?: IManagedPageSelection): Promise<readonly IManagedPageReceipt[]> {
   const manifests = new SqlContentManifest(context.database);
   const head = await manifests.readHead(context.project.id);
-  const [bundle, entities] = await Promise.all([
-    readManagedPaletteRelease(release, selection?.digest), manifests.listAllEntities(context.project.id),
+  const disabled = new Set(context.project.disabledDistributions);
+  disabled.delete(release.palette);
+  const [bundle, entities, catalog] = await Promise.all([
+    readManagedPaletteRelease(release, selection?.digest),
+    manifests.listAllEntities(context.project.id),
+    availableCatalogs(new StoreConnectors(context.providers, context.fetch), context.providers, disabled),
   ]);
-  const changes = makeManagedPaletteChanges({ entries: bundle.entries, entities, namespace: context.project.namespace, release, selection });
+  const changes = makeManagedPaletteChanges({
+    entries: bundle.entries,
+    entities,
+    namespace: context.project.namespace,
+    release,
+    selection,
+    liveSharedVersions: liveSharedVersionsOf(catalog, release.palette),
+    catalogById: catalog.byId,
+  });
   if (!changes.length) return [];
   const livePrefabs = new Set(entities.filter((entity) => entity.kind === 'prefabs' && entity.liveRev !== null).map((entity) => entity.name));
-  const variantTiles = await verifyChanges(context, { release, changes, livePrefabs });
+  const variantTiles = await verifyChanges(context, { release, changes, livePrefabs, catalog });
   const provider = context.providers.find((one) => one.store === 'content' && one.intent === 'read-write');
   if (!provider) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const store = new StoreCapabilityCore({ provider, mode: 'read-write' }, context.fetch);
