@@ -271,9 +271,11 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         await ownerPage.getByTestId('workbench-nav-roles').click();
         await expect(ownerPage.getByTestId('workbench-roles')).toBeVisible({ timeout: 30_000 });
         const roleCreateBtn = ownerPage.getByTestId('role-create');
+        const legacyRoleCreateLink = ownerPage.getByRole('link', { name: 'Create role' });
+        await expect(roleCreateBtn.or(legacyRoleCreateLink)).toBeVisible({ timeout: 30_000 });
         const usesRoleModal = await roleCreateBtn.isVisible().catch(() => false);
         if (usesRoleModal) await roleCreateBtn.click();
-        else await ownerPage.getByRole('link', { name: 'Create role' }).click();
+        else await legacyRoleCreateLink.click();
         await expect(ownerPage.getByTestId('workbench-role-page')).toBeVisible({ timeout: 20_000 });
         await ownerPage.getByLabel('Role title').fill('Blog Editor');
 
@@ -298,10 +300,13 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         await ownerPage.getByTestId('workbench-nav-people').click();
         const invitesBox = ownerPage.getByTestId('project-invitations');
         await expect(invitesBox).toBeVisible({ timeout: 30_000 });
-        const usesInviteModal = await ownerPage.getByTestId('invite-open').isVisible().catch(() => false);
+        const inviteOpenBtn = ownerPage.getByTestId('invite-open');
+        const legacyRolesField = invitesBox.getByLabel('Roles to offer');
+        await expect(inviteOpenBtn.or(legacyRolesField)).toBeVisible({ timeout: 30_000 });
+        const usesInviteModal = await inviteOpenBtn.isVisible().catch(() => false);
         const inviteContainer = usesInviteModal ? ownerPage.getByTestId('invite-modal') : invitesBox;
         if (usesInviteModal) {
-          await ownerPage.getByTestId('invite-open').click();
+          await inviteOpenBtn.click();
           await expect(inviteContainer).toBeVisible({ timeout: 15_000 });
         }
         await pickSelectOption(ownerPage, inviteContainer.getByLabel('Roles to offer'), 'Blog Editor');
