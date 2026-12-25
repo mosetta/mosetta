@@ -5,6 +5,7 @@ import { PLATFORM_CONTROL_ORIGIN } from '@mosetta/server-action/server';
 import type { IPlatformMoveIn, IPlatformSite, IPlatformSiteIcon, IPlatformStartSchemas, TPlatformStartCommand } from '@mosetta/server-action/server';
 import type { IProjectRecord } from '@mosetta/tenancy';
 import { HostPlatformError } from '../../errors';
+import { ProjectPermissionsUnavailable } from '../../permissions/projectPermissions';
 import { accountOf } from '../../platform/provisioning';
 import type { IProvisioning } from '../../platform/provisioning';
 import { logTelemetry, safeErrorOf } from '../../platform/telemetry';
@@ -96,10 +97,27 @@ export class PlatformControl {
     if (Object.keys(input).length) return refusal(400, 'INVALID_REQUEST');
     const quotaAllowed = identity.proof.kind === 'session' || Boolean(await this.runtime.canCreateSite?.());
     const quota = quotaAllowed && this.runtime.interactiveQuota ? await this.runtime.interactiveQuota() : undefined;
+    let checked = 0;
+    const unavailable: ProjectPermissionsUnavailable[] = [];
     const account = await accountOf(this.runtime.provisioning, identity.person, async (target) => {
-      const access = await this.#availableProject(identity, target);
-      return access?.current.may.length ? access.current.may : null;
+      checked += 1;
+      try {
+        const access = await this.#availableProject(identity, target);
+        return access?.current.may.length ? access.current.may : null;
+      } catch (error) {
+        if (!(error instanceof ProjectPermissionsUnavailable)) throw error;
+        // safe: one project's unavailable catalogue must not hide every other healthy site in POST /account;
+        // the affected project stays fail-closed (omitted here, and mutations still fail with 503)
+        unavailable.push(error);
+        logTelemetry('warn', 'platform.account.project_permissions_unavailable', {
+          projectId: target.id,
+          subdomain: target.subdomain,
+          error: safeErrorOf(error),
+        });
+        return null;
+      }
     }, quota);
+    if (checked > 0 && unavailable.length === checked) throw unavailable[0];
     const rechecked = await this.runtime.identity();
     if (!rechecked) throw new IdentityError('INVALID_PASS');
     this.#same(rechecked);

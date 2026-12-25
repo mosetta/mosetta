@@ -9,6 +9,43 @@ import { ProjectLookupCoalescer } from '@mosetta/tenancy';
 import { HostPlatformValidationError } from '../errors';
 import { allowedPalettesOf, mergeStoreManifests, readStoreManifests } from '../palettes/storeCatalogReader';
 import type { IStoreIndexCacheEntry, IStoreManifestSet } from '../palettes/storeCatalogReader';
+import { logTelemetry, safeErrorOf } from '../platform/telemetry';
+
+function safeUrlOf(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = new URL(raw);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    // safe: non-URL store identifiers are omitted rather than logged raw
+    return undefined;
+  }
+}
+
+function logCatalogueReadFailure(options: {
+  readonly host: string;
+  readonly kind: 'public-code' | 'private-code';
+  readonly url: string | undefined;
+  readonly status: number | undefined;
+  readonly caught?: unknown;
+}): void {
+  const { host, kind, url, status, caught } = options;
+  const reason = caught !== undefined
+    ? 'fetch-error'
+    : status === 404
+      ? 'missing-index'
+      : status !== undefined && status >= 400
+        ? 'index-http-error'
+        : 'manifest-unavailable';
+  logTelemetry('warn', 'permissions.catalogue.error', {
+    host,
+    kind,
+    ...(url ? { url } : {}),
+    ...(status !== undefined ? { status } : {}),
+    reason,
+    ...(caught !== undefined ? { error: safeErrorOf(caught) } : {}),
+  });
+}
 
 export type TPermissionIndexCheck = (items: readonly { provider: IStoreConnector; etag: string }[]) => Promise<boolean>;
 
@@ -105,6 +142,50 @@ export class ProjectPermissionCatalogues {
     return ids;
   }
 
+  private async readHostSide(options: {
+    readonly sources: readonly IStoreConnector[];
+    readonly host: string;
+    readonly kind: 'public-code' | 'private-code';
+    readonly store: ConnectorHandle | null;
+    readonly index: number;
+    readonly validated: Map<IStoreConnector, IStoreIndexCacheEntry> | undefined;
+    readonly onIndex?: (status: number, grouped?: boolean) => void;
+  }): Promise<IStoreManifestSet<ITileDescriptorLike>> {
+    const { sources, host, kind, store, index, validated, onIndex } = options;
+    if (!store && kind === 'private-code') return { index: null, manifests: [] };
+    if (!store) {
+      logTelemetry('warn', 'permissions.catalogue.error', { host, kind, reason: 'missing-store' });
+      throw new ProjectPermissionsUnavailable();
+    }
+    const validatedIndex = validated?.get(store.provider);
+    if (validatedIndex) onIndex?.(304, true);
+    let indexStatus: number | undefined;
+    const trackIndex = (status: number): void => {
+      indexStatus = status;
+      onIndex?.(status);
+    };
+    const url = safeUrlOf(store.urlFor('index.json'));
+    let list: IStoreManifestSet<ITileDescriptorLike> | null;
+    try {
+      list = await readStoreManifests(store, {
+        onIndex: trackIndex,
+        validatedIndex,
+        allowedPalettes: allowedPalettesOf(sources, host, kind),
+        neededVersions: new Map(),
+        allowMissing: index > 0 || kind === 'private-code',
+        ...(this.ttlMs > 0 ? { indexCache: this.indexCache, manifestCache: this.manifestCache } : {}),
+      });
+    } catch (caught) {
+      logCatalogueReadFailure({ host, kind, url, status: indexStatus, caught });
+      throw new ProjectPermissionsUnavailable();
+    }
+    if (!list) {
+      logCatalogueReadFailure({ host, kind, url, status: indexStatus });
+      throw new ProjectPermissionsUnavailable();
+    }
+    return list;
+  }
+
   private async fetchEntries(sources: readonly IStoreConnector[], disabled: readonly string[], options: {
     readonly onIndex?: (status: number, grouped?: boolean) => void;
     readonly check?: TPermissionIndexCheck;
@@ -112,7 +193,10 @@ export class ProjectPermissionCatalogues {
   }): Promise<readonly IPermissionDefinition[]> {
     const { onIndex, check = this.validateIndexes?.bind(this) } = options;
     const hosts = tileHostsOf(sources);
-    if (!hosts.length) throw new ProjectPermissionsUnavailable();
+    if (!hosts.length) {
+      logTelemetry('warn', 'permissions.catalogue.error', { reason: 'no-code-hosts' });
+      throw new ProjectPermissionsUnavailable();
+    }
     const stores = new StoreConnectors(sources, this.fetchImpl);
     const selected = hosts.map(host => {
       const pick = (kind: 'public-code' | 'private-code') => stores.pickIn(host, kind, 'conditionalGet') ?? stores.pickIn(host, kind, 'get');
@@ -123,23 +207,10 @@ export class ProjectPermissionCatalogues {
       : undefined;
     const parts = await Promise.all(selected.map(async (pair, index) => {
       const { host } = pair;
-      const read = async (kind: 'public-code' | 'private-code'): Promise<IStoreManifestSet<ITileDescriptorLike>> => {
-        const store = pair[kind];
-        if (!store && kind === 'private-code') return { index: null, manifests: [] };
-        if (!store) throw new ProjectPermissionsUnavailable();
-        const validatedIndex = validated?.get(store.provider);
-        if (validatedIndex) onIndex?.(304, true);
-        const list = await readStoreManifests(store, {
-          onIndex, validatedIndex,
-          allowedPalettes: allowedPalettesOf(sources, host, kind),
-          neededVersions: new Map(),
-          allowMissing: index > 0 || kind === 'private-code',
-          ...(this.ttlMs > 0 ? { indexCache: this.indexCache, manifestCache: this.manifestCache } : {}),
-        });
-        if (!list) throw new ProjectPermissionsUnavailable();
-        return list;
-      };
-      const [publicSide, privateSide] = await Promise.all([read('public-code'), read('private-code')]);
+      const [publicSide, privateSide] = await Promise.all([
+        this.readHostSide({ sources, host, kind: 'public-code', store: pair['public-code'], index, validated, onIndex }),
+        this.readHostSide({ sources, host, kind: 'private-code', store: pair['private-code'], index, validated, onIndex }),
+      ]);
       return { key: host, public: publicSide, private: privateSide };
     }));
     // A fresh check still reads every index and consults the manifest cache.
@@ -178,7 +249,13 @@ export class ProjectPermissionCatalogues {
         this.kept.set(key, { at: started, entries });
       }
       return this.result({ at: started, entries });
-    } catch {
+    } catch (caught) {
+      if (caught instanceof ProjectPermissionsUnavailable) throw caught;
+      logTelemetry('warn', 'permissions.catalogue.error', {
+        reason: 'snapshot-error',
+        hosts: tileHostsOf(sources),
+        error: safeErrorOf(caught),
+      });
       throw new ProjectPermissionsUnavailable();
     }
   }

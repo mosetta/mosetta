@@ -2,10 +2,13 @@ import { CurrentIdentity, GrantCeilings, IdentityError, ProjectAccessRevisions, 
 import type { IIdentityPersonAccess, IIdentityRequestCaller } from '@mosetta/identity';
 import { AccessPolicy, ProjectAllowances, RolePolicy } from '@mosetta/identity/authorization';
 import type { IOperationDefinition, IRoleDefinition } from '@mosetta/identity/authorization';
-import type { IProjectRecord, ISqlDatabase, TProjectMode, TProjectStatus } from '@mosetta/tenancy';
+import { SqlProjectResourceCatalogues } from '@mosetta/tenancy';
+import type { IProjectRecord, IResourceCatalogueSource, ISqlDatabase, TProjectMode, TProjectStatus } from '@mosetta/tenancy';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { PlatformActor } from '../authorities/platform/platformActor';
-import type { ProjectPermissionCatalogues } from '../permissions/projectPermissions';
+import { ProjectPermissionsUnavailable } from '../permissions/projectPermissions';
+import type { IPermissionCatalogueSnapshot, ProjectPermissionCatalogues } from '../permissions/projectPermissions';
+import { logTelemetry, safeErrorOf } from '../platform/telemetry';
 
 interface IBatchedProjectRow {
   readonly id: string;
@@ -20,6 +23,8 @@ interface IBatchedProjectRow {
   readonly public_origin: string | null;
   readonly disabled_distributions: string | null;
   readonly source_key: string | null;
+  readonly source_generation?: number | null;
+  readonly catalogue_revision?: number | null;
   readonly operations_json: string | null;
   readonly revision: number | null;
   readonly scope_ids: string;
@@ -53,7 +58,7 @@ export interface IProjectBatcherConfig {
 
 const BATCH_PROJECTS_SQL = 'SELECT p.id, p.subdomain, p.namespace, p.status, p.ready, p.mode, '
   + 'p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.disabled_distributions, '
-  + 'c.source_key, c.operations_json, v.revision, '
+  + 'c.source_key, c.source_generation, c.revision AS catalogue_revision, c.operations_json, v.revision, '
   + '(SELECT json_group_array(id) FROM project_scopes WHERE project_id = p.id) AS scope_ids, '
   + '(SELECT json_group_array(json_object(\'projectId\', project_id, \'id\', id, \'title\', title, \'allowances\', json(allowances), \'includes\', json(includes))) '
   + 'FROM (SELECT * FROM project_roles WHERE project_id = p.id ORDER BY id)) AS roles, '
@@ -68,7 +73,60 @@ const BATCH_PROJECTS_SQL = 'SELECT p.id, p.subdomain, p.namespace, p.status, p.r
   + 'LEFT JOIN project_access_versions v ON v.project_id = p.id '
   + 'WHERE p.id IN (SELECT value FROM json_each(?))';
 
-function loadRowOperations(
+const SNAPSHOT_RETRY_DELAY_MS = 25;
+
+async function snapshotWithRetry(
+  permissions: Pick<ProjectPermissionCatalogues, 'snapshot'>,
+  providers: readonly IStoreConnector[],
+  disabled: readonly string[],
+): Promise<IPermissionCatalogueSnapshot> {
+  try {
+    return await permissions.snapshot(providers, disabled, false);
+  } catch (error) {
+    if (!(error instanceof ProjectPermissionsUnavailable)) throw error;
+    // safe: one short retry absorbs transient CDN or network blips during account listing
+    await new Promise((resolve) => setTimeout(resolve, SNAPSHOT_RETRY_DELAY_MS));
+    return permissions.snapshot(providers, disabled, false);
+  }
+}
+
+async function warmProjectCatalogue(
+  database: ISqlDatabase,
+  record: IProjectRecord,
+  input: {
+    readonly sourceKey: string;
+    readonly sourceGeneration: number;
+    readonly catalogueRevision: number;
+    readonly resolved: IResolvedOperations;
+  },
+): Promise<void> {
+  const { sourceKey, sourceGeneration, catalogueRevision, resolved } = input;
+  if (resolved.expiresAtMs <= Date.now()) return;
+  const source: IResourceCatalogueSource = {
+    project: record,
+    sourceKey,
+    sourceGeneration,
+    revision: catalogueRevision,
+  };
+  try {
+    await new SqlProjectResourceCatalogues(database).materialize(
+      source,
+      sourceKey,
+      resolved.operations,
+      resolved.checkedAtMs,
+      resolved.expiresAtMs,
+    );
+  } catch (error) {
+    // safe: best-effort catalogue warm-up never blocks reads (e.g. active publish or concurrent CAS)
+    logTelemetry('warn', 'permissions.catalogue.warm_skipped', {
+      projectId: record.id,
+      subdomain: record.subdomain,
+      error: safeErrorOf(error),
+    });
+  }
+}
+
+async function loadRowOperations(
   config: IProjectBatcherConfig,
   fallbackOps: Map<string, Promise<IResolvedOperations>>,
   options: { readonly row: IBatchedProjectRow; readonly disabled: readonly string[]; readonly attached: readonly { brand: string; served: string | null; owner?: string | null }[]; readonly started: number },
@@ -76,7 +134,7 @@ function loadRowOperations(
   const { row, disabled, attached, started } = options;
   if (row.operations_json !== null) {
     const parsed = ProjectCataloguePolicy.operations(JSON.parse(row.operations_json) as IOperationDefinition[]);
-    return Promise.resolve({ operations: parsed, checkedAtMs: started, expiresAtMs: Number.MAX_SAFE_INTEGER });
+    return { operations: parsed, checkedAtMs: started, expiresAtMs: Number.MAX_SAFE_INTEGER };
   }
   const paletteOwners: Record<string, string> = {};
   for (const one of attached) {
@@ -97,14 +155,23 @@ function loadRowOperations(
   const key = JSON.stringify([codeProviders, [...new Set(disabled)].sort()]);
   let held = fallbackOps.get(key);
   if (!held) {
-    held = config.permissions.snapshot(providers, disabled, false).then((snap) => ({
+    held = snapshotWithRetry(config.permissions, providers, disabled).then((snap) => ({
       operations: ProjectCataloguePolicy.operations(snap.entries),
       checkedAtMs: Math.min(started, snap.checkedAtMs),
       expiresAtMs: snap.expiresAtMs ?? Number.MAX_SAFE_INTEGER,
     }));
     fallbackOps.set(key, held);
   }
-  return held;
+  const resolved = await held;
+  if (row.source_key && typeof row.source_generation === 'number' && typeof row.catalogue_revision === 'number') {
+    await warmProjectCatalogue(config.database, record, {
+      sourceKey: row.source_key,
+      sourceGeneration: row.source_generation,
+      catalogueRevision: row.catalogue_revision,
+      resolved,
+    });
+  }
+  return resolved;
 }
 
 function parseRowMetadata(row: IBatchedProjectRow): {
