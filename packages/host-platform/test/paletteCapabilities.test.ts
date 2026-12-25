@@ -8,11 +8,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ICallerOutboundProps } from '../src/host/callerOutbound';
 import { hostExecutionOf } from '../src/host/hostExecution';
 import { limitActionGrants, projectCapabilityAdmissionOf } from '../src/host/projectCapabilityAdmission';
-import { handlePaletteCapabilities, PALETTE_CAPABILITIES_PATH } from '../src/platform/paletteCapabilitiesHttp';
+import { handlePaletteCapabilities, PALETTE_CAPABILITIES_PATH, resolvePaletteHostGrants } from '../src/platform/paletteCapabilitiesHttp';
 import type { IPaletteCapabilitiesHere } from '../src/platform/paletteCapabilitiesHttp';
 import type { IPortablePlatformConfig } from '../src/wiring/platformWiringConfig';
 import { PlatformRunnerPool } from '../src/wiring/platformWiringInternal';
 import { projectPalettePorts } from '../src/wiring/platformWiringPalettes';
+import { projectConfigFor } from '../src/wiring/platformWiringProject';
 import { servePlatformProject } from '../src/wiring/platformWiringServe';
 import type { IPlatformServeOptions } from '../src/wiring/platformWiringServe';
 
@@ -180,6 +181,64 @@ describe('palette capability HTTP configuration', () => {
     expect(await paletteCapabilities.put(reviewed, 0)).toMatchObject({ revision: 1 });
     expect(await paletteCapabilities.put(reviewed, 0)).toBeNull();
     expect(invalidate).toHaveBeenCalledExactlyOnceWith(project.subdomain);
+  });
+
+  it('reports truthful read-only hostGrants distinguishing own/same-instance palettes from external ext/* without extra SQL', async () => {
+    expect(resolvePaletteHostGrants('host', { database: true, secrets: true, telemetry: true, contentWrite: true }))
+      .toEqual({ database: true, secrets: true, telemetry: true, contentWrite: true });
+    expect(resolvePaletteHostGrants('media', { database: true, secrets: true, telemetry: false, contentWrite: true }))
+      .toEqual({ database: true, secrets: true, telemetry: false, contentWrite: true });
+    expect(resolvePaletteHostGrants('ext/demo', { database: true, secrets: true, telemetry: true, contentWrite: true }))
+      .toEqual({ database: false, secrets: false, telemetry: true, contentWrite: false });
+    expect(resolvePaletteHostGrants('host')).toEqual({ database: false, secrets: false, telemetry: false, contentWrite: false });
+
+    const { options } = anonymousPlatform(project);
+    const base = options.platformConfig();
+    const sqlSpy = vi.fn();
+    const platform: IPortablePlatformConfig = {
+      ...base,
+      registry: { byId: sqlSpy, bySubdomain: sqlSpy } as unknown as IProjectRegistry,
+      secrets: {} as IPortablePlatformConfig['secrets'],
+      telemetry: { sink: { emit: vi.fn() } },
+    };
+    const config = projectConfigFor(platform, project, 'one.example.test', new Map(), {
+      databaseGrant: () => () => null,
+    });
+    const hostRelease = { source: 'host', palette: name, version: '1.2.0', tiles: [], actions: [], slots: [], points: [] };
+    const sameInstanceRelease = { source: 'ext/same-instance:media', palette: '@mosetta/media-library', version: '1.0.0', tiles: [], actions: [], slots: [], points: [] };
+    const externalRelease = { source: 'ext/demo', palette: name, version: '1.2.0', tiles: [], actions: [], slots: [], points: [] };
+
+    expect(config.paletteCapabilities?.hostGrants?.(hostRelease)).toEqual({
+      database: true, secrets: true, telemetry: true, contentWrite: true,
+    });
+    expect(config.paletteCapabilities?.hostGrants?.(sameInstanceRelease)).toEqual({
+      database: true, secrets: true, telemetry: true, contentWrite: true,
+    });
+    expect(config.paletteCapabilities?.hostGrants?.(externalRelease)).toEqual({
+      database: false, secrets: false, telemetry: true, contentWrite: false,
+    });
+
+    const url = `https://one.test${PALETTE_CAPABILITIES_PATH}?palette=${encodeURIComponent(name)}&version=1.2.0`;
+    const hostPort: IPaletteCapabilitiesHere = {
+      offers: () => Promise.resolve(hostRelease),
+      policy: () => undefined,
+      external: () => undefined,
+      hostGrants: (release) => config.paletteCapabilities!.hostGrants!(release),
+      put: () => Promise.resolve(null),
+    };
+    const hostBody = await (await handlePaletteCapabilities(new Request(url), hostPort, true)).json() as { hostGrants: unknown };
+    expect(hostBody.hostGrants).toEqual({ database: true, secrets: true, telemetry: true, contentWrite: true });
+
+    const extPort: IPaletteCapabilitiesHere = {
+      offers: () => Promise.resolve(externalRelease),
+      policy: () => undefined,
+      external: () => external,
+      hostGrants: (release) => config.paletteCapabilities!.hostGrants!(release),
+      put: () => Promise.resolve(null),
+    };
+    const extBody = await (await handlePaletteCapabilities(new Request(url), extPort, true)).json() as { hostGrants: unknown };
+    expect(extBody.hostGrants).toEqual({ database: false, secrets: false, telemetry: true, contentWrite: false });
+    expect(sqlSpy).not.toHaveBeenCalled();
   });
 });
 

@@ -11,10 +11,32 @@ export const PALETTE_CAPABILITIES_PATH = '/__mosetta__/distributions/capabilitie
 
 type TAvailableRelease = IPaletteReleaseOffers & { readonly source: string };
 
+export interface IPaletteHostGrants {
+  readonly database: boolean;
+  readonly secrets: boolean;
+  readonly telemetry: boolean;
+  readonly contentWrite: boolean;
+}
+
+/** Computes read-only host runtime grants for a palette release from the already-loaded project config. */
+export function resolvePaletteHostGrants(
+  source: string,
+  host?: Partial<IPaletteHostGrants>,
+): IPaletteHostGrants {
+  const external = source.startsWith('ext/');
+  return {
+    database: !external && Boolean(host?.database),
+    secrets: !external && Boolean(host?.secrets),
+    telemetry: Boolean(host?.telemetry),
+    contentWrite: !external && Boolean(host?.contentWrite),
+  };
+}
+
 export interface IPaletteCapabilitiesHere {
   offers(selection: IPaletteReleaseSelection): Promise<TAvailableRelease | null>;
   policy(source: string, palette: string): IPaletteCapabilityPolicy | undefined;
   external(source: string): IExternalTileHostRecord | undefined;
+  hostGrants?(release: TAvailableRelease): IPaletteHostGrants;
   put(selection: IPaletteCapabilitySelection, revision: number): Promise<IPaletteCapabilityPolicy | null>;
 }
 
@@ -37,15 +59,21 @@ export function paletteReleaseNeedsConsent(release: TAvailableRelease, policy?: 
   return decisionsOf(release, policy).some((capability) => capability.needsConsent);
 }
 
-function snapshot(
-  ...[release, policy, owner, external]: [TAvailableRelease, IPaletteCapabilityPolicy | undefined, boolean, IExternalTileHostRecord | undefined]
-) {
+function snapshot(input: {
+  readonly release: TAvailableRelease;
+  readonly policy: IPaletteCapabilityPolicy | undefined;
+  readonly owner: boolean;
+  readonly external: IExternalTileHostRecord | undefined;
+  readonly hostGrants: IPaletteHostGrants;
+}) {
+  const { release, policy, owner, external, hostGrants } = input;
   return {
     ...release,
     owner,
     revision: policy?.revision ?? 0,
     reviewedVersion: policy?.version ?? null,
     capabilities: decisionsOf(release, policy),
+    hostGrants,
     ...(external ? { external: { id: external.id, allowServerActions: external.allowServerActions, enabled: external.enabled } } : {}),
   };
 }
@@ -86,7 +114,8 @@ async function savePolicy(request: Request, here: IPaletteCapabilitiesHere, rele
     required: offered.filter((cap) => cap.required).map((cap) => cap.name),
     granted: selected,
   }, revision);
-  return saved ? reply(200, snapshot(release, saved, true, here.external(release.source)))
+  const grants = here.hostGrants ? here.hostGrants(release) : resolvePaletteHostGrants(release.source);
+  return saved ? reply(200, snapshot({ release, policy: saved, owner: true, external: here.external(release.source), hostGrants: grants }))
     : failure(409, 'POLICY_REVISION_MISMATCH', 'The palette policy changed. Reload it before applying your choices');
 }
 
@@ -108,6 +137,7 @@ export async function handlePaletteCapabilities(request: Request, here: IPalette
   }
   if (!release) return failure(404, 'PALETTE_RELEASE_NOT_FOUND', 'This palette release is unavailable on the project');
   const policy = here.policy(release.source, release.palette);
+  const grants = here.hostGrants ? here.hostGrants(release) : resolvePaletteHostGrants(release.source);
   return method === 'PATCH' ? savePolicy(request, here, release)
-    : reply(200, snapshot(release, policy, owner, here.external(release.source)));
+    : reply(200, snapshot({ release, policy, owner, external: here.external(release.source), hostGrants: grants }));
 }
