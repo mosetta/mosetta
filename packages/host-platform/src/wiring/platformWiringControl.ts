@@ -21,6 +21,7 @@ import type { IPlatformStartServices } from '../orchestrators/platformStart';
 import { projectPermissions } from '../permissions/projectPermissions';
 import type { TPermissionIndexCheck } from '../permissions/projectPermissions';
 import { contentStoreOf, providersFor } from '../platform/provisioning';
+import type { IPlatformDistribution } from '../platform/provisioning';
 import { platformDistributions } from './projectWiring';
 import type { IPortablePlatformConfig, IRootProjectTemplateData } from './platformWiringConfig';
 
@@ -41,6 +42,23 @@ export interface IPortablePlatformControlOptions {
   readonly assertPublishedMedia: (database: ISqlDatabase, projectId: string, document: unknown) => Promise<void>;
   readonly internalMigrations: IPortableProjectCreationRuntime['internalMigrations'];
   readonly startServices?: IPlatformStartServices;
+}
+
+const MAX_CACHED_DISTRIBUTION_BASES = 64;
+const knownDistributions = new Map<string, () => Promise<readonly IPlatformDistribution[]>>();
+
+function cachedDistributionsFor(publicCode: string): () => Promise<readonly IPlatformDistribution[]> {
+  const base = publicCode.endsWith('/') ? publicCode : `${publicCode}/`;
+  let known = knownDistributions.get(base);
+  if (!known) {
+    if (knownDistributions.size >= MAX_CACHED_DISTRIBUTION_BASES) {
+      const oldest = knownDistributions.keys().next().value;
+      if (oldest !== undefined) knownDistributions.delete(oldest);
+    }
+    known = platformDistributions(base);
+    knownDistributions.set(base, known);
+  }
+  return known;
 }
 
 /** Portable Root platform control authority (cabinet project creation, retirement, settings, start). */
@@ -77,7 +95,7 @@ export function portablePlatformControlAuthorityOf(options: IPortablePlatformCon
         const cabinet = await new SqlRegistry(database).byId(cabinetProjectId);
         if (!cabinet || cabinet.status !== 'active' || cabinet.ready !== true) throw new IdentityError('IDENTITY_UNAVAILABLE');
         const publicCode = publicBaseOf(providersFor(platform.storeTemplate, cabinet));
-        return publicCode ? platformDistributions(publicCode.endsWith('/') ? publicCode : publicCode + '/')() : [];
+        return publicCode ? cachedDistributionsFor(publicCode)() : [];
       },
     };
     return {

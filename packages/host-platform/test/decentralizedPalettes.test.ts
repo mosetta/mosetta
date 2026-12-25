@@ -25,6 +25,12 @@ import { editorRecovery } from '../src/platform/editorRecovery';
 import { approvedForge, handleForgeAsset } from '../src/platform/forgeAssets';
 import type { IProjectConfig } from '../src/platform/project';
 import { projectPalettePorts } from '../src/wiring/platformWiringPalettes';
+import { portablePlatformControlAuthorityOf } from '../src/wiring/platformWiringControl';
+import { platformDistributions } from '../src/wiring/projectWiring';
+import type { IPortablePlatformConfig } from '../src/wiring/platformWiringConfig';
+import type { IRootSourcePolicyPort } from '../src/bridges/sourcePolicyPort';
+import type { AccessPassVerifier } from '@mosetta/identity';
+import { PLATFORM_CONTROL_ORIGIN } from '@mosetta/server-action/server';
 import {
   assertSafeMigrationDomain,
   buildPrunedPlatformIndex,
@@ -373,5 +379,238 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
     expect(doc.reference).toBe('@mosetta/editor@0.0.177/page');
     expect(doc.fallback).toBe('@mosetta/editor@0.0.177/hostFallback');
     expect(doc.children[0].reference).toBe('@mosetta/experiments@0.0.5/experiments');
+  });
+
+  it('resolves decentralized iconUrl/coverUrl per owner and does not poison cache on transient 5xx/network failures (PM-0130)', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const canceled: string[] = [];
+    const makeCancelable = (status: number, tag: string): Response => {
+      const res = new Response('err', { status });
+      const origCancel = res.body?.cancel.bind(res.body);
+      if (res.body && origCancel) {
+        vi.spyOn(res.body, 'cancel').mockImplementation(() => {
+          canceled.push(tag);
+          return origCancel();
+        });
+      }
+      return res;
+    };
+
+    let forgeMode: '503' | '200' | 'throw' | '200-v2' = '503';
+    const fetchedUrls: string[] = [];
+    const mockFetch: typeof fetch = (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      fetchedUrls.push(url);
+      if (url === 'https://code.stage.test/projects/platform/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: {
+            '@mosetta/platform': { latest: '0.0.80', versions: ['0.0.80'], internal: true },
+            '@mosetta/ui-kit-react': { latest: '0.0.15', versions: ['0.0.15'], title: 'Old UI kit', icon: 'old.svg', base: true },
+          },
+        }));
+      }
+      if (url === 'https://code.stage.test/projects/media/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@mosetta/media-library': { latest: '0.0.2', versions: ['0.0.2'], title: 'Media', icon: 'icon.m.svg', cover: 'cover.m.svg' } },
+        }));
+      }
+      if (url === 'https://code.stage.test/projects/telemetry/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@mosetta/telemetry': { latest: '0.1.5', versions: ['0.1.5'], title: 'Telemetry', icon: 'icon.t.svg', cover: 'cover.t.svg' } },
+        }));
+      }
+      if (url === 'https://code.stage.test/projects/assistant/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@mosetta/assistant': { latest: '0.0.45', versions: ['0.0.45'], title: 'Assistant', icon: 'icon.a.svg', cover: 'cover.a.svg' } },
+        }));
+      }
+      if (url === 'https://code.stage.test/projects/ui-kit/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@mosetta/ui-kit-react': { latest: '0.0.17', versions: ['0.0.17'], title: 'UI kit', icon: 'icon.u.svg', cover: 'cover.u.svg', base: true } },
+        }));
+      }
+      if (url === 'https://code.stage.test/projects/forge/index.json') {
+        if (forgeMode === '503') return Promise.resolve(makeCancelable(503, 'forge-503'));
+        if (forgeMode === 'throw') return Promise.reject(new TypeError('forge network down'));
+        const ver = forgeMode === '200-v2' ? '0.0.7' : '0.0.6';
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@mosetta/forge': { latest: ver, versions: [ver], title: 'Forge', icon: 'icon.f.svg', cover: 'cover.f.svg' } },
+        }));
+      }
+      return Promise.resolve(makeCancelable(404, `404:${url}`));
+    };
+
+    let now = 1_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const load = platformDistributions('https://code.stage.test/projects/platform/', 'setup', mockFetch);
+
+      // 1. Cold start with 503 on forge: returns best-effort list, cancels 503 & 404 bodies, and does NOT cache partial list.
+      const first = await load();
+      expect(first.some((d) => d.namespace === '@mosetta/forge')).toBe(false);
+      expect(canceled).toContain('forge-503');
+      expect(canceled.some((c) => c.startsWith('404:'))).toBe(true);
+      expect(first.find((d) => d.namespace === '@mosetta/media-library')).toMatchObject({
+        iconUrl: 'https://code.stage.test/projects/media/@mosetta/media-library@0.0.2/icon.m.svg',
+        coverUrl: 'https://code.stage.test/projects/media/@mosetta/media-library@0.0.2/cover.m.svg',
+      });
+      expect(first.find((d) => d.namespace === '@mosetta/telemetry')).toMatchObject({
+        iconUrl: 'https://code.stage.test/projects/telemetry/@mosetta/telemetry@0.1.5/icon.t.svg',
+        coverUrl: 'https://code.stage.test/projects/telemetry/@mosetta/telemetry@0.1.5/cover.t.svg',
+      });
+      expect(first.find((d) => d.namespace === '@mosetta/assistant')).toMatchObject({
+        iconUrl: 'https://code.stage.test/projects/assistant/@mosetta/assistant@0.0.45/icon.a.svg',
+        coverUrl: 'https://code.stage.test/projects/assistant/@mosetta/assistant@0.0.45/cover.a.svg',
+      });
+      expect(first.find((d) => d.namespace === '@mosetta/ui-kit-react')).toMatchObject({
+        title: 'UI kit',
+        iconUrl: 'https://code.stage.test/projects/ui-kit/@mosetta/ui-kit-react@0.0.17/icon.u.svg',
+        coverUrl: 'https://code.stage.test/projects/ui-kit/@mosetta/ui-kit-react@0.0.17/cover.u.svg',
+      });
+
+      // 2. Immediately after forge recovers to 200, second call re-fetches (not stuck on partial cache) and caches full result.
+      forgeMode = '200';
+      const fetchesBeforeRecovery = fetchedUrls.length;
+      const second = await load();
+      expect(fetchedUrls.length).toBeGreaterThan(fetchesBeforeRecovery);
+      expect(second.find((d) => d.namespace === '@mosetta/forge')).toMatchObject({
+        iconUrl: 'https://code.stage.test/projects/forge/@mosetta/forge@0.0.6/icon.f.svg',
+        coverUrl: 'https://code.stage.test/projects/forge/@mosetta/forge@0.0.6/cover.f.svg',
+      });
+
+      // 3. Within 60s TTL, third call returns cached full list with 0 fetches.
+      const fetchesAfterFull = fetchedUrls.length;
+      const third = await load();
+      expect(third).toBe(second);
+      expect(fetchedUrls.length).toBe(fetchesAfterFull);
+
+      // 4. After TTL expires, network error on forge serves previous complete cached list instead of dropping forge.
+      now += 61_000;
+      forgeMode = 'throw';
+      const fourth = await load();
+      expect(fourth).toBe(second);
+      expect(fourth.some((d) => d.namespace === '@mosetta/forge')).toBe(true);
+
+      // 5. Because partial failure did not extend kept.at, the next call refreshes once forge recovers.
+      forgeMode = '200-v2';
+      const fifth = await load();
+      expect(fifth.find((d) => d.namespace === '@mosetta/forge')).toMatchObject({
+        iconUrl: 'https://code.stage.test/projects/forge/@mosetta/forge@0.0.7/icon.f.svg',
+      });
+    } finally {
+      nowSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('reuses cached platformDistributions loader across invocations in portablePlatformControlAuthorityOf (PM-0130)', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    sqlite.exec('PRAGMA foreign_keys = ON;');
+    for (const migration of REGISTRY_MIGRATIONS) sqlite.exec(migration.sql);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const hex64 = 'b'.repeat(64);
+    sqlite.exec(`
+      INSERT INTO users (id, via, login, created_at) VALUES ('u-1', 'oidc', 'alice', '2026-12-25T00:00:00Z');
+      INSERT INTO identities (user_id, issuer, subject, login, created_at) VALUES ('u-1', 'oidc', 'sub-1', 'alice', '2026-12-25T00:00:00Z');
+      INSERT INTO identity_sessions (id, person_id, kind, grant_id, label, created_at, expires_at, revoked_at)
+        VALUES ('s-1', 'u-1', 'session', NULL, 'web', ${nowSec - 60}, ${nowSec + 3600}, NULL);
+      INSERT INTO projects (id, subdomain, status, mode, storage_prefix, created_at, namespace, ready)
+        VALUES ('cab-1', 'platform', 'active', 'shared', 'projects/cab-1/', '2026-12-25T00:00:00Z', '@mosetta/platform', 1);
+      INSERT INTO project_access_versions (project_id, revision) VALUES ('cab-1', 1);
+      UPDATE project_resource_catalogues SET source_key = '${hex64}', operations_json = '[]', operations_hash = '${hex64}', checked_at_ms = ${Date.now()}, expires_at_ms = ${Date.now() + 60_000} WHERE project_id = 'cab-1';
+      INSERT INTO project_roles (project_id, id, title, allowances, includes) VALUES ('cab-1', 'owner', 'Owner', '[{"permission":"*","scopeId":"*"}]', '[]');
+      INSERT INTO grants (project_id, user_id, role_id) VALUES ('cab-1', 'u-1', 'owner');
+      INSERT INTO root_source_deployments (deployment_id, revision, enabled) VALUES ('d1', 1, 1);
+      INSERT INTO root_source_pins (deployment_id, slot, pin_id, module_id, path, provider, integrity, source_url, enabled)
+        VALUES ('d1', 'platform', '${hex64}', 'm1', 'p.js', NULL, 'sha256-x', 'https://src.test/p.js', 1);
+    `);
+    const db: ISqlDatabase = {
+      prepare(sql: string) {
+        const bound = (params: unknown[]): ReturnType<ISqlDatabase['prepare']> => ({
+          bind: (...next: unknown[]) => bound(next),
+          first: <T = Record<string, unknown>>() => Promise.resolve((sqlite.prepare(sql).get(...(params as never[])) as T | undefined) ?? null),
+          all: <T = Record<string, unknown>>() => Promise.resolve({ results: sqlite.prepare(sql).all(...(params as never[])) as T[] }),
+          run: () => Promise.resolve({ meta: { changes: Number(sqlite.prepare(sql).run(...(params as never[])).changes ?? 0) } }),
+        });
+        return bound([]);
+      },
+      batch: () => Promise.resolve([]),
+    };
+
+    const uniqueBase = 'https://code-control-cache-test.invalid/projects/platform/';
+    let platformIndexCalls = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === `${uniqueBase}index.json`) {
+        platformIndexCalls += 1;
+        return Promise.resolve(Response.json({ version: 1, palettes: {} }));
+      }
+      if (url === 'https://code-control-cache-test.invalid/projects/media/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@mosetta/media-library': { latest: '0.0.2', versions: ['0.0.2'], title: 'Media', icon: 'icon.svg' } },
+        }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+
+    try {
+      const proof = {
+        issuer: 'https://auth.test', audience: 'mosetta', kind: 'session' as const,
+        personId: 'u-1', sessionId: 's-1', tokenId: 't-1', via: ['oidc'],
+        issuedAt: nowSec - 30, expiresAt: nowSec + 3600,
+      };
+      const admission = { mode: 'release' as const, moduleId: 'm1', integrity: 'sha256-x' };
+      const props = {
+        projectId: 'cab-1', personId: 'u-1', sessionId: 's-1', tokenId: 't-1',
+        expiresAtMs: proof.expiresAt * 1000, credential: 'tok', admission,
+        sourcePolicy: { slot: 'platform' as const, seal: { deploymentId: 'd1', revision: 2, pinId: hex64 }, admission },
+      };
+      const makeAuthority = () => portablePlatformControlAuthorityOf({
+        database: db,
+        cabinetProjectId: 'cab-1',
+        hasSourcePolicyConfig: true,
+        policies: () => ({ check: () => Promise.resolve(undefined) } as unknown as IRootSourcePolicyPort),
+        platform: () => ({
+          storeTemplate: [
+            { name: 'pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: uniqueBase } },
+            { name: 'content', store: 'content', intent: 'read-write', connector: { transport: 'web', url: 'https://content.invalid/{projectId}/' } },
+          ],
+          projectsDomain: 'mosetta.test',
+          platformDomain: 'mosetta.test',
+          secrets: null,
+        } as unknown as IPortablePlatformConfig),
+        verifier: () => ({ verify: () => Promise.resolve(proof) } as unknown as AccessPassVerifier),
+        ttlMs: () => 10_000,
+        contentFetch: () => () => Promise.resolve(new Response(null, { status: 404 })),
+        internalDatabase: () => null,
+        hasInternalDatabase: false,
+        templateData: undefined,
+        createMediaBinding: () => Promise.reject(new Error('unused')),
+        assertPublishedMedia: () => Promise.resolve(),
+        internalMigrations: [],
+      })!;
+
+      const res1 = await makeAuthority().invoke(props, new Request(`${PLATFORM_CONTROL_ORIGIN}/account`, { method: 'POST', body: '{}' }));
+      const res2 = await makeAuthority().invoke(props, new Request(`${PLATFORM_CONTROL_ORIGIN}/account`, { method: 'POST', body: '{}' }));
+      expect(res1.status).toBe(200);
+      expect(res2.status).toBe(200);
+      const body1 = await res1.json() as { distributions: { namespace: string; iconUrl?: string }[] };
+      expect(body1.distributions).toContainEqual(expect.objectContaining({
+        namespace: '@mosetta/media-library',
+        iconUrl: 'https://code-control-cache-test.invalid/projects/media/@mosetta/media-library@0.0.2/icon.svg',
+      }));
+      // Both separate authority invocations reused the cached platformDistributions loader.
+      expect(platformIndexCalls).toBe(1);
+    } finally {
+      fetchSpy.mockRestore();
+      sqlite.close();
+    }
   });
 });

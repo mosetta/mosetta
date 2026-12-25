@@ -19,6 +19,7 @@ import type { IProjectConfig } from '../platform/project';
 import { SYSTEM_PALETTE_OWNERS } from '../palettes/systemPaletteOwners';
 import { contentStoreOf, platformDistributionsOf, providersFor, removalStoresOf } from '../platform/provisioning';
 import type { IPlatformDistribution, IProvisioning } from '../platform/provisioning';
+import { logTelemetry, safeErrorOf } from '../platform/telemetry';
 import { portableHostConfigOf } from './hostWiring';
 import type { IHostPorts, IPortableHostEnv, IStandaloneHostIdentity } from './hostWiring';
 import { assembleHostEventConfig } from './hostWiringAuthorities';
@@ -49,8 +50,71 @@ const DECENTRALIZED_SWITCHABLE_OWNERS = [...new Set(
   Object.values(SYSTEM_PALETTE_OWNERS).filter((owner) => owner !== 'platform' && owner !== 'docs' && owner !== 'landing'),
 )];
 
+interface IOwnerCatalogOutcome {
+  readonly owner: string;
+  readonly index: unknown;
+  readonly failed: boolean;
+}
+
+async function fetchOwnerCatalog(
+  fetchImpl: typeof fetch,
+  projectsPrefix: string,
+  owner: string,
+): Promise<IOwnerCatalogOutcome> {
+  try {
+    const res = await fetchImpl(`${projectsPrefix}${owner}/${STORE_INDEX_KEY}`);
+    if (res.status === 404) {
+      await res.body?.cancel();
+      return { owner, index: null, failed: false };
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      logTelemetry('warn', 'platform.distributions.owner_error', { owner, status: res.status });
+      return { owner, index: null, failed: true };
+    }
+    return { owner, index: await res.json() as unknown, failed: false };
+  } catch (caught) {
+    // safe: transient owner failure marks the merge partial so incomplete lists are not cached
+    logTelemetry('warn', 'platform.distributions.owner_error', { owner, error: safeErrorOf(caught) });
+    return { owner, index: null, failed: true };
+  }
+}
+
+async function mergeDecentralizedDistributions(
+  byNamespace: Map<string, IPlatformDistribution>,
+  options: {
+    readonly projectsPrefix: string;
+    readonly context: 'setup' | 'installed';
+    readonly fetchImpl: typeof fetch;
+  },
+): Promise<boolean> {
+  const { projectsPrefix, context, fetchImpl } = options;
+  const outcomes = await Promise.all(
+    DECENTRALIZED_SWITCHABLE_OWNERS.map((owner) => fetchOwnerCatalog(fetchImpl, projectsPrefix, owner)),
+  );
+  let partialFailure = false;
+  for (const outcome of outcomes) {
+    if (outcome.failed) {
+      partialFailure = true;
+      continue;
+    }
+    if (!outcome.index) continue;
+    const ownerBase = `${projectsPrefix}${outcome.owner}/`;
+    for (const item of platformDistributionsOf(outcome.index, ownerBase, context)) {
+      if (!byNamespace.has(item.namespace) || SYSTEM_PALETTE_OWNERS[item.namespace] === outcome.owner) {
+        byNamespace.set(item.namespace, item);
+      }
+    }
+  }
+  return partialFailure;
+}
+
 /** Reads the platform's public catalog of distributions (merging decentralized owner catalogs) and caches it for one minute. */
-export function platformDistributions(base: string, context: 'setup' | 'installed' = 'setup'): () => Promise<readonly IPlatformDistribution[]> {
+export function platformDistributions(
+  base: string,
+  context: 'setup' | 'installed' = 'setup',
+  fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+): () => Promise<readonly IPlatformDistribution[]> {
   let kept: { at: number; list: readonly IPlatformDistribution[] } | null = null;
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
   const projectsPrefix = normalizedBase.endsWith('/projects/platform/')
@@ -58,24 +122,22 @@ export function platformDistributions(base: string, context: 'setup' | 'installe
     : null;
   return async () => {
     if (kept && Date.now() - kept.at < DISTRIBUTIONS_TTL_MS) return kept.list;
-    const res = await fetch(`${normalizedBase}${STORE_INDEX_KEY}`);
-    if (!res.ok) throw new HostPlatformUnavailableError(`the platform's catalog: ${res.status}`);
-    const platformJson = await res.json() as { version?: number; palettes?: Record<string, unknown> };
-    const mergedPalettes: Record<string, unknown> = { ...(platformJson?.palettes ?? {}) };
-    if (projectsPrefix) {
-      const extras = await Promise.all(DECENTRALIZED_SWITCHABLE_OWNERS.map(async (owner) => {
-        const extraRes = await fetch(`${projectsPrefix}${owner}/${STORE_INDEX_KEY}`).catch(() => null);
-        if (!extraRes?.ok) return null;
-        return extraRes.json().catch(() => null) as Promise<{ palettes?: Record<string, unknown> } | null>;
-      }));
-      for (const extra of extras) {
-        if (!extra?.palettes) continue;
-        for (const [pkg, info] of Object.entries(extra.palettes)) {
-          if (!Object.hasOwn(mergedPalettes, pkg)) mergedPalettes[pkg] = info;
-        }
-      }
+    const res = await fetchImpl(`${normalizedBase}${STORE_INDEX_KEY}`);
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new HostPlatformUnavailableError(`the platform's catalog: ${res.status}`);
     }
-    kept = { at: Date.now(), list: platformDistributionsOf({ ...platformJson, palettes: mergedPalettes }, normalizedBase, context) };
+    const platformJson = await res.json() as unknown;
+    const byNamespace = new Map<string, IPlatformDistribution>();
+    for (const item of platformDistributionsOf(platformJson, normalizedBase, context)) {
+      byNamespace.set(item.namespace, item);
+    }
+    const partialFailure = projectsPrefix
+      ? await mergeDecentralizedDistributions(byNamespace, { projectsPrefix, context, fetchImpl })
+      : false;
+    const list = [...byNamespace.values()];
+    if (partialFailure) return kept ? kept.list : list;
+    kept = { at: Date.now(), list };
     return kept.list;
   };
 }
