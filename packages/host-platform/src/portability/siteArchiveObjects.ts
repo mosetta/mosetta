@@ -31,6 +31,8 @@ interface ILayout { content: IStoragePlane; media: IStoragePlane; binding: IBind
 interface IPublicFile { bucket: string; key: string; bytes: Uint8Array; contentType: string; url: string; media: IPortableMediaRow }
 type TObjectDestination = { bucket: string; key: string; media?: IPortableMediaRow; public?: boolean; sealed?: boolean };
 
+const EXTERNAL_RELEASE_PRIVATE_RE = /^external-catalog-releases\/[^/]+\/private(?:\/|$)/;
+
 function directory(prefix: string): string {
   if (!prefix.endsWith('/')) throw new BackupIntegrityError('Project storage requires a directory prefix');
   return safeStoreKey(prefix, { allowTrailingSlash: true });
@@ -110,7 +112,8 @@ export class SiteArchiveObjects {
         const relative = key.slice(prefix.length);
         const path = `${kind}/${relative}`;
         if (!relative || relative.startsWith('__mosetta_media__/') || this.paths.has(path)) return [];
-        if (kind === 'content' && (relative === 'manifest.json' && this.hasManagedManifest
+        if (kind === 'content' && (EXTERNAL_RELEASE_PRIVATE_RE.test(relative)
+          || relative === 'manifest.json' && this.hasManagedManifest
           || blobs && relative.startsWith('blobs/') && !blobs.has(relative))) return [];
         return [{ bucket, key, path }];
       });
