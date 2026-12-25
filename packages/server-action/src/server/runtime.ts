@@ -5,16 +5,8 @@ import { parseStoreConnectors } from '@mosetta/stores';
 import { NOOP_TELEMETRY, RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
 import { z } from 'zod';
 import {
-  BLOCK_HEADER,
-  BLOCK_TOKEN,
-  CALLER_TOKEN,
-  DESCRIBE_HEADER,
-  ENDPOINT_HEADER,
-  formatClientActionCacheControl,
-  HostContextCodec,
-  IDENTITY_HEADER,
-  JsonServerSerializer,
-  ServerSerializer,
+  BLOCK_HEADER, BLOCK_TOKEN, CALLER_TOKEN, DESCRIBE_HEADER, ENDPOINT_HEADER,
+  formatClientActionCacheControl, HostContextCodec, IDENTITY_HEADER, JsonServerSerializer, ServerSerializer,
 } from '../core/core';
 import type { IBlock, ICaller, IEndpointCall } from '../core/core';
 import { ADMIN_API_TOKEN } from '../admin';
@@ -23,12 +15,8 @@ import { ServerActionInvariantError } from '../errors';
 import { PersonalMemoryClient, PersonalMemoryError, PERSONAL_MEMORY_TOKEN } from '../core/personalMemory';
 import { DATABASE_TOKEN, databaseOf } from './database';
 import {
-  __createSyntheticServerActionToken,
-  __createSyntheticServerEndpointToken,
-  ACTION_ABOUT,
-  ServerAction,
-  ServerEndpoint,
-  ServerStreamAction,
+  __createSyntheticServerActionToken, __createSyntheticServerEndpointToken,
+  ACTION_ABOUT, ServerAction, ServerEndpoint, ServerStreamAction,
 } from './definitions';
 import type { IMarkedAction, IServerEndpointCall } from './definitions';
 import { ServiceDescriber } from './describe';
@@ -36,15 +24,8 @@ import { PLATFORM_TOKEN, platformOf } from './platform';
 import { ServerActionStreamResponder } from './streamResponder';
 import type { TAnyStreamAction } from './streamResponder';
 import {
-  PROVIDER_ORIGIN_TOKEN,
-  PROVIDERS_TOKEN,
-  REQUEST_TOKEN,
-  SECRETS_TOKEN,
-  SecretsAdapter,
-  SITE_TOKEN,
-  TELEMETRY_TOKEN,
-  TILE_HOSTS_TOKEN,
-  tileHostBasesOf,
+  PROVIDER_ORIGIN_TOKEN, PROVIDERS_TOKEN, REQUEST_TOKEN, SECRETS_TOKEN,
+  SecretsAdapter, SITE_TOKEN, TELEMETRY_TOKEN, TILE_HOSTS_TOKEN, tileHostBasesOf,
 } from './tokens';
 import type { IIsolateContext, IServerActionIsolateEnv } from './tokens';
 
@@ -67,19 +48,41 @@ interface IRefusalOptions {
   readonly name: string;
 }
 
-function jsonResponse(body: unknown, status: number, traceId?: string): Response {
+function jsonResponse(body: unknown, options: { readonly status: number; readonly traceId?: string; readonly headers?: Record<string, string> }): Response {
+  const { status, traceId, headers } = options;
   return new Response(JSON.stringify(body), {
     status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      ...(traceId ? { [TRACE_ID_HEADER]: traceId } : {}),
-    },
+    headers: { 'content-type': 'application/json; charset=utf-8', ...(traceId ? { [TRACE_ID_HEADER]: traceId } : {}), ...headers },
   });
 }
 
 function errorJsonResponse(error: Record<string, unknown>, status: number, traceId?: string): Response {
-  const payload = traceId ? { ...error, traceId } : error;
-  return jsonResponse({ error: payload }, status, traceId);
+  return jsonResponse({ error: traceId ? { ...error, traceId } : error }, { status, traceId });
+}
+
+function methodNotAllowedResponse(traceId?: string): Response {
+  const error = traceId
+    ? { code: 'METHOD_NOT_ALLOWED', message: 'POST required', traceId }
+    : { code: 'METHOD_NOT_ALLOWED', message: 'POST required' };
+  return jsonResponse({ error }, { status: 405, traceId, headers: { allow: 'POST' } });
+}
+
+async function parseActionInput(
+  serializer: ServerSerializer,
+  request: Request,
+  traceId?: string,
+): Promise<{ readonly ok: true; readonly input: unknown } | { readonly ok: false; readonly response: Response }> {
+  try {
+    return { ok: true, input: await serializer.parse(request) };
+  } catch (caught) {
+    if (caught instanceof ServerActionInvariantError && caught.status === 400) {
+      return { ok: false, response: errorJsonResponse({ code: caught.appErrorType, message: caught.publicMessage ?? caught.message }, 400, traceId) };
+    }
+    if (caught instanceof SyntaxError) {
+      return { ok: false, response: errorJsonResponse({ code: 'INVALID_JSON', message: 'Request body must be valid JSON' }, 400, traceId) };
+    }
+    throw caught;
+  }
 }
 
 function refusalResponse({ caller, kind, nameKey, name, traceId }: IRefusalOptions & { readonly traceId?: string }): Response {
@@ -152,13 +155,7 @@ export class ServerRequestScope {
         tileMeta = { brand: parsed.pkg, name: parsed.tile, version: parsed.version, side: 'server' };
       }
     }
-    return new RequestTrace({
-      traceId: incomingTraceId || undefined,
-      stage: 'action',
-      host: url.host,
-      path: url.pathname,
-      tile: tileMeta,
-    });
+    return new RequestTrace({ traceId: incomingTraceId || undefined, stage: 'action', host: url.host, path: url.pathname, tile: tileMeta });
   }
 }
 
@@ -172,7 +169,7 @@ export class ServerSideRunner {
     try {
       if (request.headers.get(DESCRIBE_HEADER) === '1') {
         try {
-          return jsonResponse(ServiceDescriber.describe(this.services), 200, incomingTraceId);
+          return jsonResponse(ServiceDescriber.describe(this.services), { status: 200, traceId: incomingTraceId });
         } catch (caught) {
           if (caught instanceof ServerActionInvariantError) {
             return errorJsonResponse({ code: caught.appErrorType, message: caught.message }, caught.status ?? 400, incomingTraceId);
@@ -184,6 +181,7 @@ export class ServerSideRunner {
       if (endpoint) {
         return withTraceHeader(await this.serveEndpoint({ request, env, endpoint, traceId: incomingTraceId }), incomingTraceId);
       }
+      if (request.method !== 'POST') return methodNotAllowedResponse(incomingTraceId);
       const actionName = new URL(request.url).pathname.split('/').filter(Boolean).pop() ?? '';
       const scope = ServerRequestScope.create(this.services, request, env);
       activeTrace = scope.trace;
@@ -263,8 +261,9 @@ export class ServerSideRunner {
     const serializer: ServerSerializer = found instanceof ServerStreamAction
       ? new JsonServerSerializer()
       : (found.customSerializer() ?? new JsonServerSerializer());
-    const input = await serializer.parse(request);
-    const validation = found.createSchema({ builder: z }).safeParse(input);
+    const parsed = await parseActionInput(serializer, request, traceId);
+    if (!parsed.ok) return parsed.response;
+    const validation = found.createSchema({ builder: z }).safeParse(parsed.input);
     if (!validation.success) {
       return errorJsonResponse({ code: 'SERVER_ACTION_VALIDATION', issues: validation.error.issues }, 400, traceId);
     }

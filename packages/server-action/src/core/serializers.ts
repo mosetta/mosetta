@@ -1,5 +1,7 @@
+import { Errors } from '@mosetta/core';
 import { SingleDiToken } from '@mosetta/di';
 import { formatTileId } from '@mosetta/runtime/naming';
+import { ServerActionInvariantError } from '../errors';
 import type { IServerActionClientCache } from './cache';
 
 // ---- canonical naming ----
@@ -102,7 +104,24 @@ export class JsonServerSerializer extends ServerSerializer {
   }
 
   async parse(request: Request): Promise<object> {
-    return (await request.json()) as object;
+    const raw = await request.text();
+    if (!raw.trim()) {
+      throw new ServerActionInvariantError('INVALID_JSON', 'Request body must be valid JSON', {
+        status: 400,
+        exposure: 'public',
+        publicMessage: 'Request body must be valid JSON',
+      });
+    }
+    try {
+      return JSON.parse(raw) as object;
+    } catch (caught) {
+      throw new ServerActionInvariantError('INVALID_JSON', 'Request body must be valid JSON', {
+        status: 400,
+        exposure: 'public',
+        publicMessage: 'Request body must be valid JSON',
+        parentError: Errors.toError(caught),
+      });
+    }
   }
 
   serializeIntoString(body: object): Promise<IContent<string>> {

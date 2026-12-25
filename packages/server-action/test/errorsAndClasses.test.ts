@@ -4,11 +4,16 @@ import { z } from 'zod';
 import { ServerActionError, ServerActionInvariantError } from '../src/errors';
 import {
   CallerFetchError,
+  DESCRIBE_HEADER,
+  ENDPOINT_HEADER,
   fullServerTileId,
   HostContextCodec,
+  JsonServerSerializer,
   PersonalMemoryError,
   ServerActionStreamReader,
+  ServerActionStreamToken,
   ServerActionToken,
+  ServerSerializer,
   serverActionRoute,
   STREAM_END_FRAME,
   streamEventFrame,
@@ -18,13 +23,16 @@ import {
   CodeIoRefused,
   DiServerAction,
   DiServerEndpoint,
+  DiServerStreamAction,
   PlatformControlError,
   ServerAction,
+  ServerEndpoint,
   ServerSideRunner,
+  ServerStreamAction,
   ServiceDescriber,
   ZodJsonSchemaConverter,
 } from '../src/server/server';
-import type { ICreateSchema, IServerActionAccess, IServerActionPayload } from '../src/server/server';
+import type { ICreateSchema, IServerActionAccess, IServerActionPayload, IServerEndpointCall, IServerStreamPayload } from '../src/server/server';
 import { McpRpcDispatcher, textResult } from '../src/mcp/mcp';
 
 describe('@mosetta/server-action error hierarchy', () => {
@@ -159,5 +167,183 @@ describe('@mosetta/server-action OOP classes', () => {
     );
     expect(mcpRes.status).toBe(200);
     expect(await mcpRes.json()).toEqual({ jsonrpc: '2.0', id: 1, result: {} });
+  });
+
+  it('rejects non-POST methods with 405 Allow: POST and empty/malformed JSON with 400 INVALID_JSON without emitting action.error', async () => {
+    const pingToken = new ServerActionToken<{ text: string }, { echoed: string }>({ actionName: 'ping' });
+    const privToken = new ServerActionToken<{ text: string }, { echoed: string }>({ actionName: 'priv' });
+    const streamToken = new ServerActionStreamToken<{ text: string }, { step: number }>({ actionName: 'tick' });
+    const customToken = new ServerActionToken<{ text: string }, { echoed: string }>({ actionName: 'custom' });
+    let actionCalls = 0;
+
+    @DiServerAction(pingToken)
+    class OpenPingAction extends ServerAction<{ text: string }, { echoed: string }> {
+      authorize(): boolean {
+        return true;
+      }
+
+      createSchema({ builder }: ICreateSchema): z.ZodType<{ text: string }> {
+        return builder.object({ text: builder.string() });
+      }
+
+      action({ input }: IServerActionPayload<{ text: string }>): Promise<{ echoed: string }> {
+        actionCalls += 1;
+        return Promise.resolve({ echoed: input.text });
+      }
+    }
+
+    @DiServerAction(privToken)
+    class PrivatePingAction extends ServerAction<{ text: string }, { echoed: string }> {
+      authorize({ caller }: IServerActionAccess<{ text: string }>): boolean {
+        return caller !== null;
+      }
+
+      createSchema({ builder }: ICreateSchema): z.ZodType<{ text: string }> {
+        return builder.object({ text: builder.string() });
+      }
+
+      action({ input }: IServerActionPayload<{ text: string }>): Promise<{ echoed: string }> {
+        actionCalls += 1;
+        return Promise.resolve({ echoed: input.text });
+      }
+    }
+
+    @DiServerStreamAction(streamToken)
+    class TickStreamAction extends ServerStreamAction<{ text: string }, { step: number }> {
+      authorize(): boolean {
+        return true;
+      }
+
+      createSchema({ builder }: ICreateSchema): z.ZodType<{ text: string }> {
+        return builder.object({ text: builder.string() });
+      }
+
+      stream({ emit }: IServerStreamPayload<{ text: string }, { step: number }>): Promise<void> {
+        actionCalls += 1;
+        emit({ step: 1 });
+        return Promise.resolve();
+      }
+    }
+
+    class BrokenCustomSerializer extends ServerSerializer {
+      constructor() {
+        super('broken');
+      }
+
+      parse(): Promise<object> {
+        return Promise.reject(new SyntaxError('bad custom syntax'));
+      }
+
+      serializeIntoString(body: object): Promise<{ contentType: string; serializerName: string; content: string }> {
+        return Promise.resolve({ content: JSON.stringify(body), contentType: 'application/json', serializerName: 'broken' });
+      }
+    }
+
+    @DiServerAction(customToken)
+    class CustomSerializerAction extends ServerAction<{ text: string }, { echoed: string }> {
+      override customSerializer(): ServerSerializer {
+        return new BrokenCustomSerializer();
+      }
+
+      authorize(): boolean {
+        return true;
+      }
+
+      createSchema({ builder }: ICreateSchema): z.ZodType<{ text: string }> {
+        return builder.object({ text: builder.string() });
+      }
+
+      action({ input }: IServerActionPayload<{ text: string }>): Promise<{ echoed: string }> {
+        actionCalls += 1;
+        return Promise.resolve({ echoed: input.text });
+      }
+    }
+
+    @DiServerEndpoint('hook')
+    class HookEndpoint extends ServerEndpoint {
+      authorize(): boolean {
+        return true;
+      }
+
+      handle({ request }: IServerEndpointCall): Promise<Response> {
+        return Promise.resolve(Response.json({ method: request.method }));
+      }
+    }
+
+    // JsonServerSerializer throws 400 ServerActionInvariantError on empty/malformed JSON
+    const serializer = new JsonServerSerializer();
+    await expect(serializer.parse(new Request('https://site.test/x', { method: 'POST', body: '' })))
+      .rejects.toMatchObject({ appErrorType: 'INVALID_JSON', status: 400 });
+    await expect(serializer.parse(new Request('https://site.test/x', { method: 'POST', body: '   ' })))
+      .rejects.toMatchObject({ appErrorType: 'INVALID_JSON', status: 400 });
+    await expect(serializer.parse(new Request('https://site.test/x', { method: 'POST', body: '{broken' })))
+      .rejects.toMatchObject({ appErrorType: 'INVALID_JSON', status: 400 });
+    expect(await serializer.parse(new Request('https://site.test/x', { method: 'POST', body: '{"text":"hi"}' })))
+      .toEqual({ text: 'hi' });
+
+    const emitted: unknown[] = [];
+    const env = {
+      TELEMETRY: {
+        emit: (events: readonly unknown[]) => {
+          emitted.push(...events);
+        },
+      },
+    };
+    const runner = new ServerSideRunner([OpenPingAction, PrivatePingAction, TickStreamAction, CustomSerializerAction, HookEndpoint]);
+
+    // Non-POST methods on actions and stream actions -> 405 Allow: POST, never executed, no action.error
+    for (const method of ['GET', 'PUT', 'DELETE', 'PATCH', 'HEAD']) {
+      for (const action of ['ping', 'tick']) {
+        const init: RequestInit = method === 'GET' || method === 'HEAD'
+          ? { method }
+          : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'ok' }) };
+        const res = await runner.fetch(new Request(`https://site.test/api/server-action/a@1.0.0/b/server/${action}`, init), env);
+        expect(res.status, `${method} ${action} -> 405`).toBe(405);
+        expect(res.headers.get('allow')).toBe('POST');
+        expect((await res.json()).error.code).toBe('METHOD_NOT_ALLOWED');
+      }
+    }
+    expect(actionCalls).toBe(0);
+
+    // Empty and malformed JSON (both open and anonymous private action) -> 400 INVALID_JSON, never 500
+    for (const body of ['', '   ', '{broken']) {
+      for (const action of ['ping', 'priv', 'tick']) {
+        const res = await runner.fetch(new Request(`https://site.test/api/server-action/a@1.0.0/b/server/${action}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body,
+        }), env);
+        expect(res.status, `POST ${action} body=${JSON.stringify(body)} -> 400`).toBe(400);
+        expect((await res.json()).error.code).toBe('INVALID_JSON');
+      }
+    }
+
+    // Custom serializer SyntaxError -> 400 INVALID_JSON
+    const customRes = await runner.fetch(new Request('https://site.test/api/server-action/a@1.0.0/b/server/custom', {
+      method: 'POST',
+      body: 'anything',
+    }), env);
+    expect(customRes.status).toBe(400);
+    expect((await customRes.json()).error.code).toBe('INVALID_JSON');
+
+    expect(actionCalls).toBe(0);
+    expect(emitted).toEqual([]);
+
+    // DESCRIBE_HEADER (GET) and ServerEndpoint (GET/PUT/DELETE) keep working
+    const descRes = await runner.fetch(new Request('https://site.test/describe', {
+      method: 'GET',
+      headers: { [DESCRIBE_HEADER]: '1' },
+    }), env);
+    expect(descRes.status).toBe(200);
+
+    const epHeader = HostContextCodec.encodeEndpoint({ address: 'hook', pattern: '/hook', params: {}, handler: 'hook', settings: {} });
+    for (const method of ['GET', 'PUT', 'DELETE']) {
+      const epRes = await runner.fetch(new Request('https://site.test/hook', {
+        method,
+        headers: { [ENDPOINT_HEADER]: epHeader },
+      }), env);
+      expect(epRes.status).toBe(200);
+      expect(await epRes.json()).toEqual({ method });
+    }
   });
 });

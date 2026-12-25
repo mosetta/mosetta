@@ -78,6 +78,35 @@ describe('server-action E2E through the dev host (stage 3/4)', () => {
     expect((await bad.json()).error.code, 'zod validation error surfaced').toBe('SERVER_ACTION_VALIDATION');
   });
 
+  // 2a) PM-0128: method guard (405 Allow: POST) & empty/malformed JSON (400 INVALID_JSON)
+  it('returns 405 Allow: POST for non-POST methods and 400 INVALID_JSON for empty/malformed JSON without breaking GET /api/server-action/', async () => {
+    const offers = await handlerFetch(`${APP_ORIGIN}/api/server-action/`, { method: 'GET' });
+    expect(offers.status, 'GET /api/server-action/ still lists modules').toBe(200);
+    expect(Array.isArray((await offers.json()).modules)).toBe(true);
+
+    for (const method of ['GET', 'PUT', 'DELETE', 'PATCH']) {
+      const init = method === 'GET'
+        ? { method }
+        : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'hello' }) };
+      const res = await handlerFetch(`${APP_ORIGIN}/api/server-action/${FULL}/echo`, init);
+      expect(res.status, `${method} on action -> 405`).toBe(405);
+      expect(res.headers.get('allow')).toBe('POST');
+      expect((await res.json()).error.code).toBe('METHOD_NOT_ALLOWED');
+    }
+
+    for (const fetcher of [handlerFetch, session.fetch]) {
+      for (const body of ['', '{broken']) {
+        const res = await fetcher(`${APP_ORIGIN}/api/server-action/${FULL}/echo`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body,
+        });
+        expect(res.status, `POST body=${JSON.stringify(body)} -> 400`).toBe(400);
+        expect((await res.json()).error.code).toBe('INVALID_JSON');
+      }
+    }
+  });
+
   // 3) unknown action on a real module → 404 (DI resolve miss)
   it('answers 404 SERVER_ACTION_NOT_FOUND for an unknown action', async () => {
     const noAction = await post(`${FULL}/nope`, { text: 'x' });
