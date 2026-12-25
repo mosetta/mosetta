@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '@mosetta/core';
+import type { ISqlDatabase } from '@mosetta/tenancy';
 import {
   handleSiteExport,
   handleSiteImport,
@@ -11,6 +12,8 @@ import {
 import type { ISitePortabilityHere } from '../src/platform';
 import { platformRoutes } from '../src/platform/project';
 import type { IProjectConfig } from '../src/platform/project';
+import { SiteArchiveObjects } from '../src/portability/siteArchiveObjects';
+import type { ISitePortabilityConfig } from '../src/portability/siteArchive';
 import { boundedHostConfig } from '../src/host/hostHeaders';
 
 describe('sitePortabilityHttp', () => {
@@ -97,5 +100,44 @@ describe('sitePortabilityHttp', () => {
     };
     const badRes = await handleSiteImport(new Request(`https://s.example${SITE_IMPORT_PATH}`, { method: 'POST', body: sampleArchive }), brokenHere, true);
     expect(badRes.status).toBe(422);
+  });
+
+  it('excludes external-catalog-releases/*/private/** from SiteArchiveObjects.exportFiles (PM-0129)', async () => {
+    const encoder = new TextEncoder();
+    const stored = new Map<string, Uint8Array>([
+      ['projects/site-1/pages/home/page.json', encoder.encode('{"live":1}')],
+      ['projects/site-1/external-catalog-releases/tag-abc/public/@acme/demo@1.0.0/hello/hello.component.js', encoder.encode('/* public */')],
+      ['projects/site-1/external-catalog-releases/tag-abc/private/index.json', encoder.encode('{"secret":true}')],
+      ['projects/site-1/external-catalog-releases/tag-abc/private/@victim/billing@1.0.0/billing/billing.server.mjs', encoder.encode('export const secret = 42;')],
+    ]);
+    const fetchedKeys: string[] = [];
+    const cfg = {
+      projectsBucket: 'projects',
+      cdnBucket: 'cdn',
+      s3: {
+        endpoint: 'https://s3.test',
+        listAll: (bucket: string, prefix: string) => Promise.resolve(
+          bucket === 'projects'
+            ? [...stored.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key }))
+            : [],
+        ),
+        getBytes: (_bucket: string, key: string) => {
+          fetchedKeys.push(key);
+          const bytes = stored.get(key);
+          return Promise.resolve(bytes ? { bytes, contentType: 'application/octet-stream', etag: '"e1"' } : null);
+        },
+        putSiteFile: vi.fn(),
+      },
+    } as unknown as ISitePortabilityConfig;
+    const objects = SiteArchiveObjects.openLegacy(cfg, {} as ISqlDatabase, 'site-1');
+    const exported: string[] = [];
+    await objects.exportFiles((path) => {
+      exported.push(path);
+    }, null);
+    expect(exported.sort()).toEqual([
+      'content/external-catalog-releases/tag-abc/public/@acme/demo@1.0.0/hello/hello.component.js',
+      'content/pages/home/page.json',
+    ]);
+    expect(fetchedKeys.some((key) => key.includes('/private/'))).toBe(false);
   });
 });
