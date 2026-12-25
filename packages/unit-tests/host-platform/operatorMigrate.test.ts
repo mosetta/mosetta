@@ -300,7 +300,7 @@ describe('POST /v1/operator/system-pages', () => {
     const entries = [
       ['workbench', '/workbench/{...rest}'], ['workbenchEditor', '/workbench/{kind}/{name}'], ['workbenchList', '/workbench/{kind}'],
       ['workbenchPalettes', '/workbench/palettes/{...name}'],
-      ['workbenchApi', '/workbench/api/{...rest}'], ['workbenchActions', '/workbench/actions'], ['workbenchDomains', '/workbench/domains'],
+      ['workbenchApi', '/workbench/api/{...rest}'], ['workbenchActions', '/workbench/actions'], ['workbenchDatabase', '/workbench/database'], ['workbenchDomains', '/workbench/domains'],
       ['workbenchSecrets', '/workbench/secrets'], ['workbenchScopes', '/workbench/scopes/{...rest}'],
       ['workbenchPeople', '/workbench/people/{...rest}'], ['workbenchRoles', '/workbench/roles/{...rest}'],
       ['workbenchMemory', '/workbench/memory'], ['workbenchAssistant', '/workbench/assistant'],
@@ -329,11 +329,11 @@ describe('POST /v1/operator/system-pages', () => {
     const apply = (cursor: string, hash = digest) => f.callOperator('system-pages', undefined,
       { action: 'apply', site: 'editor', version, cursor, digest: hash });
     expect((await apply('', '0'.repeat(64)))?.status).toBe(409);
-    expect(await (await apply(''))?.json()).toEqual({ ok: true, updated: 11, next: id });
+    expect(await (await apply(''))?.json()).toEqual({ ok: true, updated: 12, next: id });
     expect(await (await apply(id))?.json()).toEqual({ ok: true, updated: 0, next: null });
     expect(f.raw.prepare('SELECT name,live_rev FROM project_content_entities ORDER BY name').all()).toEqual([
       { name: 'workbench', live_rev: 2 }, { name: 'workbenchActions', live_rev: 1 }, { name: 'workbenchApi', live_rev: 1 }, { name: 'workbenchAssistant', live_rev: 1 },
-      { name: 'workbenchDomains', live_rev: 1 }, { name: 'workbenchEditor', live_rev: 1 }, { name: 'workbenchList', live_rev: 1 },
+      { name: 'workbenchDatabase', live_rev: 1 }, { name: 'workbenchDomains', live_rev: 1 }, { name: 'workbenchEditor', live_rev: 1 }, { name: 'workbenchList', live_rev: 1 },
       { name: 'workbenchMemory', live_rev: 1 }, { name: 'workbenchPalettes', live_rev: 1 },
       { name: 'workbenchPeople', live_rev: 1 }, { name: 'workbenchRoles', live_rev: 1 }, { name: 'workbenchScopes', live_rev: 1 },
       { name: 'workbenchSecrets', live_rev: 1 },

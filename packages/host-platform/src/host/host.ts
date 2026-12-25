@@ -113,7 +113,7 @@ async function resolvePreGateDoors<C extends IHostConfig>(
   }
   if (hostNeedsEditors(pathname) || input.extension?.needsEditors(pathname)) config = await boundedHostConfig(config);
   request = ProjectAccess.withContext(request, { projectId: config.projectId ?? 'site', scopeIds: config.scopeIds ?? ['common'] });
-  const doorReply = tryHostEditorDoor(pathname, request, { config, extension: input.extension, keepAlive: options.keepAlive });
+  const doorReply = tryHostEditorDoor(pathname, request, { config, extension: input.extension, ctx: input.ctx, keepAlive: options.keepAlive });
   if (doorReply) return { response: await doorReply, request, config };
   if (input.extension) {
     const answered = await input.extension.serve(request, config, input.ctx, (inner) => options.again(inner, config));

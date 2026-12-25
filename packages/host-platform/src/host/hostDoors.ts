@@ -7,6 +7,7 @@ import { MEDIA_LIST_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
 import { PREVIEW_OPEN_PATH } from '@mosetta/content/preview';
 import { siteIconAddress } from '@mosetta/content/siteIcon';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
+import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { TRequestExecution } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { acceptBeacon, BEACON_MAX_BYTES } from '@mosetta/telemetry-core/beacon';
@@ -15,13 +16,14 @@ import { StoreConnectors } from '@mosetta/stores';
 import { callerOf, isEditingSurface, PREVIEW_SHARE_PATH } from './gateKeeper';
 import { HOST_PROJECT, INSTALLATIONS_PATH, SERVICES_PATH } from './hostConfigTypes';
 import type { IHostConfig } from './hostConfigTypes';
+import { handleHostDatabase, isDatabasePath } from './hostDatabase';
 import { boundedBody, editorsOnly, jsonError } from './hostHeaders';
 import { openPreview, sharePreview } from './hostPreviewDoors';
 import type { TKeepAlive } from './hostPreviewDoors';
 import { handleHostSecrets, SECRETS_PATH } from './hostSecrets';
 import { handleMediaDescribe, MEDIA_DESCRIBE_PATH } from './mediaDescribeHttp';
 import { handleSettingsMigrationRequest, SETTINGS_MIGRATE_PATH } from '../authorities/content/migrationIsolateRunner';
-import { isMember, mayHere, mayOf } from './people';
+import { isMember, mayHere, mayOf, ownsHere } from './people';
 import { PREVIEW_DRAFTS_PATH, serveDrafts } from './previewOverride';
 
 export const PROJECT_PATH = PROJECT_INFO_PATH;
@@ -53,7 +55,7 @@ export function hostCapabilitiesOf(config: IHostConfig): THostCapabilities {
 /** the host's paths whose answer depends on who may edit */
 export function hostNeedsEditors(pathname: string): boolean {
   return pathname === CONTENT_COMMAND_PATH || pathname === SETTINGS_MIGRATE_PATH || pathname === PROJECT_PATH || pathname === TRANSLATE_PATH || pathname === MEDIA_UPLOAD_PATH || pathname === MEDIA_LIST_PATH || pathname === MEDIA_DESCRIBE_PATH || pathname === PREVIEW_SHARE_PATH
-    || pathname === PREVIEW_OPEN_PATH || pathname === SECRETS_PATH || pathname === SERVICES_PATH;
+    || pathname === PREVIEW_OPEN_PATH || pathname === SECRETS_PATH || pathname === SERVICES_PATH || isDatabasePath(pathname);
 }
 
 async function readManifestSummary(config: IHostConfig): Promise<{ pages: { pattern: string; name: string; rev: number }[]; icon: string | null }> {
@@ -121,13 +123,29 @@ export function tryCommandDoor(
   return null;
 }
 
+function resolveAppDatabaseRpc(config: IHostConfig, ctx: IHostContext | undefined): IDatabaseRpc | null {
+  if (!config.projectId || !config.databaseGrant) return null;
+  const grant = config.databaseGrant(config.projectId, ctx);
+  if (!grant) return null;
+  const candidate = grant() as Partial<IDatabaseRpc> | null | undefined;
+  return candidate && typeof candidate.query === 'function' && typeof candidate.batch === 'function'
+    ? (candidate as IDatabaseRpc)
+    : null;
+}
+
 export function tryHostEditorDoor<C extends IHostConfig>(
   pathname: string,
   request: Request,
-  options: { readonly config: C; readonly extension: IHostExtension<C> | null; readonly keepAlive: TKeepAlive },
+  options: { readonly config: C; readonly extension: IHostExtension<C> | null; readonly ctx?: IHostContext; readonly keepAlive: TKeepAlive },
 ): Promise<Response> | null {
-  const { config, extension, keepAlive } = options;
+  const { config, extension, ctx, keepAlive } = options;
   if (pathname === PROJECT_PATH && request.method === 'GET') return describeProject(request, config, extension);
+  if (isDatabasePath(pathname)) {
+    return editorsOnly(request, config, (session) => handleHostDatabase(request, {
+      rpc: resolveAppDatabaseRpc(config, ctx),
+      owner: ownsHere(config, session.sub),
+    }));
+  }
   if (pathname === TRANSLATE_PATH) return editorsOnly(request, config, () => handleTranslate(request, config.translator));
   if (pathname === MEDIA_DESCRIBE_PATH) {
     return editorsOnly(request, config, (session) => handleMediaDescribe(request, {
