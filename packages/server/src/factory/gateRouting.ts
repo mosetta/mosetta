@@ -8,6 +8,7 @@ import type { IBlock, IDescribedAction, IServerActionCacheConfig, TActionCapabil
 import type { IStoreConnector, StoreConnectors } from '@mosetta/stores';
 import type { BlockReader } from '../blockReader';
 import { blockFitsModule } from '../blockReader';
+import { jsonErrorResponse } from '../internal/httpHelpers';
 import type { LruCache } from '../internal/lruCache';
 import type { IPreviewOverride, TOverrides } from '../previewOverride';
 import type { ServerTiming } from '../serverTiming';
@@ -20,10 +21,7 @@ import type { IResponseCache } from '../types';
 import { actionBundleFor } from './actionBundle';
 import type { IActionBundle } from './actionBundle';
 import { serviceHandOver } from './gateTelemetry';
-import {
-  checkActionVersionAllowed, isRetiredActionVersion, neededVersionsFromRoots,
-  retiredActionVersionResponse, retiredVersionsOf,
-} from './actionVersionGate';
+import { checkActionVersionAllowed, isRetiredActionVersion, neededVersionsFromRoots, retiredActionVersionResponse, retiredVersionsOf } from './actionVersionGate';
 import { siteLinePolicy } from './cachePolicy';
 import type { LineRunner } from './lineRunner';
 import { EMPTY_FTD, text } from './shared';
@@ -167,10 +165,7 @@ async function resolveEndpointLine(
 ): Promise<ILineChosen | Response> {
   const { request, site, grants, timing, chosen, matched } = ctx;
   const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
-    manager: site.manager,
-    registry: site.registry,
-    selector: site.selector,
-    epoch: site.epoch,
+    manager: site.manager, registry: site.registry, selector: site.selector, epoch: site.epoch,
     neededVersions: extractPackageVersionsFromRefs([matched.entry.module]),
   }));
   const endpoint = ledEndpoint(matched, serverToolLeadOf(snap?.catalog ?? {}, snap?.privateTileHostOf?.keys() ?? []));
@@ -199,20 +194,13 @@ async function readActionBlock(
   if (!from || !content) return null;
   let { generation, manifest } = ctx.site;
   if (deps.mosaicCache !== null && manifest === undefined) {
-    const read = await ctx.timing.measure('generation', () => deps.knowledge.siteManifestFor({
-      manager: ctx.site.manager,
-      selector: ctx.site.selector,
-      useConditional: true,
-    }));
+    const read = await ctx.timing.measure('generation', () => deps.knowledge.siteManifestFor({ manager: ctx.site.manager, selector: ctx.site.selector, useConditional: true }));
     generation = read.generation;
     manifest = read.manifest;
   }
   return ctx.timing.measure('block', () => deps.blocks.read(from, ctx.fullId, (key) => content.get(key), {
-    store: ctx.site.selector,
-    draftAccess: ctx.request.headers.get(DRAFT_ACCESS_HEADER) === '1',
-    generation,
-    manifest: manifest ?? undefined,
-    overrides: ctx.overrides,
+    store: ctx.site.selector, draftAccess: ctx.request.headers.get(DRAFT_ACCESS_HEADER) === '1',
+    generation, manifest: manifest ?? undefined, overrides: ctx.overrides,
   }));
 }
 
@@ -232,6 +220,9 @@ async function resolveActionLine(
   const actionName = parsed?.actionName ?? '';
   if (request.headers.has(SERVICE_CALL_HEADER)) {
     return serviceHandOver(await readActionBlock(deps, { request, site, timing, fullId }));
+  }
+  if (request.method !== 'POST') {
+    return jsonErrorResponse(405, { code: 'METHOD_NOT_ALLOWED', message: 'POST required' }, { allow: 'POST' });
   }
   const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
     manager: site.manager, registry: site.registry, selector: site.selector, epoch: site.epoch,
@@ -281,8 +272,10 @@ export async function chooseLineFor(
   const disabledExtensions = disabledExtensionsOf(request.headers);
   const chosen: TBaseChosen = { url, preview, address, disabled, vouched: !action && !preview ? site.generation : null };
 
-  if (action && url.pathname === ACTION_ROUTE_PREFIX && (request.method === 'GET' || request.method === 'HEAD')) {
-    return serveActionOffers(deps, { site, disabled, timing });
+  if (action && url.pathname === ACTION_ROUTE_PREFIX) {
+    return request.method === 'GET' || request.method === 'HEAD'
+      ? serveActionOffers(deps, { site, disabled, timing })
+      : jsonErrorResponse(405, { code: 'METHOD_NOT_ALLOWED', message: 'GET or HEAD required' }, { allow: 'GET, HEAD' });
   }
   if (action) return resolveActionLine(deps, { request, site, grants, timing, chosen });
   const written = await resolveWrittenManifest(deps, site, preview);

@@ -3,9 +3,13 @@
 // own modules on an address are led to their latest, the site's stay as published; the offers are
 // the newest version of each module of a connected palette, as its build described it; a page's
 // render is told who calls, never what the person is in the project.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { IBlueprintManifest } from '../../content/src/roots';
 import type { IModuleDescription } from '../../server-action/src/core/core';
+import { chooseLineFor } from '../src/factory/gateRouting';
+import type { IGateDeps, ISiteAsked } from '../src/factory/gateRouting';
+import type { IGrants } from '../src/factory/shared';
+import { ServerTiming } from '../src/serverTiming';
 import { actionCallOf, descriptorOffers, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf } from '../src/siteEndpoints';
 import { pageCallerWord } from '../src/siteComposition';
 
@@ -85,5 +89,69 @@ describe('an address bound to an action', () => {
     const call = actionCallOf(new Request(url), url, path);
     expect(call).toMatchObject({ url: `https://shop.example${path}`, method: 'POST' });
     expect(JSON.parse(call.body!)).toEqual({ days: '3', tag: ['a', 'b'] });
+  });
+});
+
+describe('chooseLineFor HTTP method guards on /api/server-action/*', () => {
+  const tileDescriptorFor = vi.fn().mockResolvedValue({
+    entities: [],
+    catalog: {},
+    graph: {},
+    offers: new Map([[ORDERS, { actions: [{ name: 'list', description: 'List', input: { type: 'object' } }], handlers: [] }]]),
+    privateTileHostOf: new Map([[ORDERS, 'primary']]),
+  });
+  const deps = {
+    scope: 'test',
+    mosaicCache: null,
+    knowledge: { tileDescriptorFor },
+    lines: {},
+    blocks: {},
+    engines: { peek: () => undefined },
+  } as unknown as IGateDeps;
+  const site = {
+    selector: 'https://cdn.example/',
+    registry: [],
+    manager: {},
+    resolver: {},
+    override: null,
+    tab: null,
+    epoch: 'e1',
+    generation: null,
+  } as unknown as ISiteAsked;
+  const grants = { actions: [] } as unknown as IGrants;
+
+  it('allows GET and HEAD on /api/server-action/ offers list and rejects other methods with 405', async () => {
+    const getRes = await chooseLineFor(deps, {
+      request: new Request('https://shop.example/api/server-action/', { method: 'GET' }),
+      site, grants, timing: new ServerTiming(),
+    });
+    expect(getRes).toBeInstanceOf(Response);
+    expect((getRes as Response).status).toBe(200);
+    expect(await (getRes as Response).json()).toMatchObject({ modules: [{ module: ORDERS }] });
+
+    const putOffers = await chooseLineFor(deps, {
+      request: new Request('https://shop.example/api/server-action/', { method: 'PUT', body: '{}' }),
+      site, grants, timing: new ServerTiming(),
+    });
+    expect(putOffers).toBeInstanceOf(Response);
+    expect((putOffers as Response).status).toBe(405);
+    expect((putOffers as Response).headers.get('allow')).toBe('GET, HEAD');
+    expect((await (putOffers as Response).json()).error.code).toBe('METHOD_NOT_ALLOWED');
+  });
+
+  it('rejects GET, PUT, DELETE, and PATCH on /api/server-action/<module>/<action> with 405 Allow: POST before loading catalogs', async () => {
+    tileDescriptorFor.mockClear();
+    for (const method of ['GET', 'PUT', 'DELETE', 'PATCH', 'HEAD']) {
+      const init: RequestInit = method === 'GET' || method === 'HEAD' ? { method } : { method, body: '{}' };
+      const res = await chooseLineFor(deps, {
+        request: new Request(`https://shop.example/api/server-action/${ORDERS}/list`, init),
+        site, grants, timing: new ServerTiming(),
+      });
+      expect(res, `${method} returns Response`).toBeInstanceOf(Response);
+      expect((res as Response).status, `${method} -> 405`).toBe(405);
+      expect((res as Response).headers.get('allow')).toBe('POST');
+      expect((await (res as Response).json()).error.code).toBe('METHOD_NOT_ALLOWED');
+    }
+    expect(tileDescriptorFor).not.toHaveBeenCalled();
   });
 });
