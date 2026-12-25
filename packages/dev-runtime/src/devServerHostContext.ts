@@ -110,7 +110,7 @@ export function buildDevHostContext(
   const ctx: IHostContext = {
     exports: {
       StoreCapability: ({ props }: { readonly props: IHostStoreGrant }) => createStoreCapability(props, state.localFetch),
-      DevSecrets: createDevSecretsFactory(deps.secrets),
+      DevSecrets: createDevSecretsFactory(deps.secrets, env.DEV_APP_ROOT),
       DevStoreRead: createDevStoreReadFactory(env),
       DatabaseCapability: databaseFactory(deps),
       DevCallerOutbound: ({ props }: { readonly props: IDevContentCallbackProps }) => ({

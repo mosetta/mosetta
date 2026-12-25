@@ -207,6 +207,7 @@ export async function startNodeDevServer(options: IDevServerOptions): Promise<ID
       providersJson: options.providersForOrigin?.(origin) ?? options.providersJson,
       contentProfile: options.contentProfile,
       sandbox: options.sandbox,
+      twin: options.twin,
       loader: options.loader,
       publicFetch: options.publicFetch,
       limits: options.limits,

@@ -90,6 +90,20 @@ export type {
   ISitePortabilityHere,
 } from './platform/sitePortabilityHttp';
 export {
+  DEV_TWIN_CODE_PREFIX,
+  DEV_TWIN_PATH,
+  createDevTwinPort,
+  handleDevTwin,
+} from './platform/devTwinHttp';
+export type {
+  IDevTwinActor,
+  IDevTwinDeclaredSecret,
+  IDevTwinHere,
+  IDevTwinPaletteEntry,
+  IDevTwinServedService,
+  IDevTwinSnapshot,
+} from './platform/devTwinHttp';
+export {
   PROJECT_PATH,
   VISITOR_BODY_MAX,
   declaredCapabilities,

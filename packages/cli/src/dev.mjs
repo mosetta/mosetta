@@ -1,18 +1,23 @@
 /**
  * @doc mosetta dev
  *
- * `mosetta dev [--root <dir>] [--port <n>] [--runtime auto|workerd|node] [--sandbox] [--write] [--no-typecheck]` — the development server
- * of a tile palette or a site. When unlinked and without an explicit local `@mosetta/editor` or
- * `pages/workbench/page.json` (or when `--sandbox` is passed), it opens an offline palette sandbox
- * at `http://localhost:3000` with zero sign-in, live SSR + hydration, `.editor.tsx` / schema
- * inspector, local SQLite server actions, and local `devSecrets`. Node serves rendered pages, tile
- * artifacts, content and SSE live reload on one port. The default `auto` uses workerd on supported
- * hosts and Node worker threads elsewhere, including Windows. `--runtime` takes precedence over
- * `MOSETTA_DEV_RUNTIME`. The Node engine is for trusted local code. A missing or invalid workerd
- * executable stops startup. A failed build keeps the previous one serving, and the page shows
- * the error in an overlay. A type check runs beside it (`tsc --watch`), its errors shown in the
- * same overlay; `--no-typecheck` turns it off. `--write` mirrors the build to `<root>/dist` for
- * inspection.
+ * `mosetta dev [--root <dir>] [--port <n>] [--site <url>] [--sandbox | --no-sandbox] [--offline] [--runtime auto|workerd|node] [--write] [--no-typecheck]` — the development server
+ * of a tile palette or a site. When `--site <url>` is passed (or `.mosetta/publish.json` links a
+ * remote site URL), it launches a safe local twin of that site: remote pre-built palettes
+ * (including `@mosetta/editor`) are verified and cached by SHA-256 in `~/.mosetta/cache/` for fast
+ * offline restarts, your local palette overrides the remote version (`local > remote`) with live
+ * reload, pages and prefabs are loaded as a read-only local snapshot, media is read-through cached,
+ * and SQLite plus secrets stay strictly local. When unlinked and without an explicit local
+ * `@mosetta/editor` or `pages/workbench/page.json` (or when `--sandbox` is passed), it opens an
+ * offline palette sandbox at `http://localhost:3000` with zero sign-in, live SSR + hydration,
+ * `.editor.tsx` / schema inspector, local SQLite server actions, and local `devSecrets`. Node
+ * serves rendered pages, tile artifacts, content and SSE live reload on one port. The default
+ * `auto` uses workerd on supported hosts and Node worker threads elsewhere, including Windows.
+ * `--runtime` takes precedence over `MOSETTA_DEV_RUNTIME`. The Node engine is for trusted local
+ * code. A missing or invalid workerd executable stops startup. A failed build keeps the previous
+ * one serving, and the page shows the error in an overlay. A type check runs beside it
+ * (`tsc --watch`), its errors shown in the same overlay; `--no-typecheck` turns it off. `--write`
+ * mirrors the build to `<root>/dist` for inspection.
  */
 
 /**
@@ -27,7 +32,8 @@ import path from 'node:path';
 import { startDevBuilder } from './devBuilder.mjs';
 import { devPreflight } from './devPreflight.mjs';
 import { DEV_RUNTIME_ENTRY, importServer } from './serverPackage.mjs';
-import { openInBrowser } from './login.mjs';
+import { openInBrowser, tokenFor } from './login.mjs';
+import { resolveLinkedSiteTarget } from './siteUrl.mjs';
 import { startTypecheckWatch } from './typecheck.mjs';
 import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
 
@@ -48,9 +54,44 @@ export async function importLocalSite(root, filename) {
   return runtime.importDevSiteArchive(root, filename);
 }
 
+function readLocalPackageName(appRoot) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8'));
+    return typeof pkg?.name === 'string' && pkg.name.trim() ? pkg.name.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveTwinToken(linkedSite, { token, allowedTokenOrigins, env, dir, fetchImpl }) {
+  if (token) {
+    const origins = allowedTokenOrigins ?? [linkedSite.cabinet, linkedSite.api, linkedSite.siteOrigin].filter(Boolean);
+    return { token, allowedTokenOrigins: origins };
+  }
+  if (!linkedSite.cabinet) return { token: null, allowedTokenOrigins: allowedTokenOrigins ?? [] };
+  try {
+    const held = await tokenFor(linkedSite.cabinet, {
+      env,
+      ...(dir ? { dir } : {}),
+      fetchImpl,
+      destination: linkedSite.api ?? linkedSite.cabinet,
+    });
+    if (held) {
+      return {
+        token: held.token,
+        allowedTokenOrigins: allowedTokenOrigins ?? held.destinations ?? [linkedSite.cabinet, ...(linkedSite.api ? [linkedSite.api] : [])],
+      };
+    }
+  } catch {
+    // safe: unauthenticated or offline session falls back to public/cached twin sync
+  }
+  return { token: null, allowedTokenOrigins: allowedTokenOrigins ?? [] };
+}
+
 export async function startDev({
   root, port, write = false, open = false, typecheck = true, quiet = false, contentRoot,
-  sandbox = 'auto', site,
+  sandbox = 'auto', site, target = 'default', cabinet, api, offline = false, cacheDir,
+  token, allowedTokenOrigins, fetchImpl = fetch, env = process.env, configDir,
   fileSystem, engine, frameworkDir, limits, runtime: requested = process.env.MOSETTA_DEV_RUNTIME ?? 'auto',
 }) {
   // NO port default here: 3000 is the DEVELOPER's port, and the human-facing default lives in
@@ -129,6 +170,43 @@ export async function startDev({
     files: builder.getState().fs.files,
   });
 
+  const twinLog = quiet ? silentLog : sectionLog('twin');
+  let syncedTwin = null;
+  let twinRuntime = null;
+  if (!sandboxMode) {
+    const linkedSite = resolveLinkedSiteTarget(appRoot, { site, target, cabinet, api });
+    if (linkedSite) {
+      try {
+        const auth = await resolveTwinToken(linkedSite, { token, allowedTokenOrigins, env, dir: configDir, fetchImpl });
+        syncedTwin = await devRuntime.syncLocalSiteTwin({
+          appRoot,
+          siteOrigin: linkedSite.siteOrigin,
+          subdomain: linkedSite.subdomain,
+          cabinetOrigin: linkedSite.cabinet,
+          apiOrigin: linkedSite.api,
+          codeOrigin: linkedSite.codeOrigin,
+          token: auth.token,
+          allowedTokenOrigins: auth.allowedTokenOrigins,
+          localFiles: builder.getState().fs.files,
+          cacheDir,
+          offline,
+          fetchImpl,
+          log: twinLog,
+        });
+        const localPkg = readLocalPackageName(appRoot);
+        twinRuntime = new devRuntime.DevTwinRuntime(syncedTwin, {
+          fetchImpl,
+          localPackages: localPkg ? [localPkg] : [],
+        });
+      } catch (error) {
+        tsWatch?.stop();
+        await builder.close();
+        profile.release();
+        throw error;
+      }
+    }
+  }
+
   const starting = devRuntime.startDevServer({
     engine: runtime,
     port,
@@ -138,6 +216,7 @@ export async function startDev({
     providersForOrigin: profile.providersForOrigin,
     contentProfile: profile.contentProfile,
     sandbox: sandboxMode,
+    ...(twinRuntime ? { twin: twinRuntime } : {}),
     limits,
     log: sectionLog('runtime'),
   });
@@ -171,6 +250,11 @@ export async function startDev({
       if (sandboxMode) {
         clog(`dev: ${origin}  (application runtime: ${runtime}; offline palette sandbox)`);
         clog('hint: work inside a real site -> mosetta link https://<your-site>');
+      } else if (syncedTwin) {
+        clog(`dev: ${origin}  (application runtime: ${runtime}; local site twin of ${syncedTwin.snapshot.siteOrigin}${syncedTwin.offline ? ' [offline cache]' : ''})`);
+        clog(`twin: ${syncedTwin.releases.length} remote palette(s) cached in ${syncedTwin.cacheDir}; local > remote override active; SQLite & secrets strictly local`);
+        for (const hint of syncedTwin.secretHints) clog(hint);
+        clog(`workbench: ${browserLink}  (one-time login; also saved in ${browserLinkPath})`);
       } else {
         clog(`dev: ${origin}  (application runtime: ${runtime})`);
         clog(`workbench: ${browserLink}  (one-time login; also saved in ${browserLinkPath})`);
@@ -178,7 +262,11 @@ export async function startDev({
     }
     if (open === true) openInBrowser(openUrl);
     else if (typeof open === 'function') open(openUrl);
-    return { builder, buildStore, server, runtime, sandbox: sandboxMode, origin, keys, registry, browserLink, browserLinkPath, shutdown };
+    return {
+      builder, buildStore, server, runtime, sandbox: sandboxMode,
+      ...(syncedTwin ? { twin: syncedTwin } : {}),
+      origin, keys, registry, browserLink, browserLinkPath, shutdown,
+    };
   } catch (error) {
     await shutdown();
     throw error;

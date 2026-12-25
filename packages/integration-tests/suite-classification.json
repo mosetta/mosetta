@@ -1,10 +1,10 @@
 {
   "generatedAt": "2026-12-21T21:12:00.000Z",
-  "totalFiles": 105,
+  "totalFiles": 106,
   "summary": {
     "local-build": 28,
     "local-runtime": 32,
-    "local-server": 33,
+    "local-server": 34,
     "stage-parity-candidate": 12,
     "exclusive": 7
   },
@@ -178,6 +178,16 @@
       "testCount": 1,
       "prGate": true,
       "stageParityNote": "Exercise archive import through the CLI."
+    },
+    {
+      "file": "test/devLocalSiteTwin.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Project-centric mosetta dev --site <url> local site twin: SHA-256 palette cache, offline restart, local > remote override, read-through media, and isolated SQLite/secrets."
     },
     {
       "file": "test/devPaletteSandbox.test.mjs",

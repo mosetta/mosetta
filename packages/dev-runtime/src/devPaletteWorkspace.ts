@@ -3,6 +3,7 @@ import { approvedMcpListing, isPaletteMcpQuery, collectorBinding, COLLECTOR, fet
 import { databaseThrough } from '@mosetta/server/database';
 import { createLocalPalettePlatform, isLocalPaletteRoute, limitActionGrants, localPaletteAssetBase } from '@mosetta/host-platform/dev-palettes';
 import type { ILocalPalettePlatform, ILocalPaletteRequest, TLocalManagedPalettePages } from '@mosetta/host-platform/dev-palettes';
+import { parseStoreIndex, STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import { parseTileId } from '@mosetta/core/naming';
 import { serverActionRoute } from '@mosetta/server-action/core';
 import type { IRequestExecution, TRequestExecution, TRequestStoreGrant } from '@mosetta/server/factoryGate';
@@ -54,10 +55,56 @@ export async function openDevPaletteWorkspace(profile: IDevContentProfileConfig,
   }
 }
 
-export function paletteRequestOf(env: IDevEnv, state: IDevRuntimeState, origin: string): Promise<ILocalPaletteRequest | undefined> {
-  if (!env.DEV_PALETTES) return Promise.resolve(undefined);
+async function localPackageNamesOf(env: IDevEnv): Promise<Set<string>> {
+  const names = new Set<string>();
+  if (!env.FILES) return names;
+  try {
+    const res = await env.FILES.fetch(`http://files/current/public/${STORE_INDEX_KEY}`);
+    if (!res.ok) {
+      await res.body?.cancel();
+      return names;
+    }
+    const parsed = parseStoreIndex(await res.json());
+    for (const pkg of Object.keys(parsed?.palettes ?? {})) names.add(pkg);
+  } catch {
+    // safe: unavailable local index falls back to empty override set
+  }
+  return names;
+}
+
+export async function paletteRequestOf(env: IDevEnv, state: IDevRuntimeState, origin: string): Promise<ILocalPaletteRequest | undefined> {
   const providers = registryOf(env, state).providers;
-  return env.DEV_PALETTES.request(origin, providers.length ? providers : connectorsFromSingleOrigin(env.DEFAULT_PROVIDER_ORIGIN ?? origin), state.localFetch);
+  const baseProviders = providers.length ? providers : connectorsFromSingleOrigin(env.DEFAULT_PROVIDER_ORIGIN ?? origin);
+  const localPackages = env.DEV_TWIN ? await localPackageNamesOf(env) : new Set<string>();
+  const twinProviders = env.DEV_TWIN ? env.DEV_TWIN.providers(origin, localPackages) : [];
+  const mergedBase = twinProviders.length ? [...baseProviders, ...twinProviders] : baseProviders;
+  const fetchWithTwin = env.DEV_TWIN ? env.DEV_TWIN.catalogFetch(state.localFetch, origin) : state.localFetch;
+  if (!env.DEV_PALETTES) {
+    if (!env.DEV_TWIN) return undefined;
+    return {
+      providers: mergedBase,
+      catalogFetch: fetchWithTwin,
+      paletteKey: env.DEV_TWIN.paletteKey(),
+      disabled: env.DEV_TWIN.synced.snapshot.disabledDistributions,
+      disabledExtensions: [],
+      retiredPaletteVersions: [],
+      renderDisabled: [],
+      admit: () => Promise.resolve({
+        evaluation: { needsStore: true, needsOutbound: true, stripBlock: false },
+        external: false,
+        controlled: false,
+      }),
+      nativePolicy: () => Promise.resolve({ serverAllowed: true, needsConsent: false }),
+      serve: () => Promise.resolve(null),
+    };
+  }
+  const view = await env.DEV_PALETTES.request(origin, mergedBase, fetchWithTwin);
+  if (!env.DEV_TWIN) return view;
+  const twinKey = env.DEV_TWIN.paletteKey();
+  return {
+    ...view,
+    paletteKey: twinKey ? `${view.paletteKey}|twin:${twinKey}` : view.paletteKey,
+  };
 }
 
 function managedPalettePages(env: IDevEnv, principal: IDevContentPrincipal, origin: string): TLocalManagedPalettePages {

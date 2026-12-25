@@ -24,6 +24,8 @@ import { EXTERNAL_CODE_PATH, externalCatalogFetch, externalCodeProviders, serveE
 import { enrichDescriptorsWithSettings, loadMergedPublicDescriptors } from './storeCatalogReader';
 
 export { DISTRIBUTIONS_PATH } from '../platform/palettesSwitch';
+export { DEV_TWIN_CODE_PREFIX, DEV_TWIN_PATH } from '../platform/devTwinHttp';
+export type { IDevTwinPaletteEntry, IDevTwinSnapshot } from '../platform/devTwinHttp';
 export { EXTERNAL_CODE_PATH } from './externalCodeStore';
 export { limitActionGrants } from '../host/projectCapabilityAdmission';
 export type { IExternalCatalogRelease } from './externalCatalog';

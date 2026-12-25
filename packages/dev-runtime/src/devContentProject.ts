@@ -10,16 +10,12 @@ import { DevContentCommands } from './devContentCommands';
 import { readDevPublicationCatalog } from './devCatalogReader';
 import { listManagedObjects, readManagedObject } from './devContentManagedStorage';
 import type { IManagedListEntry, IManagedReadResult } from './devContentManagedStorage';
-import {
-  bootstrapDevSession,
-  resolveDevSessionContext,
-  revokeDevSession,
-  validateContentPrincipal,
-} from './devContentSessions';
+import { bootstrapDevSession, resolveDevSessionContext, revokeDevSession, validateContentPrincipal } from './devContentSessions';
 import type { IDevPaletteAccess, IDevPaletteBundle } from './devManagedPaletteContent';
 import { DevIconObjects } from './devIconObjects';
 import { DevProjectMemory } from './devMemory';
 import type { TDevProjectMemoryCommand } from './devMemory';
+import type { DevTwinRuntime } from './twin/twinRuntime';
 import type { IFetcher } from './diskFetcher';
 import { DevContentFailure, DevProjectMemoryFailure } from './errors';
 import type { ISqlStorage } from './nodeSqlStorage';
@@ -46,6 +42,7 @@ export interface IDevContentEnv extends IContentEnv {
   readonly DEV_CONTENT_BOOTSTRAP_EXPIRES?: string;
   readonly DEV_CONTENT_PROJECT?: DevContentProject;
   readonly DEV_PALETTES?: Pick<ILocalPalettePlatform, 'descriptors'>;
+  readonly DEV_TWIN?: Pick<DevTwinRuntime, 'descriptors' | 'editorVersion'>;
   readonly DEFAULT_PROVIDER_ORIGIN?: string;
   readonly FILES?: IFetcher;
   readonly DEV_APP_ROOT?: string;
@@ -88,7 +85,7 @@ export class DevContentProject {
     const catalogue = {
       descriptors: async (refs?: readonly string[]): Promise<IModuleDescriptor[]> => {
         this.check();
-        const loaded = await readDevPublicationCatalog(env.FILES, env.DEV_PALETTES, refs);
+        const loaded = await readDevPublicationCatalog(env.FILES, env.DEV_PALETTES, refs, env.DEV_TWIN);
         if (!loaded) throw new DevContentFailure(503, 'LOCAL_CATALOGUE_UNAVAILABLE');
         return loaded;
       },

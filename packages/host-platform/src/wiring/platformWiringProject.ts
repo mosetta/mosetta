@@ -1,5 +1,6 @@
 import { GithubClient } from '@mosetta/github';
 import { publicBaseOf } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
 import { ProjectScopeRegistry } from '@mosetta/tenancy';
 import type { IProjectRecord } from '@mosetta/tenancy';
 import type { IMembersHere } from '../doors/members';
@@ -8,6 +9,7 @@ import type { TPeople } from '../host/people';
 import { renderDisabledOf } from '../palettes/installedServices';
 import { projectPermissions } from '../permissions/projectPermissions';
 import { catalogDiscoveryForProject } from '../platform/catalogDiscovery';
+import { createDevTwinPort } from '../platform/devTwinHttp';
 import type { IPalettesHere } from '../platform/palettesSwitch';
 import type { IProjectConfig } from '../platform/project';
 import { hostOf, providersFor } from '../platform/provisioning';
@@ -107,6 +109,35 @@ function projectHostCapabilities(
   };
 }
 
+function devTwinFor(
+  platform: IPortablePlatformConfig,
+  project: IProjectRecord,
+  options: {
+    readonly providers: readonly IStoreConnector[];
+    readonly host: string;
+    readonly scheme: 'http' | 'https';
+    readonly api: string | null;
+    readonly catalogFetch?: typeof fetch;
+  },
+) {
+  const { providers, host, scheme, api, catalogFetch } = options;
+  const origin = `${scheme}://${host}`;
+  const platformOrigin = platform.cabinetOrigin ?? (platform.platformDomain ? `${scheme}://${platform.platformDomain}` : null);
+  return createDevTwinPort({
+    project,
+    providers,
+    origin,
+    publicOrigin: project.publicOrigin ?? origin,
+    platformOrigin,
+    apiOrigin: api,
+    defaultServices: platform.defaultServices ?? [],
+    listSecretNames: platform.secrets
+      ? async () => (await platform.secrets!.list(project.id)).map(({ scope, name }) => ({ scope, name }))
+      : undefined,
+    fetchImpl: catalogFetch,
+  });
+}
+
 /** Derives a project's runtime config from the shared platform config and project record. */
 export function projectConfigFor(
   ...args: [
@@ -159,6 +190,7 @@ export function projectConfigFor(
       hostCapabilities: projectHostCapabilities(platform, project, ports.databaseGrant),
     }),
     sitePortability: platform.sitePortabilityFor?.(project) ?? null,
+    devTwin: devTwinFor(platform, project, { providers, host, scheme, api, catalogFetch: ports.catalogFetch }),
     domains: domainsOf(platform, project, scheme),
     members: membersOf(platform, project),
     scopes: {

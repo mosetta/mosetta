@@ -4,17 +4,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const CREATE_MOSETTA_HELP = [
-  'Usage: npm create mosetta@latest [dir] [--template starter|blank|blog] [--yes]',
+  'Usage: npm create mosetta@latest [dir] [--template starter|blank|blog] [--site <url>] [--yes]',
   '',
   'Create a new Mosetta project with portable tiles, SSR pages, and local dev setup.',
   '',
   'Options:',
   '  --template <name>   Project template: starter (default), blank, or blog',
+  '  --site <url>        Link the new palette repository to an existing Mosetta site URL',
   '  --yes, -y           Accept default choices without interactive prompts',
   '  --help, -h          Show this help message',
   '',
   'Examples:',
   '  npm create mosetta@latest my-site',
+  '  npm create mosetta@latest my-palette -- --site https://my-site.mosetta.link --yes',
   '  pnpm create mosetta my-site --template blog --yes',
 ].join('\n');
 

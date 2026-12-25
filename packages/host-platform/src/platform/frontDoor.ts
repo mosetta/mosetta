@@ -22,7 +22,7 @@ const HOST_RE = /^[a-z0-9.-]+$/;
 const PROJECT_EDITOR_PATH = /^\/(?:workbench(?:\/|$)|__mosetta__\/(?:distributions(?:\/|$)|content\/commands$))/;
 const PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource';
 const CABINET_PATH_RE = /^\/(?:workbench|sites|tokens|cli|start)(?:\/|$)|^\/__mosetta__\//;
-export const SITE_WORD_RE = /^\/__mosetta__\/sites\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\/(secrets|site-export|site-import|domains)$/;
+export const SITE_WORD_RE = /^\/__mosetta__\/sites\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\/(secrets|site-export|site-import|domains|dev-twin(?:\/code\/[A-Za-z0-9_@.+/-]+)?)$/;
 const moved = (location: string, status: number): Response => new Response(null, { status, headers: { location, 'cache-control': 'no-store' } });
 
 export function frontDoorOf(

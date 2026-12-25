@@ -7,6 +7,8 @@
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { loadScaffold } from './serverPackage.mjs';
+import { linkPublishTarget } from './login.mjs';
+import { isSiteUrl, parseSiteTargetUrl } from './siteUrl.mjs';
 import { sectionLog, silentLog } from './log.mjs';
 
 const TEMPLATE_CHOICES = [
@@ -27,11 +29,14 @@ export function sanitizePackageName(raw) {
   return cleaned.slice(0, 64);
 }
 
-/** Parse CLI arguments for `mosetta init [dir] [--template <t>] [--ci github|gitlab|none] [--yes]`. */
+/** Parse CLI arguments for `mosetta init [dir] [--template <t>] [--site <url>] [--ci github|gitlab|none] [--yes]`. */
 export function parseInitArgs(args) {
   let dir;
   let template;
   let ci;
+  let site;
+  let cabinet;
+  let api;
   let yes = false;
   let overwrite = false;
   for (let i = 1; i < args.length; i += 1) {
@@ -46,13 +51,22 @@ export function parseInitArgs(args) {
     } else if (word === '--ci') {
       ci = args[i + 1]?.toLowerCase();
       i += 1;
+    } else if (word === '--site') {
+      site = args[i + 1];
+      i += 1;
+    } else if (word === '--cabinet') {
+      cabinet = args[i + 1];
+      i += 1;
+    } else if (word === '--api') {
+      api = args[i + 1];
+      i += 1;
     } else if (word === '--root') {
       i += 1;
     } else if (!word.startsWith('-') && dir === undefined) {
       dir = word;
     }
   }
-  return { dir, template, ci, yes, overwrite };
+  return { dir, template, ci, site, cabinet, api, yes, overwrite };
 }
 
 async function promptInitChoices({ defaultName, stdin, stdout, validatePackageName }) {
@@ -96,12 +110,34 @@ function deriveDefaultPackageName(dir, targetDir, validatePackageName) {
   return validatePackageName(dirBase).ok ? dirBase : sanitizePackageName(dirBase);
 }
 
+/**
+ * @param {{
+ *   dir?: string,
+ *   cwd?: string,
+ *   template?: string,
+ *   name?: string,
+ *   ci?: string,
+ *   site?: string,
+ *   cabinet?: string,
+ *   api?: string,
+ *   version?: string,
+ *   yes?: boolean,
+ *   overwrite?: boolean,
+ *   quiet?: boolean,
+ *   stdin?: NodeJS.ReadStream,
+ *   stdout?: NodeJS.WriteStream,
+ *   log?: (line: string) => void,
+ * }} [options]
+ */
 export async function initProject({
   dir,
   cwd = process.cwd(),
   template,
   name,
   ci,
+  site,
+  cabinet,
+  api,
   version,
   yes = false,
   overwrite = false,
@@ -111,6 +147,9 @@ export async function initProject({
   log = quiet ? silentLog : sectionLog('init'),
 } = {}) {
   const scaffold = await loadScaffold();
+  const parsedSite = typeof site === 'string' && site.trim()
+    ? (isSiteUrl(site) ? parseSiteTargetUrl(site) : { siteOrigin: null, subdomain: site.trim(), cabinet: cabinet ?? null, api: api ?? null })
+    : null;
   if (typeof dir === 'string' && !path.isAbsolute(dir)) {
     const resolved = path.resolve(cwd, dir);
     const relFromCwd = path.relative(path.resolve(cwd), resolved);
@@ -159,6 +198,20 @@ export async function initProject({
   });
   const result = new scaffold.ScaffoldWriter().write(targetDir, files, { overwrite });
 
+  let linked = null;
+  if (parsedSite) {
+    linked = await linkPublishTarget({
+      root: targetDir,
+      target: 'default',
+      cabinet: cabinet ?? parsedSite.cabinet ?? undefined,
+      api: api ?? parsedSite.api ?? undefined,
+      site: parsedSite.subdomain,
+      ...(parsedSite.siteOrigin ? { siteUrl: parsedSite.siteOrigin } : {}),
+      force: true,
+      log,
+    });
+  }
+
   const ciTokenUrl = chosenCi !== 'none'
     ? scaffold.CiScaffold.buildTokenUrl({ provider: chosenCi, project: nameCheck.name })
     : null;
@@ -166,13 +219,16 @@ export async function initProject({
   // every step enters the project folder by an absolute path, so each line works on its own: in a
   // shell that keeps `cd` and in one that does not (an agent's), in any order
   const enter = relDir && relDir !== '.' ? `cd "${targetDir.replaceAll('"', '\\"')}" && ` : '';
+  const devStep = parsedSite?.siteOrigin
+    ? `${enter}npx mosetta dev --open  # opens a safe local twin of ${parsedSite.siteOrigin} with local > remote palette override (pass --sandbox for offline sandbox)`
+    : `${enter}npx mosetta dev --open  # opens the offline palette sandbox at http://localhost:3000; blocks until Ctrl+C`;
   const steps = [
     `${enter}pnpm install  # or: npm install`,
     `${enter}pnpm test  # starter tests: Vitest + @mosetta/testing`,
     `${enter}npx mosetta build  # typecheck, then build into dist/`,
     `${enter}npx mosetta add tile pricingCard --server  # a new tile and its starter test`,
     `${enter}pnpm test && npx mosetta build`,
-    `${enter}npx mosetta dev --open  # opens the offline palette sandbox at http://localhost:3000; blocks until Ctrl+C`,
+    devStep,
     `${enter}npx mosetta login && npx mosetta push --draft`,
     ...(chosenCi === 'none'
       ? [`${enter}npx mosetta ci init github  # or gitlab`]
@@ -181,13 +237,14 @@ export async function initProject({
   const lead = enter
     ? 'Next steps — each line enters the project folder itself:'
     : 'Next steps (you are already in the project folder):';
-  log(`Created ${result.created.length} file(s) in ${targetDir} (template: ${chosenTemplate}, package: ${nameCheck.name}${chosenCi !== 'none' ? `, ci: ${chosenCi}` : ''}).\n\n${lead}\n${steps.map((step) => `  ${step}`).join('\n')}`);
+  log(`Created ${result.created.length} file(s) in ${targetDir} (template: ${chosenTemplate}, package: ${nameCheck.name}${chosenCi !== 'none' ? `, ci: ${chosenCi}` : ''}${parsedSite?.siteOrigin ? `, site: ${parsedSite.siteOrigin}` : ''}).\n\n${lead}\n${steps.map((step) => `  ${step}`).join('\n')}`);
 
   return {
     dir: targetDir,
     name: nameCheck.name,
     template: chosenTemplate,
     ...(chosenCi !== 'none' ? { ci: chosenCi } : {}),
+    ...(linked ? { linked } : {}),
     created: result.created,
     absolutePaths: result.absolutePaths,
   };

@@ -37,6 +37,8 @@ import {
   SITE_IMPORT_PATH,
 } from './sitePortabilityHttp';
 import type { ISitePortabilityHere } from './sitePortabilityHttp';
+import { DEV_TWIN_CODE_PREFIX, DEV_TWIN_PATH, handleDevTwin } from './devTwinHttp';
+import type { IDevTwinHere } from './devTwinHttp';
 import { DISTRIBUTIONS_PATH, handlePalettesSwitch } from './palettesSwitch';
 import type { IPalettesHere } from './palettesSwitch';
 import type { IProvisioning } from './provisioning';
@@ -113,6 +115,8 @@ export interface IProjectConfig extends IHostConfig {
   readonly paletteServerVersions?: IPaletteServerVersionsHere | null;
   /** portable single-site .tar.gz export/import port; absent — returns 501 */
   readonly sitePortability?: ISitePortabilityHere | null;
+  /** read-only local dev-twin descriptor and private palette code reader; absent — returns 501 */
+  readonly devTwin?: IDevTwinHere | null;
   /** custom domains attached to this project; absent — returns 501 */
   readonly domains?: IProjectDomainsHere | null;
   /** the project's people and roles, managed from its site; absent — no list of them here */
@@ -153,6 +157,10 @@ const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
   [PALETTE_SERVER_VERSIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteServerVersions(request, config.paletteServerVersions, ownsHere(config, session.sub) || mayHere(config, session.sub, 'palettes.manage'))),
   [SITE_EXPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteExport(request, config.sitePortability, ownsHere(config, session.sub))),
   [SITE_IMPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteImport(request, config.sitePortability, ownsHere(config, session.sub))),
+  [DEV_TWIN_PATH]: (request, config) => editorsOnly(request, config, (session) => handleDevTwin(request, config.devTwin, {
+    owner: ownsHere(config, session.sub),
+    canManageSecrets: mayHere(config, session.sub, 'secrets.manage'),
+  })),
   [DOMAINS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectDomains(request, config.domains, {
     owner: ownsHere(config, session.sub),
     canManage: mayHere(config, session.sub, MANAGE_DOMAINS_PERMISSION),
@@ -172,6 +180,7 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
   }),
   needsEditors: (pathname) => pathname in EXACT_PLATFORM_ROUTES
     || pathname === '/__mosetta__/invitations'
+    || pathname.startsWith(DEV_TWIN_CODE_PREFIX)
     || (pathname.startsWith(`${FORGE_PREFIX}/`) && !pathname.startsWith(`${FORGE_PREFIX}/assets/`)),
   async serve(request, config) {
     const { pathname } = new URL(request.url);
@@ -187,6 +196,12 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     }
     if (pathname.startsWith(`${FORGE_PREFIX}/`)) {
       return editorsOnly(request, config, (session) => handleForgeProxy(request, config, mayHere(config, session.sub, 'code.edit')));
+    }
+    if (pathname.startsWith(DEV_TWIN_CODE_PREFIX)) {
+      return editorsOnly(request, config, (session) => handleDevTwin(request, config.devTwin, {
+        owner: ownsHere(config, session.sub),
+        canManageSecrets: mayHere(config, session.sub, 'secrets.manage'),
+      }));
     }
     const exact = EXACT_PLATFORM_ROUTES[pathname];
     if (exact) return exact(request, config);
