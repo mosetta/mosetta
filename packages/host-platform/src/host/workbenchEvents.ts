@@ -20,7 +20,7 @@ export const hostWorkbenchActionPhase = TelemetrySchemaValidator.defineEvent({
     groupedChecks: { type: 'number', description: 'Index versions confirmed together by the primary store.' },
     notModified: { type: 'number', description: 'Catalogue index responses with HTTP 304.' },
     connection: { type: 'string', description: 'Registry connection mode for this operation.' },
-    offsetMs: { type: 'number', description: 'Milliseconds from action start. Absent for duration-only runner measurements.' },
+    offsetMs: { type: 'number', description: 'Milliseconds from action start to the start of this phase.' },
   },
 });
 

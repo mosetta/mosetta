@@ -20,6 +20,28 @@ import { TraceIdGenerator } from './uuidv7';
 /** Standard HTTP header carrying the distributed UUIDv7 trace ID across server/action hops. */
 export const TRACE_ID_HEADER = 'x-mosetta-trace-id';
 
+const TRACE_OFFSET_STEPS = new Set([
+  'route.matched',
+  'ssr.render',
+  'ssr.degraded',
+  'action.call',
+  'action.ok',
+  'action.error',
+]);
+const MAX_HOP_OFFSET_MS = 300_000;
+
+function roundMs(value: number): number {
+  return Math.max(0, Math.round(value * 100) / 100);
+}
+
+function resolveBaseOffsetMs(incomingTraceId: string | undefined, traceId: string, nowMs: number): number {
+  if (!incomingTraceId?.trim()) return 0;
+  const originMs = TraceIdGenerator.traceTimestampMs(traceId);
+  if (originMs === null) return 0;
+  const delta = nowMs - originMs;
+  return delta >= 0 && delta <= MAX_HOP_OFFSET_MS ? delta : 0;
+}
+
 export type TTelemetryLogArgs = [
   level: TTelemetryLevel,
   message: string,
@@ -165,6 +187,8 @@ export class RequestTrace {
 
   readonly startedAt: number;
 
+  private readonly baseOffsetMs: number;
+
   private context: ITelemetryContext;
 
   private readonly events: ITelemetryEvent[] = [];
@@ -174,6 +198,7 @@ export class RequestTrace {
   constructor(initial: ITelemetryContext = {}, nowMs: number = Date.now()) {
     this.startedAt = nowMs;
     this.traceId = initial.traceId && initial.traceId.trim() ? initial.traceId.trim() : TraceIdGenerator.newTraceId(nowMs);
+    this.baseOffsetMs = resolveBaseOffsetMs(initial.traceId, this.traceId, nowMs);
     this.context = { ...initial, traceId: this.traceId };
   }
 
@@ -189,13 +214,20 @@ export class RequestTrace {
   /** Record a pipeline step (e.g. request.start, request.passed, route.matched, ssr.render). */
   step(name: string, stage: TTelemetryStage, extra: Omit<ITelemetryEventInput, 'name' | 'stage'> = {}): void {
     const now = Date.now();
+    const elapsed = Math.max(0, now - this.startedAt);
+    const durationMs = extra.durationMs ?? elapsed;
+    const needsOffset = extra.attrs?.offsetMs === undefined && TRACE_OFFSET_STEPS.has(name);
+    const offsetMs = extra.durationMs === undefined
+      ? this.baseOffsetMs
+      : roundMs(this.baseOffsetMs + Math.max(0, elapsed - durationMs));
     const ev = TelemetrySanitizer.normalizeEvent(
       {
         ...extra,
         name,
         stage,
         kind: extra.kind ?? 'event',
-        durationMs: extra.durationMs ?? (now - this.startedAt),
+        durationMs,
+        ...(needsOffset ? { attrs: { ...extra.attrs, offsetMs } } : {}),
       },
       this.context,
       now,
@@ -207,21 +239,30 @@ export class RequestTrace {
   error(...args: TRequestTraceErrorArgs): void {
     const [name, stage, err, attrs, statusCode = 500] = args;
     const now = Date.now();
+    const stepAttrs = attrs?.offsetMs === undefined ? { ...attrs, offsetMs: this.baseOffsetMs } : attrs;
     const input = buildErrorEventInput(err, this.context, {
       name,
       stage,
       statusCode,
-      durationMs: now - this.startedAt,
-      attrs,
+      durationMs: Math.max(0, now - this.startedAt),
+      attrs: stepAttrs,
     });
     const ev = TelemetrySanitizer.normalizeEvent(input, this.context, now);
     if (ev) this.events.push(ev);
   }
 
+  private withPhaseOffset(ev: ITelemetryEvent): ITelemetryEvent {
+    if (ev.name !== 'action.phase' || ev.attrs.offsetMs !== undefined) return ev;
+    const endMs = Date.parse(ev.ts);
+    const elapsed = Math.max(0, (Number.isFinite(endMs) ? endMs : Date.now()) - this.startedAt);
+    const offsetMs = roundMs(this.baseOffsetMs + Math.max(0, elapsed - ev.durationMs));
+    return { ...ev, attrs: TelemetrySanitizer.sanitizeAttrs({ ...ev.attrs, offsetMs }) };
+  }
+
   /** Obtain an ITelemetry handle bound to this request envelope (e.g. for server actions or SSR). */
   handle(subContext: ITelemetryContext = {}): ITelemetry {
     return new TelemetryHandle((ev) => {
-      if (this.events.length < 256) this.events.push(ev);
+      if (this.events.length < 256) this.events.push(this.withPhaseOffset(ev));
     }, mergeContext(this.context, subContext));
   }
 

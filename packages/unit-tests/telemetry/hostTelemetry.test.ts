@@ -6,7 +6,7 @@ import { TelemetryTokenService } from '@mosetta/telemetry-core/token';
 import { TELEMETRY_BEACON_PATH, hostCapabilitiesOf, hostNeedsEditors, readSourceMap, createProjectMapReader } from '../../host-platform/src/host';
 import type { IHostConfig } from '../../host-platform/src/host';
 import { tryCommandDoor } from '../../host-platform/src/host/hostDoors';
-import { startHostRequestTrace } from '../../host-platform/src/host/hostTelemetry';
+import { runnerPhases, startHostRequestTrace } from '../../host-platform/src/host/hostTelemetry';
 import { finishRunnerResponse } from '../../host-platform/src/host/hostActionTelemetry';
 import { applyGateTelemetry } from '../../server/src/factory/gateTelemetry';
 import { fetchPaletteService, paletteDatabaseId } from '../../host-platform/src/host/paletteService';
@@ -69,13 +69,50 @@ describe('first-party telemetry', () => {
     const response = finishRunnerResponse(answer, session, { shared: false });
     expect(await response.text()).toBe('ok');
     expect(events.filter(event => event.name === 'runner.phase')).toMatchObject([
-      { projectId, stage, traceId: session.trace?.traceId, attrs: { phase: 'admission' }, durationMs: 7 },
-      { projectId, stage, traceId: session.trace?.traceId, attrs: { phase: 'render' }, durationMs: 81 },
+      { projectId, stage, traceId: session.trace?.traceId, attrs: { phase: 'admission', offsetMs: expect.any(Number) }, durationMs: 7 },
+      { projectId, stage, traceId: session.trace?.traceId, attrs: { phase: 'render', offsetMs: expect.any(Number) }, durationMs: 81 },
     ]);
     for (const name of ['request.end', isAction ? 'action.call' : 'ssr.render']) {
       expect(events.filter(event => event.name === name)).toHaveLength(1);
     }
+    expect(events.find(event => event.name === (isAction ? 'action.call' : 'ssr.render'))?.attrs.offsetMs).toBe(0);
     expect(JSON.stringify(events)).not.toMatch(/private-query|private-detail/);
+  });
+
+  it('reconstructs runner.phase offsets across parallel, nested route and aligned render stages', () => {
+    const ssrResponse = new Response('ok', {
+      headers: {
+        'server-timing': 'epoch;dur=3, generation;dur=5, icon;dur=1, cache;dur=1, catalog;dur=2, compose;dur=4, route;dur=12, render;dur=65',
+      },
+    });
+    const ssrRecorded: Array<[string, number, number]> = [];
+    runnerPhases(ssrResponse, (name, durationMs, offsetMs) => {
+      ssrRecorded.push([name, durationMs, offsetMs]);
+    }, { runnerStartOffsetMs: 4, runnerEndOffsetMs: 90 });
+    expect(ssrRecorded).toEqual([
+      ['epoch', 3, 4],
+      ['generation', 5, 4],
+      ['icon', 1, 9],
+      ['cache', 1, 10],
+      ['catalog', 2, 11],
+      ['compose', 4, 13],
+      ['route', 12, 11],
+      ['render', 65, 25],
+    ]);
+
+    const actionResponse = new Response('ok', {
+      headers: { 'server-timing': 'epoch;dur=2, catalog;dur=4, admission;dur=6, render;dur=30' },
+    });
+    const actionRecorded: Array<[string, number, number]> = [];
+    runnerPhases(actionResponse, (name, durationMs, offsetMs) => {
+      actionRecorded.push([name, durationMs, offsetMs]);
+    }, { runnerStartOffsetMs: 3, runnerEndOffsetMs: 50 });
+    expect(actionRecorded).toEqual([
+      ['epoch', 2, 3],
+      ['catalog', 4, 5],
+      ['admission', 6, 9],
+      ['render', 30, 20],
+    ]);
   });
 
   it('does not record phases for other content types, oversized timings or absent sinks', async () => {

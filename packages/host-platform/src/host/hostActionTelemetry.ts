@@ -44,11 +44,28 @@ function trackedAction(request: Request): { moduleId: string; actionName: string
   return TRACKED_ACTIONS.get(`${tile.pkg}/${tile.tile}`)?.has(actionName) ? { moduleId, actionName } : null;
 }
 
+function editorPhaseOffset(event: { readonly ts?: string; readonly durationMs: number; readonly attrs?: Record<string, unknown> }, startedAt: number, now: number): number {
+  const rawOffset = event.attrs?.offsetMs;
+  if (typeof rawOffset === 'number' && Number.isFinite(rawOffset) && rawOffset >= 0) return rawOffset;
+  const parsed = typeof event.ts === 'string' ? Date.parse(event.ts) : Number.NaN;
+  const endMs = Number.isFinite(parsed) ? parsed : now;
+  return Math.max(0, Math.round((Math.max(0, endMs - startedAt) - event.durationMs) * 100) / 100);
+}
+
+function isValidEditorListPhase(event: { readonly name: string; readonly durationMs: number; readonly attrs?: Record<string, unknown> }, seen: ReadonlySet<string>): string | null {
+  const phase = event.attrs?.phase;
+  if (event.name !== 'workbench.list.phase' || typeof phase !== 'string' || !LIST_PHASES.has(phase) || seen.has(phase)) return null;
+  if (!Number.isFinite(event.durationMs) || event.durationMs < 0 || event.durationMs > 3_600_000) return null;
+  return phase;
+}
+
 /** Request-local host trace. Only a routed action admitted with a real caller can publish it. */
 export class HostActionTrace {
   private readonly trace: RequestTrace;
 
   private admitted = false;
+
+  private runnerStartedAt: number | undefined;
 
   readonly factoryTelemetry?: IFactoryTelemetry;
 
@@ -72,12 +89,12 @@ export class HostActionTrace {
         projectId: context.projectId,
         emitEvents: (events) => {
           if (!this.admitted) return;
+          const now = Date.now();
           for (const event of events) {
-            const phase = event.attrs?.phase;
-            if (event.name !== 'workbench.list.phase' || typeof phase !== 'string' || !LIST_PHASES.has(phase)
-              || seen.has(phase) || !Number.isFinite(event.durationMs) || event.durationMs < 0 || event.durationMs > 3_600_000) continue;
+            const phase = isValidEditorListPhase(event, seen);
+            if (!phase) continue;
             seen.add(phase);
-            this.recordPhase(`editor.${phase}`, event.durationMs);
+            this.recordPhase(`editor.${phase}`, event.durationMs, editorPhaseOffset(event, this.trace.startedAt, now));
           }
         },
       };
@@ -119,6 +136,10 @@ export class HostActionTrace {
     }, { durationMs });
   }
 
+  markRunnerStart(): void {
+    if (this.runnerStartedAt === undefined) this.runnerStartedAt = Date.now();
+  }
+
   finish(response: Response, waitUntil?: (work: Promise<unknown>) => void): Response {
     if (!this.admitted) {
       // The factory adds the grant's ID even when the routed caller was anonymous.
@@ -130,9 +151,14 @@ export class HostActionTrace {
     }
     if (response.status === 401 || response.status === 403) return response;
     try {
-      runnerPhases(response, (phase, durationMs) => this.recordPhase(`runner.${phase}`, durationMs));
+      const now = Date.now();
+      const bounds = {
+        runnerStartOffsetMs: this.runnerStartedAt !== undefined ? Math.max(0, this.runnerStartedAt - this.trace.startedAt) : 0,
+        runnerEndOffsetMs: Math.max(0, now - this.trace.startedAt),
+      };
+      runnerPhases(response, (phase, durationMs, offsetMs) => this.recordPhase(`runner.${phase}`, durationMs, offsetMs), bounds);
       this.trace.handle().emit(hostWorkbenchActionEnd, { actionName: this.action.actionName }, {
-        durationMs: Math.max(0, Date.now() - this.trace.startedAt), statusCode: response.status,
+        durationMs: Math.max(0, now - this.trace.startedAt), statusCode: response.status,
       });
       this.trace.finish(this.telemetry.sink);
       const flushed = flushHostTrace(this.telemetry.sink)?.catch(() => undefined);

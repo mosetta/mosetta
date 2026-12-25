@@ -9,19 +9,96 @@ import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
 export const TELEMETRY_BEACON_PATH = '/__mosetta__/t';
 
 const RUNNER_PHASES = new Set(['epoch', 'generation', 'icon', 'block', 'catalog', 'route', 'compose', 'render', 'admission', 'cache']);
+const PRE_ROUTE_PHASES = ['icon', 'cache'] as const;
+const INNER_ROUTE_PHASES = ['catalog', 'block', 'compose', 'admission'] as const;
+
+export interface IRunnerTimingBounds {
+  readonly runnerStartOffsetMs?: number;
+  readonly runnerEndOffsetMs?: number;
+}
+
+function placeSequentialPhases(
+  names: readonly string[],
+  durations: ReadonlyMap<string, number>,
+  state: { readonly offsets: Map<string, number>; cursor: number; readonly maxEnd?: number },
+): void {
+  for (const name of names) {
+    const dur = durations.get(name);
+    if (dur === undefined) continue;
+    const offset = state.maxEnd !== undefined ? Math.min(state.cursor, Math.max(0, state.maxEnd - dur)) : state.cursor;
+    state.offsets.set(name, offset);
+    state.cursor += dur;
+  }
+}
+
+function computeRunnerPhaseOffsets(
+  durations: ReadonlyMap<string, number>,
+  bounds: IRunnerTimingBounds = {},
+): ReadonlyMap<string, number> {
+  const offsets = new Map<string, number>();
+  const start = Math.max(0, bounds.runnerStartOffsetMs ?? 0);
+  const epochDur = durations.get('epoch');
+  const genDur = durations.get('generation');
+  if (epochDur !== undefined) offsets.set('epoch', start);
+  if (genDur !== undefined) offsets.set('generation', start);
+  const state = { offsets, cursor: start + Math.max(epochDur ?? 0, genDur ?? 0) };
+  placeSequentialPhases(PRE_ROUTE_PHASES, durations, state);
+
+  const routeDur = durations.get('route');
+  if (routeDur !== undefined) {
+    offsets.set('route', state.cursor);
+    placeSequentialPhases(INNER_ROUTE_PHASES, durations, { offsets, cursor: state.cursor, maxEnd: state.cursor + routeDur });
+    state.cursor += routeDur;
+  } else {
+    placeSequentialPhases(INNER_ROUTE_PHASES, durations, state);
+  }
+
+  const renderDur = durations.get('render');
+  if (renderDur !== undefined) {
+    const end = bounds.runnerEndOffsetMs;
+    offsets.set('render', end !== undefined && end >= state.cursor + renderDur ? Math.max(state.cursor, end - renderDur) : state.cursor);
+  }
+  return offsets;
+}
 
 /** Only known numeric timings. Never forward descriptions or arbitrary response headers. */
-export function runnerPhases(response: Response, record: (name: string, durationMs: number) => void): void {
+export function runnerPhases(
+  response: Response,
+  record: (name: string, durationMs: number, offsetMs: number) => void,
+  bounds: IRunnerTimingBounds = {},
+): void {
   const header = response.headers.get('server-timing');
   if (!header || header.length > 4096) return;
-  const seen = new Set<string>();
+  const parsed: Array<{ readonly name: string; readonly duration: number }> = [];
+  const durations = new Map<string, number>();
   for (const match of header.matchAll(/(?:^|,)\s*([a-z]+);dur=(\d+)(?:;desc="[^"]*")?(?=,|$)/g)) {
     const name = match[1];
     const duration = Number(match[2]);
-    if (!RUNNER_PHASES.has(name) || seen.has(name) || !Number.isSafeInteger(duration)) continue;
-    seen.add(name);
-    record(name, duration);
+    if (!RUNNER_PHASES.has(name) || durations.has(name) || !Number.isSafeInteger(duration)) continue;
+    durations.set(name, duration);
+    parsed.push({ name, duration });
   }
+  if (parsed.length === 0) return;
+  const offsets = computeRunnerPhaseOffsets(durations, bounds);
+  for (const { name, duration } of parsed) {
+    record(name, duration, offsets.get(name) ?? 0);
+  }
+}
+
+function recordRunnerResponsePhases(
+  trace: RequestTrace,
+  response: Response | undefined,
+  options: { readonly isAction?: boolean; readonly runnerStartedAt?: number },
+): void {
+  if (!response || (!options.isAction && !response.headers.get('content-type')?.includes('text/html'))) return;
+  const now = Date.now();
+  const bounds: IRunnerTimingBounds = {
+    runnerStartOffsetMs: options.runnerStartedAt !== undefined ? Math.max(0, options.runnerStartedAt - trace.startedAt) : 0,
+    runnerEndOffsetMs: Math.max(0, now - trace.startedAt),
+  };
+  runnerPhases(response, (phase, durationMs, offsetMs) => {
+    trace.step('runner.phase', options.isAction ? 'action' : 'ssr', { durationMs, attrs: { phase, offsetMs } });
+  }, bounds);
 }
 
 const WORKER_DECISIONS = new Set([
@@ -42,6 +119,7 @@ export interface ITelemetryEnv {
 export interface IHostRequestTraceSession {
   readonly trace: RequestTrace | null;
   readonly factoryTelemetry: IFactoryTelemetry | undefined;
+  markRunnerStart?(): void;
   finish(statusCode: number, response?: Response): void;
 }
 
@@ -151,16 +229,16 @@ export async function startHostRequestTrace(
     } : {}),
   };
 
+  let runnerStartedAt: number | undefined;
   return {
     trace,
     factoryTelemetry,
+    markRunnerStart: (): void => {
+      if (runnerStartedAt === undefined) runnerStartedAt = Date.now();
+    },
     finish: (statusCode: number, response?: Response): void => publish(() => {
-      if (response && (options.isAction || response.headers.get('content-type')?.includes('text/html'))) {
-        // request.end is elapsed wall time. Individual runner phases can overlap.
-        runnerPhases(response, (phase, durationMs) => {
-          trace.step('runner.phase', options.isAction ? 'action' : 'ssr', { durationMs, attrs: { phase } });
-        });
-      }
+      // request.end is elapsed wall time. Individual runner phases can overlap.
+      recordRunnerResponsePhases(trace, response, { isAction: options.isAction, runnerStartedAt });
       trace.finish(telemetryHost.sink, statusCode);
     }),
   };
