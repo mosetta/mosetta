@@ -205,14 +205,18 @@ async function serveThroughRunner(
   const inward = prepareRunnerInward(admitted.request, config, { hasPreview: Boolean(heldPreview), lookKey: look.key });
   const dbGrant = config.projectId ? config.databaseGrant?.(config.projectId, ctx) : undefined;
   const actionExecution = actionTrace ? createHostExecution(config, actionTrace) : execution;
-  const invokeRunner = (targetRequest: Request): Promise<Response> => runner.fetch(
-    targetRequest, {
-      VARIANT_SECRET: config.sessionSecret ?? undefined,
-      variantSubject: async () => (await config.identity?.caller())?.person.id,
-    }, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
-    secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution,
-    actionTrace?.factoryTelemetry ?? workbenchTrace?.factoryTelemetry ?? traceSession.factoryTelemetry,
-  );
+  const invokeRunner = (targetRequest: Request): Promise<Response> => {
+    traceSession.markRunnerStart?.();
+    actionTrace?.markRunnerStart();
+    return runner.fetch(
+      targetRequest, {
+        VARIANT_SECRET: config.sessionSecret ?? undefined,
+        variantSubject: async () => (await config.identity?.caller())?.person.id,
+      }, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
+      secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution,
+      actionTrace?.factoryTelemetry ?? workbenchTrace?.factoryTelemetry ?? traceSession.factoryTelemetry,
+    );
+  };
   if (isExtensionPointRequest(request, url)) {
     const extResponse = await handleExtensionPointHttp({ request: inward, config, invoke: invokeRunner });
     const answered = finishRunnerResponse(extResponse, traceSession, { actionTrace, workbenchTrace, waitUntil, shared: previewToken !== null });

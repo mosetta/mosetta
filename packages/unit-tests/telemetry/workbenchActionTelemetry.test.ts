@@ -145,13 +145,13 @@ describe('protected server-action telemetry through the host and sink', () => {
     expect(new Set(events.map((event) => event.traceId))).toEqual(new Set([trace]));
     expect(events).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: tracePrefix + 'phase', attrs: expect.objectContaining({ phase: 'admission.identity', offsetMs: expect.any(Number) }) }),
-      expect.objectContaining({ name: tracePrefix + 'phase', attrs: expect.objectContaining({ phase: 'runner.render' }), durationMs: 431 }),
+      expect.objectContaining({ name: tracePrefix + 'phase', attrs: expect.objectContaining({ phase: 'runner.render', offsetMs: expect.any(Number) }), durationMs: 431 }),
     ]));
     expect(events.some((event) => event.attrs.phase === 'runner.other')).toBe(false);
     expect(held.traces).toEqual([{ traceId: trace, startedAt: expect.any(Number), host: 'acme.mosetta.app' }]);
     expect(events.filter(e => String(e.attrs.phase).startsWith('editor.')).map(e => [e.attrs, e.durationMs])).toEqual([
-      [{ actionName: 'listPages', phase: 'editor.read' }, 4.5],
-      [{ actionName: 'listPages', phase: 'editor.filter' }, 3],
+      [{ actionName: 'listPages', phase: 'editor.read', offsetMs: expect.any(Number) }, 4.5],
+      [{ actionName: 'listPages', phase: 'editor.filter', offsetMs: expect.any(Number) }, 3],
     ]);
     expect(events.every(e => e.name.startsWith(tracePrefix))).toBe(true);
     expect(JSON.stringify(events)).not.toMatch(/request-(body|query)-marker|timing-description-marker|octocat|mosetta-session|editor-secret|spoofed/);

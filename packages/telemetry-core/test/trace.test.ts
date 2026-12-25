@@ -108,10 +108,37 @@ describe('@mosetta/telemetry-core', () => {
     trace.finish({ emit: (batch) => emitted.push(...batch.map(({ name, attrs }) => ({ name, attrs }))) }, 200);
     expect(emitted).toEqual([
       { name: 'request.start', attrs: { ...scope, method: 'GET' } },
-      { name: 'ssr.render', attrs: scope },
+      { name: 'ssr.render', attrs: { ...scope, offsetMs: 0 } },
       { name: 'exposure', attrs: { ...scope, experiments: '{"@mosetta/experiments:pricing_split":"A"}', branch: 'B' } },
       { name: 'tile.custom', attrs: { ...scope, cta: 'buy' } },
       { name: 'request.end', attrs: scope },
+    ]);
+  });
+
+  it('stamps offsetMs on ssr, action, error and custom action.phase events including cross-hop UUIDv7 offsets', () => {
+    const t0 = Date.now() - 200;
+    const rootTraceId = TraceIdGenerator.newTraceId(t0);
+    const hopStart = t0 + 40;
+    const hopTrace = new RequestTrace({ projectId: 'proj-1', traceId: rootTraceId, stage: 'action' }, hopStart);
+    const handle = hopTrace.handle({ stage: 'action' });
+    handle.event('action.phase', { phase: 'catalog.read' }, { durationMs: 12, ts: new Date(hopStart + 30).toISOString() });
+    handle.event('action.phase', { phase: 'explicit', offsetMs: 9 }, { durationMs: 5, ts: new Date(hopStart + 30).toISOString() });
+    hopTrace.step('action.ok', 'action', { statusCode: 200, attrs: { actionName: 'read' } });
+    hopTrace.error('action.error', 'action', new Error('boom'), { actionName: 'read' }, 500);
+
+    const events = hopTrace.toEvents();
+    expect(events.find(e => e.name === 'action.phase' && e.attrs.phase === 'catalog.read')?.attrs.offsetMs).toBe(58);
+    expect(events.find(e => e.name === 'action.phase' && e.attrs.phase === 'explicit')?.attrs.offsetMs).toBe(9);
+    expect(events.find(e => e.name === 'action.ok')?.attrs.offsetMs).toBe(40);
+    expect(events.find(e => e.name === 'action.error')?.attrs.offsetMs).toBe(40);
+
+    // Synthetic/ancient UUIDv7 falls back safely to 0-based offsets.
+    const skewed = new RequestTrace({ projectId: 'proj-1', traceId: '01950000-0000-7000-8000-000000000044', stage: 'edge' });
+    skewed.step('ssr.degraded', 'ssr', { statusCode: 200 });
+    skewed.step('action.call', 'action', { statusCode: 200 });
+    expect(skewed.toEvents().map(e => [e.name, e.attrs.offsetMs])).toEqual([
+      ['ssr.degraded', 0],
+      ['action.call', 0],
     ]);
   });
 });
