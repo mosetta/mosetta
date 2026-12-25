@@ -13,6 +13,7 @@ import {
   sameInstanceHostRecordOf,
   sameInstanceProjectsOriginOf,
 } from '../palettes/sameInstancePalette';
+import { canonicalPaletteOwnerOf } from '../palettes/systemPaletteOwners';
 import type { TTrustedServiceSources } from '../palettes/systemPaletteOwners';
 import { providersFor } from '../platform/provisioning';
 import type { IExternalTileHostsHere } from '../platform/externalTileHostsHttp';
@@ -21,35 +22,77 @@ import type { IPaletteExtensionsHere } from '../platform/paletteExtensionsHttp';
 import type { IPaletteServerVersionsHere } from '../platform/paletteServerVersionsHttp';
 import type { IPortablePlatformConfig } from './platformWiringConfig';
 
-const SAME_INSTANCE_PRIVATE_RE = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\/private\/(.+)$/;
-const RESTRICTED_PRIVATE_CATALOG_OWNERS = new Set(['platform', 'editor']);
+const SAME_INSTANCE_PRIVATE_RE = /^([^/]+)\/private\/(.*)$/i;
+const PUBLIC_SYSTEM_PALETTE_OWNERS: ReadonlySet<string> = new Set([
+  'media',
+  'experiments',
+  'telemetry',
+  'forge',
+  'ui-kit',
+  'blog-kit',
+  'i18n-kit',
+]);
+const BLOCKED_PRIVATE_CATALOG_OWNERS: ReadonlySet<string> = new Set([
+  'platform',
+  'editor',
+  'api',
+  'landing',
+  'docs',
+  'assistant',
+]);
 
-function sameInstancePrivateFetchOf(
-  codeBase: string,
-  storeTemplate: readonly unknown[] | undefined,
-  baseFetch: typeof fetch | undefined,
-): typeof fetch | undefined {
-  if (!storeTemplate || !codeBase.startsWith('https://')) return baseFetch;
+function hasPrivatePathSegment(pathname: string): boolean {
+  return pathname.split('/').some((segment) => segment.toLowerCase() === 'private');
+}
+
+function allowedPrivateCatalogOwnersOf(trustedServiceSources?: TTrustedServiceSources): ReadonlySet<string> {
+  if (!trustedServiceSources) return PUBLIC_SYSTEM_PALETTE_OWNERS;
+  const allowed = new Set(PUBLIC_SYSTEM_PALETTE_OWNERS);
+  for (const [palette, sources] of trustedServiceSources) {
+    const canonical = canonicalPaletteOwnerOf(palette);
+    if (!canonical || !PUBLIC_SYSTEM_PALETTE_OWNERS.has(canonical)) continue;
+    for (const source of sources) {
+      if (!source || source === 'host' || source.startsWith('ext/') || BLOCKED_PRIVATE_CATALOG_OWNERS.has(source)) continue;
+      allowed.add(source);
+    }
+  }
+  return allowed;
+}
+
+function isUnsafePrivateKey(key: string): boolean {
+  return !key || key.includes('..') || key.startsWith('/') || key.includes('\\') || /%2e|%2f/i.test(key);
+}
+
+function sameInstancePrivateFetchOf(input: {
+  readonly codeBase: string;
+  readonly storeTemplate?: readonly unknown[];
+  readonly baseFetch?: typeof fetch;
+  readonly trustedServiceSources?: TTrustedServiceSources;
+}): typeof fetch | undefined {
+  const { codeBase, storeTemplate, baseFetch, trustedServiceSources } = input;
+  if (!codeBase.startsWith('https://')) return baseFetch;
   const parsedBase = new URL(codeBase.endsWith('/') ? codeBase : `${codeBase}/`);
   if (!parsedBase.pathname.startsWith('/projects/')) return baseFetch;
   const projectsOrigin = new URL('/projects/', parsedBase).href;
+  const allowedOwners = allowedPrivateCatalogOwnersOf(trustedServiceSources);
   const fallback = (baseFetch ?? fetch).bind(globalThis);
-  return (input, init) => {
-    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (!rawUrl.startsWith(projectsOrigin)) return fallback(input, init);
+  return (req, init) => {
+    const rawUrl = typeof req === 'string' ? req : req instanceof URL ? req.href : req.url;
+    if (!rawUrl.startsWith(projectsOrigin)) return fallback(req, init);
     const match = SAME_INSTANCE_PRIVATE_RE.exec(rawUrl.slice(projectsOrigin.length));
-    if (!match) return fallback(input, init);
+    if (!match) return fallback(req, init);
     const [, owner, key] = match;
-    if (RESTRICTED_PRIVATE_CATALOG_OWNERS.has(owner) || key.includes('..') || key.startsWith('/') || /%2e/i.test(key)) {
-      return Promise.resolve(new Response(null, { status: 404 }));
+    if (!allowedOwners.has(owner) || isUnsafePrivateKey(key)) {
+      return Promise.resolve(new Response(null, { status: 403 }));
     }
+    if (!storeTemplate) return fallback(req, init);
     const probe: IProjectRecord = {
       id: `private-catalog-${owner}`, subdomain: owner, namespace: owner, status: 'active', mode: 'shared',
       storage: { bucket: null, prefix: `projects/${owner}/` }, palettes: [owner], paletteOwners: { [owner]: owner },
       servedPalettes: [], disabledDistributions: [], publicOrigin: null, createdAt: '', ready: true,
     };
     const privateStore = providersFor(storeTemplate, probe).find((p) => p.store === 'private-code' && p.source === owner);
-    return privateStore ? new ConnectorHandle(privateStore, fallback).get(key) : fallback(input, init);
+    return privateStore ? new ConnectorHandle(privateStore, fallback).get(key) : fallback(req, init);
   };
 }
 
@@ -57,8 +100,9 @@ function trustedCatalogBasesOf(codeBase: string): Set<string> {
   const trustedBases = new Set([MOSETTA_RELEASE_CATALOG]);
   if (!codeBase.startsWith('https://')) return trustedBases;
   const normalizedBase = codeBase.endsWith('/') ? codeBase : `${codeBase}/`;
-  trustedBases.add(normalizedBase);
   const parsedBase = new URL(normalizedBase);
+  if (hasPrivatePathSegment(parsedBase.pathname)) return trustedBases;
+  trustedBases.add(normalizedBase);
   if (parsedBase.pathname.startsWith('/projects/')) {
     trustedBases.add(new URL('/projects/', parsedBase).href);
   }
@@ -156,7 +200,7 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
   const { providers, codeBase, catalogFetch, storeTemplate, trustedServiceSources } = input;
   const store = input.mirror ?? externalReadStore(providers, catalogFetch);
   const trustedBases = trustedCatalogBasesOf(codeBase);
-  const externalFetch = sameInstancePrivateFetchOf(codeBase, storeTemplate, catalogFetch);
+  const externalFetch = sameInstancePrivateFetchOf({ codeBase, storeTemplate, baseFetch: catalogFetch, trustedServiceSources });
   const existingOffers = installedPaletteOffersOf(providers.filter((provider) => !provider.source?.startsWith('ext/')), undefined, catalogFetch);
   const invalidateProject = () => platform.invalidatePublicProject?.(project.subdomain);
   const externalTileHosts: IExternalTileHostsHere = {

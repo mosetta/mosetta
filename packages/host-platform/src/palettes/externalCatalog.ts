@@ -208,7 +208,11 @@ export class ExternalCatalog {
   normalize(value: string): string {
     const normalized = ExternalTileHostPolicy.normalizeUrl(value);
     if (!normalized.ok) throw new ExternalCatalogError(normalized.message);
-    if (new URL(normalized.url).pathname.includes('%') || ![...this.trustedBases].some((base) => normalized.url.startsWith(base))) {
+    const { pathname } = new URL(normalized.url);
+    if (pathname.split('/').some((segment) => segment.toLowerCase() === 'private')) {
+      throw new ExternalCatalogError('Catalog URL must not target a private path');
+    }
+    if (pathname.includes('%') || ![...this.trustedBases].some((base) => normalized.url.startsWith(base))) {
       throw new ExternalCatalogError('Choose a catalog published by Mosetta on the platform code store or GitHub');
     }
     return normalized.url;

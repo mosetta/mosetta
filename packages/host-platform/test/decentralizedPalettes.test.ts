@@ -23,6 +23,7 @@ import {
 import { catalogDiscoveryForProject, handleCatalogDiscovery, WELL_KNOWN_CATALOG_PATH } from '../src/platform/catalogDiscovery';
 import { editorRecovery } from '../src/platform/editorRecovery';
 import { approvedForge, handleForgeAsset } from '../src/platform/forgeAssets';
+import { handleExternalTileHosts } from '../src/platform/externalTileHostsHttp';
 import type { IProjectConfig } from '../src/platform/project';
 import { projectPalettePorts } from '../src/wiring/platformWiringPalettes';
 import {
@@ -373,5 +374,136 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
     expect(doc.reference).toBe('@mosetta/editor@0.0.177/page');
     expect(doc.fallback).toBe('@mosetta/editor@0.0.177/hostFallback');
     expect(doc.children[0].reference).toBe('@mosetta/experiments@0.0.5/experiments');
+  });
+
+  it('enforces a strict allowlist in sameInstancePrivateFetchOf and blocks cross-tenant private-code exfiltration (PM-0129)', async () => {
+    const codeBase = 'https://code.mosetta.link/projects/platform/';
+    const storeTemplate = [
+      { name: 'palette-public', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.mosetta.link/projects/{subdomain}/' } },
+      { name: 'palette-private', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://private.internal/projects/{subdomain}/' } },
+    ];
+    const requestedUrls: string[] = [];
+    const privateObjects = new Map<string, string>([
+      ['https://private.internal/projects/experiments/@mosetta/experiments@0.0.5/manifest.json', JSON.stringify({
+        version: 1, pkg: '@mosetta/experiments', release: '0.0.5', entities: [],
+      })],
+      ['https://private.internal/projects/telemetry-eu/@mosetta/telemetry@0.1.3/manifest.json', JSON.stringify({
+        version: 1, pkg: '@mosetta/telemetry', release: '0.1.3', entities: [],
+      })],
+      ['https://private.internal/projects/victim/@victim/billing@1.0.0/manifest.json', JSON.stringify({
+        version: 1, pkg: '@victim/billing', release: '1.0.0',
+        entities: [{
+          id: '@victim/billing@1.0.0/billing/server',
+          integrity: 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          offers: { actions: [{ name: 'chargeInvoice', capabilities: [] }], handlers: [] },
+        }],
+      })],
+      ['https://private.internal/projects/api/index.json', JSON.stringify({
+        version: 1, palettes: { '@mosetta/api-internal': { latest: '1.0.0', versions: ['1.0.0'] } },
+      })],
+    ]);
+    const publicObjects = new Map<string, string>([
+      ['https://code.mosetta.link/projects/victim/index.json', JSON.stringify({
+        version: 1, palettes: { '@victim/billing': { latest: '1.0.0', versions: ['1.0.0'] } },
+      })],
+      ['https://code.mosetta.link/projects/victim/@victim/billing@1.0.0/manifest.json', JSON.stringify({
+        version: 1, pkg: '@victim/billing', release: '1.0.0',
+        entities: [{ id: '@victim/billing@1.0.0/billing/component', integrity: 'sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=' }],
+      })],
+      ['https://code.mosetta.link/projects/experiments/index.json', JSON.stringify({
+        version: 1, palettes: { '@mosetta/experiments': { latest: '0.0.5', versions: ['0.0.5'] } },
+      })],
+      ['https://code.mosetta.link/projects/experiments/@mosetta/experiments@0.0.5/manifest.json', JSON.stringify({
+        version: 1, pkg: '@mosetta/experiments', release: '0.0.5',
+        entities: [{ id: '@mosetta/experiments@0.0.5/exp/component', integrity: 'sha256-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=' }],
+      })],
+    ]);
+    const catalogFetch: typeof fetch = (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requestedUrls.push(url);
+      const hit = privateObjects.get(url) ?? publicObjects.get(url);
+      return Promise.resolve(hit ? new Response(hit, { status: 200 }) : new Response(null, { status: 404 }));
+    };
+    const trustedServiceSources = parseTrustedServiceSources(JSON.stringify({
+      '@mosetta/telemetry': ['telemetry-eu', 'api', 'platform', 'editor', 'landing', 'docs', 'assistant', 'host', 'ext/evil'],
+      '@mosetta/editor': ['editor-custom'],
+    }));
+    const ports = projectPalettePorts(
+      { registry: {} as IProjectRegistry },
+      project,
+      { providers: [], codeBase, catalogFetch, storeTemplate, trustedServiceSources },
+    );
+    const externalFetch = ports.externalTileHosts.fetchImpl!;
+
+    // Allowed public system palette projects and valid operator overrides read private-code cleanly.
+    expect((await externalFetch('https://code.mosetta.link/projects/experiments/private/@mosetta/experiments@0.0.5/manifest.json')).status).toBe(200);
+    expect((await externalFetch('https://code.mosetta.link/projects/telemetry-eu/private/@mosetta/telemetry@0.1.3/manifest.json')).status).toBe(200);
+
+    // Foreign user projects, internal/site system projects, and traversal paths are strictly rejected with 403 without hitting private-code.
+    requestedUrls.length = 0;
+    for (const blocked of [
+      'https://code.mosetta.link/projects/victim/private/@victim/billing@1.0.0/manifest.json',
+      'https://code.mosetta.link/projects/api/private/index.json',
+      'https://code.mosetta.link/projects/API/PRIVATE/index.json',
+      'https://code.mosetta.link/projects/platform/private/index.json',
+      'https://code.mosetta.link/projects/editor/private/index.json',
+      'https://code.mosetta.link/projects/editor-custom/private/index.json',
+      'https://code.mosetta.link/projects/landing/private/index.json',
+      'https://code.mosetta.link/projects/docs/private/index.json',
+      'https://code.mosetta.link/projects/assistant/private/index.json',
+      'https://code.mosetta.link/projects/experiments/private/../api/index.json',
+      'https://code.mosetta.link/projects/experiments/private/%2e%2e/api/index.json',
+      'https://code.mosetta.link/projects/experiments/private/',
+    ]) {
+      expect((await externalFetch(blocked)).status, blocked).toBe(403);
+    }
+    expect(requestedUrls).toEqual([]);
+
+    // End-to-end HTTP door: /projects/api/private/ catalog probe is blocked before any fetch.
+    const apiPrivateRes = await handleExternalTileHosts(
+      new Request('https://demo.mosetta.link/__mosetta__/distributions/external', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operation: 'catalog', url: 'https://code.mosetta.link/projects/api/private/' }),
+      }),
+      ports.externalTileHosts,
+      { manage: true, owner: false, publish: false },
+    );
+    expect(apiPrivateRes.status).toBe(422);
+    expect(requestedUrls).toEqual([]);
+
+    // End-to-end HTTP door: inspecting a foreign user project is rejected and never reads victim's private manifest.
+    const victimInspectRes = await handleExternalTileHosts(
+      new Request('https://demo.mosetta.link/__mosetta__/distributions/external', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operation: 'inspect', url: 'https://code.mosetta.link/projects/victim/', palette: '@victim/billing', version: '1.0.0' }),
+      }),
+      ports.externalTileHosts,
+      { manage: true, owner: false, publish: false },
+    );
+    expect(victimInspectRes.status).toBe(422);
+    expect(requestedUrls.some((url) => url.startsWith('https://private.internal/projects/victim/'))).toBe(false);
+
+    // End-to-end HTTP door: allowed public system palette inspects cleanly.
+    const allowedInspectRes = await handleExternalTileHosts(
+      new Request('https://demo.mosetta.link/__mosetta__/distributions/external', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operation: 'inspect', url: 'https://code.mosetta.link/projects/experiments/', palette: '@mosetta/experiments', version: '0.0.5' }),
+      }),
+      ports.externalTileHosts,
+      { manage: true, owner: false, publish: false },
+    );
+    expect(allowedInspectRes.status).toBe(200);
+
+    // trustedCatalogBasesOf never trusts a codeBase containing /private/.
+    const privateBasePorts = projectPalettePorts(
+      { registry: {} as IProjectRegistry },
+      project,
+      { providers: [], codeBase: 'https://code.mosetta.link/projects/api/private/' },
+    );
+    expect(privateBasePorts.externalTileHosts.trustedBases?.has('https://code.mosetta.link/projects/api/private/')).toBe(false);
+    expect(privateBasePorts.externalTileHosts.trustedBases?.has('https://code.mosetta.link/projects/')).toBe(false);
   });
 });
