@@ -17,7 +17,8 @@ import { canonicalPaletteOwnerOf } from '../palettes/systemPaletteOwners';
 import type { TTrustedServiceSources } from '../palettes/systemPaletteOwners';
 import { providersFor } from '../platform/provisioning';
 import type { IExternalTileHostsHere } from '../platform/externalTileHostsHttp';
-import type { IPaletteCapabilitiesHere } from '../platform/paletteCapabilitiesHttp';
+import { resolvePaletteHostGrants } from '../platform/paletteCapabilitiesHttp';
+import type { IPaletteCapabilitiesHere, IPaletteHostGrants } from '../platform/paletteCapabilitiesHttp';
 import type { IPaletteExtensionsHere } from '../platform/paletteExtensionsHttp';
 import type { IPaletteServerVersionsHere } from '../platform/paletteServerVersionsHttp';
 import type { IPortablePlatformConfig } from './platformWiringConfig';
@@ -161,9 +162,10 @@ function paletteCapabilitiesPortOf(input: {
   readonly platform: Pick<IPortablePlatformConfig, 'registry'>;
   readonly project: IProjectRecord;
   readonly offers: ReturnType<typeof installedPaletteOffersOf>;
+  readonly hostCapabilities: Partial<IPaletteHostGrants>;
   readonly invalidateProject: () => void;
 }): IPaletteCapabilitiesHere {
-  const { platform, project, offers, invalidateProject } = input;
+  const { platform, project, offers, hostCapabilities, invalidateProject } = input;
   return {
     offers: (selection) => offers({ ...selection, source: resolveSameInstanceCapabilitySource(selection.source) }),
     policy: (source, palette) => {
@@ -174,6 +176,10 @@ function paletteCapabilitiesPortOf(input: {
       const key = resolveSameInstanceCapabilitySource(source);
       return key !== source ? undefined : project.externalTileHosts?.find(({ id }) => source === `ext/${id}`);
     },
+    hostGrants: (release) => resolvePaletteHostGrants(
+      resolveSameInstanceCapabilitySource(release.source) ?? release.source,
+      hostCapabilities,
+    ),
     put: async (selection, revision) => {
       const source = resolveSameInstanceCapabilitySource(selection.source) ?? selection.source;
       const saved = await platform.registry.paletteCapabilities.put(project.id, { ...selection, source }, revision);
@@ -191,6 +197,7 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
   readonly storeTemplate?: readonly unknown[];
   readonly mirror?: ConnectorHandle;
   readonly trustedServiceSources?: TTrustedServiceSources;
+  readonly hostCapabilities?: Partial<IPaletteHostGrants>;
 }): {
   readonly externalTileHosts: IExternalTileHostsHere;
   readonly paletteCapabilities: IPaletteCapabilitiesHere;
@@ -238,7 +245,11 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
     ...sameInstancePaletteActions({ platform, project, codeBase, trustedServiceSources, invalidateProject }),
   };
   const offers = installedPaletteOffersOf(providers, externalTileHosts.releaseOffers, catalogFetch);
-  const paletteCapabilities = paletteCapabilitiesPortOf({ platform, project, offers, invalidateProject });
+  const hostCapabilities: Partial<IPaletteHostGrants> = {
+    contentWrite: providers.some((p) => p.store === 'content' && p.intent === 'read-write'),
+    ...input.hostCapabilities,
+  };
+  const paletteCapabilities = paletteCapabilitiesPortOf({ platform, project, offers, hostCapabilities, invalidateProject });
   const paletteExtensions: IPaletteExtensionsHere = {
     offers,
     disabled: () => project.disabledExtensions ?? [],

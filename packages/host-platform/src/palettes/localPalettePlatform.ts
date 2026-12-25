@@ -157,7 +157,7 @@ export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror:
       const composed = [...providers, ...externalCodeProviders(project, origin)];
       const baseCatalogFetch = externalCatalogFetch({ project, publicOrigin: origin, store: mirror, fetch: fetchImpl });
       const catalogFetch = localExtensionFilteredFetch(baseCatalogFetch, project.disabledExtensions);
-      const ports = projectPalettePorts({ registry }, project, { providers: composed, codeBase: publicBaseOf(providers), catalogFetch: baseCatalogFetch, mirror });
+      const ports = projectPalettePorts({ registry }, project, { providers: composed, codeBase: publicBaseOf(providers), catalogFetch: baseCatalogFetch, mirror, hostCapabilities: { database: true } });
       return {
         providers: composed,
         catalogFetch,

@@ -95,6 +95,18 @@ function domainsOf(
   };
 }
 
+function projectHostCapabilities(
+  platform: Pick<IPortablePlatformConfig, 'secrets' | 'telemetry'>,
+  project: Pick<IProjectRecord, 'id'>,
+  databaseGrant?: IHostConfig['databaseGrant'],
+) {
+  return {
+    database: Boolean(project.id && databaseGrant),
+    secrets: Boolean(project.id && platform.secrets),
+    telemetry: Boolean(platform.telemetry),
+  };
+}
+
 /** Derives a project's runtime config from the shared platform config and project record. */
 export function projectConfigFor(
   ...args: [
@@ -144,6 +156,7 @@ export function projectConfigFor(
       catalogFetch: ports.catalogFetch,
       storeTemplate: platform.storeTemplate,
       trustedServiceSources: platform.trustedServiceSources,
+      hostCapabilities: projectHostCapabilities(platform, project, ports.databaseGrant),
     }),
     sitePortability: platform.sitePortabilityFor?.(project) ?? null,
     domains: domainsOf(platform, project, scheme),
