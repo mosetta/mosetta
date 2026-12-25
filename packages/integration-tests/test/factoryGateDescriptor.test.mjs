@@ -39,7 +39,7 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
   let origin = '';
   const composed = []; // interception of compositions: what exactly the runner handed to the Worker Loader
 
-  const call = (p) => worker.fetch(new Request(`http://render:3000${p}`));
+  const call = (p) => worker.fetch(new Request(`http://render:3000${p}`, { method: 'POST' }));
 
   beforeAll(async () => {
     const bundled = await esbuild.build({
@@ -123,7 +123,7 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
     state.aggregate = '404-emulate';
     const res = await call(`/api/server-action/${ID}/run`);
     expect(await res.text(), 'the catalog read before still names the action').toBe('ok-with-assets');
-    const fresh = await new FactoryGate(fakeWorkerLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ID}/run`));
+    const fresh = await new FactoryGate(fakeWorkerLoader(), origin).fetch(new Request(`http://render:3000/api/server-action/${ID}/run`, { method: 'POST' }));
     expect(fresh.status).toBe(503);
     expect(fresh.headers.get('retry-after')).toBe('5');
     expect((await fresh.json()).error.code).toBe('CATALOG_UNREADABLE');

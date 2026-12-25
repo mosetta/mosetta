@@ -93,9 +93,12 @@ describe('native explicit local project metadata', () => {
     expect((await runtime.fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' })).status).toBe(403);
     const csrf = await runtime.fetch(origin + '/api/server-action/' + MEMORY + '/createNotes', { method: 'POST', headers: { cookie, origin: 'https://other.invalid', 'content-type': 'text/plain' }, body: JSON.stringify({ scopeId: 'common', text: 'Cross-origin replacement' }) });
     expect(csrf.status).toBe(401);
+    const crossSitePost = await runtime.fetch(origin + '/api/server-action/' + PROBE + '/createOnGet', { method: 'POST', headers: { cookie, 'sec-fetch-site': 'cross-site', 'content-type': 'application/json' }, body: '{}' });
+    expect(crossSitePost.status).toBe(401);
     const getCsrf = await runtime.fetch(origin + '/api/server-action/' + PROBE + '/createOnGet', { headers: { cookie, 'sec-fetch-site': 'cross-site' } });
-    expect(getCsrf.status).toBe(401);
-    const browserRead = await runtime.fetch(origin + '/api/server-action/' + PROBE + '/inspect', { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
+    expect(getCsrf.status).toBe(405);
+    expect(getCsrf.headers.get('allow')).toBe('POST');
+    const browserRead = await runtime.fetch(origin + '/api/server-action/' + PROBE + '/inspect', { method: 'POST', headers: { cookie, origin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }, body: '{}' });
     expect(browserRead.status).toBe(200); expect(await browserRead.json()).toMatchObject({ notes: { notes: { text: 'Native local notes' } } });
     expect(fs.readFileSync(path.join(temporary, 'notes.json'), 'utf8')).toBe('{"text":"legacy conserved"}');
     expect(fs.readFileSync(path.join(temporary, 'resources.seed.json'), 'utf8')).toBe('[{"id":"legacy"}]');
