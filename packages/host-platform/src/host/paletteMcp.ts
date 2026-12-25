@@ -40,8 +40,13 @@ function permitted({ config, person }: IAccess, pkg: string, action: IDescribedA
   return Boolean(permission) || (mcp.readOnly === true ? maySomewhere(config, person, 'content.read') : maySomewhere(config, person, 'content.edit'));
 }
 
-function legacyOffer(action: IDescribedAction): IDescribedAction | null {
-  return action.tool && names.has(action.tool) ? null : action;
+const EDITOR_PALETTE = '@mosetta/editor';
+
+function legacyOffer(moduleId: string, action: IDescribedAction, allowed: boolean): IDescribedAction | null {
+  if (action.tool && names.has(action.tool)) return null;
+  // Built-in editor content and memory tools require project membership; never disclose them to non-members or cross-tenant tokens.
+  if (!allowed && parseTileId(moduleId)?.pkg === EDITOR_PALETTE) return null;
+  return action;
 }
 
 function toolsDisabled(config: TMcpProject, pkg: string, source: string): boolean {
@@ -76,7 +81,9 @@ export async function approvedMcpListing(bounded: TMcpProject | null, person: st
   const duplicates = new Set<string>();
   const modules = await Promise.all(listing.modules.map(async (entry) => {
     const actions = await Promise.all(entry.actions.map(async (action) => {
-      const offer = !action.mcp ? legacyOffer(action) : bounded && person ? await approvedAction({ config: bounded, person }, entry.module, action) : null;
+      const offer = !action.mcp
+        ? legacyOffer(entry.module, action, Boolean(bounded && person))
+        : bounded && person ? await approvedAction({ config: bounded, person }, entry.module, action) : null;
       if (offer?.tool) {
         if (namesTaken.has(offer.tool)) duplicates.add(offer.tool);
         namesTaken.add(offer.tool);

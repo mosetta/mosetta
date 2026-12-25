@@ -298,14 +298,28 @@ export function scanWorkspace({
   const resolvedCloud = cloudDir ? path.resolve(cloudDir) : null;
   const baseDir = resolvedCloud ? path.dirname(resolvedMosetta) : resolvedMosetta;
   const targets = collectWorkspaceTargets({ mosettaDir: resolvedMosetta, cloudDir: resolvedCloud, paletteDir });
+  const palettePkgName = paletteDir && fs.existsSync(path.join(paletteDir, 'package.json'))
+    ? JSON.parse(fs.readFileSync(path.join(paletteDir, 'package.json'), 'utf8')).name
+    : null;
+  // The public canary exercises separate palette repos and newer Editor surfaces even when their checkouts are absent.
+  const externalPrefixes = [
+    ...(palettePkgName === '@mosetta/landing' ? [] : ['landing.']),
+    ...(palettePkgName === '@mosetta/platform' ? [] : ['platform.']),
+    ...(palettePkgName === '@mosetta/forge' ? [] : ['forge.']),
+    ...(palettePkgName === '@mosetta/assistant' ? [] : ['assistant.']),
+    ...(palettePkgName === '@mosetta/editor' ? [] : [
+      'workbench.media.',
+      'workbench.media-picker.',
+      'workbench.publish.',
+      'workbench.memory.',
+      'workbench.distributions.needs-consent-badge',
+      'workbench.assistant.pending-capabilities-notice',
+    ]),
+  ];
   return scanUiRegistry({
     ...targets,
     requireBrowserCoverage,
-    // The public canary exercises Landing, Platform, and newer Editor Media 2.0 surfaces even when their separate checkouts are absent.
-    ignoredExternalRefPrefixes: paletteDir && fs.existsSync(path.join(paletteDir, 'package.json'))
-      && JSON.parse(fs.readFileSync(path.join(paletteDir, 'package.json'), 'utf8')).name === '@mosetta/landing'
-      ? ['platform.', 'workbench.media.', 'workbench.media-picker.', 'workbench.publish.']
-      : ['landing.', 'platform.', 'workbench.media.', 'workbench.media-picker.', 'workbench.publish.'],
+    ignoredExternalRefPrefixes: externalPrefixes,
     baseDir,
   });
 }

@@ -21,6 +21,8 @@ import { McpCodeToolset } from '../../mcp/src/mcp.ts';
 import { MemoryRegistry } from '../../tenancy/src/tenancy.ts';
 import { apiPaletteProject } from '../../host-platform/src/platform/apiAuth.ts';
 import { serveApi } from '../../host-platform/src/platform/apiHost.ts';
+import { paletteMcpListing } from '../../host-platform/src/host/paletteMcp.ts';
+import { projectCapabilityAdmissionOf } from '../../host-platform/src/host/projectCapabilityAdmission.ts';
 import { PublisherServiceInvocation } from '../../services/src/publisherServiceInvocation.ts';
 import { HostContextCodec, SITE_HEADER } from '../../server-action/src/core/core.ts';
 import { PREVIEW_OVERRIDE_HEADER } from '../../server/src/previewOverride.ts';
@@ -705,4 +707,75 @@ describe('PM-0104 deterministic assistant code-cycle E2E on dev-runtime', () => 
     expect(releasedAsset.status).toBe(200);
     expect(await releasedAsset.text()).toContain('Gleb from draft');
   }, 2 * COLD_BUILD_TIMEOUT);
+
+  it('enforces external /mcp 4-role matrix (owner user∩palette, editor without code perms, cross-tenant non-member, anon) @action:editor.mcp.endpoint', async () => {
+    const forge = '@mosetta/forge';
+    const approvedForge = {
+      source: 'host', palette: forge, version: '0.0.6',
+      required: ['host.outbound'], granted: ['host.outbound'], revision: 1,
+    };
+    const modules = [
+      {
+        module: '@mosetta/editor@0.0.181/content/server',
+        handlers: [],
+        actions: [
+          { name: 'listPages', tool: 'list_pages', description: 'List pages', input: { type: 'object' } },
+          { name: 'describeBlock', tool: 'describe_block', description: 'Describe block', input: { type: 'object' } },
+        ],
+      },
+      {
+        module: `${forge}@0.0.6/sandbox/server`,
+        handlers: [],
+        actions: [
+          { name: 'checkCode', capabilities: ['host.outbound'], input: { type: 'object' }, mcp: { name: 'check_code', description: 'Check code', readOnly: true } },
+          { name: 'buildDraft', capabilities: ['host.outbound'], input: { type: 'object' }, mcp: { name: 'build_draft', description: 'Build draft', readOnly: false } },
+          { name: 'releaseCode', capabilities: ['host.outbound'], input: { type: 'object' }, mcp: { name: 'release_code', description: 'Release code', readOnly: false } },
+        ],
+      },
+    ];
+    const queryTools = async (projectCaps, caller) => {
+      const snapshot = { id: 'proj-docs', status: 'active', ready: true, paletteCapabilities: projectCaps };
+      const res = await paletteMcpListing({
+        projectId: 'proj-docs',
+        providers: [],
+        siteCode: { api: 'https://api.mosetta.local', palette: 'docs' },
+        paletteService: {},
+        identity: { caller: async () => caller },
+        actionCapabilityAdmission: projectCapabilityAdmissionOf(async () => snapshot),
+      }, Response.json({ modules }));
+      const json = await res.json();
+      return json.modules.flatMap((mod) => mod.actions.map((action) => action.tool));
+    };
+
+    const ownerCaller = {
+      person: { id: 'u_owner' },
+      current: { projectId: 'proj-docs', may: [{ projectId: 'proj-docs', permission: '*', scopeId: '*' }], scopeIds: ['common'] },
+    };
+    const editorCaller = {
+      person: { id: 'u_editor' },
+      current: {
+        projectId: 'proj-docs',
+        may: [
+          { projectId: 'proj-docs', permission: 'content.read', scopeId: 'common' },
+          { projectId: 'proj-docs', permission: 'content.edit', scopeId: 'common' },
+        ],
+        scopeIds: ['common'],
+      },
+    };
+    const crossTenantCaller = {
+      person: { id: 'u_other' },
+      current: { projectId: 'proj-other', may: [{ projectId: 'proj-other', permission: '*', scopeId: '*' }], scopeIds: ['common'] },
+    };
+
+    // 1. Owner BEFORE Forge capability consent: editor tools only, 0 Forge code tools (user ∩ palette).
+    expect(await queryTools([], ownerCaller)).toEqual(['list_pages', 'describe_block']);
+    // 2. Owner AFTER Forge capability consent: editor + all 3 Forge code tools.
+    expect(await queryTools([approvedForge], ownerCaller)).toEqual(['list_pages', 'describe_block', 'check_code', 'build_draft', 'release_code']);
+    // 3. Content-only Editor (even AFTER Forge consent): 0 Forge code tools.
+    expect(await queryTools([approvedForge], editorCaller)).toEqual(['list_pages', 'describe_block']);
+    // 4. Cross-tenant Bearer token / non-member: 0 editor tools and 0 Forge tools (no cross-tenant schema leak).
+    expect(await queryTools([approvedForge], crossTenantCaller)).toEqual([]);
+    // 5. Anonymous caller: 0 editor tools and 0 Forge tools.
+    expect(await queryTools([approvedForge], null)).toEqual([]);
+  });
 });

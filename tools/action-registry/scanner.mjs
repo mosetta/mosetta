@@ -97,8 +97,13 @@ export function scanActionWorkspace({
   const sourceFiles = collectSourceFiles(mosettaDir, cloudDir, paletteDir);
   const testFiles = collectTestFiles(mosettaDir, cloudDir, paletteDir);
 
-  const includesAssistant = paletteDir && fs.existsSync(path.join(paletteDir, 'package.json'))
-    && JSON.parse(fs.readFileSync(path.join(paletteDir, 'package.json'), 'utf8')).name === '@mosetta/assistant';
+  const palettePkgName = paletteDir && fs.existsSync(path.join(paletteDir, 'package.json'))
+    ? JSON.parse(fs.readFileSync(path.join(paletteDir, 'package.json'), 'utf8')).name
+    : null;
+  const includesAssistant = palettePkgName === '@mosetta/assistant';
+  const includesPlatform = palettePkgName === '@mosetta/platform' || Boolean(paletteDir?.endsWith('/platform'));
+  const includesForge = palettePkgName === '@mosetta/forge';
+  const includesEditor = palettePkgName === '@mosetta/editor';
   const actionsById = new Map();
   const declarations = [];
   const serverFiles = [];
@@ -189,8 +194,12 @@ export function scanActionWorkspace({
       const target = actionsById.get(ref.id);
       if (!target) {
         if (
-          ref.kind === 'e2e' && ((!includesAssistant && ref.id.startsWith('assistant.'))
-            || (ref.id.startsWith('platform.') && !paletteDir?.endsWith('/platform')))
+          ref.kind === 'e2e' && (
+            (!includesAssistant && ref.id.startsWith('assistant.'))
+            || (!includesPlatform && ref.id.startsWith('platform.'))
+            || (!includesForge && ref.id.startsWith('forge.'))
+            || (!includesEditor && ref.id.startsWith('editor.memory.'))
+          )
         ) {
           continue;
         }
