@@ -133,12 +133,99 @@ describe('external releases', () => {
     expect(await catalog.index(BASE)).toMatchObject({ palettes: { [PALETTE]: { latest: '1.0.0' } } });
   });
 
-  it('rejects private and malformed catalog URLs', () => {
+  it('rejects private and malformed catalog URLs including trailing-dot, IPv6 link-local/NAT64, and CGNAT bypasses (PM-0131)', () => {
     expect(ExternalTileHostPolicy.normalizeUrl(`${BASE}index.json?ignored=1`)).toEqual({ ok: true, url: BASE });
-    for (const bad of ['', 'not-a-url', 'http://cdn.test/', 'https://user:pass@cdn.test/', 'https://127.0.0.1/',
-      'https://169.254.169.254/latest/', 'https://[::1]/', 'https://sqld/', 'https://garage.internal/']) {
-      expect(ExternalTileHostPolicy.normalizeUrl(bad).ok).toBe(false);
+    expect(ExternalTileHostPolicy.normalizeUrl('https://100.63.255.255/').ok).toBe(true);
+    expect(ExternalTileHostPolicy.normalizeUrl('https://100.128.0.1/').ok).toBe(true);
+    expect(ExternalTileHostPolicy.normalizeUrl('https://[2001:4860:4860::8888]/').ok).toBe(true);
+    for (const bad of [
+      '', 'not-a-url', 'http://cdn.test/', 'https://user:pass@cdn.test/', 'https://127.0.0.1/',
+      'https://169.254.169.254/latest/', 'https://[::1]/', 'https://sqld/', 'https://garage.internal/',
+      // Trailing-dot FQDN SSRF bypasses
+      'https://localhost./', 'https://localhost../', 'https://metadata.google.internal./',
+      'https://sqld.internal./', 'https://service.local./', 'https://host.docker.internal./',
+      'https://foo.localhost./', 'https://sqld./', 'https://127.0.0.1./', 'https://./',
+      // IPv6 fe80::/10 link-local, ULA, NAT64 64:ff9b::/96, IPv4-mapped
+      'https://[fe80::1]/', 'https://[fe81::1]/', 'https://[fea0::1]/', 'https://[febf::1]/',
+      'https://[fc00::1]/', 'https://[fd12::1]/', 'https://[64:ff9b::1]/', 'https://[64:ff9b::127.0.0.1]/',
+      'https://[::ffff:127.0.0.1]/',
+      // IPv4 CGNAT 100.64.0.0/10
+      'https://100.64.0.1/', 'https://100.100.0.1/', 'https://100.127.255.254/',
+    ]) {
+      expect(ExternalTileHostPolicy.normalizeUrl(bad).ok, bad).toBe(false);
     }
+  });
+
+  it('rejects /private/ path segments in ExternalCatalog.normalize (PM-0129)', () => {
+    const catalog = new ExternalCatalog(fetch, new Set([BASE]));
+    expect(catalog.normalize(`${BASE}my-private-kit/`)).toBe(`${BASE}my-private-kit/`);
+    for (const bad of [`${BASE}private/`, `${BASE}PRIVATE/`, `${BASE}private/index.json`, `${BASE}nested/private/sub/`]) {
+      expect(() => catalog.normalize(bad), bad).toThrow(/private/i);
+    }
+  });
+
+  it('hardens probeCatalog with manual redirects, timeout signal, bounded reads, and body cancellation (PM-0131)', async () => {
+    let seenInit: RequestInit | undefined;
+    const valid = await ExternalTileHostPolicy.probeCatalog(BASE, (_input, init) => {
+      seenInit = init;
+      return Promise.resolve(Response.json(index(PALETTE, '1.0.0')));
+    });
+    expect(valid).toEqual({ ok: true, tileCount: 1 });
+    expect(seenInit?.redirect).toBe('manual');
+    expect(seenInit?.signal).toBeInstanceOf(AbortSignal);
+
+    // 3xx redirect rejected and response body cancelled
+    let redirectCancelled = false;
+    const redirectRes = new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('redirecting'));
+      },
+      cancel() {
+        redirectCancelled = true;
+      },
+    }), { status: 302, headers: { location: 'http://169.254.169.254/latest/' } });
+    const redirected = await ExternalTileHostPolicy.probeCatalog(BASE, () => Promise.resolve(redirectRes));
+    expect(redirected.ok).toBe(false);
+    expect(redirectCancelled).toBe(true);
+
+    // Non-OK status rejected and response body cancelled
+    let errorCancelled = false;
+    const errorRes = new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('server error'));
+      },
+      cancel() {
+        errorCancelled = true;
+      },
+    }), { status: 500 });
+    const errored = await ExternalTileHostPolicy.probeCatalog(BASE, () => Promise.resolve(errorRes));
+    expect(errored.ok).toBe(false);
+    expect(errorCancelled).toBe(true);
+
+    // Timeout / aborted fetch rejected cleanly
+    const timedOut = await ExternalTileHostPolicy.probeCatalog(BASE, () => Promise.reject(new DOMException('timed out', 'TimeoutError')));
+    expect(timedOut).toEqual({ ok: false, message: expect.stringContaining('timed out') });
+
+    // Oversized body (> 2 MiB) rejected and stream cancelled early
+    let chunksServed = 0;
+    let streamCancelled = false;
+    const hugeRes = new Response(new ReadableStream({
+      pull(controller) {
+        chunksServed++;
+        controller.enqueue(new Uint8Array(1024 * 1024));
+      },
+      cancel() {
+        streamCancelled = true;
+      },
+    }), { status: 200 });
+    const oversized = await ExternalTileHostPolicy.probeCatalog(BASE, () => Promise.resolve(hugeRes));
+    expect(oversized.ok).toBe(false);
+    expect(streamCancelled).toBe(true);
+    expect(chunksServed).toBeLessThanOrEqual(4);
+
+    // Invalid JSON and invalid index schema rejected cleanly
+    expect((await ExternalTileHostPolicy.probeCatalog(BASE, () => Promise.resolve(new Response('not-json')))).ok).toBe(false);
+    expect((await ExternalTileHostPolicy.probeCatalog(BASE, () => Promise.resolve(Response.json({ version: 2 })))).ok).toBe(false);
   });
 
   it('pins inspected bytes, lets an editor connect, and requires separate owner consent for server actions', async () => {
