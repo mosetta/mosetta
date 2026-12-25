@@ -104,6 +104,8 @@ export function scanActionWorkspace({
   const includesPlatform = palettePkgName === '@mosetta/platform' || Boolean(paletteDir?.endsWith('/platform'));
   const includesForge = palettePkgName === '@mosetta/forge';
   const includesEditor = palettePkgName === '@mosetta/editor';
+  const includesExperiments = palettePkgName === '@mosetta/experiments' || Boolean(paletteDir?.endsWith('/experiments'));
+  const includesTelemetry = palettePkgName === '@mosetta/telemetry-app' || Boolean(paletteDir?.endsWith('/telemetry-app'));
   const actionsById = new Map();
   const declarations = [];
   const serverFiles = [];
@@ -199,6 +201,8 @@ export function scanActionWorkspace({
             || (!includesPlatform && ref.id.startsWith('platform.'))
             || (!includesForge && ref.id.startsWith('forge.'))
             || (!includesEditor && ref.id.startsWith('editor.memory.'))
+            || (!includesExperiments && ref.id.startsWith('experiments.'))
+            || (!includesTelemetry && ref.id.startsWith('telemetry.'))
           )
         ) {
           continue;
