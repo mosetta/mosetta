@@ -1,0 +1,22 @@
+{
+  "name": "@mosetta/runtime-host",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Unified Mosetta runtime host (Rust mosetta-rt binary and V8 engine workspace).",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/runtime-host"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "native:test": "cargo test --manifest-path native/Cargo.toml --workspace",
+    "native:test:mock": "cargo test --manifest-path native/Cargo.toml --workspace --no-default-features",
+    "native:clippy": "cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings",
+    "native:build": "cargo build --manifest-path native/Cargo.toml --release -p mosetta-rt"
+  }
+}

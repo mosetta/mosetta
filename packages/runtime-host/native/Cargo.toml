@@ -1,0 +1,75 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/mosetta-host-api",
+  "crates/mosetta-engine-v8",
+  "crates/mosetta-rt",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/mosetta/mosetta"
+publish = false
+
+[workspace.dependencies]
+mosetta-host-api = { path = "crates/mosetta-host-api" }
+mosetta-engine-v8 = { path = "crates/mosetta-engine-v8", default-features = false }
+
+# Upstream denoland/rusty_v8 — strictly pinned version, isolated ONLY in mosetta-engine-v8
+v8 = "=158.1.0"
+
+# Async & concurrency
+tokio = { version = "1.49.0", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "io-util", "net", "fs"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+futures = "0.3"
+parking_lot = "0.12"
+dashmap = "6"
+
+# Serialization & errors
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+bytes = "1"
+
+# Web APIs, Crypto, Compression, URL, HTTP
+url = "2.5"
+urlpattern = "0.3"
+percent-encoding = "2"
+encoding_rs = "0.8"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+flate2 = "1"
+ring = "0.17"
+aes = "0.8"
+aes-gcm = "0.10"
+cbc = { version = "0.1", features = ["alloc"] }
+ctr = "0.9"
+regex = "1"
+rsa = { version = "0.9", features = ["sha2", "sha1"] }
+sha1 = "0.10"
+sha2 = "0.10"
+p256 = { version = "0.13", features = ["ecdsa", "jwk"] }
+p384 = { version = "0.13", features = ["ecdsa", "jwk"] }
+p521 = { version = "0.13", features = ["ecdsa", "jwk"] }
+pkcs8 = { version = "0.10", features = ["pem", "alloc"] }
+elliptic-curve = { version = "0.13", features = ["jwk", "sec1"] }
+signature = "2"
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+libc = "0.2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
+[profile.dev.package.rsa]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
