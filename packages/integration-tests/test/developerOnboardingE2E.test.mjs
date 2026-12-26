@@ -531,8 +531,8 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
 
     // the action declares the capability, its token does not carry blockContext
     fs.writeFileSync(serverFile, server.replace(
-      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile' })",
-      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile', capabilities: ['block.settings'] })",
+      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile', capabilities: ['database.write'] })",
+      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile', capabilities: ['database.write', 'block.settings'] })",
     ));
     await expect(build())
       .rejects.toThrow(/action "run" declares 'block\.settings' on @DiServerAction, so its token must set blockContext: true — token file: tiles\/feedback\/feedbackCommon\.ts/);
@@ -545,8 +545,8 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
 
     // both sides agree again: the build stands
     fs.writeFileSync(serverFile, server.replace(
-      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile' })",
-      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile', capabilities: ['block.settings'] })",
+      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile', capabilities: ['database.write'] })",
+      "@DiServerAction(feedbackActionToken, { description: 'Feedback tile', capabilities: ['database.write', 'block.settings'] })",
     ));
     await expect(build()).resolves.toMatchObject({ brand: 'parity-demo' });
   }, COLD_BUILD_TIMEOUT * 2);

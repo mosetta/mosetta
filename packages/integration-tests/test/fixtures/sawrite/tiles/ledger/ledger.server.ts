@@ -12,7 +12,7 @@ import { ledgerToken } from './ledgerCommon';
 import type { ILedgerAnswer, ILedgerInput } from './ledgerCommon';
 
 // A module that keeps a table in the project's own database — what the host grants this action.
-@DiServerAction(ledgerToken)
+@DiServerAction(ledgerToken, { capabilities: ['database.write'] })
 class LedgerAction extends ServerAction<ILedgerInput, ILedgerAnswer> {
   constructor(
     @DiInject(DATABASE_TOKEN)
