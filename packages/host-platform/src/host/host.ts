@@ -125,9 +125,12 @@ async function resolvePreGateDoors<C extends IHostConfig>(
 async function checkPreviewGate(request: Request, url: URL, config: IHostConfig): Promise<{ readonly previewToken: string | null; readonly response?: Response }> {
   const traded = await tradeViewLink(request, config);
   if (traded) return { previewToken: null, response: traded };
-  const previewToken = request.method === 'GET' || request.method === 'HEAD' ? url.searchParams.get('previewToken') : null;
+  const previewToken = url.searchParams.get('previewToken');
   if (previewToken !== null && (!(await holdsPreview(request, previewToken, config.sessionSecret, undefined, config.projectId ?? url.hostname)) || !await config.preview?.held())) {
-    return { previewToken, response: previewNoticePage(403, '<p>This preview opens by its link.</p><p>Ask whoever sent it for the whole link.</p>') };
+    const response = request.method === 'GET' || request.method === 'HEAD'
+      ? previewNoticePage(403, '<p>This preview opens by its link.</p><p>Ask whoever sent it for the whole link.</p>')
+      : jsonError(403, 'PREVIEW_REQUIRED');
+    return { previewToken, response };
   }
   return { previewToken };
 }

@@ -26,6 +26,10 @@ const SPOOF_PKG = '@mosetta/spoofed';
 const SPOOF_VER = '1.0.0';
 const SYS_PUB = 'https://code.mosetta.dev/projects/platform/';
 const SYS_PRIV = 'https://private.mosetta.dev/projects/platform/';
+const SYS_EMPTY_PUB = 'https://code.mosetta.dev/projects/platform-empty/';
+const SYS_EMPTY_PRIV = 'https://private.mosetta.dev/projects/platform-empty/';
+const EDITOR_PUB = 'https://code.mosetta.dev/projects/editor/';
+const EDITOR_PRIV = 'https://private.mosetta.dev/projects/editor/';
 
 const SECRETS_TABLE = {
   'proj-alpha': { API_KEY: 'ALPHA-SECRET-KEY', ALPHA_ONLY: 'ONLY-FOR-ALPHA' },
@@ -162,15 +166,25 @@ async function initState() {
     if (url === SYS_PRIV + 'index.json') {
       return Promise.resolve(jsonResp({ version: 1, palettes: { [SYS_PKG]: { latest: SYS_VER, versions: [SYS_VER] } } }, '"sys-priv-' + epochSeq + '"'));
     }
-    if (url === SYS_PUB + SYS_PKG + '@' + SYS_VER + '/manifest.json') {
+    if (url === SYS_EMPTY_PUB + 'index.json' || url === SYS_EMPTY_PRIV + 'index.json') {
+      return Promise.resolve(jsonResp({ version: 1, palettes: {} }, '"sys-empty-' + epochSeq + '"'));
+    }
+    if (url === EDITOR_PUB + 'index.json') {
+      return Promise.resolve(jsonResp({ version: 1, palettes: { [SYS_PKG]: { latest: SYS_VER, versions: [SYS_VER] } } }, '"editor-pub-' + epochSeq + '"'));
+    }
+    if (url === EDITOR_PRIV + 'index.json') {
+      return Promise.resolve(jsonResp({ version: 1, palettes: { [SYS_PKG]: { latest: SYS_VER, versions: [SYS_VER] } } }, '"editor-priv-' + epochSeq + '"'));
+    }
+    if (url === SYS_PUB + SYS_PKG + '@' + SYS_VER + '/manifest.json' || url === EDITOR_PUB + SYS_PKG + '@' + SYS_VER + '/manifest.json') {
       return Promise.resolve(jsonResp({ version: 1, pkg: SYS_PKG, release: SYS_VER, entities: [] }));
     }
-    if (url === SYS_PRIV + SYS_PKG + '@' + SYS_VER + '/manifest.json') {
+    if (url === SYS_PRIV + SYS_PKG + '@' + SYS_VER + '/manifest.json' || url === EDITOR_PRIV + SYS_PKG + '@' + SYS_VER + '/manifest.json') {
       return Promise.resolve(jsonResp({ version: 1, pkg: SYS_PKG, release: SYS_VER, entities: sysEntities }));
     }
-    if (files.has(url)) {
+    const editorArtifactUrl = url.startsWith(EDITOR_PRIV) ? SYS_PRIV + url.slice(EDITOR_PRIV.length) : url;
+    if (files.has(editorArtifactUrl)) {
       artifactFetchCount += 1;
-      return Promise.resolve(new Response(files.get(url), { headers: { 'content-type': 'application/javascript' } }));
+      return Promise.resolve(new Response(files.get(editorArtifactUrl), { headers: { 'content-type': 'application/javascript' } }));
     }
     const customMatch = /^https:\\/\\/custom\\.test\\/([^/]+)\\/(public|private)\\/(.+)$/.exec(url);
     if (customMatch) {
@@ -210,11 +224,17 @@ async function initState() {
     return Promise.resolve(new Response(null, { status: 404 }));
   };
 
-  function registryFor(projectId, includeCustom, includeSpoof) {
+  function registryFor(projectId, includeCustom, includeSpoof, decentralizedEditor = false) {
     const connectors = [
-      { name: 'platform-pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: SYS_PUB } },
-      { name: 'platform-priv', store: 'private-code', intent: 'read', connector: { transport: 'web', url: SYS_PRIV } },
+      { name: 'platform-pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: decentralizedEditor ? SYS_EMPTY_PUB : SYS_PUB } },
+      { name: 'platform-priv', store: 'private-code', intent: 'read', connector: { transport: 'web', url: decentralizedEditor ? SYS_EMPTY_PRIV : SYS_PRIV } },
     ];
+    if (decentralizedEditor) {
+      connectors.push(
+        { name: 'editor-pub', source: 'editor', palettes: [SYS_PKG], store: 'public-code', intent: 'read', connector: { transport: 'web', url: EDITOR_PUB } },
+        { name: 'editor-priv', source: 'editor', palettes: [SYS_PKG], store: 'private-code', intent: 'read', connector: { transport: 'web', url: EDITOR_PRIV } },
+      );
+    }
     if (includeCustom) {
       connectors.push(
         { name: projectId + '-pub', source: projectId, palettes: [CUSTOM_PKG], store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://custom.test/' + projectId + '/public/' } },
@@ -249,8 +269,8 @@ async function initState() {
         epochSeq,
       };
     },
-    gateFor(env, projectId, includeCustom, includeSpoof) {
-      const key = projectId + ':' + Number(includeCustom) + ':' + Number(includeSpoof);
+    gateFor(env, projectId, includeCustom, includeSpoof, decentralizedEditor = false) {
+      const key = projectId + ':' + Number(includeCustom) + ':' + Number(includeSpoof) + ':' + Number(decentralizedEditor);
       let gate = gates.get(key);
       if (!gate) {
         const trackedLoader = {
@@ -264,7 +284,7 @@ async function initState() {
           trackedLoader,
           SYS_PUB,
           fetchImpl,
-          registryFor(projectId, includeCustom, includeSpoof),
+          registryFor(projectId, includeCustom, includeSpoof, decentralizedEditor),
           null,
           projectId,
         );
@@ -303,10 +323,11 @@ export default {
         customOutbound = false,
         includeCustom = false,
         includeSpoof = false,
+        decentralizedEditor = false,
         viewKey = null,
         extraActionGrant = null,
       } = payload;
-      const gate = state.gateFor(env, projectId, includeCustom, includeSpoof);
+      const gate = state.gateFor(env, projectId, includeCustom, includeSpoof, decentralizedEditor);
       const fullId = pkg + '@' + ver + '/' + tile + '/server';
       const actionReq = new Request('https://' + projectId + '.mosetta.dev' + serverActionRoute(fullId, 'run'), {
         method: 'POST',
@@ -533,5 +554,18 @@ describe('PM-0101 real workerd isolate cost and cross-tenant isolation', () => {
     expect(afterAllCalls.workerNames.some((n) => n.startsWith('prj:proj-beta:sa:@acme/shop@1.0.0:'))).toBe(true);
     expect(afterAllCalls.workerNames.some((n) => n.startsWith('prj:proj-alpha:sa:@mosetta/spoofed@1.0.0:'))).toBe(true);
     expect(afterAllCalls.workerNames.some((n) => n.startsWith('sys:'))).toBe(false);
+  });
+
+  it('PM-0144: pools decentralized PM-0119 @mosetta/editor (source="editor") into one shared sys: workerd isolate across projects', async () => {
+    for (const [projectId, tile] of [['proj-alpha', 'content'], ['proj-beta', 'memory'], ['proj-alpha', 'mcp']]) {
+      const res = await invoke({ projectId, tile, jwt: `jwt-${projectId}-${tile}`, decentralizedEditor: true });
+      expect(res.status, await res.clone().text()).toBe(200);
+      const data = await res.json();
+      expect(data.tile).toBe(`@mosetta/editor/${tile}`);
+      expect(data.dbTenant).toBe(`db-${projectId}`);
+    }
+    const metrics = await (await nativeFixtureFetch(`${origin}/metrics`)).json();
+    expect(metrics.distinctDynamicWorkerCount).toBe(1);
+    expect(metrics.workerNames[0]).toMatch(/^sys:@mosetta\/editor@0\.0\.166:[A-Za-z0-9_-]{22}$/);
   });
 });
