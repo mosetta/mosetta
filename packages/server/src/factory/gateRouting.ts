@@ -105,13 +105,8 @@ export async function buildSiteLine(
   const chosen = engine ?? defaultRootRendererOf(roots) ?? (preview ? await deps.knowledge.previewRootRenderer(site.manager, url, snap.catalog) : null);
   if (!chosen) return text(404, 'mosetta factory gate: nothing is published here');
   const iso = siteLineInstruction({
-    engine: chosen,
-    preview,
-    set: siteLineSet(roots, snap, chosen, disabled, disabledExtensions),
-    registry: site.registry,
-    snap,
-    disabled,
-    disabledExtensions,
+    engine: chosen, preview, set: siteLineSet(roots, snap, chosen, disabled, disabledExtensions),
+    registry: site.registry, snap, disabled, disabledExtensions,
     ...(site.override && snap.overrides ? { override: { key: site.override.key, overrides: snap.overrides, look: site.tab?.key ?? null } } : {}),
   });
   return { iso, roots, catalog: snap.catalog };
@@ -156,14 +151,7 @@ function actionMetaOf(actionName: string, described: IDescribedAction | null): P
 
 async function resolveEndpointLine(
   deps: IGateDeps,
-  ctx: {
-    readonly request: Request;
-    readonly site: ISiteAsked;
-    readonly grants: IGrants;
-    readonly timing: ServerTiming;
-    readonly chosen: TBaseChosen;
-    readonly matched: IMatchedEndpoint;
-  },
+  ctx: { readonly request: Request; readonly site: ISiteAsked; readonly grants: IGrants; readonly timing: ServerTiming; readonly chosen: TBaseChosen; readonly matched: IMatchedEndpoint },
 ): Promise<ILineChosen | Response> {
   const { request, site, grants, timing, chosen, matched } = ctx;
   const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
