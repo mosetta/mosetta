@@ -20,11 +20,9 @@ import {
   IdentityService,
   IdentitySessionManager,
   OidcProvider,
-  ProjectCataloguePolicy,
 } from '@mosetta/identity';
 import type { AccessKeyRepository, IOidcConfig, IProjectAuthorizationSource } from '@mosetta/identity';
 import {
-  InvitationAuthority,
   SqlIdentityAccount,
   SqlIdentityActivity,
   SqlIdentityAuthorizationRequests,
@@ -34,7 +32,6 @@ import {
   SqlIdentityOAuthClients,
   SqlIdentitySessions,
   SqlOidcAttempts,
-  SqlProjectInvitations,
   SqlRegistry,
 } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
@@ -184,43 +181,7 @@ export function createIdentityRuntime(config: IAuthRuntimeConfig): IIdentityRunt
   };
 }
 
-export function createInvitationRuntime(config: IAuthRuntimeConfig, token: string, invitationTtlMs: number): SqlProjectInvitations {
-  const verifier = new AccessPassVerifier(config.policy, config.keys);
-  const sessions = new SqlIdentitySessions(config.db);
-  const identity = new CurrentIdentity(sessions, sessions);
-  const current = new CurrentProjectAccess(sessions, sessions, {
-    read: async (personId, projectId) => {
-      if (!config.binding.mutationSnapshot) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      return config.binding.mutationSnapshot(personId, projectId);
-    },
-  }, Date.now, config.ttlMs);
-  const authority = new InvitationAuthority(async (challenge) => {
-    const proof = await verifier.verify(token);
-    const origin = await identity.read(proof);
-    const result = await current.readForMutation(proof, challenge.projectId);
-    const row = await config.db.prepare('SELECT operations_json FROM project_resource_catalogues WHERE project_id = ? AND source_key = ? '
-      + 'AND source_generation = ? AND revision = ? AND operations_hash = ?')
-      .bind(challenge.projectId, result.catalogue.sourceKey, result.catalogue.sourceGeneration, result.catalogue.revision, result.catalogue.hash)
-      .first<{ operations_json: string }>();
-    if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    return {
-      origin,
-      ceiling: result.current.may,
-      operations: ProjectCataloguePolicy.operations(JSON.parse(row.operations_json)),
-      check: {
-        proof,
-        catalogue: result.catalogue,
-        accessRevision: result.current.accessRevision,
-        checkedAtMs: result.current.checkedAtMs,
-        decisionDeadlineMs: result.current.expiresAtMs,
-        sourceDeadlineMs: result.sourceExpiresAtMs,
-        cacheable: result.current.cacheable,
-        ceilingDigest: await ProjectCataloguePolicy.hash(JSON.stringify(result.current.may)),
-      },
-    };
-  });
-  return new SqlProjectInvitations(config.db, authority, invitationTtlMs);
-}
+export { createInvitationRuntime } from './invitationRuntime';
 
 function resolveVerifiedIdentities(options: IAuthSignInOptions): IVerifiedProviderIdentities {
   let verified: IVerifiedProviderIdentities;

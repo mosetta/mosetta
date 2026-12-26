@@ -134,7 +134,7 @@ export type {
 } from './resources/model';
 
 export { SqlProjectResourceCatalogues } from './resources/sqlCatalogue';
-export type { IResourceCatalogueSource, IMaterializedResourceCatalogue } from './resources/sqlCatalogue';
+export type { IResourceCatalogueSource, IMaterializedResourceCatalogue, TResourceCatalogueLookup } from './resources/sqlCatalogue';
 
 export { SqlIdentityDevices } from './identity/sqlDevices';
 
