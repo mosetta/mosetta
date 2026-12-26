@@ -32,9 +32,18 @@ export async function devContentBacking(options: IDevRuntimeOptions): Promise<{
   contentProfile: IDevRuntimeOptions['contentProfile'];
   archiveBindings?: Pick<IDevEnv, 'DEV_ARCHIVE' | 'DEV_ARCHIVE_MEDIA'>;
 }> {
-  const { appRoot, contentProfile } = options;
-  const archived = await readInstalledDevArchive(contentProfile?.stateDir);
+  const { appRoot, contentProfile, twin } = options;
   const app = createDiskFetcher(appRoot);
+  if (twin) {
+    const { contentBase, databaseDir, profileStateDir } = twin.synced.workspace;
+    return {
+      contentBase,
+      databaseDir,
+      app: appWithArchivedConfig(app, createDiskFetcher(contentBase)),
+      contentProfile: contentProfile ? { ...contentProfile, stateDir: profileStateDir } : null,
+    };
+  }
+  const archived = await readInstalledDevArchive(contentProfile?.stateDir);
   if (!archived || !contentProfile) {
     return {
       contentBase: options.contentRoot ?? appRoot,

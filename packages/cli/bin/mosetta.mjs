@@ -15,6 +15,7 @@ import { formatOperatorGcLines, parseOperatorArgs, runOperatorGcCommand } from '
 import { logsLinesOf, parseLogsArgs, runLogs } from '../src/logs.mjs';
 import { raiseVersion } from '../src/version.mjs';
 import { forget, linkPublishTarget, login, loginTargetOf, publishTargetOf, tokenFor } from '../src/login.mjs';
+import { isSiteUrl, parseSiteTargetUrl } from '../src/siteUrl.mjs';
 import { apiOfCabinet, bridgeMcp } from '../src/mcp.mjs';
 import { push } from '../src/push.mjs';
 import { secretArgsOf, secretCommand, secretLinesOf } from '../src/secrets.mjs';
@@ -216,8 +217,18 @@ switch (cmd) {
     const runtime = flag('--runtime') ? opt('--runtime') ?? '' : undefined;
     const sandbox = flag('--sandbox') ? true : flag('--no-sandbox') ? false : 'auto';
     const site = opt('--site', undefined);
+    const target = opt('--target', 'default');
+    const cabinet = opt('--cabinet', undefined);
+    const api = opt('--api', undefined);
+    const offline = flag('--offline');
+    const remoteWrite = flag('--remote-write');
+    const localDb = flag('--local-db');
+    const cacheDir = opt('--cache-dir', undefined);
     try {
-      await startDev({ root, port, runtime, sandbox, site, write, open: flag('--open'), typecheck: !flag('--no-typecheck'), fileSystem, engine, frameworkDir });
+      await startDev({
+        root, port, runtime, sandbox, site, target, cabinet, api, offline, remoteWrite, localDb, cacheDir,
+        write, open: flag('--open'), typecheck: !flag('--no-typecheck'), fileSystem, engine, frameworkDir,
+      });
     } catch (error) {
       sectionLog('cli')(`dev: ${error.message}`);
       process.exitCode = 1;
@@ -316,8 +327,13 @@ switch (cmd) {
     try {
       const target = opt('--target', 'default');
       const overrides = publishOverrides();
+      const positionalSite = args[1] && !args[1].startsWith('-') ? args[1] : undefined;
+      const rawSite = positionalSite ?? overrides.project;
+      const parsedUrl = isSiteUrl(rawSite) ? parseSiteTargetUrl(rawSite) : null;
       const { cabinet, api } = publishTargetOf(root, target, {
         ...overrides,
+        ...(parsedUrl?.cabinet && !overrides.cabinet ? { cabinet: parsedUrl.cabinet } : {}),
+        ...(parsedUrl?.api && !overrides.api ? { api: parsedUrl.api } : {}),
         defaultToCloud: true,
       });
       const linked = await linkPublishTarget({
@@ -325,7 +341,8 @@ switch (cmd) {
         target,
         cabinet,
         api,
-        site: overrides.project,
+        site: parsedUrl ? parsedUrl.subdomain : rawSite,
+        ...(parsedUrl ? { siteUrl: parsedUrl.siteOrigin } : {}),
         targetPath: overrides.targetPath,
         paletteId: overrides.paletteId,
         authOrigins: overrides.authOrigins,
@@ -525,12 +542,12 @@ switch (cmd) {
     sectionLog('cli')([
       'usage: mosetta <command> [options]',
       '',
-      '  init [dir] [--template starter|blank|blog] [--ci github|gitlab|none] [--yes]',
-      '      Scaffold a new Mosetta project.',
+      '  init [dir] [--template starter|blank|blog] [--site <url>] [--sandbox] [--ci github|gitlab|none] [--yes]',
+      '      Scaffold a new Mosetta project (project-centric by default; link to a site URL or pass --sandbox for offline CI).',
       '  ci init <github|gitlab> [--branch <name>] [--pm pnpm|npm] [--overwrite]',
       '      Generate GitHub Actions or GitLab CI/CD templates for drafts, version checks, and releases.',
-      '  dev [--root <dir>] [--port <n>] [--runtime auto|workerd|node] [--sandbox | --no-sandbox] [--open] [--write] [--no-typecheck]',
-      '      Start the local dev server: offline palette sandbox by default when unlinked, or full site/workbench when linked or @mosetta/editor is installed.',
+      '  dev [--root <dir>] [--port <n>] [--site <url>] [--remote-write] [--local-db] [--offline] [--runtime auto|workerd|node] [--sandbox | --no-sandbox] [--open] [--write] [--no-typecheck]',
+      '      Start the local dev server over Capabilities HTTP API (*.read safety guard by default; --remote-write for staging; --local-db or --sandbox for local SQLite).',
       '  add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles] [--no-test]',
       '      Generate a new portable tile under tiles/<name>/ with a starter test and register it in package.json#exports.',
       '  eject workbench [--overwrite]',
@@ -547,8 +564,8 @@ switch (cmd) {
       '      Run idempotent mark-and-sweep GC (dry-run by default; pass --apply to delete).',
       '  login [--cabinet <origin>] [--api <origin>] [--target <name>] [--project <name>] [--target-path <path>] [--palette-id <id>] [--auth-origin <origin>] [--no-link] [--no-browser]',
       '      Sign in (defaults to Mosetta Cloud) and link .mosetta/publish.json.',
-      '  link [--target <name>] [--cabinet <origin>] [--api <origin>] [--project <name>] [--target-path <path>] [--palette-id <id>] [--auth-origin <origin>]',
-      '      Link or update a target in .mosetta/publish.json.',
+      '  link [<site-url>] [--target <name>] [--cabinet <origin>] [--api <origin>] [--project <name>] [--target-path <path>] [--palette-id <id>] [--auth-origin <origin>]',
+      '      Link or update a target in .mosetta/publish.json (accepts a full site URL like https://my-site.mosetta.link).',
       '  logout [--cabinet <origin> | --target <name>]',
       '      Remove the saved local CLI credential.',
       '  site <create <name>|list> [--cabinet <origin>] [--target <name>] [--no-link]',

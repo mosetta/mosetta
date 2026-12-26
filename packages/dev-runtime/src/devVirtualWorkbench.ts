@@ -50,24 +50,27 @@ async function hasUserOwnedWorkbench(pages: IFetcher | undefined): Promise<boole
   }
 }
 
+function virtualWorkbenchForVersion(editorVersion: string): IVirtualWorkbench {
+  const scaffold = new WorkbenchScaffold();
+  const page = scaffold.buildPageDeclaration(editorVersion);
+  const meta = scaffold.buildPageMeta(page.locked) as unknown as IContentMeta;
+  const doc = page.document;
+  const pattern = typeof doc.pattern === 'string' ? doc.pattern : '/workbench/{...rest}';
+  return {
+    meta,
+    doc,
+    editorVersion,
+    pattern,
+    metaJson: JSON.stringify(meta),
+    docJson: JSON.stringify(doc),
+  };
+}
+
 function parseVirtualWorkbench(raw: string): IVirtualWorkbench | null {
   try {
     const parsed = parseStoreIndex(JSON.parse(raw));
     const editorVersion = parsed?.palettes['@mosetta/editor']?.latest ?? null;
-    if (!editorVersion) return null;
-    const scaffold = new WorkbenchScaffold();
-    const page = scaffold.buildPageDeclaration(editorVersion);
-    const meta = scaffold.buildPageMeta(page.locked) as unknown as IContentMeta;
-    const doc = page.document;
-    const pattern = typeof doc.pattern === 'string' ? doc.pattern : '/workbench/{...rest}';
-    return {
-      meta,
-      doc,
-      editorVersion,
-      pattern,
-      metaJson: JSON.stringify(meta),
-      docJson: JSON.stringify(doc),
-    };
+    return editorVersion ? virtualWorkbenchForVersion(editorVersion) : null;
   } catch {
     // fallback: malformed index.json disables virtual workbench synthesis.
     return null;
@@ -77,29 +80,28 @@ function parseVirtualWorkbench(raw: string): IVirtualWorkbench | null {
 /**
  * Detects whether a virtual locked `/workbench` page should be synthesized for this dev runtime.
  * Returns `null` if the user already owns `pages/workbench/page.json` on disk (e.g. via eject),
- * or if `@mosetta/editor` is not present in `current/public/index.json`.
+ * or if `@mosetta/editor` is not present in `current/public/index.json` or the local site twin cache.
  */
 export async function detectVirtualWorkbench(env: IDevContentEnv): Promise<IVirtualWorkbench | null> {
   if (await hasUserOwnedWorkbench(env.PAGES)) return null;
-  if (!env.FILES) return null;
-  let res: Response;
-  try {
-    res = await env.FILES.fetch(`http://files/current/public/${STORE_INDEX_KEY}`);
-  } catch {
-    // fallback: unavailable files binding disables virtual workbench detection.
-    return null;
+  if (env.FILES) {
+    try {
+      const res = await env.FILES.fetch(`http://files/current/public/${STORE_INDEX_KEY}`);
+      if (res.ok) {
+        const raw = await res.text();
+        const cached = virtualWorkbenchCache.get(env.FILES);
+        const value = cached && cached.raw === raw ? cached.value : parseVirtualWorkbench(raw);
+        if (!cached || cached.raw !== raw) virtualWorkbenchCache.set(env.FILES, { raw, value });
+        if (value) return value;
+      } else {
+        await res.body?.cancel();
+      }
+    } catch {
+      // fallback: unavailable files binding checks twin editor fallback below.
+    }
   }
-  if (!res.ok) {
-    await res.body?.cancel();
-    return null;
-  }
-  const raw = await res.text();
-  const cached = virtualWorkbenchCache.get(env.FILES);
-  if (cached && cached.raw === raw) return cached.value;
-
-  const value = parseVirtualWorkbench(raw);
-  virtualWorkbenchCache.set(env.FILES, { raw, value });
-  return value;
+  const twinEditor = env.DEV_TWIN?.editorVersion() ?? null;
+  return twinEditor ? virtualWorkbenchForVersion(twinEditor) : null;
 }
 
 export async function augmentManifestWithVirtualWorkbench(

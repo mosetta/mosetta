@@ -15,6 +15,7 @@ import { cloudApiOrigins, credentialPath, forgetCredential, readCredential, with
 import { currentToken, deviceLogin, discover, originOf } from './oauthClient.mjs';
 import { answersOf } from './mcp.mjs';
 import { createSiteOnCabinet, isValidSiteName } from './site.mjs';
+import { isSiteUrl, parseSiteTargetUrl } from './siteUrl.mjs';
 
 export const DEFAULT_CLOUD_CABINET = 'https://platform.mosetta.org';
 export const DEFAULT_CLOUD_API = 'https://api.mosetta.org';
@@ -387,6 +388,7 @@ export async function linkPublishTarget({
   cabinet,
   api,
   site,
+  siteUrl,
   targetPath,
   paletteId,
   authOrigins,
@@ -409,22 +411,42 @@ export async function linkPublishTarget({
   }
   const pkg = pkgInfo.pkg;
 
+  const parsedUrl = isSiteUrl(siteUrl)
+    ? parseSiteTargetUrl(siteUrl)
+    : isSiteUrl(site)
+      ? parseSiteTargetUrl(site)
+      : null;
+  const effectiveSite = parsedUrl ? parsedUrl.subdomain : site;
+  const effectiveSiteUrl = parsedUrl ? parsedUrl.siteOrigin : undefined;
+  const effectiveCabinet = cabinet ?? parsedUrl?.cabinet ?? undefined;
+  const effectiveApi = api ?? parsedUrl?.api ?? undefined;
+
   const { config } = readPublishConfig(root);
   const existing = config.targets?.[target] ?? null;
-  if (existing && !site && !force) {
+  if (existing && !effectiveSite && !force) {
     return { linked: false, reason: 'already-linked', entry: existing };
   }
 
-  const resolvedCabinet = originOf(cabinet ?? existing?.cabinet ?? DEFAULT_CLOUD_CABINET);
+  const resolvedCabinet = effectiveCabinet
+    ? originOf(effectiveCabinet)
+    : existing?.cabinet && (!effectiveSiteUrl || existing.siteUrl === effectiveSiteUrl)
+      ? originOf(existing.cabinet)
+      : parsedUrl
+        ? null
+        : originOf(DEFAULT_CLOUD_CABINET);
   let savedDestinations = null;
-  try {
-    savedDestinations = readCredential(credentialPath(dir, resolvedCabinet))?.destinations ?? null;
-  } catch { /* ignore unreadable or missing saved credential */ }
-  const resolvedApi = api
-    ? originOf(api)
-    : existing?.api
+  if (resolvedCabinet) {
+    try {
+      savedDestinations = readCredential(credentialPath(dir, resolvedCabinet))?.destinations ?? null;
+    } catch { /* ignore unreadable or missing saved credential */ }
+  }
+  const resolvedApi = effectiveApi
+    ? originOf(effectiveApi)
+    : existing?.api && (!effectiveSiteUrl || existing.siteUrl === effectiveSiteUrl)
       ? originOf(existing.api)
-      : knownApiForCabinet(resolvedCabinet) ?? pinnedSiblingApi(resolvedCabinet, savedDestinations);
+      : resolvedCabinet
+        ? knownApiForCabinet(resolvedCabinet) ?? pinnedSiblingApi(resolvedCabinet, savedDestinations)
+        : null;
 
   const cliAuthOrigins = Array.isArray(authOrigins) && authOrigins.length > 0
     ? authOrigins.map((o) => originOf(String(o).trim()))
@@ -446,7 +468,7 @@ export async function linkPublishTarget({
     return held ? { token: held.token, destinations: held.destinations ?? [resolvedCabinet] } : null;
   };
 
-  let chosenSite = site ?? null;
+  let chosenSite = effectiveSite ?? null;
   let selectedEntry = null;
   let resolvedNamespace = namespace ?? null;
   let createdSite = null;
@@ -548,16 +570,21 @@ export async function linkPublishTarget({
     ?? `pal_${crypto.randomUUID().replace(/-/g, '')}`;
 
   const nextAuthOrigins = cliAuthOrigins ?? (Array.isArray(existing?.authOrigins) ? existing.authOrigins : undefined);
+  const resolvedSiteUrl = effectiveSiteUrl
+    ?? (existingProject === chosenSite && typeof existing?.siteUrl === 'string' ? existing.siteUrl : undefined);
   const { site: _legacySite, ...keptExisting } = existing ?? {};
   const nextEntry = {
     ...keptExisting,
-    cabinet: resolvedCabinet,
+    ...(resolvedCabinet ? { cabinet: resolvedCabinet } : {}),
     ...(resolvedApi ? { api: resolvedApi } : {}),
     ...(nextAuthOrigins ? { authOrigins: nextAuthOrigins } : {}),
+    ...(resolvedSiteUrl ? { siteUrl: resolvedSiteUrl } : {}),
     project: chosenSite,
     target: nextTarget,
     ...(parsePaletteTarget(nextTarget) || trimmedString(paletteId) ? { paletteId: resolvedPaletteId } : {}),
   };
+  if (!resolvedCabinet) delete nextEntry.cabinet;
+  if (!resolvedApi) delete nextEntry.api;
 
   const nextConfig = {
     targets: {
@@ -566,7 +593,7 @@ export async function linkPublishTarget({
     },
   };
   writePublishConfig(root, nextConfig);
-  log(`Linked targets.${target} in .mosetta/publish.json -> project "${chosenSite}" (${resolvedCabinet})`);
+  log(`Linked targets.${target} in .mosetta/publish.json -> project "${chosenSite}" (${resolvedSiteUrl ?? resolvedCabinet})`);
   const mismatch = packageTargetMismatch(pkg, nextEntry);
   if (mismatch) {
     log(packageMismatchWarning(mismatch));

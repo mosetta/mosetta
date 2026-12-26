@@ -1,8 +1,9 @@
 import path from 'node:path';
-import { approvedMcpListing, isPaletteMcpQuery, collectorBinding, COLLECTOR, fetchPaletteService, lazyPaletteDatabaseGrant, paletteDatabaseId } from '@mosetta/host-platform/dev-palettes';
+import { approvedMcpListing, evaluateCapabilities, isPaletteMcpQuery, collectorBinding, COLLECTOR, fetchPaletteService, lazyPaletteDatabaseGrant, paletteDatabaseId, wrapReadOnlyDatabaseRpc } from '@mosetta/host-platform/dev-palettes';
 import { databaseThrough } from '@mosetta/server/database';
 import { createLocalPalettePlatform, isLocalPaletteRoute, limitActionGrants, localPaletteAssetBase } from '@mosetta/host-platform/dev-palettes';
 import type { ILocalPalettePlatform, ILocalPaletteRequest, TLocalManagedPalettePages } from '@mosetta/host-platform/dev-palettes';
+import { parseStoreIndex, STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import { parseTileId } from '@mosetta/core/naming';
 import { serverActionRoute } from '@mosetta/server-action/core';
 import type { IRequestExecution, TRequestExecution, TRequestStoreGrant } from '@mosetta/server/factoryGate';
@@ -54,10 +55,57 @@ export async function openDevPaletteWorkspace(profile: IDevContentProfileConfig,
   }
 }
 
-export function paletteRequestOf(env: IDevEnv, state: IDevRuntimeState, origin: string): Promise<ILocalPaletteRequest | undefined> {
-  if (!env.DEV_PALETTES) return Promise.resolve(undefined);
+async function localPackageNamesOf(env: IDevEnv): Promise<Set<string>> {
+  const names = new Set<string>();
+  if (!env.FILES) return names;
+  try {
+    const res = await env.FILES.fetch(`http://files/current/public/${STORE_INDEX_KEY}`);
+    if (!res.ok) {
+      await res.body?.cancel();
+      return names;
+    }
+    const parsed = parseStoreIndex(await res.json());
+    for (const pkg of Object.keys(parsed?.palettes ?? {})) names.add(pkg);
+  } catch {
+    // safe: unavailable local index falls back to empty override set
+  }
+  return names;
+}
+
+export async function paletteRequestOf(env: IDevEnv, state: IDevRuntimeState, origin: string): Promise<ILocalPaletteRequest | undefined> {
   const providers = registryOf(env, state).providers;
-  return env.DEV_PALETTES.request(origin, providers.length ? providers : connectorsFromSingleOrigin(env.DEFAULT_PROVIDER_ORIGIN ?? origin), state.localFetch);
+  const baseProviders = providers.length ? providers : connectorsFromSingleOrigin(env.DEFAULT_PROVIDER_ORIGIN ?? origin);
+  const localPackages = env.DEV_TWIN ? await localPackageNamesOf(env) : new Set<string>();
+  const twinProviders = env.DEV_TWIN ? env.DEV_TWIN.providers(origin, localPackages) : [];
+  const mergedBase = twinProviders.length ? [...baseProviders, ...twinProviders] : baseProviders;
+  const fetchWithTwin = env.DEV_TWIN ? env.DEV_TWIN.catalogFetch(state.localFetch, origin) : state.localFetch;
+  if (!env.DEV_PALETTES) {
+    if (!env.DEV_TWIN) return undefined;
+    return {
+      providers: mergedBase,
+      catalogFetch: fetchWithTwin,
+      paletteKey: env.DEV_TWIN.paletteKey(),
+      disabled: env.DEV_TWIN.synced.snapshot.disabledDistributions,
+      disabledExtensions: [],
+      mcpOverrides: [],
+      retiredPaletteVersions: [],
+      renderDisabled: [],
+      admit: async (target) => ({
+        evaluation: await evaluateCapabilities(target, undefined),
+        external: false,
+        controlled: false,
+      }),
+      nativePolicy: () => Promise.resolve({ serverAllowed: true, needsConsent: false }),
+      serve: () => Promise.resolve(null),
+    };
+  }
+  const view = await env.DEV_PALETTES.request(origin, mergedBase, fetchWithTwin);
+  if (!env.DEV_TWIN) return view;
+  const twinKey = env.DEV_TWIN.paletteKey();
+  return {
+    ...view,
+    paletteKey: twinKey ? `${view.paletteKey}|twin:${twinKey}` : view.paletteKey,
+  };
 }
 
 function managedPalettePages(env: IDevEnv, principal: IDevContentPrincipal, origin: string): TLocalManagedPalettePages {
@@ -159,18 +207,45 @@ async function installedServiceExecution(
 async function resolveLocalPaletteDatabase(
   target: Parameters<TRequestExecution>[1],
   databaseMode: 'none' | 'read' | 'write',
-  ctx: IHostContext | undefined,
+  options: { readonly env: IDevEnv; readonly ctx: IHostContext | undefined },
 ): Promise<IRequestExecution['database']> {
   if (databaseMode === 'none') return null;
   const pkg = parseTileId(target.moduleId)?.pkg;
   if (!pkg) return undefined;
+  const twin = options.env.DEV_TWIN;
+  if (twin?.shouldUseRemoteDatabase(pkg)) {
+    return () => {
+      const remote = twin.remoteDatabaseFor(pkg);
+      return databaseMode === 'read' ? wrapReadOnlyDatabaseRpc(remote) : remote;
+    };
+  }
   return lazyPaletteDatabaseGrant({
     projectId: DEV_PROJECT,
     palette: pkg,
     databaseGrant: (dbId, c) => databaseThrough(c, dbId),
-    ctx,
+    ctx: options.ctx,
     readOnly: databaseMode === 'read',
   });
+}
+
+async function resolveNonExternalExecution(
+  request: Request,
+  target: Parameters<TRequestExecution>[1],
+  options: {
+    readonly fallback: TRequestExecution;
+    readonly event: ILocalActionEvent;
+    readonly admission: Awaited<ReturnType<ILocalPaletteRequest['admit']>>;
+  },
+): Promise<IRequestExecution | Response> {
+  const { fallback, event, admission } = options;
+  if (admission instanceof Response) return admission;
+  const resolved = await fallback(request, target);
+  if (resolved instanceof Response) return resolved;
+  const shouldResolveDb = target.capabilities !== undefined || Boolean(event.env.DEV_TWIN);
+  const database = shouldResolveDb
+    ? await resolveLocalPaletteDatabase(target, admission.evaluation.databaseMode, { env: event.env, ctx: event.ctx })
+    : resolved.database;
+  return limitActionGrants({ ...resolved, ...(shouldResolveDb ? { database } : {}) }, admission);
 }
 
 export function localPaletteExecution(event: ILocalActionEvent): TRequestExecution {
@@ -185,14 +260,7 @@ export function localPaletteExecution(event: ILocalActionEvent): TRequestExecuti
       if (external || !admission.controlled || !evaluation.needsOutbound) return refused();
       return limitActionGrants(await installedServiceExecution(await fallback(request, target), event), admission);
     }
-    if (!external) {
-      const resolved = await fallback(request, target);
-      if (resolved instanceof Response) return resolved;
-      const database = target.capabilities !== undefined
-        ? await resolveLocalPaletteDatabase(target, evaluation.databaseMode, event.ctx)
-        : resolved.database;
-      return limitActionGrants({ ...resolved, ...(target.capabilities !== undefined ? { database } : {}) }, admission);
-    }
+    if (!external) return resolveNonExternalExecution(request, target, { fallback, event, admission });
     return limitActionGrants({
       request,
       ...(event.principal ? { store: event.store } : {}),

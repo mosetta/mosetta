@@ -80,6 +80,34 @@ export { resolveDevSandboxMode } from './devSandbox';
 export type { IResolveDevSandboxOptions } from './devSandbox';
 export { buildSandboxCatalog } from './sandbox/sandboxCatalog';
 export type { ISandboxCatalog, ISandboxEntityEntry, ISandboxTileEntry } from './sandbox/sandboxCatalog';
+export { DevTwinError } from './twin/twinErrors';
+export type { TDevTwinErrorCode } from './twin/twinErrors';
+export { DevTwinCacheStore, defaultTwinCacheDir, sha256DigestOf, sriToSha256Hex } from './twin/twinCache';
+export type {
+  ICachedFileEntry,
+  ICachedMediaBlob,
+  ICachedPaletteRelease,
+  ICachedSiteMediaRecord,
+  ICachedSitePageRecord,
+  ICachedSiteTwinSnapshot,
+} from './twin/twinCache';
+export { assertReadOnlyRemoteRequest, createReadOnlyRemoteFetch, READ_ONLY_MCP_TOOLS } from './twin/twinReadOnlyGuard';
+export { syncRemotePaletteToCache } from './twin/twinPaletteSync';
+export type { IRemotePaletteSpec, ISyncPaletteResult } from './twin/twinPaletteSync';
+export { syncLocalSiteTwin } from './twin/twinSiteSync';
+export type { ISyncedLocalSiteTwin, ISyncLocalSiteTwinOptions } from './twin/twinSiteSync';
+export { DevTwinRuntime, TWIN_CODE_PREFIX, TWIN_PRIVATE_ORIGIN } from './twin/twinRuntime';
+export type { IDevTwinRuntimeOptions } from './twin/twinRuntime';
+export { createRemotePaletteDatabase } from './twin/twinRemoteDatabase';
+export type { IRemotePaletteDatabaseOptions } from './twin/twinRemoteDatabase';
+export {
+  diagnoseTwinSecrets,
+  formatMissingSecretHints,
+  parseDotEnv,
+  readDotEnvLocal,
+  readLocalConfiguredSecretKeys,
+} from './twin/twinSecrets';
+export type { IDeclaredSecretRequirement, ISecretDiagnosticsResult } from './twin/twinSecrets';
 export { createNodeDevRuntime, DEFAULT_DEV_RUNTIME_ORIGIN, startNodeDevServer, serveDev } from './devServer';
 export type {
   IDevContentProfileConfig,
