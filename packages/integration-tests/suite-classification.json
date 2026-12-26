@@ -1,10 +1,10 @@
 {
   "generatedAt": "2026-12-21T21:12:00.000Z",
-  "totalFiles": 106,
+  "totalFiles": 107,
   "summary": {
     "local-build": 28,
     "local-runtime": 32,
-    "local-server": 34,
+    "local-server": 35,
     "stage-parity-candidate": 12,
     "exclusive": 7
   },
@@ -88,6 +88,16 @@
       "testCount": 2,
       "prGate": true,
       "stageParityNote": "Incremental build against pre-released catalog versions; stays in PR-gate."
+    },
+    {
+      "file": "test/builtinSiteMcpE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "End-to-end verification of built-in reserved /mcp, project_mcp_overrides, and 400 RESERVED_ROUTE on real SQLite + node-host."
     },
     {
       "file": "test/clientNavigationE2E.test.mjs",

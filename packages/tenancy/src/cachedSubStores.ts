@@ -1,4 +1,5 @@
 import type { IExternalTileHostsStore } from './externalTileHosts';
+import type { IProjectMcpOverridesStore } from './mcpOverrides';
 import type { IPaletteCapabilityStore } from './paletteCapabilities';
 import type { IPaletteExtensionStore } from './paletteExtensions';
 import type { IProjectDomainsStore } from './projectDomains';
@@ -12,6 +13,7 @@ export function buildCachedSubStores(
   readonly externalTileHosts: IExternalTileHostsStore;
   readonly paletteCapabilities: IPaletteCapabilityStore;
   readonly paletteExtensions: IPaletteExtensionStore;
+  readonly mcpOverrides: IProjectMcpOverridesStore;
   readonly domains: IProjectDomainsStore;
 } {
   return {
@@ -45,6 +47,14 @@ export function buildCachedSubStores(
       list: (projectId) => inner.paletteExtensions.list(projectId),
       set: async (projectId, input) => {
         const saved = await inner.paletteExtensions.set(projectId, input);
+        if (saved) clearProjects();
+        return saved;
+      },
+    },
+    mcpOverrides: {
+      list: (projectId) => inner.mcpOverrides.list(projectId),
+      set: async (projectId, input) => {
+        const saved = await inner.mcpOverrides.set(projectId, input);
         if (saved) clearProjects();
         return saved;
       },

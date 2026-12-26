@@ -27,12 +27,6 @@ export async function sharedVersions(app = workspace) {
   return { editorVersion: editor.version, uiVersion: ui.version, workbench };
 }
 
-export function sharedPages({ editorVersion, workbench }) {
-  return [...workbench, {
-    kind: 'pages', name: 'mcp', locked: true,
-    document: {
-      id: 'mcp', reference: `@mosetta/editor@${editorVersion}/mcp/server`, pattern: '/mcp',
-      endpoint: { kind: 'handler', handler: 'mcp' }, settings: {}, children: [],
-    },
-  }];
+export function sharedPages({ workbench }) {
+  return [...workbench];
 }

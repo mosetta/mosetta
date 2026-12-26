@@ -11,6 +11,7 @@ import type { ProjectSecrets } from '@mosetta/server/secrets';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ITelemetrySink } from '@mosetta/telemetry-core';
+import type { IProjectMcpOverride } from '@mosetta/tenancy';
 import { HostPlatformError } from '../errors';
 import type { IHostPreview } from '../bridges/hostPreview';
 import type { IResourceReadAuthorityBinding } from '../bridges/hostResourceStore';
@@ -138,6 +139,8 @@ export interface IHostConfig {
   readonly renderDisabled?: readonly string[];
   /** individually disabled palette UI slots or data extension points; absent — all enabled */
   readonly disabledExtensions?: readonly IDisabledExtension[];
+  /** per-project MCP palette and action exposure overrides; absent — all enabled by default */
+  readonly mcpOverrides?: readonly IProjectMcpOverride[];
   /** legacy palette releases (`pkg@ver`) emergency-retired from ServerAction calls */
   readonly retiredPaletteVersions?: readonly string[];
   /** how often one address may call a module's actions as a visitor; absent — no limit */

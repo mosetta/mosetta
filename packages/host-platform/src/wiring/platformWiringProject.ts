@@ -10,6 +10,7 @@ import { projectPermissions } from '../permissions/projectPermissions';
 import { catalogDiscoveryForProject } from '../platform/catalogDiscovery';
 import type { IPalettesHere } from '../platform/palettesSwitch';
 import type { IProjectConfig } from '../platform/project';
+import type { IProjectMcpHere } from '../platform/projectMcpHttp';
 import { hostOf, providersFor } from '../platform/provisioning';
 import type { IPlatformDistribution } from '../platform/provisioning';
 import type { IRepositoryReach } from '../platform/resources';
@@ -107,6 +108,43 @@ function projectHostCapabilities(
   };
 }
 
+function projectMcpOf(
+  platform: Pick<IPortablePlatformConfig, 'registry' | 'invalidatePublicProject'>,
+  project: IProjectRecord,
+  options: { readonly providers: readonly IProjectConfig['providers'][number][]; readonly publicOrigin: string },
+): IProjectMcpHere {
+  const origin = options.publicOrigin.replace(/\/+$/, '');
+  return {
+    endpointUrl: `${origin}/mcp`,
+    providers: options.providers,
+    disabledDistributions: project.disabledDistributions ?? [],
+    disabledExtensions: project.disabledExtensions ?? [],
+    mcpOverrides: project.mcpOverrides ?? [],
+    paletteCapabilities: project.paletteCapabilities ?? [],
+    externalTileHosts: project.externalTileHosts ?? [],
+    setOverride: async (input) => {
+      const saved = await platform.registry.mcpOverrides.set(project.id, input);
+      if (saved) platform.invalidatePublicProject?.(project.subdomain);
+      return saved;
+    },
+  };
+}
+
+function scopesOf(
+  platform: Pick<IPortablePlatformConfig, 'registry' | 'storeTemplate'>,
+  project: IProjectRecord,
+): NonNullable<IProjectConfig['scopes']> {
+  return {
+    state: () => platform.registry.roleState(project.id),
+    scopes: () => platform.registry.scopes(project.id),
+    permissions: () => projectPermissions.read(providersFor(platform.storeTemplate, project), project.disabledDistributions),
+    change: (...changeArgs: Parameters<NonNullable<IProjectConfig['scopes']>['change']>) => {
+      const [revision, actor, change, operations] = changeArgs;
+      return new ProjectScopeRegistry(platform.registry, operations).change(project.id, revision, actor, change);
+    },
+  };
+}
+
 /** Derives a project's runtime config from the shared platform config and project record. */
 export function projectConfigFor(
   ...args: [
@@ -125,6 +163,7 @@ export function projectConfigFor(
 ): IProjectConfig {
   const [platform, project, host, people, ports = {}] = args;
   const scheme = ports.scheme ?? 'https';
+  const publicOrigin = project.publicOrigin ?? `${scheme}://${host}`;
   const providers = providersFor(platform.storeTemplate, project, ports.catalogOrigin ?? `${scheme}://${host}`);
   const codeBase = publicBaseOf(providers);
   const api = apiOriginOf(platform, scheme);
@@ -132,7 +171,7 @@ export function projectConfigFor(
     providers,
     providerOrigin: codeBase,
     forgeAssetFetch: ports.catalogFetch,
-    publicOrigin: project.publicOrigin ?? `${scheme}://${host}`,
+    publicOrigin,
     sessionSecret: platform.sessionSecret,
     authOrigin: platform.authOrigin,
     accountUrl: platform.accountUrl ?? null,
@@ -161,15 +200,7 @@ export function projectConfigFor(
     sitePortability: platform.sitePortabilityFor?.(project) ?? null,
     domains: domainsOf(platform, project, scheme),
     members: membersOf(platform, project),
-    scopes: {
-      state: () => platform.registry.roleState(project.id),
-      scopes: () => platform.registry.scopes(project.id),
-      permissions: () => projectPermissions.read(providersFor(platform.storeTemplate, project), project.disabledDistributions),
-      change: (...changeArgs: Parameters<NonNullable<IProjectConfig['scopes']>['change']>) => {
-        const [revision, actor, change, operations] = changeArgs;
-        return new ProjectScopeRegistry(platform.registry, operations).change(project.id, revision, actor, change);
-      },
-    },
+    scopes: scopesOf(platform, project),
     siteCode: api ? { api, palette: project.namespace } : null,
     defaultServices: platform.defaultServices ?? [],
     composition: {
@@ -178,10 +209,12 @@ export function projectConfigFor(
     },
     disabledDistributions: project.disabledDistributions ?? [],
     disabledExtensions: project.disabledExtensions,
+    mcpOverrides: project.mcpOverrides,
+    projectMcp: projectMcpOf(platform, project, { providers, publicOrigin }),
     retiredPaletteVersions: project.retiredPaletteVersions ?? [],
     renderDisabled: renderDisabledOf(project, platform.trustedServiceSources),
     trustedServiceSources: platform.trustedServiceSources,
-    catalogDiscovery: catalogDiscoveryForProject(project, providers, project.publicOrigin ?? `${scheme}://${host}`),
+    catalogDiscovery: catalogDiscoveryForProject(project, providers, publicOrigin),
     databaseGrant: ports.databaseGrant,
     clientIp: ports.clientIp,
   };

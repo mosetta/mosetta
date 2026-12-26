@@ -9,6 +9,7 @@
 // it cached; a mutation elsewhere (another isolate) shows after the TTL at the latest.
 import { buildCachedSubStores } from './cachedSubStores';
 import type { IExternalTileHostsStore } from './externalTileHosts';
+import type { IProjectMcpOverridesStore } from './mcpOverrides';
 import type { IPaletteCapabilityStore } from './paletteCapabilities';
 import type { IPaletteExtensionStore } from './paletteExtensions';
 import type { IProjectDomainsStore } from './projectDomains';
@@ -52,6 +53,8 @@ export class CachedRegistry implements IProjectRegistry {
 
   readonly paletteExtensions: IPaletteExtensionStore;
 
+  readonly mcpOverrides: IProjectMcpOverridesStore;
+
   readonly domains: IProjectDomainsStore;
 
   constructor(private readonly inner: IProjectRegistry, { ttlMs = 30_000, missTtlMs = 2_000, membersTtlMs = 10_000, now = Date.now }: ICacheOptions = {}) {
@@ -66,6 +69,7 @@ export class CachedRegistry implements IProjectRegistry {
     this.externalTileHosts = subStores.externalTileHosts;
     this.paletteCapabilities = subStores.paletteCapabilities;
     this.paletteExtensions = subStores.paletteExtensions;
+    this.mcpOverrides = subStores.mcpOverrides;
     this.domains = subStores.domains;
   }
 

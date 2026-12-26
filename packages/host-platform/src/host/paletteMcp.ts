@@ -6,11 +6,12 @@ import type { IHostConfig } from './hostConfigTypes';
 import { mayHere, maySomewhere } from './people';
 import { COLLECTOR, FORGE } from '../palettes/installedServices';
 import { isTrustedSystemPaletteSource } from '../palettes/systemPaletteOwners';
+import { isMcpActionDisabled } from './mcpPolicy';
 
 const names = new Map<string, string>([FORGE, COLLECTOR].flatMap(({ palette, tools }) => tools.map((name) => [name, palette] as const)));
 
 type TMcpProject = Pick<IHostConfig, 'projectId' | 'providers' | 'actionCapabilityAdmission' | 'disabledDistributions'
-  | 'disabledExtensions' | 'people' | 'scopeIds' | 'paletteService' | 'siteCode' | 'trustedServiceSources'>;
+  | 'disabledExtensions' | 'mcpOverrides' | 'people' | 'scopeIds' | 'paletteService' | 'siteCode' | 'trustedServiceSources'>;
 
 /** The shared base catalog is visible before a project opts into either service. */
 export function requiresPaletteConsent(palette: string): boolean {
@@ -40,12 +41,30 @@ function permitted({ config, person }: IAccess, pkg: string, action: IDescribedA
   return Boolean(permission) || (mcp.readOnly === true ? maySomewhere(config, person, 'content.read') : maySomewhere(config, person, 'content.edit'));
 }
 
-const EDITOR_PALETTE = '@mosetta/editor';
+function actionSourceOf(config: TMcpProject, pkg: string): string {
+  const provider = config.providers.find((entry) => entry.store === 'private-code' && entry.palettes?.includes(pkg));
+  return provider ? tileHostOf(provider) : PRIMARY_TILE_HOST;
+}
 
-function legacyOffer(moduleId: string, action: IDescribedAction, allowed: boolean): IDescribedAction | null {
+function mcpOverrideDisabled(config: TMcpProject, ref: NonNullable<ReturnType<typeof parseTileId>>, actionName: string): boolean {
+  const source = actionSourceOf(config, ref.pkg);
+  return isMcpActionDisabled({
+    palette: ref.pkg,
+    source,
+    tile: ref.tile,
+    actionName,
+    disabledDistributions: config.disabledDistributions,
+    disabledExtensions: config.disabledExtensions,
+    mcpOverrides: config.mcpOverrides,
+  });
+}
+
+function legacyOffer(access: IAccess | null, moduleId: string, action: IDescribedAction): IDescribedAction | null {
+  // Fail-closed: never disclose built-in editor or legacy tools to anonymous, non-member, or cross-tenant callers.
+  if (!access) return null;
   if (action.tool && names.has(action.tool)) return null;
-  // Built-in editor content and memory tools require project membership; never disclose them to non-members or cross-tenant tokens.
-  if (!allowed && parseTileId(moduleId)?.pkg === EDITOR_PALETTE) return null;
+  const ref = parseTileId(moduleId);
+  if (ref && ref.facet === 'server' && mcpOverrideDisabled(access.config, ref, action.name)) return null;
   return action;
 }
 
@@ -60,9 +79,8 @@ async function approvedAction(access: IAccess, moduleId: string, action: IDescri
   const { mcp, capabilities, optionalCapabilities } = action;
   if (!mcp || !ref || ref.facet !== 'server' || !capabilities || config.disabledDistributions?.includes(ref.pkg)
     || !/^[a-zA-Z0-9_-]{1,64}$/.test(mcp.name) || !permitted(access, ref.pkg, action)) return null;
-  const provider = config.providers.find((entry) => entry.store === 'private-code' && entry.palettes?.includes(ref.pkg));
-  const source = provider ? tileHostOf(provider) : PRIMARY_TILE_HOST;
-  if (toolsDisabled(config, ref.pkg, source)) return null;
+  const source = actionSourceOf(config, ref.pkg);
+  if (toolsDisabled(config, ref.pkg, source) || mcpOverrideDisabled(config, ref, action.name)) return null;
   if (requiresPaletteConsent(ref.pkg) && !isTrustedSystemPaletteSource(source, ref.pkg, config.trustedServiceSources)) return null;
   if (!config.actionCapabilityAdmission) return null;
   const outcome = await config.actionCapabilityAdmission({
@@ -77,13 +95,14 @@ async function approvedAction(access: IAccess, moduleId: string, action: IDescri
 export async function approvedMcpListing(bounded: TMcpProject | null, person: string | null, response: Response): Promise<Response> {
   if (!response.ok) return response;
   const listing = await response.json() as { modules: IOfferingModule[] };
+  const access = bounded && person ? { config: bounded, person } : null;
   const namesTaken = new Set<string>();
   const duplicates = new Set<string>();
   const modules = await Promise.all(listing.modules.map(async (entry) => {
     const actions = await Promise.all(entry.actions.map(async (action) => {
       const offer = !action.mcp
-        ? legacyOffer(entry.module, action, Boolean(bounded && person))
-        : bounded && person ? await approvedAction({ config: bounded, person }, entry.module, action) : null;
+        ? legacyOffer(access, entry.module, action)
+        : access ? await approvedAction(access, entry.module, action) : null;
       if (offer?.tool) {
         if (namesTaken.has(offer.tool)) duplicates.add(offer.tool);
         namesTaken.add(offer.tool);

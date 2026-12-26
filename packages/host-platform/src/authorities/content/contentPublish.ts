@@ -12,6 +12,7 @@ import type { IContentEntityRecord, IResourceAuthorityCheck, IResourceMutationIn
 import { mapManifestFailure } from './contentExecutorHelpers';
 import type { IContentActionHost, IParsedTargetAction } from './contentExecutorHelpers';
 import { putImmutableBlob, syncSiteManifest } from './manifestSync';
+import { assertNotReservedSiteRoute } from './reservedRoutes';
 
 // Index the exact immutable bytes before the manifest can expose the new draft or version.
 async function putIndexedBlob(host: IContentActionHost, store: IStoreCapability, document: unknown) {
@@ -82,6 +83,7 @@ export async function executeCreateAction(
   const { kind, name, scopeId, prefabType, preset } = parsed;
   callbacks.onTrace({ kind, name });
   let document = host.validateDocument(kind, input.document);
+  if (kind === 'pages') assertNotReservedSiteRoute((document as { pattern?: unknown }).pattern);
   const ownership: IResourceOwnership = {
     projectId, resourceId: crypto.randomUUID(), incarnation: crypto.randomUUID(), accessVersion: 1,
     kind, lookupKey: `${kind}/${name}`, scopeId, state: 'live',
@@ -153,6 +155,9 @@ export async function executeForkAction(ctx: ITargetActionContext, store: IStore
   const draftTitle = draftTitleOf(nextDraftId);
   const stamped = { ...baseDoc, seq: 1, createdAt, title: draftTitle };
   const patternValue = (stamped as { pattern?: unknown }).pattern;
+  if (entity.kind === 'pages' && ctx.parsed.forkSource?.document !== undefined) {
+    assertNotReservedSiteRoute(patternValue);
+  }
   const blob = await putIndexedBlob(host, store, stamped);
   const committed = await host.manifests.forkDraft(check, {
     projectId, ...target, draftId: nextDraftId, baseRev, blobKey: blob.key, blobSha256: blob.sha256, createdAt, title: draftTitle,
@@ -172,6 +177,15 @@ async function applyReplacementSave(ctx: ITargetActionContext, store: IStoreCapa
   return entity.kind === 'prefabs' ? pageAsPrefab(page) : page;
 }
 
+function saveMetadataOf(entity: ITargetActionContext['entity'], doc: unknown): { readonly title?: string; readonly pattern?: string } {
+  const title = typeof (doc as { title?: unknown }).title === 'string' ? (doc as { title: string }).title : undefined;
+  const pattern = entity.kind === 'pages' && typeof (doc as { pattern?: unknown }).pattern === 'string'
+    ? (doc as { pattern: string }).pattern
+    : undefined;
+  if (entity.kind === 'pages') assertNotReservedSiteRoute(pattern);
+  return { title, pattern };
+}
+
 export async function executeSaveAction(ctx: ITargetActionContext, store: IStoreCapability): Promise<TContentMutationResult<Record<string, unknown>>> {
   const { host, projectId, entity, target, check, parsed, input } = ctx;
   const oldDraft = entity.drafts.find((d) => d.draftId === parsed.draftId);
@@ -184,8 +198,7 @@ export async function executeSaveAction(ctx: ITargetActionContext, store: IStore
   const finalDoc = input.replacement === true
     ? await applyReplacementSave(ctx, store, { blobKey: oldDraft.blobKey, nextSeq })
     : parsed.saveDoc;
-  const title = typeof (finalDoc as { title?: unknown }).title === 'string' ? (finalDoc as { title: string }).title : undefined;
-  const pattern = entity.kind === 'pages' && typeof (finalDoc as { pattern?: unknown }).pattern === 'string' ? (finalDoc as { pattern: string }).pattern : undefined;
+  const { title, pattern } = saveMetadataOf(entity, finalDoc);
   const blob = await putIndexedBlob(host, store, finalDoc);
   const committed = await host.manifests.saveDraft(check, {
     projectId, ...target, draftId: parsed.draftId!, expectedSeq: nextSeq - 1, blobKey: blob.key, blobSha256: blob.sha256,
@@ -236,6 +249,7 @@ async function validatePublishedDocument(
   if (kind === 'pages') {
     const pattern = (published as { pattern?: unknown }).pattern;
     livePattern = typeof pattern === 'string' ? pattern : null;
+    assertNotReservedSiteRoute(livePattern);
     issues.push(...await host.pagePublishIssues({ projectId, name, livePattern, refs }));
     privatePrefabs = await privatePrefabsForRefs(host, projectId, refs);
   }

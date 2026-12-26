@@ -69,6 +69,19 @@ export type { IPaletteExtensionsHere } from './platform/paletteExtensionsHttp';
 export { PALETTE_SERVER_VERSIONS_PATH, handlePaletteServerVersions, restorePaletteVersion, retirePaletteVersion } from './platform/paletteServerVersionsHttp';
 export type { IPaletteServerVersionsHere } from './platform/paletteServerVersionsHttp';
 export {
+  MCP_CATALOG_PATH,
+  MCP_OVERRIDES_PATH,
+  handleProjectMcpCatalog,
+  handleProjectMcpOverrides,
+} from './platform/projectMcpHttp';
+export type {
+  IMcpCatalogSnapshot,
+  IMcpPaletteCatalogEntry,
+  IMcpToolCatalogEntry,
+  IProjectMcpHere,
+  TMcpCapabilityStatus,
+} from './platform/projectMcpHttp';
+export {
   DOMAINS_PATH,
   DnsOwnershipVerifier,
   handleProjectDomains,

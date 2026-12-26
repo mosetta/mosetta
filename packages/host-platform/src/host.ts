@@ -22,4 +22,6 @@ export * from './host/hostExecution';
 export * from './host/personalExecution';
 export * from './host/personalAttachment';
 export * from './host/platformExecution';
+export * from './host/mcpPolicy';
+export * from './host/siteMcp';
 export * from './host/host';

@@ -59,59 +59,78 @@ describe('project palette MCP admission', () => {
     }
   });
 
-  it('hides built-in @mosetta/editor legacy tools and palette MCP tools from cross-tenant tokens and non-members', async () => {
-    const project = { paletteCapabilities: [approved] };
+  it('filters declared mcp actions and legacy editor tools via project_mcp_overrides and blocks non-members fail-closed', async () => {
+    const project: Partial<IProjectRecord> = {
+      paletteCapabilities: [approved, { ...approved, palette: telemetry }],
+    };
     const snapshot = { id: 'one', status: 'active', ready: true, ...project } as IProjectRecord;
     const modules = [
+      entry(forge, ['check_code', 'release_code']),
+      entry(telemetry, ['telemetry_schema', 'save_dashboard']),
       {
         module: '@mosetta/editor@0.0.181/content/server',
         handlers: [],
-        actions: [{ name: 'listPages', tool: 'list_pages', description: 'List pages', input: { type: 'object' } }],
+        actions: [
+          { name: 'toolListPages', capabilities: ['content.read'], input: { type: 'object' }, tool: 'list_pages', description: 'List pages', readOnly: true },
+          { name: 'toolEditDraft', capabilities: ['admin.api'], input: { type: 'object' }, tool: 'edit_draft', description: 'Edit draft' },
+        ],
       },
-      entry(forge, ['check_code', 'build_draft']),
       {
         module: 'shop@0.0.1/orders/server',
         handlers: [],
-        actions: [{ name: 'listOrders', tool: 'list_orders', description: 'Public shop tool', input: { type: 'object' } }],
+        actions: [{ name: 'listOrders', tool: 'list_orders', description: 'Shop tool', input: { type: 'object' } }],
       },
     ];
-    const makeConfig = (caller: () => Promise<unknown>) => ({
-      projectId: 'one',
-      providers: [],
-      siteCode: {},
-      paletteService: {},
-      identity: { caller },
-      actionCapabilityAdmission: projectCapabilityAdmissionOf(() => Promise.resolve(snapshot)),
-    }) as unknown as IHostConfig;
 
-    // Cross-tenant Bearer token issued for project "other" hitting project "one"
-    const crossTenantRes = await paletteMcpListing(
-      makeConfig(() => Promise.resolve({
-        person: { id: 'outsider' },
-        current: { projectId: 'other', may: [{ projectId: 'other', permission: '*', scopeId: '*' }], scopeIds: [] },
-      })),
-      Response.json({ modules }),
-    );
-    const crossTenantTools = ((await crossTenantRes.json()) as { modules: { actions: { tool: string }[] }[] }).modules
-      .flatMap((mod) => mod.actions.map((action) => action.tool));
-    expect(crossTenantTools).toEqual(['list_orders']);
+    const runWith = async (
+      callerValue: unknown,
+      mcpOverrides?: IHostConfig['mcpOverrides'],
+    ) => {
+      const config = {
+        projectId: 'one',
+        providers: [],
+        siteCode: {},
+        paletteService: {},
+        mcpOverrides,
+        identity: { caller: () => Promise.resolve(callerValue) },
+        actionCapabilityAdmission: projectCapabilityAdmissionOf(() => Promise.resolve(snapshot)),
+      } as unknown as IHostConfig;
+      const res = await paletteMcpListing(config, Response.json({ modules }));
+      const body = await res.json() as { modules: { actions: { tool?: string }[] }[] };
+      return body.modules.flatMap((mod) => mod.actions.map((action) => action.tool).filter(Boolean));
+    };
 
-    // Anonymous / non-member caller
-    const anonRes = await paletteMcpListing(makeConfig(() => Promise.resolve(null)), Response.json({ modules }));
-    const anonTools = ((await anonRes.json()) as { modules: { actions: { tool: string }[] }[] }).modules
-      .flatMap((mod) => mod.actions.map((action) => action.tool));
-    expect(anonTools).toEqual(['list_orders']);
+    // Fail-closed for anonymous, non-member, and cross-tenant callers (zero legacy or palette tool disclosure)
+    expect(await runWith(null)).toEqual([]);
+    expect(await runWith({ person: { id: 'stranger' }, current: { projectId: 'one', may: [], scopeIds: [] } })).toEqual([]);
+    expect(await runWith({
+      person: { id: 'other' },
+      current: { projectId: 'other-project', may: [{ projectId: 'other-project', permission: '*', scopeId: '*' }], scopeIds: [] },
+    })).toEqual([]);
 
-    // Legitimate project member with code.edit sees editor + permitted forge tools
-    const memberRes = await paletteMcpListing(
-      makeConfig(() => Promise.resolve({
-        person: { id: 'owner' },
-        current: { projectId: 'one', may: [{ projectId: 'one', permission: 'code.edit', scopeId: '*' }], scopeIds: [] },
-      })),
-      Response.json({ modules }),
-    );
-    const memberTools = ((await memberRes.json()) as { modules: { actions: { tool: string }[] }[] }).modules
-      .flatMap((mod) => mod.actions.map((action) => action.tool));
-    expect(memberTools).toEqual(['list_pages', 'check_code', 'build_draft', 'list_orders']);
+    const ownerCaller = {
+      person: { id: 'owner' },
+      current: { projectId: 'one', may: [{ projectId: 'one', permission: '*', scopeId: '*' }], scopeIds: ['common'] },
+    };
+    expect(await runWith(ownerCaller)).toEqual(['check_code', 'release_code', 'telemetry_schema', 'save_dashboard', 'list_pages', 'edit_draft', 'list_orders']);
+
+    // Legitimate project member with code.edit sees editor + permitted forge + read-only telemetry + legacy tools
+    const codeEditorCaller = {
+      person: { id: 'coder' },
+      current: { projectId: 'one', may: [{ projectId: 'one', permission: 'code.edit', scopeId: '*' }], scopeIds: ['common'] },
+    };
+    expect(await runWith(codeEditorCaller)).toEqual(['check_code', 'telemetry_schema', 'list_pages', 'edit_draft', 'list_orders']);
+
+    // Disable one action in forge and one legacy tool in editor
+    expect(await runWith(ownerCaller, [
+      { source: 'host', palette: forge, actionKey: 'sandbox.release_code', enabled: false },
+      { source: 'host', palette: '@mosetta/editor', actionKey: 'content.toolEditDraft', enabled: false },
+    ])).toEqual(['check_code', 'telemetry_schema', 'save_dashboard', 'list_pages', 'list_orders']);
+
+    // Disable whole palette (telemetry and editor)
+    expect(await runWith(ownerCaller, [
+      { source: 'host', palette: telemetry, actionKey: '', enabled: false },
+      { source: 'host', palette: '@mosetta/editor', actionKey: '', enabled: false },
+    ])).toEqual(['check_code', 'release_code', 'list_orders']);
   });
 });

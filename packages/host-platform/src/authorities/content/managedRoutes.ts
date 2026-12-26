@@ -4,6 +4,7 @@ import { parsePattern } from '@mosetta/core/internal';
 import type { IContentEntityRecord } from '@mosetta/tenancy';
 import { isTrustedSystemPaletteSource } from '../../palettes/systemPaletteOwners';
 import { WORKBENCH_EDITOR_SLOTS, WORKBENCH_RESERVED_SEGMENTS } from '../platform/platformWorkbenchSeed';
+import { isReservedSiteRoute } from './reservedRoutes';
 
 export function managedRouteKey(pattern: string): string {
   const { segments, query } = parsePattern(pattern);
@@ -21,9 +22,10 @@ const pathOf = (pattern: string): string => '/' + parsePattern(pattern).segments
 
 export function isManagedRoute(pattern: unknown): pattern is string {
   if (typeof pattern !== 'string' || pattern.length > 2000 || !/^\/(?!\/)/.test(pattern)
-    || /[\s\\#]/.test(pattern) || isReservedRoute(pattern)) return false;
+    || /[\s\\#]/.test(pattern) || isReservedRoute(pattern) || isReservedSiteRoute(pattern)) return false;
   try {
-    return !isReservedRoute(pathOf(pattern));
+    const normalized = pathOf(pattern);
+    return !isReservedRoute(normalized) && !isReservedSiteRoute(normalized);
   } catch {
     // safe: invalid route expressions cannot enter the published manifest.
     return false;
