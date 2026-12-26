@@ -205,7 +205,7 @@ async function serveThroughRunner(
   const workbenchTrace = startHostWorkbenchTrace(request, config, { startedAt, admittedProjectId: admitted.admittedProjectId });
   const inward = prepareRunnerInward(admitted.request, config, { hasPreview: Boolean(heldPreview), lookKey: look.key });
   const dbGrant = config.projectId ? config.databaseGrant?.(config.projectId, ctx) : undefined;
-  const actionExecution = actionTrace ? createHostExecution(config, actionTrace) : execution;
+  const actionExecution = actionTrace ? createHostExecution(config, actionTrace, ctx) : execution;
   const invokeRunner = (targetRequest: Request): Promise<Response> => {
     traceSession.markRunnerStart?.();
     actionTrace?.markRunnerStart();
@@ -245,7 +245,7 @@ async function serveHostRequest<C extends IHostConfig>(input: IServeHostContext<
     waitUntil?.(work.then(() => undefined, () => undefined));
     return work;
   };
-  const execution = createHostExecution(input.config);
+  const execution = createHostExecution(input.config, undefined, input.ctx);
   const withPolicy = (override: TRequestExecution): TRequestExecution => async (request, target) => {
     const admission = await input.config.actionCapabilityAdmission?.(target);
     if (admission instanceof Response) return admission;

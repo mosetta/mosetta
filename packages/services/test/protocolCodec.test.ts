@@ -1,3 +1,4 @@
+import { isDoorCallbackAuthorized } from '../src/serviceCallbackAuth';
 import { describe, expect, it } from 'vitest';
 import {
   CODE_GRANT,
@@ -52,6 +53,37 @@ describe('ServiceProtocolCodec', () => {
     expect(ServiceProtocolCodec.grantOf(['@media/extra'])).toBeNull();
     expect(ServiceProtocolCodec.grantOf(['UpperCase'])).toBeNull();
     expect(ServiceProtocolCodec.grantOf(Array.from({ length: GRANT_MAX + 1 }, (_, i) => `brand-${i}`))).toBeNull();
+
+    const unified = ServiceProtocolCodec.grantOf([
+      'content.read', 'content.write', 'media.read', 'media.write', 'previews.share',
+      'code.read', 'code.manage', 'repositories.read', 'database.read', 'database.write', 'actions.invoke',
+    ]);
+    expect(unified).toHaveLength(11);
+    expect(ServiceProtocolCodec.hasCapability(unified!, 'media.read')).toBe(true);
+    expect(ServiceProtocolCodec.hasCapability(['@media'], 'media.read')).toBe(true);
+    expect(ServiceProtocolCodec.hasCapability(['@code'], 'code.manage')).toBe(true);
+    expect(ServiceProtocolCodec.hasCapability(['@previews'], 'previews.share')).toBe(true);
+    expect(ServiceProtocolCodec.hasCapability(['@repositories'], 'repositories.read')).toBe(true);
+    expect(ServiceProtocolCodec.hasCapability(['media.read'], 'media.write')).toBe(false);
+
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/database/@shop%2Fcart/query',
+      method: 'POST',
+      grants: [['database.read']],
+      contentAllowed: true,
+    })).toBe(true);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/media/upload',
+      method: 'POST',
+      grants: [['media.read']],
+      contentAllowed: true,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/repositories',
+      method: 'GET',
+      grants: [['repositories.read']],
+      contentAllowed: true,
+    })).toBe(true);
   });
 
   it('validates origins, brands, versions, asked equivalence, and semver ordering', () => {

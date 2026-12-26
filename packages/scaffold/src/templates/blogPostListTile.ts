@@ -104,7 +104,7 @@ function toPost(row: IPostRow): IBlogPost {
 
   private static renderServerAction(): string {
     return `
-@DiServerAction(listPostsToken, { description: 'List published blog posts or fetch one by slug', readOnly: true })
+@DiServerAction(listPostsToken, { description: 'List published blog posts or fetch one by slug', readOnly: true, capabilities: ['database.write'] })
 class ListPostsAction extends ServerAction<IListPostsInput, IListPostsOutput> {
   constructor(@DiInject(DATABASE_TOKEN) private readonly database: IDatabase) {
     super();

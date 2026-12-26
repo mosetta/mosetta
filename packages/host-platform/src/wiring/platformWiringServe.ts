@@ -211,7 +211,7 @@ async function serveResolvedProject(request: Request, options: IPlatformServeOpt
   if (options.admitPreview && !await options.admitPreview(project.id)) return plainText(403, 'This preview is unavailable.');
   const contentFetch = options.contentFetch();
   const config: IProjectConfig = {
-    ...projectConfigFor(platform, project, host, NOBODY, { databaseGrant: options.databaseGrant, clientIp: options.clientIp, scheme, catalogFetch: contentFetch, catalogOrigin: url.origin }),
+    ...projectConfigFor(platform, project, host, NOBODY, { databaseGrant: options.databaseGrant, ctx: options.ctx, clientIp: options.clientIp, scheme, catalogFetch: contentFetch, catalogOrigin: url.origin }),
     scopeIds: [],
     siteFetch,
   };

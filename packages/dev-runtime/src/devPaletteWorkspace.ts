@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { approvedMcpListing, isPaletteMcpQuery, collectorBinding, COLLECTOR, fetchPaletteService, paletteDatabaseId } from '@mosetta/host-platform/dev-palettes';
+import { approvedMcpListing, isPaletteMcpQuery, collectorBinding, COLLECTOR, fetchPaletteService, lazyPaletteDatabaseGrant, paletteDatabaseId } from '@mosetta/host-platform/dev-palettes';
 import { databaseThrough } from '@mosetta/server/database';
 import { createLocalPalettePlatform, isLocalPaletteRoute, limitActionGrants, localPaletteAssetBase } from '@mosetta/host-platform/dev-palettes';
 import type { ILocalPalettePlatform, ILocalPaletteRequest, TLocalManagedPalettePages } from '@mosetta/host-platform/dev-palettes';
@@ -156,6 +156,23 @@ async function installedServiceExecution(
   return { request: execution.request, database, callerOutbound, secrets: null, store: () => null, stripBlock: true };
 }
 
+async function resolveLocalPaletteDatabase(
+  target: Parameters<TRequestExecution>[1],
+  databaseMode: 'none' | 'read' | 'write',
+  ctx: IHostContext | undefined,
+): Promise<IRequestExecution['database']> {
+  if (databaseMode === 'none') return null;
+  const pkg = parseTileId(target.moduleId)?.pkg;
+  if (!pkg) return undefined;
+  return lazyPaletteDatabaseGrant({
+    projectId: DEV_PROJECT,
+    palette: pkg,
+    databaseGrant: (dbId, c) => databaseThrough(c, dbId),
+    ctx,
+    readOnly: databaseMode === 'read',
+  });
+}
+
 export function localPaletteExecution(event: ILocalActionEvent): TRequestExecution {
   const fallback = devContentExecution(event.principal, event.env, event.ctx, event.origin);
   return async (request, target) => {
@@ -168,7 +185,14 @@ export function localPaletteExecution(event: ILocalActionEvent): TRequestExecuti
       if (external || !admission.controlled || !evaluation.needsOutbound) return refused();
       return limitActionGrants(await installedServiceExecution(await fallback(request, target), event), admission);
     }
-    if (!external) return limitActionGrants(await fallback(request, target), admission);
+    if (!external) {
+      const resolved = await fallback(request, target);
+      if (resolved instanceof Response) return resolved;
+      const database = target.capabilities !== undefined
+        ? await resolveLocalPaletteDatabase(target, evaluation.databaseMode, event.ctx)
+        : resolved.database;
+      return limitActionGrants({ ...resolved, ...(target.capabilities !== undefined ? { database } : {}) }, admission);
+    }
     return limitActionGrants({
       request,
       ...(event.principal ? { store: event.store } : {}),

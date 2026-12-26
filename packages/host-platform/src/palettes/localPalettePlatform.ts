@@ -259,6 +259,18 @@ export { isManagedRoute, managedRouteConflicts } from '../authorities/content/ma
 export { SystemPageError } from '../authorities/content/systemPageArtifacts';
 export type { IContentEntityRecord, IContentPaletteOrigin } from '@mosetta/tenancy';
 export { paletteDatabaseId, fetchPaletteService } from '../host/paletteService';
+export { lazyPaletteDatabaseGrant, wrapReadOnlyDatabaseRpc, isReadOnlySql } from '../capabilities/sqlReadOnlyGuard';
+export {
+  CAPABILITIES_API_PREFIX,
+  READ_ONLY_SITE_CAPABILITIES,
+  SITE_RESOURCE_CAPABILITIES,
+} from '../capabilities/capabilitiesModel';
+export type {
+  ICapabilitiesDeclaredSecret,
+  ICapabilitiesPaletteEntry,
+  ICapabilitiesServedService,
+  ICapabilitiesSiteSnapshot,
+} from '../capabilities/capabilitiesHttp';
 export { approvedMcpListing, isPaletteMcpQuery } from '../host/paletteMcp';
 export { COLLECTOR, collectorBinding, disabledAtPath } from './installedServices';
 export { readSourceMap } from '../host/sourceMaps';

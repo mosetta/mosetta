@@ -8,13 +8,14 @@ import type { IOfferingModule } from '@mosetta/server-action/mcp';
 import type { FactoryGate } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { THostCapabilities } from '@mosetta/content/host';
+import type { ICapabilitiesPort } from '../capabilities/capabilitiesHttp';
+import { isCapabilitiesApiPath, serveProjectCapabilities } from '../capabilities/projectCapabilitiesRoute';
 import { handleMembers, MEMBERS_PATH } from '../doors/members';
 import type { IMembersHere } from '../doors/members';
 import { handleScopes, SCOPES_PATH } from '../doors/scopes';
 import type { IScopesHere } from '../doors/scopes';
 import { editorsOnly, editorsOrGranted, hostCapabilitiesOf, hostNeedsEditors, serveHost } from '../host/host';
 import type { IHostExtension } from '../host/host';
-import { REPOSITORIES_GRANT } from '../host/hostConfigTypes';
 import type { IHostConfig } from '../host/hostConfigTypes';
 import { mayHere, ownsHere } from '../host/people';
 import { ProjectPermissionsUnavailable } from '../permissions/projectPermissions';
@@ -134,6 +135,8 @@ export interface IProjectConfig extends IHostConfig {
   readonly forgeAssetFetch?: typeof fetch;
   /** Public project catalog discovery document served at `/.well-known/mosetta-catalog.json`. */
   readonly catalogDiscovery?: ICatalogDiscoveryDocument | null;
+  /** Unified Capabilities HTTP API port served at `/__mosetta__/capabilities/*`. */
+  readonly capabilitiesApi?: ICapabilitiesPort | null;
 }
 
 /** what the platform keeps for the editor beyond the host's own — only what this project has */
@@ -164,7 +167,7 @@ async function loadProjectOffers(request: Request, again: (inner: Request) => Pr
 }
 
 const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
-  [REPOSITORIES_PATH]: (request, config) => editorsOrGranted(request, config, REPOSITORIES_GRANT, (session) => handleRepositories(request, personOf(session), config.repositories)),
+  [REPOSITORIES_PATH]: (request, config) => editorsOrGranted(request, config, 'repositories.read', (session) => handleRepositories(request, personOf(session), config.repositories)),
   [RECOVERY_PATH]: (request, config) => editorsOnly(request, config, (session) => Promise.resolve(editorRecovery(
     request,
     ownsHere(config, session.sub),
@@ -204,6 +207,7 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     ...(config.domains?.siteOrigin ? { domainsOrigin: config.domains.siteOrigin } : {}),
   }),
   needsEditors: (pathname) => pathname in EXACT_PLATFORM_ROUTES
+    || isCapabilitiesApiPath(pathname)
     || pathname === '/__mosetta__/invitations'
     || (pathname.startsWith(`${FORGE_PREFIX}/`) && !pathname.startsWith(`${FORGE_PREFIX}/assets/`)),
   async serve(...args: Parameters<IHostExtension<IProjectConfig>['serve']>) {
@@ -211,6 +215,9 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     const { pathname } = new URL(request.url);
     if (pathname === WELL_KNOWN_CATALOG_PATH) {
       return handleCatalogDiscovery(request, config.catalogDiscovery);
+    }
+    if (isCapabilitiesApiPath(pathname)) {
+      return editorsOnly(request, config, (session) => serveProjectCapabilities({ request, config, session, again }));
     }
     if (pathname === '/__mosetta__/invitations') {
       return config.identity?.invitationCommand ? config.identity.invitationCommand(request)

@@ -14,7 +14,28 @@ import type {
 
 const ORIGIN_RE = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,40})?$/;
-const SYSTEM_GRANTS = new Set(['@previews', '@media', '@code', '@repositories']);
+const LEGACY_SYSTEM_GRANTS = new Set(['@previews', '@media', '@code', '@repositories']);
+const CAPABILITY_GRANTS = new Set([
+  'content.read',
+  'content.write',
+  'media.read',
+  'media.write',
+  'previews.share',
+  'code.read',
+  'code.manage',
+  'repositories.read',
+  'database.read',
+  'database.write',
+  'actions.invoke',
+]);
+const CAPABILITY_LEGACY_ALIAS: Readonly<Record<string, string>> = Object.freeze({
+  'media.read': '@media',
+  'media.write': '@media',
+  'code.read': '@code',
+  'code.manage': '@code',
+  'previews.share': '@previews',
+  'repositories.read': '@repositories',
+});
 const TILE_GRANT_RE = /^[a-zA-Z0-9][A-Za-z0-9_.-]*(?:\/[a-zA-Z0-9][A-Za-z0-9_.-]*)*$/;
 const ACTION_NAME_RE = /^[A-Za-z0-9_]+$/;
 const SERVER_ACTION_PREFIX = '/api/server-action/';
@@ -25,10 +46,10 @@ export const CONNECTION_SECRET_PREFIX = 'SERVICE_';
 export const DECLINED_SECRET_PREFIX = 'NO_SERVICE_';
 
 function isValidGrantEntry(entry: string): boolean {
-  if (SYSTEM_GRANTS.has(entry)) return true;
+  if (CAPABILITY_GRANTS.has(entry) || LEGACY_SYSTEM_GRANTS.has(entry)) return true;
   if (entry.startsWith('@')) {
     const first = entry.indexOf('/');
-    if (first < 0 || SYSTEM_GRANTS.has(entry.slice(0, first))) return false;
+    if (first < 0 || LEGACY_SYSTEM_GRANTS.has(entry.slice(0, first))) return false;
     const second = entry.indexOf('/', first + 1);
     if (second < 0) return isValidPackageName(entry);
     const pkg = entry.slice(0, second);
@@ -85,7 +106,14 @@ export class ServiceProtocolCodec {
   }
 
   static grantAllows(grant: readonly string[], brand: string, tile: string): boolean {
-    return grant.includes(brand) || grant.includes(`${brand}/${tile}`);
+    return grant.includes(brand) || grant.includes(`${brand}/${tile}`) || grant.includes('actions.invoke');
+  }
+
+  /** Checks whether a service grant includes a unified capability (with compatibility fallback for legacy `@door` entries). */
+  static hasCapability(grant: readonly string[], capability: string): boolean {
+    if (grant.includes(capability)) return true;
+    const legacy = CAPABILITY_LEGACY_ALIAS[capability];
+    return Boolean(legacy && grant.includes(legacy));
   }
 
   static grantOf(value: unknown): string[] | null {
