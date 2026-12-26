@@ -21,6 +21,8 @@ Scheduled live-environment verification suite for Mosetta (`prod` and `stage`), 
 
 6. **`tests/site-archive.spec.mjs` (`pnpm run test:archive`)** — stage-only browser downloads and validates ten archives, switches tabs during a download, then restores published and draft content, prefabs, media, scoped roles, palette preferences, and project memory into a new site. It revokes temporary keys and retires both sites.
 
+7. **`tests/stage-fleet.spec.mjs` (`pnpm run test:fleet`)** — stage-only permanent fleet health suite verifying all 12 system projects (`platform`, `docs`, `landing`, `assistant`, `editor`, `media`, `telemetry`, `forge`, `experiments`, `ui-kit`, `blog-kit`, `i18n-kit`) for HTTP 200, clean browser logs, valid `/.well-known/mosetta-catalog.json` discovery, `index.json`, `manifest.json`, and `icon`/`cover` assets, plus authenticated `/workbench` sidebar tabs (`Media`, `Telemetry`, etc.) and `/workbench/media` + `/workbench/telemetry` views on `docs` and `landing`. Companion CLI `scripts/paletteSelfCheck.mjs` provides the same per-project check for post-deploy workflows in palette repositories.
+
 ## Authentication Setup
 
 Save long-lived canary sessions (`LONG_SESSION_SUBJECTS` on `auth`) into `.auth/<target>-owner.json` and `.auth/<target>-editor.json` (or base64-encode them into GitHub Secrets `E2E_OWNER_STORAGE_B64` and `E2E_EDITOR_STORAGE_B64`):
