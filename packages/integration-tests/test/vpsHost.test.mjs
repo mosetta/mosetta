@@ -266,28 +266,31 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(JSON.stringify(refused.body), 'the host\'s own routes are no address\'s').toContain('the host\'s own');
   });
 
-  it('an assistant\'s connector is an ordinary handler: it lists the site\'s tools and calls them by fetch', async () => {
-    await publishPage('mcp', {
-      id: 'mcp',
-      reference: CONNECTOR,
-      pattern: '/mcp',
-      endpoint: { kind: 'handler', handler: 'mcp' },
-      settings: { title: 'The VPS site', instructions: 'Tools of a site of its own.', tools: ['@fixture/vpssite/vault.peek'] },
-      children: [],
+  it('built-in /mcp serves site tools out of the box, reserves /mcp*, and custom handler endpoints still work on other routes', async () => {
+    // Creating a custom page or endpoint at /mcp or /mcp/* is rejected with 400 RESERVED_ROUTE
+    const blockedRoot = await act(CONTENT, 'createPage', {
+      scopeId: 'common',
+      name: 'blockedMcp',
+      page: { id: 'mcp', reference: CONNECTOR, pattern: '/mcp', endpoint: { kind: 'handler', handler: 'mcp' }, children: [] },
     });
+    expect(blockedRoot.body.ok, JSON.stringify(blockedRoot.body)).toBe(false);
+    const blockedSub = await act(CONTENT, 'createPage', {
+      scopeId: 'common',
+      name: 'blockedMcpSub',
+      page: { id: 'mcpSub', reference: CONNECTOR, pattern: '/mcp/foo', endpoint: { kind: 'handler', handler: 'mcp' }, children: [] },
+    });
+    expect(blockedSub.body.ok, JSON.stringify(blockedSub.body)).toBe(false);
+
+    // Built-in /mcp works immediately with zero /mcp endpoint resource published
     const anonymous = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, null);
     expect(anonymous.status, 'nobody signed in').toBe(401);
     expect(anonymous.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`);
 
     const init = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
-    expect(init.body.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'The VPS site' }, instructions: 'Tools of a site of its own.' });
+    expect(init.body.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: new URL(origin).hostname } });
+    expect(init.body.result.instructions).toContain('read_page');
     const listed = await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    expect(listed.body.result.tools, 'only the tools the address names').toEqual([{
-      name: 'peek_setting',
-      description: 'The value of a setting of the project, by its name',
-      inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false },
-      annotations: { readOnlyHint: true },
-    }]);
+    expect(listed.body.result.tools.map((t) => t.name)).toEqual(expect.arrayContaining(['peek_setting', 'list_pages', 'edit_draft']));
     const called = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'peek_setting', arguments: { name: 'MAIL_KEY' } } });
     expect(called.body.result.isError, JSON.stringify(called.body)).toBeUndefined();
     expect(JSON.parse(called.body.result.content[0].text)).toEqual({ value: 'k3y-from-the-owner' });
@@ -295,8 +298,25 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(bad.body.result.isError, 'an input the action refuses is the tool\'s error').toBe(true);
     expect((await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' })).status).toBe(202);
 
-    // an address that names no tools: every tool of the site's palettes — the editor's content ones
-    // among them, with how they are worked with; a host of its own declares no tools of its own
+    // A custom MCP handler endpoint may still be mounted on a non-reserved route such as /mcp-custom or /mcp-all
+    await publishPage('mcpCustom', {
+      id: 'mcpCustom',
+      reference: CONNECTOR,
+      pattern: '/mcp-custom',
+      endpoint: { kind: 'handler', handler: 'mcp' },
+      settings: { title: 'The VPS site', instructions: 'Tools of a site of its own.', tools: ['@fixture/vpssite/vault.peek'] },
+      children: [],
+    });
+    const customInit = await mcp({ jsonrpc: '2.0', id: 10, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, undefined, '/mcp-custom');
+    expect(customInit.body.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'The VPS site' }, instructions: 'Tools of a site of its own.' });
+    const customListed = await mcp({ jsonrpc: '2.0', id: 11, method: 'tools/list' }, undefined, '/mcp-custom');
+    expect(customListed.body.result.tools, 'only the tools the address names').toEqual([{
+      name: 'peek_setting',
+      description: 'The value of a setting of the project, by its name',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    }]);
+
     await publishPage('mcpAll', { id: 'mcpAll', reference: CONNECTOR, pattern: '/mcp-all', endpoint: { kind: 'handler', handler: 'mcp' }, children: [] });
     const all = (body) => mcp(body, undefined, '/mcp-all');
     const hello = await all({ jsonrpc: '2.0', id: 5, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
@@ -385,11 +405,11 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
       expect(result, name + ': ' + JSON.stringify(result)).not.toMatchObject({ ok: false });
       return result;
     };
-    const mcpPage = await tool('read_page', { name: 'mcp', format: 'outline' });
-    const opened = await tool('create_draft', { target: mcpPage.target, name: 'mcp' });
-    const openedPreview = await tool('share_preview', { name: 'mcp', draftId: opened.draftId });
+    const mcpPage = await tool('read_page', { name: 'mcpCustom', format: 'outline' });
+    const opened = await tool('create_draft', { target: mcpPage.target, name: 'mcpCustom' });
+    const openedPreview = await tool('share_preview', { name: 'mcpCustom', draftId: opened.draftId });
     expect(openedPreview.url, 'a link to the draft, explicitly made by the host').toMatch(new RegExp(`^${origin}/`));
-    expect(await tool('discard_draft', { target: opened.target, name: 'mcp', draftId: opened.draftId }))
+    expect(await tool('discard_draft', { target: opened.target, name: 'mcpCustom', draftId: opened.draftId }))
       .toMatchObject({ ok: true, target: opened.target, discarded: opened.draftId });
 
     const prefab = await tool('create_prefab', { scopeId: 'common', name: 'callout',

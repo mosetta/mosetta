@@ -376,7 +376,20 @@ export function normalizeComponentExtensions(full, raw) {
   return { definesSlots, extendsSlot, variantSlotSwitch: normalizeVariantSlotSwitch(full, raw?.variantSlotSwitch) };
 }
 
-const PRIVATE_ACTION_CACHE_CAPABILITIES = new Set(['content.read', 'host.outbound', 'admin.api']);
+const PRIVATE_ACTION_CACHE_CAPABILITIES = new Set([
+  'content.read',
+  'content.write',
+  'media.read',
+  'media.write',
+  'previews.share',
+  'code.read',
+  'code.manage',
+  'repositories.read',
+  'database.write',
+  'actions.invoke',
+  'admin.api',
+  'host.outbound',
+]);
 
 function isPositiveFiniteTtl(value) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;

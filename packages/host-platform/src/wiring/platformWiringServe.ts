@@ -110,6 +110,7 @@ function needsFreshRegistry(request: Request, url: URL, hasService: boolean): bo
     || request.headers.has('authorization')
     || pathname.startsWith('/__mosetta__/')
     || pathname.startsWith('/api/')
+    || pathname === '/mcp'
     || pathname === '/workbench'
     || pathname.startsWith('/workbench/');
 }

@@ -3,6 +3,7 @@
 // owner, within the owner's limit) is atomic INSIDE the adapter. So an adapter can be written over
 // D1, Postgres, or anything else that can keep those promises — the contract tests say which.
 import type { IExternalTileHostsStore } from './externalTileHosts';
+import type { IProjectMcpOverridesStore } from './mcpOverrides';
 import type { IPaletteCapabilityStore } from './paletteCapabilities';
 import type { IPaletteExtensionStore } from './paletteExtensions';
 import type { IProjectDomainsStore } from './projectDomains';
@@ -113,6 +114,8 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
   readonly externalTileHosts: IExternalTileHostsStore;
   readonly paletteCapabilities: IPaletteCapabilityStore;
   readonly paletteExtensions: IPaletteExtensionStore;
+  /** Per-project MCP palette and action exposure overrides. */
+  readonly mcpOverrides: IProjectMcpOverridesStore;
   /** Custom domains attached to a project. */
   readonly domains: IProjectDomainsStore;
 

@@ -4,6 +4,7 @@ import { requireContentReuseInput } from '@mosetta/content';
 import { logTelemetry, safeErrorOf } from '../../platform/telemetry';
 import type { RootContentExecutor, TManagedContentAction } from './contentExecutor';
 import type { TManagedReleaseAction } from './managedPaletteCommands';
+import { ReservedRouteError } from './reservedRoutes';
 import { UPGRADE_BATCH_ACTIONS } from './upgradeBatchCommands';
 import type { TUpgradeBatchCommandAction } from './upgradeBatchCommands';
 
@@ -141,6 +142,12 @@ export class RootContentController {
       action = command.action;
       return json(200, await this.dispatch(command, authorization[1]));
     } catch (error) {
+      if (error instanceof ReservedRouteError) {
+        logTelemetry('warn', 'content.controller.error', {
+          projectId: this.projectId, action, status: 400, code: error.code, durationMs: Date.now() - started, error: safeErrorOf(error),
+        });
+        return json(400, { error: { code: error.code, message: error.message } });
+      }
       // safe: all controller exceptions are logged and converted to bounded HTTP error responses
       const safe = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
       logTelemetry(safe.status >= 500 ? 'error' : 'warn', 'content.controller.error', {

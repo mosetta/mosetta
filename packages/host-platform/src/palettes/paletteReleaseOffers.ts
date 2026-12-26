@@ -2,7 +2,6 @@ import { parseReleaseManifest, parseReleaseManifestKey, releaseManifestKeyOf } f
 import { parseExtendsSlot, parseExtensionPoints } from '@mosetta/core/internal';
 import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import { parseTileId } from '@mosetta/core/naming';
-import { ACTION_CAPABILITIES } from '@mosetta/server-action/core';
 import type { TActionCapability } from '@mosetta/server-action/core';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -54,6 +53,12 @@ function tilesOf(descriptors: readonly ITileDescriptorLike[], palette: string, v
   return tiles;
 }
 
+const LEGACY_ACTION_CAPABILITIES: readonly TActionCapability[] = [
+  'block.settings',
+  'content.read',
+  'host.outbound',
+];
+
 function parseAction(moduleId: string, raw: unknown): IPaletteActionOffer | null {
   if (!raw || typeof raw !== 'object') return null;
   const { name, capabilities, optionalCapabilities } = raw as { name?: unknown; capabilities?: unknown; optionalCapabilities?: unknown };
@@ -62,7 +67,7 @@ function parseAction(moduleId: string, raw: unknown): IPaletteActionOffer | null
   return {
     moduleId,
     name,
-    required: declared ? paletteCapabilitiesOf(capabilities) : ACTION_CAPABILITIES.filter((cap) => cap !== 'admin.api'),
+    required: declared ? paletteCapabilitiesOf(capabilities) : [...LEGACY_ACTION_CAPABILITIES],
     optional: paletteCapabilitiesOf(optionalCapabilities),
     ...(declared ? {} : { legacy: true }),
   };

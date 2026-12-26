@@ -46,6 +46,18 @@ export { MemoryPaletteCapabilityStore, paletteCapabilitiesOf, paletteCapabilityK
 export type { IPaletteCapabilityPolicy, IPaletteCapabilitySelection, IPaletteCapabilityStore } from './paletteCapabilities';
 export { MemoryPaletteExtensionStore, readDisabledExtensionRows, SqlPaletteExtensionStore } from './paletteExtensions';
 export type { IPaletteExtensionStore, IPaletteExtensionToggle, IPaletteExtensionToggleInput } from './paletteExtensions';
+export {
+  isValidMcpActionKey,
+  MCP_OVERRIDES_SQL,
+  MemoryProjectMcpOverridesStore,
+  readProjectMcpOverrides,
+  SqlProjectMcpOverridesStore,
+} from './mcpOverrides';
+export type {
+  IProjectMcpOverride,
+  IProjectMcpOverrideInput,
+  IProjectMcpOverridesStore,
+} from './mcpOverrides';
 export type {
   IAddExternalTileHostInput,
   IExternalTileHostRecord,
@@ -134,7 +146,7 @@ export type {
 } from './resources/model';
 
 export { SqlProjectResourceCatalogues } from './resources/sqlCatalogue';
-export type { IResourceCatalogueSource, IMaterializedResourceCatalogue } from './resources/sqlCatalogue';
+export type { IResourceCatalogueSource, IMaterializedResourceCatalogue, TResourceCatalogueLookup } from './resources/sqlCatalogue';
 
 export { SqlIdentityDevices } from './identity/sqlDevices';
 

@@ -21,6 +21,7 @@ export * from './authorities/codeIoRuntime';
 export * from './authorities/apiCodeIo';
 export * from './authorities/content/contentController';
 export * from './authorities/content/contentExecutor';
+export * from './authorities/content/reservedRoutes';
 export * from './authorities/content/contentStore';
 export * from './authorities/content/manifestSync';
 export * from './authorities/content/contentRuntime';
