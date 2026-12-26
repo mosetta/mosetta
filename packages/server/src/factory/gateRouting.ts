@@ -58,6 +58,7 @@ export interface ILineChosen {
   readonly endpointWord: string | null;
   readonly call?: { readonly url: string; readonly method: string; readonly body: string | null };
   readonly actionName?: string | null;
+  readonly actionDescribed?: boolean;
   readonly actionCapabilities?: readonly TActionCapability[];
   readonly actionOptionalCapabilities?: readonly TActionCapability[];
   readonly actionCache?: IServerActionCacheConfig | null;
@@ -143,9 +144,10 @@ function actionNeedsBlockSettings(described: IDescribedAction | null): boolean {
     || Boolean(described.optionalCapabilities?.includes('block.settings'));
 }
 
-function actionMetaOf(actionName: string, described: IDescribedAction | null): Pick<ILineChosen, 'actionName' | 'actionCapabilities' | 'actionOptionalCapabilities' | 'actionCache'> {
+function actionMetaOf(actionName: string, described: IDescribedAction | null): Pick<ILineChosen, 'actionName' | 'actionDescribed' | 'actionCapabilities' | 'actionOptionalCapabilities' | 'actionCache'> {
   return {
     actionName: actionName || null,
+    ...(described ? { actionDescribed: true } : {}),
     ...(described?.capabilities !== undefined ? { actionCapabilities: described.capabilities } : {}),
     ...(described?.optionalCapabilities?.length ? { actionOptionalCapabilities: described.optionalCapabilities } : {}),
     ...(described?.cache ? { actionCache: described.cache } : {}),

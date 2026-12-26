@@ -94,6 +94,8 @@ interface IHostExecutionConfig {
   readonly capabilityPolicy?: TCapabilityPolicy;
 }
 
+const OUTBOUND_CAPABILITIES: readonly TActionCapability[] = ['host.outbound', 'content.write', 'media.read', 'media.write', 'previews.share', 'code.read', 'code.manage', 'repositories.read', 'actions.invoke'];
+
 export interface ICapabilityEvaluation {
   readonly denied?: TActionCapability;
   readonly needsStore: boolean;
@@ -130,7 +132,7 @@ export async function evaluateCapabilities(
     && parseTileId(target.moduleId)?.pkg === '@mosetta/editor';
   return {
     needsStore: granted.has('content.read'),
-    needsOutbound: granted.has('host.outbound') || (granted.has('admin.api') && !localRead),
+    needsOutbound: OUTBOUND_CAPABILITIES.some((cap) => granted.has(cap)) || (granted.has('admin.api') && !localRead),
     stripBlock: !granted.has('block.settings'),
   };
 }

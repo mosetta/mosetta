@@ -66,20 +66,49 @@ import type { IServerActionCacheConfig } from './cache';
 // ---- module description contract ----
 /**
  * Declarative host capabilities a server action may request on `@DiServerAction` / `@DiServerStreamAction`.
- * - `'block.settings'` — read the calling block's settings (`IBlock`) from the page/draft via `x-mosetta-block-origin`
- * - `'content.read'` — private site content store read grant (`ResourceStoreCapability`)
- * - `'admin.api'` — local administrative operations delegated for this action and caller
- * - `'host.outbound'` — delegated host/API callback pass (`SITE_TOKEN.fetch`, content mutations, project memory)
  *
- * Reserved for future extensions without breaking the contract: `'db'`, `'telemetry'`, `'secrets'`.
+ * Site resource capabilities:
+ * - `'content.read'` — private site content store read grant (`ResourceStoreCapability`)
+ * - `'content.write'` — page, draft, prefab, and project memory mutations
+ * - `'media.read'` — site media library read access
+ * - `'media.write'` — site media library upload, publish, and mutation access
+ * - `'previews.share'` — preview link creation and sharing
+ * - `'code.read'` — palette sources, builds, and release catalog read access
+ * - `'code.manage'` — palette source editing, builds, and release management
+ * - `'repositories.read'` — connected Git repository inspection
+ * - `'database.read'` — read-only access to the palette's isolated SQLite database
+ * - `'database.write'` — read/write access to the palette's isolated SQLite database
+ * - `'actions.invoke'` — invoke server actions of other palettes on behalf of the caller
+ * - `'admin.api'` — local administrative operations delegated for this action and caller
+ *
+ * Local isolate runtime capabilities:
+ * - `'block.settings'` — read the calling block's settings (`IBlock`) from the page/draft via `x-mosetta-block-origin`
+ * - `'secrets'` — read sealed palette secrets (`SECRETS_TOKEN`)
+ *
+ * Temporary compatibility alias (removed once all external palettes migrate):
+ * - `'host.outbound'` — legacy delegated host/API callback pass
  */
-export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound' | 'admin.api';
+export type TActionCapability
+  = | 'content.read' | 'content.write' | 'media.read' | 'media.write' | 'previews.share'
+    | 'code.read' | 'code.manage' | 'repositories.read' | 'database.read' | 'database.write'
+    | 'actions.invoke' | 'admin.api' | 'block.settings' | 'secrets' | 'host.outbound';
 
 export const ACTION_CAPABILITIES: readonly TActionCapability[] = [
-  'block.settings',
   'content.read',
-  'host.outbound',
+  'content.write',
+  'media.read',
+  'media.write',
+  'previews.share',
+  'code.read',
+  'code.manage',
+  'repositories.read',
+  'database.read',
+  'database.write',
+  'actions.invoke',
   'admin.api',
+  'block.settings',
+  'secrets',
+  'host.outbound',
 ] as const;
 
 /** a permission operation declared by an action or endpoint for its palette's catalogue */

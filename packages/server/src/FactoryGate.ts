@@ -8,7 +8,7 @@ import type { IStoreConnector } from '@mosetta/stores';
 import { siteIconAddress } from '@mosetta/content/siteIcon';
 import { BlockReader } from './blockReader';
 import { withBoundedBrowserCaching } from './browserCaching';
-import { applyAdmittedCacheControl, isServerCachedAction, mergeActionExecutionGrants } from './factory/actionCache';
+import { applyAdmittedCacheControl, guardActionJsonBody, isServerCachedAction, mergeActionExecutionGrants } from './factory/actionCache';
 import { FactoryContentStores } from './factory/contentStores';
 import { serveExtensionPointInGate } from './factory/extensionPointGate';
 import { runAndCacheAnswer } from './factory/gateAnswer';
@@ -170,6 +170,8 @@ export class FactoryGate {
     if (asked instanceof Response) return asked;
     let line = await this.lineFor({ request: asked, site, grants, timing });
     if (line instanceof Response) return line;
+    const badJson = await guardActionJsonBody(asked, line);
+    if (badJson) return badJson;
     if (execution && line.iso.cacheId.startsWith('sa:')) {
       return this.executeWithAdmission({ asked, site, line, grants, timing, waitUntil, execution, telemetry });
     }

@@ -42,13 +42,72 @@ describe('project palette MCP admission', () => {
   it('requires installation, a live capability, and the requested operation on the current project', async () => {
     expect((await list({}, '*')).tools).toEqual([]);
     const project = { paletteCapabilities: [approved, { ...approved, palette: telemetry }] };
-    expect((await list(project, 'code.edit')).tools).toEqual(['check_code', 'telemetry_schema']);
+    expect((await list(project, 'code.edit')).tools).toEqual(['check_code']);
     expect((await list({ ...project, disabledExtensions: [{ kind: 'point', palette: telemetry, name: 'mosetta.mcp-tools' }] }, '*')).tools)
       .toEqual(['check_code', 'release_code']);
-    expect((await list(project, 'content.read')).tools).toEqual(['telemetry_schema']);
+    expect((await list(project, 'content.read')).tools).toEqual([]);
+    expect((await list(project, 'content.edit')).tools).toEqual(['telemetry_schema', 'save_dashboard']);
     expect((await list(project, '*')).tools).toEqual(['check_code', 'release_code', 'telemetry_schema', 'save_dashboard']);
     expect((await list({ ...project, disabledDistributions: [forge, telemetry] }, '*')).tools).toEqual([]);
     expect((await list({ paletteCapabilities: [{ ...approved, granted: [] }] }, '*')).tools).toEqual([]);
+  });
+
+  it('never derives RBAC from mcp.readOnly and preserves readOnly strictly as a hint', async () => {
+    const snapshot = { id: 'one', status: 'active', ready: true } as IProjectRecord;
+    const makeConfig = (permission: string) => ({
+      projectId: 'one',
+      providers: [],
+      identity: {
+        caller: vi.fn(() => Promise.resolve({
+          person: { id: 'user-1' },
+          current: { projectId: 'one', may: [{ projectId: 'one', permission, scopeId: '*' }], scopeIds: [] },
+        })),
+      },
+      actionCapabilityAdmission: projectCapabilityAdmissionOf(() => Promise.resolve(snapshot)),
+    }) as unknown as IHostConfig;
+
+    const modules = [{
+      module: 'shop@1.0.0/orders/server',
+      handlers: [],
+      actions: [
+        {
+          name: 'secretMutation',
+          capabilities: [],
+          input: { type: 'object' },
+          permission: { name: 'orders.write', target: 'project', title: 'Write orders', about: 'Create orders' },
+          mcp: { name: 'write_order', description: 'Write order', readOnly: true },
+        },
+        {
+          name: 'customWrite',
+          capabilities: [],
+          input: { type: 'object' },
+          mcp: { name: 'custom_write', description: 'Handled by authorize()', readOnly: false },
+        },
+        {
+          name: 'customRead',
+          capabilities: [],
+          input: { type: 'object' },
+          mcp: { name: 'custom_read', description: 'Handled by authorize()', readOnly: true },
+        },
+      ],
+    }];
+
+    const readerRes = await paletteMcpListing(makeConfig('content.read'), Response.json({ modules }));
+    const readerActions = ((await readerRes.json()) as { modules: { actions: { tool: string; readOnly?: boolean }[] }[] })
+      .modules.flatMap((m) => m.actions);
+    expect(readerActions.map((a) => ({ tool: a.tool, readOnly: a.readOnly }))).toEqual([
+      { tool: 'custom_write', readOnly: false },
+      { tool: 'custom_read', readOnly: true },
+    ]);
+
+    const writerRes = await paletteMcpListing(makeConfig('orders.write'), Response.json({ modules }));
+    const writerActions = ((await writerRes.json()) as { modules: { actions: { tool: string; readOnly?: boolean }[] }[] })
+      .modules.flatMap((m) => m.actions);
+    expect(writerActions.map((a) => ({ tool: a.tool, readOnly: a.readOnly }))).toEqual([
+      { tool: 'write_order', readOnly: true },
+      { tool: 'custom_write', readOnly: false },
+      { tool: 'custom_read', readOnly: true },
+    ]);
   });
 
   it('resolves the selected credential once for 2 and 32 actions on the same strong snapshot', async () => {
@@ -114,12 +173,12 @@ describe('project palette MCP admission', () => {
     };
     expect(await runWith(ownerCaller)).toEqual(['check_code', 'release_code', 'telemetry_schema', 'save_dashboard', 'list_pages', 'edit_draft', 'list_orders']);
 
-    // Legitimate project member with code.edit sees editor + permitted forge + read-only telemetry + legacy tools
+    // Legitimate project member with code.edit sees editor + permitted forge + legacy tools (no RBAC derived from mcp.readOnly)
     const codeEditorCaller = {
       person: { id: 'coder' },
       current: { projectId: 'one', may: [{ projectId: 'one', permission: 'code.edit', scopeId: '*' }], scopeIds: ['common'] },
     };
-    expect(await runWith(codeEditorCaller)).toEqual(['check_code', 'telemetry_schema', 'list_pages', 'edit_draft', 'list_orders']);
+    expect(await runWith(codeEditorCaller)).toEqual(['check_code', 'list_pages', 'edit_draft', 'list_orders']);
 
     // Disable one action in forge and one legacy tool in editor
     expect(await runWith(ownerCaller, [

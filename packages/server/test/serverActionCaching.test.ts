@@ -4,7 +4,8 @@ import { DEGRADED_HEADER, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
 import { IDENTITY_HEADER } from '@mosetta/server-action/core';
 import type { IServerActionCacheConfig } from '@mosetta/server-action/core';
 import { RequestTrace } from '@mosetta/telemetry-core';
-import { canonicalArgsHashOf, publicActionInwardHeaders } from '../src/factory/actionCache';
+import { canonicalArgsHashOf, guardActionJsonBody, publicActionInwardHeaders } from '../src/factory/actionCache';
+import { FactoryGate } from '../src/FactoryGate';
 import { runAndCacheAnswer } from '../src/factory/gateAnswer';
 import type { IGateDeps, ILineChosen, ISiteAsked } from '../src/factory/gateRouting';
 import type { IGrants } from '../src/factory/shared';
@@ -357,5 +358,104 @@ describe('PM-0086 ServerAction declarative caching in FactoryGate', () => {
     const h3 = await canonicalArgsHashOf({ body: '{"a":{"x":0,"y":2},"b":2}', contentType: 'application/json' });
     expect(h1).toBe(h2);
     expect(h1).not.toBe(h3);
+  });
+
+  it('rejects empty and malformed JSON in FactoryGate with 400 INVALID_JSON before invoking legacy action isolates', async () => {
+    const line: ILineChosen = {
+      ...makeActionContext({
+        cache: null,
+        runLearning: vi.fn(),
+        request: new Request('https://demo.mosetta.dev/api/server-action/@acme/rates@1.0.0/fx/server/getRates', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        }),
+      }).ctx.line,
+      actionDescribed: true,
+    };
+
+    const encoder = new TextEncoder();
+    for (const [body, contentType] of [
+      ['', 'application/json'],
+      ['   ', 'application/json; charset=utf-8'],
+      ['{broken', 'application/json'],
+      [undefined, null],
+      [encoder.encode('{bad'), null],
+    ] as const) {
+      const headers = contentType ? { 'content-type': contentType } : undefined;
+      const req = new Request('https://demo.mosetta.dev/api/server-action/@acme/rates@1.0.0/fx/server/getRates', {
+        method: 'POST',
+        headers,
+        ...(body !== undefined ? { body } : {}),
+      });
+      const res = await guardActionJsonBody(req, line);
+      expect(res?.status).toBe(400);
+      expect(await res?.json()).toEqual({ error: { code: 'INVALID_JSON', message: 'Request body must be valid JSON' } });
+    }
+
+    // Valid JSON, non-JSON custom serializers, endpoints, and GET-mapped actions pass through
+    expect(await guardActionJsonBody(new Request('https://demo.mosetta.dev/api/server-action/@acme/rates@1.0.0/fx/server/getRates', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"ok":true}',
+    }), line)).toBeNull();
+    expect(await guardActionJsonBody(new Request('https://demo.mosetta.dev/api/server-action/@acme/rates@1.0.0/fx/server/getRates', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: 'raw-payload',
+    }), line)).toBeNull();
+    expect(await guardActionJsonBody(new Request('https://demo.mosetta.dev/hook', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '',
+    }), { ...line, endpointWord: 'ep' })).toBeNull();
+
+    // End-to-end through FactoryGate: legacy action isolate that would throw 500 is never entered on bad JSON
+    const loaderCalls = vi.fn();
+    const executionSpy = vi.fn(() => Promise.resolve({ request: new Request('https://demo.mosetta.dev') }));
+    const fetchImpl: typeof fetch = (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/public/index.json') || url.endsWith('/private/index.json')) {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@acme/legacy': { latest: '1.0.0', versions: ['1.0.0'] } },
+        }, { headers: { etag: '"e1"' } }));
+      }
+      if (url.endsWith('/public/@acme/legacy@1.0.0/manifest.json')) {
+        return Promise.resolve(Response.json({ version: 1, pkg: '@acme/legacy', release: '1.0.0', entities: [] }));
+      }
+      if (url.endsWith('/private/@acme/legacy@1.0.0/manifest.json')) {
+        return Promise.resolve(Response.json({
+          version: 1,
+          pkg: '@acme/legacy',
+          release: '1.0.0',
+          entities: [{
+            id: '@acme/legacy@1.0.0/echo/server',
+            integrity: 'sha256-abc',
+            dependencies: [],
+            offers: { handlers: [], actions: [{ name: 'echo', capabilities: [] }] },
+          }],
+        }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    };
+    const loader = {
+      get: (...args: unknown[]) => {
+        loaderCalls(...args);
+        return { getEntrypoint: () => ({ fetch: () => Promise.resolve(new Response('legacy 500', { status: 500 })) }) };
+      },
+    };
+    const gate = new FactoryGate(loader, 'https://provider.test/', fetchImpl);
+    for (const body of ['', '{broken']) {
+      const res = await gate.fetch(new Request('https://demo.mosetta.dev/api/server-action/@acme/legacy@1.0.0/echo/server/echo', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      }), undefined, undefined, undefined, undefined, undefined, undefined, undefined, executionSpy);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: { code: 'INVALID_JSON', message: 'Request body must be valid JSON' } });
+    }
+    expect(executionSpy).not.toHaveBeenCalled();
+    expect(loaderCalls).not.toHaveBeenCalled();
   });
 });
