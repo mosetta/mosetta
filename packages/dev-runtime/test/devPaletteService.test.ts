@@ -48,7 +48,7 @@ function fixtureFiles(): Record<string, string> {
     const id = ref + '/server';
     const integrity = 'sha256-' + createHash('sha256').update(body).digest('base64');
     const base = { version: 1, pkg, release: version };
-    const offers = { handlers: [], actions: pkg === palette ? actions : [{ name: 'check', capabilities: [] }] };
+    const offers = { handlers: [], actions: pkg === palette ? actions : [{ name: 'check', capabilities: ['database.read'] }] };
     files[`public/${pkg}@${version}/manifest.json`] = JSON.stringify({ ...base, entities: [{ id: ref + '/component' }] });
     files[`private/${pkg}@${version}/manifest.json`] = JSON.stringify({ ...base, entities: [{ id, integrity, dependencies: [], offers }] });
     files['private/' + entityArtifactPath(id)] = body;

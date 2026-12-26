@@ -84,7 +84,7 @@ const MIGRATIONS: readonly IMigration[] = [
 
   private static renderServerActions(): string {
     return `
-@DiServerAction(readCountToken, { description: 'Read the current counter value', readOnly: true })
+@DiServerAction(readCountToken, { description: 'Read the current counter value', readOnly: true, capabilities: ['database.write'] })
 class ReadCounterAction extends ServerAction<ICounterReadInput, ICounterValue> {
   constructor(@DiInject(DATABASE_TOKEN) private readonly database: IDatabase) {
     super();
@@ -108,7 +108,7 @@ class ReadCounterAction extends ServerAction<ICounterReadInput, ICounterValue> {
   }
 }
 
-@DiServerAction(bumpCountToken, { description: 'Increment the counter value' })
+@DiServerAction(bumpCountToken, { description: 'Increment the counter value', capabilities: ['database.write'] })
 class BumpCounterAction extends ServerAction<ICounterBumpInput, ICounterValue> {
   constructor(@DiInject(DATABASE_TOKEN) private readonly database: IDatabase) {
     super();

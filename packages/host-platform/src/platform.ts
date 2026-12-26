@@ -161,3 +161,30 @@ export type {
   IObjectStoreListResult,
   IObjectStoreObject,
 } from './platform/objectStoreFetch';
+export {
+  CAPABILITIES_API_PREFIX,
+  LEGACY_SERVICE_DOOR_CAPABILITIES,
+  READ_ONLY_SITE_CAPABILITIES,
+  SITE_RESOURCE_CAPABILITIES,
+  capabilityDeniedResponse,
+  expandLegacyGrantEntries,
+  isSiteResourceCapability,
+  parseRequestedCapabilitiesHeader,
+  rbacCapabilitiesFor,
+  readOnlyDelegationPermissions,
+  resolveEffectiveCapabilities,
+} from './capabilities/capabilitiesModel';
+export type { IEffectiveCapabilitiesInput, TSiteResourceCapability } from './capabilities/capabilitiesModel';
+export { isReadOnlySql, isStatementBatchReadOnly, lazyPaletteDatabaseGrant, wrapReadOnlyDatabaseRpc } from './capabilities/sqlReadOnlyGuard';
+export { handleCapabilitiesDatabase } from './capabilities/capabilitiesDatabaseHttp';
+export type { ICapabilitiesDatabaseActor, ICapabilitiesDatabasePort } from './capabilities/capabilitiesDatabaseHttp';
+export { createCapabilitiesPort, handleCapabilitiesHttp } from './capabilities/capabilitiesHttp';
+export type {
+  ICapabilitiesActor,
+  ICapabilitiesDeclaredSecret,
+  ICapabilitiesPaletteEntry,
+  ICapabilitiesPort,
+  ICapabilitiesServedService,
+  ICapabilitiesSiteSnapshot,
+} from './capabilities/capabilitiesHttp';
+export { isCapabilitiesApiPath, serveProjectCapabilities } from './capabilities/projectCapabilitiesRoute';

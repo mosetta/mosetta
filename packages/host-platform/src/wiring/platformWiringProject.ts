@@ -1,3 +1,6 @@
+import { createCapabilitiesPort } from '../capabilities/capabilitiesHttp';
+import type { IDatabaseRpc } from '@mosetta/server-action/server';
+import type { IHostContext } from '@mosetta/server/storeCapability';
 import { GithubClient } from '@mosetta/github';
 import { publicBaseOf } from '@mosetta/stores';
 import { ProjectScopeRegistry } from '@mosetta/tenancy';
@@ -145,6 +148,41 @@ function scopesOf(
   };
 }
 
+function capabilitiesPortOf(input: {
+  readonly platform: IPortablePlatformConfig;
+  readonly project: IProjectRecord;
+  readonly providers: readonly import('@mosetta/stores').IStoreConnector[];
+  readonly host: string;
+  readonly scheme: 'http' | 'https';
+  readonly api: string | null;
+  readonly ports: {
+    readonly databaseGrant?: IHostConfig['databaseGrant'];
+    readonly ctx?: IHostContext;
+    readonly catalogFetch?: typeof fetch;
+    readonly catalogOrigin?: string;
+  };
+}) {
+  const { platform, project, providers, host, scheme, api, ports } = input;
+  const fallbackOrigin = `${scheme}://${host}`;
+  const platformOrigin = platform.cabinetOrigin ?? (platform.platformDomain ? `${scheme}://${platform.platformDomain}` : null);
+  return createCapabilitiesPort({
+    project,
+    providers,
+    origin: ports.catalogOrigin ?? fallbackOrigin,
+    publicOrigin: project.publicOrigin ?? fallbackOrigin,
+    platformOrigin,
+    apiOrigin: api,
+    defaultServices: platform.defaultServices ?? [],
+    listSecretNames: platform.secrets
+      ? async () => (await platform.secrets!.list(project.id)).map((entry) => ({ scope: entry.scope || project.namespace, name: entry.name }))
+      : undefined,
+    openDatabase: ports.databaseGrant
+      ? (dbId) => (ports.databaseGrant!(dbId, ports.ctx)?.() as IDatabaseRpc | null | undefined) ?? null
+      : undefined,
+    fetchImpl: ports.catalogFetch,
+  });
+}
+
 /** Derives a project's runtime config from the shared platform config and project record. */
 export function projectConfigFor(
   ...args: [
@@ -154,6 +192,7 @@ export function projectConfigFor(
     people: TPeople,
     ports?: {
       readonly databaseGrant?: IHostConfig['databaseGrant'];
+      readonly ctx?: IHostContext;
       readonly clientIp?: IHostConfig['clientIp'];
       readonly scheme?: 'http' | 'https';
       readonly catalogFetch?: typeof fetch;
@@ -215,6 +254,7 @@ export function projectConfigFor(
     renderDisabled: renderDisabledOf(project, platform.trustedServiceSources),
     trustedServiceSources: platform.trustedServiceSources,
     catalogDiscovery: catalogDiscoveryForProject(project, providers, publicOrigin),
+    capabilitiesApi: capabilitiesPortOf({ platform, project, providers, host, scheme, api, ports }),
     databaseGrant: ports.databaseGrant,
     clientIp: ports.clientIp,
   };

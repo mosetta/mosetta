@@ -86,7 +86,7 @@ export class TileServerTemplates {
       '  },',
       '];',
       '',
-      `@DiServerAction(${name}ActionToken, { description: '${escapeSingleQuoted(description)}' })`,
+      `@DiServerAction(${name}ActionToken, { description: '${escapeSingleQuoted(description)}', capabilities: ['database.write'] })`,
       `class ${pascal}Action extends ServerAction<I${pascal}Input, I${pascal}Output> {`,
       '  constructor(@DiInject(DATABASE_TOKEN) private readonly database: IDatabase) {',
       '    super();',

@@ -8,11 +8,16 @@ import type { IRootSourcePolicies } from '../bridges/sourceBindings';
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityDelegatedAccess, IIdentityDelegationRequest, IIdentityRequestCaller } from '@mosetta/identity';
-import type { ISiteCode, TActionCapability } from '@mosetta/server-action/core';
+import type { ISiteCode } from '@mosetta/server-action/core';
 import { serverActionRoute } from '@mosetta/server-action/core';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IExecutionTarget, TRequestExecution } from '@mosetta/server/factoryGate';
+import { capabilityForbiddenResponse, evaluateCapabilities, resolveActionDatabaseGrant } from './actionCapabilities';
+import type { ICapabilityEvaluation, TCapabilityPolicy } from './actionCapabilities';
 import { callerOutboundThrough } from './callerOutbound';
+
+export { capabilityForbiddenResponse, evaluateCapabilities, resolveActionDatabaseGrant };
+export type { ICapabilityEvaluation, TCapabilityPolicy };
 import type { ICallerDestination } from './callerOutbound';
 import { runUnmeasured } from './hostActionTelemetry';
 import type { TActionMeasure } from './hostActionTelemetry';
@@ -74,12 +79,6 @@ export function hostCallbackDestinations(
   return destinations;
 }
 
-/** Policy hook controlling whether a target action is allowed a given host capability (extension point for per-project overrides). */
-export type TCapabilityPolicy = (
-  target: IExecutionTarget,
-  capability: TActionCapability,
-) => boolean | Promise<boolean>;
-
 interface IHostExecutionConfig {
   readonly paletteService?: IHostConfig['paletteService'];
   readonly databaseGrant?: IHostConfig['databaseGrant'];
@@ -92,62 +91,6 @@ interface IHostExecutionConfig {
   readonly contentSourcePolicy?: Pick<IRootSourcePolicyPort, 'bind'>;
   readonly clientIp?: (request: Request) => string | undefined;
   readonly capabilityPolicy?: TCapabilityPolicy;
-}
-
-const OUTBOUND_CAPABILITIES: readonly TActionCapability[] = ['host.outbound', 'content.write', 'media.read', 'media.write', 'previews.share', 'code.read', 'code.manage', 'repositories.read', 'actions.invoke'];
-
-export interface ICapabilityEvaluation {
-  readonly denied?: TActionCapability;
-  readonly needsStore: boolean;
-  readonly needsOutbound: boolean;
-  readonly stripBlock: boolean;
-}
-
-export async function evaluateCapabilities(
-  target: IExecutionTarget,
-  policy: TCapabilityPolicy | undefined,
-): Promise<ICapabilityEvaluation> {
-  // Legacy fallback for pre-capability manifests and `@DiServerEndpoint` handlers (no action capabilities array).
-  if (target.capabilities === undefined) {
-    const [needsStore, needsOutbound, allowBlock] = policy
-      ? await Promise.all([
-        Promise.resolve(policy(target, 'content.read')),
-        Promise.resolve(policy(target, 'host.outbound')),
-        Promise.resolve(policy(target, 'block.settings')),
-      ])
-      : [true, true, true];
-    return { needsStore: Boolean(needsStore), needsOutbound: Boolean(needsOutbound), stripBlock: !allowBlock };
-  }
-  const granted = new Set<TActionCapability>();
-  for (const cap of target.capabilities) {
-    if (policy && !(await policy(target, cap))) {
-      return { denied: cap, needsStore: false, needsOutbound: false, stripBlock: true };
-    }
-    granted.add(cap);
-  }
-  for (const cap of target.optionalCapabilities ?? []) {
-    if (!policy || (await policy(target, cap))) granted.add(cap);
-  }
-  const localRead = ['listPages', 'loadPage', 'loadPageDraft', 'projectConfig', 'refreshLiveSite', 'toolListPages', 'toolReadPage', 'toolReadNode'].includes(target.actionName ?? '')
-    && parseTileId(target.moduleId)?.pkg === '@mosetta/editor';
-  return {
-    needsStore: granted.has('content.read'),
-    needsOutbound: OUTBOUND_CAPABILITIES.some((cap) => granted.has(cap)) || (granted.has('admin.api') && !localRead),
-    stripBlock: !granted.has('block.settings'),
-  };
-}
-
-export function capabilityForbiddenResponse(capability: TActionCapability): Response {
-  return new Response(
-    JSON.stringify({
-      error: {
-        code: 'FORBIDDEN',
-        capability,
-        message: `Action capability "${capability}" is disabled by host policy`,
-      },
-    }),
-    { status: 403, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } },
-  );
 }
 
 async function resolveStoreReadGrant(
@@ -261,6 +204,31 @@ function maySkipCallback(evaluation: ICapabilityEvaluation, available: boolean):
   return !available || !evaluation.needsStore && !evaluation.needsOutbound;
 }
 
+async function optionalDatabasePart(
+  config: IHostExecutionConfig,
+  ctx: IHostContext | undefined,
+  input: { readonly target: IExecutionTarget; readonly evaluation: ICapabilityEvaluation },
+): Promise<Pick<import('@mosetta/server/factoryGate').IRequestExecution, 'database'>> {
+  if (!config.databaseGrant) return {};
+  return {
+    database: await resolveActionDatabaseGrant({
+      target: input.target,
+      evaluation: input.evaluation,
+      projectId: config.projectId,
+      databaseGrant: config.databaseGrant,
+      ctx,
+    }),
+  };
+}
+
+function shouldSkipExecution(
+  config: IHostExecutionConfig,
+  available: boolean,
+  evaluation: ICapabilityEvaluation | undefined,
+): boolean {
+  return !evaluation && !config.capabilityPolicy && !available && !config.databaseGrant;
+}
+
 /** After routing and inward identity admission, evaluate declarative capabilities and mint only requested grants. */
 export function hostExecutionOf(
   identity: IHostCallbackIdentity,
@@ -269,11 +237,12 @@ export function hostExecutionOf(
 ): NonNullable<IHostConfig['execution']> {
   return async (...[request, target, measure = runUnmeasured, evaluation]) => {
     const available = callableExports(ctx);
-    if (!evaluation && !config.capabilityPolicy && !available) return { request, callerOutbound: null };
+    if (shouldSkipExecution(config, available, evaluation)) return { request, callerOutbound: null };
     const evaluated = evaluation ?? await evaluateCapabilities(target, config.capabilityPolicy);
     if (evaluated.denied) return capabilityForbiddenResponse(evaluated.denied);
     const blockFlag = evaluated.stripBlock ? { stripBlock: true as const } : {};
-    if (maySkipCallback(evaluated, available)) return { request, callerOutbound: null, ...blockFlag };
+    const dbPart = await optionalDatabasePart(config, ctx, { target, evaluation: evaluated });
+    if (maySkipCallback(evaluated, available)) return { request, callerOutbound: null, ...dbPart, ...blockFlag };
     if (!config.projectId) throw new IdentityError('INVALID_CONFIG');
     const caller = await measure('callback.caller', () => identity.callbackCaller());
     const refusal = checkCallerProject(caller, config.projectId, target);
@@ -295,6 +264,6 @@ export function hostExecutionOf(
     const callback = evaluated.needsOutbound
       ? buildCallbackOutbound(request, config, { origin: url.origin, ctx, target, content: grants.content, child: grants.child })
       : null;
-    return { request, ...(grants.store ? { store: grants.store } : {}), callerOutbound: callback, ...blockFlag };
+    return { request, ...(grants.store ? { store: grants.store } : {}), ...dbPart, callerOutbound: callback, ...blockFlag };
   };
 }

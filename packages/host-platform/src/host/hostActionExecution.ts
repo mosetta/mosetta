@@ -1,6 +1,8 @@
 import { IdentityError } from '@mosetta/identity';
 import type { IExecutionTarget, IRequestExecution, TRequestExecution } from '@mosetta/server/factoryGate';
+import type { IHostContext } from '@mosetta/server/storeCapability';
 import { BLOCK_ORIGIN_HEADER, HostContextCodec, IDENTITY_HEADER } from '@mosetta/server-action/core';
+import { evaluateCapabilities, resolveActionDatabaseGrant } from './actionCapabilities';
 import { gateKeeper, withIdentity } from './gateKeeper';
 import { runUnmeasured } from './hostActionTelemetry';
 import type { HostActionTrace, TActionMeasure } from './hostActionTelemetry';
@@ -43,13 +45,24 @@ function actionAdmissionError(error: unknown): Response {
 
 async function admitServerCachedAction(
   selected: Request,
-  config: IHostConfig,
-  options: { readonly measure: TActionMeasure; readonly admission: Awaited<ReturnType<NonNullable<IHostConfig['actionCapabilityAdmission']>>> | undefined },
+  target: IExecutionTarget,
+  options: {
+    readonly config: IHostConfig;
+    readonly ctx?: IHostContext;
+    readonly measure: TActionMeasure;
+    readonly admission: Awaited<ReturnType<NonNullable<IHostConfig['actionCapabilityAdmission']>>> | undefined;
+  },
 ): Promise<IRequestExecution | Response> {
-  const gated = await options.measure('admission.gate', () => gateActionRequest(selected, config));
+  const { config, ctx, measure, admission } = options;
+  const gated = await measure('admission.gate', () => gateActionRequest(selected, config));
   if (gated instanceof Response) return gated;
   const anonymous = withActionSite(withIdentity(gated, null), false, config.siteCode);
-  return limitActionGrants({ request: anonymous, callerOutbound: null }, options.admission instanceof Response ? undefined : options.admission);
+  const resolved = admission instanceof Response ? undefined : admission;
+  const evaluation = resolved?.evaluation ?? await evaluateCapabilities(target, undefined);
+  const database = config.databaseGrant
+    ? await resolveActionDatabaseGrant({ target, evaluation: { ...evaluation, databaseMode: evaluation.databaseMode === 'none' ? 'none' : 'read' }, projectId: config.projectId, databaseGrant: config.databaseGrant, ctx })
+    : undefined;
+  return limitActionGrants({ request: anonymous, callerOutbound: null, ...(database !== undefined ? { database } : {}) }, resolved);
 }
 
 async function admitStandardAction(
@@ -57,12 +70,13 @@ async function admitStandardAction(
   target: IExecutionTarget,
   options: {
     readonly config: IHostConfig;
+    readonly ctx?: IHostContext;
     readonly trace: ReturnType<HostActionTrace['forTarget']> | undefined;
     readonly measure: TActionMeasure;
     readonly admission: Awaited<ReturnType<NonNullable<IHostConfig['actionCapabilityAdmission']>>> | undefined;
   },
 ): Promise<IRequestExecution | Response> {
-  const { config, trace, measure, admission } = options;
+  const { config, ctx, trace, measure, admission } = options;
   const resolvedAdmission = admission instanceof Response ? undefined : admission;
   const special = await measure('admission.special', () => specialActionExecution(config, selected, target));
   if (special) {
@@ -76,10 +90,16 @@ async function admitStandardAction(
   const draftAccess = await measure('admission.preview', () => resolveDraftAccess(gated, identified, config));
   const inward = withActionSite(identified, draftAccess, config.siteCode);
   const granted = await config.execution?.(inward, target, measure, resolvedAdmission?.evaluation) ?? { request: inward };
+  if (granted instanceof Response) return granted;
+  if (granted.database === undefined && config.databaseGrant) {
+    const evaluation = resolvedAdmission?.evaluation ?? await evaluateCapabilities(target, undefined);
+    const database = await resolveActionDatabaseGrant({ target, evaluation, projectId: config.projectId, databaseGrant: config.databaseGrant, ctx });
+    return limitActionGrants({ ...granted, database }, resolvedAdmission);
+  }
   return limitActionGrants(granted, resolvedAdmission);
 }
 
-export function createHostExecution(config: IHostConfig, actionTrace?: HostActionTrace): TRequestExecution {
+export function createHostExecution(config: IHostConfig, actionTrace?: HostActionTrace, ctx?: IHostContext): TRequestExecution {
   return async (selected, target) => {
     const trace = actionTrace?.forTarget(target);
     const measure = trace?.measure ?? runUnmeasured;
@@ -87,9 +107,9 @@ export function createHostExecution(config: IHostConfig, actionTrace?: HostActio
       const admission = await config.actionCapabilityAdmission?.(target);
       if (admission instanceof Response) return admission;
       if (target.cache?.server) {
-        return await admitServerCachedAction(selected, config, { measure, admission });
+        return await admitServerCachedAction(selected, target, { config, ctx, measure, admission });
       }
-      return await admitStandardAction(selected, target, { config, trace, measure, admission });
+      return await admitStandardAction(selected, target, { config, ctx, trace, measure, admission });
     } catch (error) {
       // safe: action execution boundary returns sanitized identity failure JSON
       return actionAdmissionError(error);
