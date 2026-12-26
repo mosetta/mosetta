@@ -1,4 +1,5 @@
-import { CurrentIdentity, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
+import { unitOf } from '@mosetta/content/units';
+import { IdentityError, ProjectCataloguePolicy, CurrentIdentity } from '@mosetta/identity';
 import { SqlContentManifest, SqlPreviewReads, SqlProjectResourceCatalogues, SqlResourceReadGuard } from '@mosetta/tenancy';
 import type { IPrimaryPreviewTarget } from '@mosetta/tenancy';
 import { StoreCapabilityCore } from '@mosetta/stores';
@@ -153,11 +154,82 @@ const isMatchingPreviewEntity = (
   && entity.kind === selected.kind && entity.name === selected.page,
 );
 
+interface IPreviewNode {
+  readonly id?: unknown;
+  readonly reference?: unknown;
+  readonly slot?: unknown;
+  readonly children?: readonly IPreviewNode[];
+  readonly [key: string]: unknown;
+}
+
+function prunePreviewChildren(
+  children: readonly IPreviewNode[],
+  projectNamespace: string,
+  livePrefabs: ReadonlySet<string>,
+): { readonly nodes: IPreviewNode[]; readonly changed: boolean } {
+  let changed = false;
+  const out: IPreviewNode[] = [];
+  for (const child of children) {
+    const nested = Array.isArray(child.children)
+      ? prunePreviewChildren(child.children, projectNamespace, livePrefabs)
+      : null;
+    const unit = typeof child.reference === 'string' ? unitOf(child.reference) : null;
+    if (unit && unit.namespace === projectNamespace && !livePrefabs.has(unit.name)) {
+      changed = true;
+      const body = nested ? nested.nodes : [];
+      for (const item of body) {
+        const { slot: _own, ...rest } = item;
+        out.push(child.slot === undefined ? rest : { ...rest, slot: child.slot });
+      }
+      continue;
+    }
+    if (nested?.changed) {
+      changed = true;
+      out.push({ ...child, children: nested.nodes });
+    } else {
+      out.push(child);
+    }
+  }
+  return { nodes: out, changed };
+}
+
+async function pruneMissingPrefabsInPreview(
+  database: IRootPreviewReadConfig['database'],
+  options: { readonly projectId: string; readonly projectNamespace: string; readonly bytes: Uint8Array<ArrayBuffer> },
+): Promise<Uint8Array<ArrayBuffer>> {
+  const text = new TextDecoder().decode(options.bytes);
+  if (!text.includes('@live/')) return options.bytes;
+  let doc: IPreviewNode;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return options.bytes;
+    doc = parsed as IPreviewNode;
+  } catch {
+    // safe: non-JSON or malformed preview bytes are returned untouched
+    return options.bytes;
+  }
+  const target = doc.root && typeof doc.root === 'object' && !Array.isArray(doc.root) ? doc.root as IPreviewNode : doc;
+  if (!Array.isArray(target.children) || !target.children.length) return options.bytes;
+  const { results } = await database.prepare(
+    `SELECT e.name
+       FROM project_content_entities e
+       JOIN resource_ownership r USING (project_id, resource_id)
+      WHERE e.project_id = ? AND e.kind = 'prefabs' AND e.deleted = 0
+        AND e.live_rev IS NOT NULL AND r.state = 'live'`,
+  ).bind(options.projectId).all<{ name: string }>();
+  const livePrefabs = new Set((results ?? []).map((row) => row.name));
+  const pruned = prunePreviewChildren(target.children, options.projectNamespace, livePrefabs);
+  if (!pruned.changed) return options.bytes;
+  const next = target === doc ? { ...doc, children: pruned.nodes } : { ...doc, root: { ...target, children: pruned.nodes } };
+  const encoded = new TextEncoder().encode(JSON.stringify(next));
+  return new Uint8Array(encoded);
+}
+
 async function resolvePreviewBlob(
   config: IRootPreviewReadConfig,
   claims: IPreviewClaims,
   selected: NonNullable<ReturnType<typeof parsePreviewToken>>,
-): Promise<{ readonly provider: ReturnType<IRootPreviewReadConfig['providers']>[number]; readonly blobKey: string | null }> {
+): Promise<{ readonly provider: ReturnType<IRootPreviewReadConfig['providers']>[number]; readonly blobKey: string | null; readonly projectNamespace: string }> {
   const source = await new SqlProjectResourceCatalogues(config.database).source(claims.projectId);
   if (source.sourceKey !== claims.sourceKey || source.sourceGeneration !== claims.sourceGeneration || source.project.status !== 'active') {
     logTelemetry('warn', 'preview.refused', { stage: 'fetch', reason: 'source_mismatch', projectId: claims.projectId, kind: claims.kind, lookupKey: claims.lookupKey });
@@ -174,7 +246,7 @@ async function resolvePreviewBlob(
   const blobKey = selected.rev !== undefined
     ? entity.versions.find((version) => version.rev === selected.rev)?.blobKey ?? null
     : entity.drafts.find((draft) => draft.draftId === selected.draftId)?.blobKey ?? null;
-  return { provider, blobKey };
+  return { provider, blobKey, projectNamespace: source.project.namespace };
 }
 
 /** Fetch-only private document door over SqlContentManifest + immutable R2 blobs. */
@@ -187,7 +259,7 @@ export async function previewFetch(
   if (!selected) throw new IdentityError('INVALID_REQUEST');
   const key = previewDocPath(selected);
   const { path, etag } = await parsePreviewFetchRequest(request, key);
-  const { provider, blobKey } = await resolvePreviewBlob(config, claims, selected);
+  const { provider, blobKey, projectNamespace } = await resolvePreviewBlob(config, claims, selected);
   if (!blobKey) return path === '/list' ? Response.json([]) : new Response(null, { status: 404 });
 
   const raw = new StoreCapabilityCore({ provider, mode: 'read' }, async (url, init) => {
@@ -200,7 +272,11 @@ export async function previewFetch(
   await confirm(config, claims, 'fetch_after_read');
   checkpoint(claims.expiresAtMs, 'fetch_after_read', claims);
   if (path === '/list') return Response.json(response.ok ? [{ key, etag: response.headers.get('etag') ?? '', size, target: targetOf(claims) }] : []);
+  const outputBytes = response.ok && bytes
+    ? await pruneMissingPrefabsInPreview(config.database, { projectId: claims.projectId, projectNamespace, bytes })
+    : bytes;
   const headers = new Headers(response.headers);
+  if (outputBytes !== bytes) headers.delete('content-length');
   headers.set('x-mosetta-resource-target', JSON.stringify(targetOf(claims)).replace(/[\u007f-\uffff]/g, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, '0')}`));
-  return new Response(bytes, { status: response.status, statusText: response.statusText, headers });
+  return new Response(outputBytes, { status: response.status, statusText: response.statusText, headers });
 }
