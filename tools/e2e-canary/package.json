@@ -11,6 +11,7 @@
     "test:ui": "playwright test tests/workbench-ui.spec.mjs tests/wave1-palettes.spec.mjs",
     "test:archive": "playwright test tests/site-archive.spec.mjs",
     "test:onboarding": "playwright test tests/onboarding-agent.spec.mjs",
+    "test:qa3": "playwright test tests/assistant-forge-mcp.spec.mjs",
     "test:api-smoke": "node scripts/apiSmoke.mjs",
     "auth:capture": "node scripts/captureAuth.mjs",
     "auth:save-cookie": "node scripts/saveCookie.mjs",

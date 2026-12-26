@@ -58,4 +58,60 @@ describe('project palette MCP admission', () => {
       expect(result.reads).toBe(1);
     }
   });
+
+  it('hides built-in @mosetta/editor legacy tools and palette MCP tools from cross-tenant tokens and non-members', async () => {
+    const project = { paletteCapabilities: [approved] };
+    const snapshot = { id: 'one', status: 'active', ready: true, ...project } as IProjectRecord;
+    const modules = [
+      {
+        module: '@mosetta/editor@0.0.181/content/server',
+        handlers: [],
+        actions: [{ name: 'listPages', tool: 'list_pages', description: 'List pages', input: { type: 'object' } }],
+      },
+      entry(forge, ['check_code', 'build_draft']),
+      {
+        module: 'shop@0.0.1/orders/server',
+        handlers: [],
+        actions: [{ name: 'listOrders', tool: 'list_orders', description: 'Public shop tool', input: { type: 'object' } }],
+      },
+    ];
+    const makeConfig = (caller: () => Promise<unknown>) => ({
+      projectId: 'one',
+      providers: [],
+      siteCode: {},
+      paletteService: {},
+      identity: { caller },
+      actionCapabilityAdmission: projectCapabilityAdmissionOf(() => Promise.resolve(snapshot)),
+    }) as unknown as IHostConfig;
+
+    // Cross-tenant Bearer token issued for project "other" hitting project "one"
+    const crossTenantRes = await paletteMcpListing(
+      makeConfig(() => Promise.resolve({
+        person: { id: 'outsider' },
+        current: { projectId: 'other', may: [{ projectId: 'other', permission: '*', scopeId: '*' }], scopeIds: [] },
+      })),
+      Response.json({ modules }),
+    );
+    const crossTenantTools = ((await crossTenantRes.json()) as { modules: { actions: { tool: string }[] }[] }).modules
+      .flatMap((mod) => mod.actions.map((action) => action.tool));
+    expect(crossTenantTools).toEqual(['list_orders']);
+
+    // Anonymous / non-member caller
+    const anonRes = await paletteMcpListing(makeConfig(() => Promise.resolve(null)), Response.json({ modules }));
+    const anonTools = ((await anonRes.json()) as { modules: { actions: { tool: string }[] }[] }).modules
+      .flatMap((mod) => mod.actions.map((action) => action.tool));
+    expect(anonTools).toEqual(['list_orders']);
+
+    // Legitimate project member with code.edit sees editor + permitted forge tools
+    const memberRes = await paletteMcpListing(
+      makeConfig(() => Promise.resolve({
+        person: { id: 'owner' },
+        current: { projectId: 'one', may: [{ projectId: 'one', permission: 'code.edit', scopeId: '*' }], scopeIds: [] },
+      })),
+      Response.json({ modules }),
+    );
+    const memberTools = ((await memberRes.json()) as { modules: { actions: { tool: string }[] }[] }).modules
+      .flatMap((mod) => mod.actions.map((action) => action.tool));
+    expect(memberTools).toEqual(['list_pages', 'check_code', 'build_draft', 'list_orders']);
+  });
 });
