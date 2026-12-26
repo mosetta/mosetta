@@ -1,4 +1,6 @@
+import { underFrozenRoute } from '@mosetta/content';
 import type { ISiteManifest } from '@mosetta/content';
+import { parsePattern, routePatternsConflict } from '@mosetta/core/internal';
 import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase, ISqlStatement } from '../../sql';
 import type { IResourceAuthorityCheck } from '../model';
@@ -19,10 +21,12 @@ export class ContentManifestPublishStore {
     readonly authorityJson: string;
     readonly input: IContentManifestPublishInput;
     readonly pattern: string | null;
+    readonly patternBlocked: boolean;
+    readonly basePathIfNoRequiredQuery: string | null;
     readonly title: string | null;
     readonly nowMs: number;
   }): ISqlStatement[] {
-    const { authorityJson, input, pattern, title, nowMs } = params;
+    const { authorityJson, input, pattern, patternBlocked, basePathIfNoRequiredQuery, title, nowMs } = params;
     const statements: ISqlStatement[] = [
       this.guard.authorityGate(authorityJson, input.projectId),
       this.db.prepare(
@@ -41,15 +45,16 @@ export class ContentManifestPublishStore {
         + 'JOIN resource_ownership r ON r.project_id = e.project_id AND r.resource_id = e.resource_id '
         + 'WHERE e.project_id = ? AND e.resource_id = ? AND e.deleted = 0 AND e.locked = 0 '
         + 'AND r.incarnation = ? AND r.access_version = ? AND r.state = \'live\' '
-        + 'AND (? IS NULL OR e.kind <> \'pages\' OR NOT EXISTS ('
+        + 'AND (? IS NULL OR e.kind <> \'pages\' OR (? = 0 AND NOT EXISTS ('
         + '  SELECT 1 FROM project_content_entities other '
         + '  JOIN project_content_versions ov ON ov.project_id = other.project_id AND ov.resource_id = other.resource_id AND ov.rev = other.live_rev '
         + '  WHERE other.project_id = e.project_id AND other.kind = \'pages\' AND other.deleted = 0 '
-        + '  AND other.resource_id <> e.resource_id AND ov.pattern = ?'
-        + '))',
+        + '  AND other.resource_id <> e.resource_id AND (ov.pattern = ? OR (? IS NOT NULL AND ov.pattern = ?))'
+        + ')))',
       ).bind(
         input.blobKey, input.blobSha256, pattern, ContentManifestMappers.serializeRootsEntry(input.rootsEntry), nowMs,
-        input.projectId, input.resourceId, input.incarnation, input.accessVersion, pattern, pattern,
+        input.projectId, input.resourceId, input.incarnation, input.accessVersion,
+        pattern, patternBlocked ? 1 : 0, pattern, basePathIfNoRequiredQuery, basePathIfNoRequiredQuery,
       ),
       this.guard.assertChanged(),
       this.db.prepare(
@@ -99,6 +104,19 @@ export class ContentManifestPublishStore {
     return statements;
   }
 
+  private async hasRouteConflict(projectId: string, resourceId: string, pattern: string): Promise<boolean> {
+    const { results } = await this.db.prepare(
+      'SELECT other.locked, ov.pattern FROM project_content_entities other '
+      + 'JOIN project_content_versions ov ON ov.project_id = other.project_id AND ov.resource_id = other.resource_id AND ov.rev = other.live_rev '
+      + 'WHERE other.project_id = ? AND other.kind = \'pages\' AND other.deleted = 0 AND other.live_rev IS NOT NULL '
+      + 'AND other.resource_id <> ?',
+    ).bind(projectId, resourceId).all<{ locked: number; pattern: string | null }>();
+    return results.some((other) => Boolean(other.pattern) && (
+      (other.locked === 1 && underFrozenRoute(pattern, other.pattern!))
+      || routePatternsConflict(pattern, other.pattern!)
+    ));
+  }
+
   private async diagnosePublishFailure(
     authorityJson: string,
     input: IContentManifestPublishInput,
@@ -107,13 +125,15 @@ export class ContentManifestPublishStore {
     const diagnosis = await this.guard.diagnoseEntityFailure(authorityJson, input);
     if (diagnosis.matched) return diagnosis.failure;
     if (pattern !== null && diagnosis.entity.kind === 'pages') {
-      const frozen = await this.db.prepare(
-        'SELECT 1 AS hit FROM project_content_entities other '
+      const { results } = await this.db.prepare(
+        'SELECT ov.pattern FROM project_content_entities other '
         + 'JOIN project_content_versions ov ON ov.project_id = other.project_id AND ov.resource_id = other.resource_id AND ov.rev = other.live_rev '
         + 'WHERE other.project_id = ? AND other.kind = \'pages\' AND other.deleted = 0 AND other.locked = 1 '
-        + 'AND other.resource_id <> ? AND ov.pattern = ?',
-      ).bind(input.projectId, input.resourceId, pattern).first<{ hit: number }>();
-      if (frozen) return { ok: false, code: 'LOCKED' };
+        + 'AND other.live_rev IS NOT NULL AND other.resource_id <> ?',
+      ).bind(input.projectId, input.resourceId).all<{ pattern: string | null }>();
+      if (results.some((other) => Boolean(other.pattern) && underFrozenRoute(pattern, other.pattern!))) {
+        return { ok: false, code: 'LOCKED' };
+      }
     }
     if (input.draftId !== undefined) {
       const existingDraft = await this.db.prepare('SELECT 1 AS hit FROM project_content_drafts WHERE project_id = ? AND resource_id = ? AND draft_id = ?')
@@ -141,9 +161,14 @@ export class ContentManifestPublishStore {
     }
     const nowMs = ContentManifestValidator.resolveNowMs(input.nowMs, this.now);
     const title = typeof input.title === 'string' && input.title.trim().length > 0 ? input.title.trim() : null;
+    const patternBlocked = pattern !== null ? await this.hasRouteConflict(input.projectId, input.resourceId, pattern) : false;
+    const hasRequiredQuery = pattern !== null && parsePattern(pattern).query.some((rule) => rule.kind === 'literal');
+    const basePathIfNoRequiredQuery = pattern !== null && !hasRequiredQuery ? pattern.split('?')[0] : null;
 
     try {
-      await this.db.batch(this.buildPublishStatements({ authorityJson, input, pattern, title, nowMs }));
+      await this.db.batch(this.buildPublishStatements({
+        authorityJson, input, pattern, patternBlocked, basePathIfNoRequiredQuery, title, nowMs,
+      }));
     } catch (error) {
       if (!ContentManifestGuard.isBatchGuardError(error)) throw new IdentityError('IDENTITY_UNAVAILABLE');
       return this.diagnosePublishFailure(authorityJson, input, pattern);

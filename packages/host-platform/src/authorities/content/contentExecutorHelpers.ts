@@ -10,6 +10,7 @@ import type {
   TContentMutationResult,
 } from '@mosetta/content';
 import { underFrozenRoute } from '@mosetta/content/paths';
+import { routePatternIssue, routePatternsConflict } from '@mosetta/core/internal';
 import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import type { IStoreCapability } from '@mosetta/stores';
 import type {
@@ -114,11 +115,14 @@ export function validateContentDocument(schemas: TContentSchemas, kind: TContent
   if (!value || typeof value !== 'object' || ['scopeId', 'accessVersion', 'locked', 'live', 'versions'].some((key) => Object.hasOwn(value, key))) {
     throw new ContentError('CONFLICT', 'Invalid document');
   }
+  if (kind === 'pages') {
+    const pattern = (value as { pattern?: unknown }).pattern;
+    if (typeof pattern === 'string' && (!isSafePageRoutePattern(pattern) || routePatternIssue(pattern) !== null)) {
+      throw new InvalidPageRouteError(pattern);
+    }
+  }
   const valid = (kind === 'pages' ? schemas.pageDoc : schemas.prefabDoc).safeParse(value);
   if (!valid.success) throw new ContentError('CONFLICT', 'Invalid document');
-  if (kind === 'pages' && !isSafePageRoutePattern((valid.data as { pattern?: unknown }).pattern)) {
-    throw new InvalidPageRouteError((valid.data as { pattern?: unknown }).pattern);
-  }
   try {
     return JSON.parse(JSON.stringify(valid.data)) as unknown;
   } catch {
@@ -214,14 +218,17 @@ export async function collectPagePublishIssues(
       'SELECT e.name, e.locked, v.pattern FROM project_content_entities e '
       + 'JOIN project_content_versions v ON v.project_id=e.project_id AND v.resource_id=e.resource_id AND v.rev=e.live_rev '
       + 'JOIN resource_ownership r ON r.project_id=e.project_id AND r.resource_id=e.resource_id AND r.state=\'live\' '
-      + 'WHERE e.project_id=? AND e.kind=\'pages\' AND e.name<>? AND e.deleted=0 AND (e.locked=1 OR v.pattern=?)',
-    ).bind(options.projectId, options.name, options.livePattern).all<{ name: string; locked: number; pattern: string | null }>();
+      + 'WHERE e.project_id=? AND e.kind=\'pages\' AND e.name<>? AND e.deleted=0 AND e.live_rev IS NOT NULL',
+    ).bind(options.projectId, options.name).all<{ name: string; locked: number; pattern: string | null }>();
     for (const other of results) {
-      if (!other.pattern) continue;
-      if (other.locked && underFrozenRoute(options.livePattern, other.pattern)) {
+      if (other.pattern && other.locked && underFrozenRoute(options.livePattern, other.pattern)) {
         throw new ContentError('LOCKED', `${options.livePattern} belongs to the platform's page ${other.name}`);
       }
-      if (other.pattern === options.livePattern) issues.push(`pattern ${options.livePattern} is already live on page ${other.name}`);
+    }
+    for (const other of results) {
+      if (other.pattern && routePatternsConflict(options.livePattern, other.pattern)) {
+        issues.push(`pattern ${options.livePattern} is already live on page ${other.name}`);
+      }
     }
   }
   return issues;

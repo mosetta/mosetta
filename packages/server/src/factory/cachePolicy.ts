@@ -1,6 +1,7 @@
 // Public vs private HTML caching policy, strict public SSR header allowlist, and ETag/304 helpers.
 import { languageOfPath } from '@mosetta/content/i18n-host';
 import type { ISiteManifest, ISiteManifestRoute } from '@mosetta/content/manifest';
+import { isEntryTransitivelyPrivate } from '@mosetta/content/roots';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import { DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
@@ -170,11 +171,22 @@ function routeFor(input: IRoutePrivacyInput): ISiteManifestRoute | undefined {
   return routeMatcher.resolve(manifest.routes, routeUrl)?.route;
 }
 
+function isEntryPrivateWithCatalog(entry: unknown, catalog: TTileDescriptors | null | undefined): boolean {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+  const candidate = entry as { readonly root?: string; readonly refs?: readonly string[]; readonly private?: unknown };
+  if (candidate.private === true) return true;
+  return Boolean(catalog && Array.isArray(candidate.refs) && hasPrivateTileInCatalog({ root: candidate.root, refs: candidate.refs }, catalog));
+}
+
 function isMatchedRoutePrivate(input: IRoutePrivacyInput, route: ISiteManifestRoute): boolean {
   if (route.private === true) return true;
   const pageEntry = input.roots?.pages[route.name] ?? input.manifest?.roots.pages[route.name];
   if (!pageEntry) return false;
-  return pageEntry.private === true || Boolean(input.catalog && hasPrivateTileInCatalog(pageEntry, input.catalog));
+  const prefabRoots = input.roots?.prefabs ?? input.manifest?.roots.prefabs ?? {};
+  return isEntryTransitivelyPrivate(pageEntry, prefabRoots, {
+    namespace: input.manifest?.config.namespace,
+    isEntryPrivate: (candidate) => isEntryPrivateWithCatalog(candidate, input.catalog),
+  });
 }
 
 /**

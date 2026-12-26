@@ -133,6 +133,7 @@ export interface IMediaResourcePort {
   list?(input: IMediaListInput): Promise<IMediaListResult>;
 }
 const MEDIA_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const EMBEDDED_MEDIA_RESOURCE_RE = /\/__mosetta__\/media\/resource\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(?![a-f0-9-/])/gi;
 export const isMediaTarget = (value: IMediaResourceTarget): boolean => Boolean(value && MEDIA_UUID.test(value.resourceId) && MEDIA_UUID.test(value.incarnation));
 export const mediaReference = (value: IMediaResourceTarget): string => {
   if (!isMediaTarget(value)) throw new ContentInvariantError('MEDIA_INVALID_REFERENCE', 'Invalid media reference');
@@ -145,15 +146,31 @@ export function parseMediaReference(value: string): IMediaResourceTarget | null 
   const target = { resourceId: parts[0], incarnation: parts[1] };
   return parts.length === 2 && isMediaTarget(target) ? target : null;
 }
-/** JSON documents only, bounded independently from their transport's byte limit. */
+
+function collectStringMediaReferences(value: string, refs: Map<string, IMediaResourceTarget>): void {
+  const exact = parseMediaReference(value);
+  if (exact) {
+    refs.set(mediaReference(exact), exact);
+    if (refs.size > 128) throw new ContentInvariantError('MEDIA_TOO_MANY_REFERENCES', 'Too many media references');
+    return;
+  }
+  if (!value.toLowerCase().includes(MEDIA_RESOURCE_PATH)) return;
+  for (const match of value.matchAll(EMBEDDED_MEDIA_RESOURCE_RE)) {
+    const target: IMediaResourceTarget = { resourceId: match[1].toLowerCase(), incarnation: match[2].toLowerCase() };
+    refs.set(mediaReference(target), target);
+    if (refs.size > 128) throw new ContentInvariantError('MEDIA_TOO_MANY_REFERENCES', 'Too many media references');
+  }
+}
+
+/** JSON documents only, bounded independently from their transport's byte limit. Extracts both exact and embedded `/__mosetta__/media/resource/<id>/<inc>` references (including Markdown, HTML, and query-string variants). */
 export function mediaReferences(document: unknown): IMediaResourceTarget[] {
   const refs = new Map<string, IMediaResourceTarget>(); let visited = 0;
-  const visit = (value: unknown, depth: number): void => {
+  function visit(value: unknown, depth: number): void {
     if (++visited > 100_000 || depth > 128) throw new ContentInvariantError('MEDIA_SCAN_LIMIT', 'Media reference scan limit');
     if (typeof value === 'string') {
-      const target = parseMediaReference(value); if (target) refs.set(mediaReference(target), target);
+      collectStringMediaReferences(value, refs);
     } else if (Array.isArray(value)) for (const child of value) visit(child, depth + 1);
     else if (value && typeof value === 'object') for (const child of Object.values(value)) visit(child, depth + 1);
-  };
+  }
   visit(document, 0); if (refs.size > 128) throw new ContentInvariantError('MEDIA_TOO_MANY_REFERENCES', 'Too many media references'); return [...refs.values()];
 }
