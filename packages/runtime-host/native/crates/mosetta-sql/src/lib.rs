@@ -1,0 +1,32 @@
+//! `mosetta-sql` — multi-namespace embedded SQLite engine with Group Commit,
+//! concurrent WAL reader pools, `_mosetta_migrations`, Hrana v2 pipeline support,
+//! and WAL-frame mTLS replication.
+//!
+//! Strictly isolated from `v8` (zero dependencies on `v8` or `libsql-server`).
+
+pub mod db;
+pub mod error;
+pub mod hrana;
+pub mod manager;
+pub mod migrations;
+pub mod replication;
+pub mod splitter;
+pub mod types;
+pub mod wal;
+
+pub use db::{DbRole, NamespaceDb};
+pub use error::SqlError;
+pub use hrana::{
+    HranaBatch, HranaBatchCond, HranaBatchResult, HranaBatchStep, HranaCol, HranaErrorPayload,
+    HranaPipelineRequest, HranaPipelineResponse, HranaStmt, HranaStmtResult, HranaStreamRequest,
+    HranaStreamResponse, HranaStreamResult, HranaValue, execute_hrana_pipeline,
+};
+pub use manager::SqlEngine;
+pub use migrations::{DEFAULT_MIGRATIONS_TABLE, list_applied_migrations};
+pub use replication::{MtlsPemBundle, ReplicaFollower, ReplicationMessage, ReplicationServer};
+pub use splitter::SqlScriptSplitter;
+pub use types::{
+    NamespaceKind, PreparedSql, QueryPriority, QueryResult, ReadConsistency, SqlColumn,
+    SqlEngineConfig, SqlMetricsSnapshot, SqlPhaseTimings, SqlValue, SyncMode, validate_namespace,
+};
+pub use wal::WalFrameBatch;

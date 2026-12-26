@@ -1,0 +1,386 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Value as JsonValue, json};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Durability barrier mode for SQLite WAL commits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncMode {
+    /// `PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;` (macOS `F_FULLFSYNC`, Linux `fsync`/`fdatasync`).
+    #[default]
+    FullFsync,
+    /// `PRAGMA synchronous = FULL; PRAGMA fullfsync = OFF;` (POSIX `fsync`).
+    Full,
+    /// `PRAGMA synchronous = NORMAL; PRAGMA fullfsync = OFF;` (WAL checkpoint fsync).
+    Normal,
+}
+
+/// Scheduling priority for concurrent SQL read queries.
+///
+/// High-priority reads (such as `registry` / auth lookups) execute on dedicated reader slots
+/// so heavy tenant analytics queries cannot starve authentication or routing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum QueryPriority {
+    High,
+    #[default]
+    Normal,
+}
+
+/// Read consistency mode for replicated databases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ReadConsistency {
+    /// Serve immediately from the local snapshot.
+    #[default]
+    Eventual,
+    /// Wait until the local replica has applied at least `min_lsn` (bounded by `timeout_ms`).
+    Strong { min_lsn: u64, timeout_ms: u64 },
+}
+
+/// Logical namespace classification for multi-tenant SQLite databases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NamespaceKind {
+    /// Shared platform control-plane database (`registry.sqlite`), pinned in memory & high-priority.
+    Registry,
+    /// Isolated per-project database (`app_<projectId>.sqlite`).
+    App(String),
+    /// Per-palette database under ADR-0095 (`pal_<hash>.sqlite`).
+    Palette(String),
+    /// Generic validated namespace (`<name>.sqlite`).
+    Custom(String),
+}
+
+impl NamespaceKind {
+    pub fn classify(namespace: &str) -> Result<Self, crate::SqlError> {
+        validate_namespace(namespace)?;
+        if namespace == "registry" {
+            Ok(Self::Registry)
+        } else if let Some(project) = namespace.strip_prefix("app_") {
+            Ok(Self::App(project.to_string()))
+        } else if let Some(hash) = namespace.strip_prefix("pal_") {
+            Ok(Self::Palette(hash.to_string()))
+        } else {
+            Ok(Self::Custom(namespace.to_string()))
+        }
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        matches!(self, Self::Registry)
+    }
+
+    pub fn default_priority(&self) -> QueryPriority {
+        match self {
+            Self::Registry => QueryPriority::High,
+            _ => QueryPriority::Normal,
+        }
+    }
+}
+
+/// Strict validation of database namespace identifiers to prevent path traversal.
+pub fn validate_namespace(namespace: &str) -> Result<(), crate::SqlError> {
+    if namespace.is_empty() || namespace.len() > 128 {
+        return Err(crate::SqlError::InvalidNamespace(namespace.to_string()));
+    }
+    let bytes = namespace.as_bytes();
+    if !bytes[0].is_ascii_alphanumeric() {
+        return Err(crate::SqlError::InvalidNamespace(namespace.to_string()));
+    }
+    if namespace.contains("..") {
+        return Err(crate::SqlError::InvalidNamespace(namespace.to_string()));
+    }
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    {
+        return Err(crate::SqlError::InvalidNamespace(namespace.to_string()));
+    }
+    Ok(())
+}
+
+/// Configuration for [`crate::SqlEngine`].
+#[derive(Debug, Clone)]
+pub struct SqlEngineConfig {
+    pub data_dir: PathBuf,
+    pub sync_mode: SyncMode,
+    /// Maximum number of concurrently open non-pinned databases before LRU eviction.
+    pub max_open_dbs: usize,
+    /// Concurrent `READ_ONLY` WAL reader connections per normal namespace.
+    pub readers_per_db: usize,
+    /// Dedicated high-priority reader connections per namespace (reserved for priority reads).
+    pub high_priority_readers_per_db: usize,
+    /// Prepared statement cache capacity per SQLite connection.
+    pub stmt_cache_capacity: usize,
+    /// Maximum number of concurrent write requests merged into one Group Commit transaction.
+    pub max_group_size: usize,
+    /// Optional microsecond linger window to coalesce writers (0 = drain immediately ready queue).
+    pub group_linger_us: u64,
+    /// Busy timeout for SQLite connections.
+    pub busy_timeout: Duration,
+    /// Enable WAL frame capture for primary-to-replica replication.
+    pub enable_wal_capture: bool,
+    /// Number of recent committed WAL batches retained in memory for fast replica catch-up.
+    pub wal_history_limit: usize,
+}
+
+impl SqlEngineConfig {
+    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            sync_mode: SyncMode::FullFsync,
+            max_open_dbs: 256,
+            readers_per_db: 4,
+            high_priority_readers_per_db: 2,
+            stmt_cache_capacity: 128,
+            max_group_size: 128,
+            group_linger_us: 0,
+            busy_timeout: Duration::from_secs(5),
+            enable_wal_capture: false,
+            wal_history_limit: 2048,
+        }
+    }
+
+    pub fn with_sync_mode(mut self, mode: SyncMode) -> Self {
+        self.sync_mode = mode;
+        self
+    }
+
+    pub fn with_max_open_dbs(mut self, max_open_dbs: usize) -> Self {
+        self.max_open_dbs = max_open_dbs.max(1);
+        self
+    }
+
+    pub fn with_readers_per_db(mut self, readers: usize) -> Self {
+        self.readers_per_db = readers.max(1);
+        self
+    }
+
+    pub fn with_wal_capture(mut self, enabled: bool) -> Self {
+        self.enable_wal_capture = enabled;
+        self
+    }
+
+    pub fn with_max_group_size(mut self, size: usize) -> Self {
+        self.max_group_size = size.max(1);
+        self
+    }
+
+    pub fn with_group_linger_us(mut self, us: u64) -> Self {
+        self.group_linger_us = us;
+        self
+    }
+}
+
+/// Typed SQLite value used across `mosetta-sql` and Hrana v2.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SqlValue {
+    Null,
+    Integer(i64),
+    Real(f64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+
+impl SqlValue {
+    /// Convert a JSON parameter coming from JS/HostOps into a typed SQLite parameter.
+    pub fn from_json(v: &JsonValue) -> Result<Self, crate::SqlError> {
+        match v {
+            JsonValue::Null => Ok(Self::Null),
+            JsonValue::Bool(b) => Ok(Self::Integer(if *b { 1 } else { 0 })),
+            JsonValue::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    Ok(Self::Integer(i))
+                } else if let Some(u) = n.as_u64() {
+                    if u <= i64::MAX as u64 {
+                        Ok(Self::Integer(u as i64))
+                    } else {
+                        Ok(Self::Real(u as f64))
+                    }
+                } else if let Some(f) = n.as_f64() {
+                    if !f.is_finite() {
+                        return Err(crate::SqlError::InvalidParameter(
+                            "non-finite float parameter".to_string(),
+                        ));
+                    }
+                    Ok(Self::Real(f))
+                } else {
+                    Err(crate::SqlError::InvalidParameter(
+                        "unsupported numeric value".to_string(),
+                    ))
+                }
+            }
+            JsonValue::String(s) => Ok(Self::Text(s.clone())),
+            JsonValue::Array(arr) => {
+                // Support byte arrays passed from JS Uint8Array serialization
+                let mut bytes = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let b = item.as_u64().ok_or_else(|| {
+                        crate::SqlError::InvalidParameter(
+                            "array SQL parameter must contain bytes (0..=255)".to_string(),
+                        )
+                    })?;
+                    if b > 255 {
+                        return Err(crate::SqlError::InvalidParameter(
+                            "byte value out of range".to_string(),
+                        ));
+                    }
+                    bytes.push(b as u8);
+                }
+                Ok(Self::Blob(bytes))
+            }
+            JsonValue::Object(map) => {
+                // Support `{ "$blobBase64": "..." }` or `{ "type": "Buffer", "data": [...] }`
+                if let Some(b64) = map.get("$blobBase64").and_then(|v| v.as_str()) {
+                    use base64::Engine as _;
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(b64)
+                        .map_err(|e| crate::SqlError::InvalidParameter(format!("invalid base64 blob: {e}")))?;
+                    return Ok(Self::Blob(bytes));
+                }
+                Err(crate::SqlError::InvalidParameter(
+                    "object SQL parameters are not supported".to_string(),
+                ))
+            }
+        }
+    }
+
+    pub fn to_json(&self) -> JsonValue {
+        match self {
+            Self::Null => JsonValue::Null,
+            Self::Integer(i) => json!(i),
+            Self::Real(f) => {
+                if f.is_finite() {
+                    json!(f)
+                } else {
+                    JsonValue::Null
+                }
+            }
+            Self::Text(s) => JsonValue::String(s.clone()),
+            Self::Blob(bytes) => {
+                JsonValue::Array(bytes.iter().map(|b| JsonValue::from(*b)).collect())
+            }
+        }
+    }
+
+    pub fn to_rusqlite(&self) -> rusqlite::types::Value {
+        match self {
+            Self::Null => rusqlite::types::Value::Null,
+            Self::Integer(i) => rusqlite::types::Value::Integer(*i),
+            Self::Real(f) => rusqlite::types::Value::Real(*f),
+            Self::Text(s) => rusqlite::types::Value::Text(s.clone()),
+            Self::Blob(b) => rusqlite::types::Value::Blob(b.clone()),
+        }
+    }
+
+    pub fn from_rusqlite_ref(v: rusqlite::types::ValueRef<'_>) -> Self {
+        match v {
+            rusqlite::types::ValueRef::Null => Self::Null,
+            rusqlite::types::ValueRef::Integer(i) => Self::Integer(i),
+            rusqlite::types::ValueRef::Real(f) => Self::Real(f),
+            rusqlite::types::ValueRef::Text(t) => {
+                Self::Text(String::from_utf8_lossy(t).into_owned())
+            }
+            rusqlite::types::ValueRef::Blob(b) => Self::Blob(b.to_vec()),
+        }
+    }
+}
+
+/// Structured timing & volume metrics for a single SQL operation or Group Commit batch.
+///
+/// Never contains SQL query text, parameter values, or PII.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SqlPhaseTimings {
+    pub queue_wait_us: u64,
+    pub begin_us: u64,
+    pub statements_us: u64,
+    pub commit_us: u64,
+    pub group_size: u32,
+    pub rows_read: u64,
+    pub rows_written: u64,
+}
+
+/// Cumulative observability snapshot across `SqlEngine` (safe to expose in telemetry/health).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SqlMetricsSnapshot {
+    pub total_reads: u64,
+    pub total_high_priority_reads: u64,
+    pub total_writes: u64,
+    pub total_groups: u64,
+    pub max_group_size: u32,
+    pub avg_group_size: f64,
+    pub total_queue_wait_us: u64,
+    pub total_begin_us: u64,
+    pub total_statements_us: u64,
+    pub total_commit_us: u64,
+    pub total_rows_read: u64,
+    pub total_rows_written: u64,
+    pub open_dbs: usize,
+    pub total_evictions: u64,
+}
+
+/// Column metadata returned alongside rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SqlColumn {
+    pub name: String,
+    pub decltype: Option<String>,
+}
+
+/// Result of executing one SQL statement.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueryResult {
+    pub columns: Vec<SqlColumn>,
+    pub rows: Vec<Vec<SqlValue>>,
+    pub changes: u64,
+    pub last_row_id: i64,
+    pub rows_read: u64,
+    pub rows_written: u64,
+    pub timings: SqlPhaseTimings,
+}
+
+impl QueryResult {
+    /// Convert into Mosetta's `IDatabaseQuery` JSON wire format expected by `@mosetta/server-action`.
+    pub fn to_mosetta_json(&self) -> JsonValue {
+        let columns: Vec<&str> = self.columns.iter().map(|c| c.name.as_str()).collect();
+        let rows: Vec<Vec<JsonValue>> = self
+            .rows
+            .iter()
+            .map(|r| r.iter().map(SqlValue::to_json).collect())
+            .collect();
+        json!({
+            "columns": columns,
+            "rows": rows,
+            "changes": self.changes,
+            "lastRowId": self.last_row_id,
+            "rowsRead": self.rows_read,
+            "rowsWritten": self.rows_written,
+        })
+    }
+}
+
+/// Statement + typed parameters ready for execution.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedSql {
+    pub sql: String,
+    pub params: Vec<SqlValue>,
+}
+
+impl PreparedSql {
+    pub fn new(sql: impl Into<String>, params: Vec<SqlValue>) -> Self {
+        Self {
+            sql: sql.into(),
+            params,
+        }
+    }
+
+    pub fn from_json(sql: impl Into<String>, params: &[JsonValue]) -> Result<Self, crate::SqlError> {
+        let mut parsed = Vec::with_capacity(params.len());
+        for p in params {
+            parsed.push(SqlValue::from_json(p)?);
+        }
+        Ok(Self {
+            sql: sql.into(),
+            params: parsed,
+        })
+    }
+}
