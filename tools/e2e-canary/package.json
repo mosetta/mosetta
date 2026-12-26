@@ -7,6 +7,7 @@
   "scripts": {
     "test": "playwright test",
     "test:public": "playwright test tests/public-front.spec.mjs",
+    "test:fleet": "playwright test tests/stage-fleet.spec.mjs",
     "test:full": "playwright test tests/platform-full.spec.mjs",
     "test:ui": "playwright test tests/workbench-ui.spec.mjs tests/wave1-palettes.spec.mjs",
     "test:archive": "playwright test tests/site-archive.spec.mjs",
