@@ -127,7 +127,7 @@ function validateShareInput(
   const { previewToken, previewOverride, path = '/', hours = SHARE_HOURS } = input;
   const target = validateShareTarget(previewToken, previewOverride, knownPalettes);
   if (target instanceof Response) return target;
-  if (typeof path !== 'string' || !/^\/[^?#\s]*$/.test(path)) {
+  if (typeof path !== 'string' || !/^\/[^?#\s]*$/.test(path) || path.includes('//') || path.includes('\\')) {
     return jsonReply(400, { error: { code: 'BAD_REQUEST', message: 'path: the page\'s address, from /' } });
   }
   if (!Number.isInteger(hours) || (hours as number) < 1 || (hours as number) > SHARE_HOURS_MAX) {

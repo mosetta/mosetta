@@ -20,9 +20,19 @@ const pathOf = (pattern: string): string => '/' + parsePattern(pattern).segments
   return segment.kind === 'rest' ? `{...${segment.name}}` : `{${segment.name}}`;
 }).join('/');
 
+/** True when `pattern` is a site-relative route without empty segments (`//`), whitespace, `#`, or `\`. */
+export function isSafePageRoutePattern(pattern: unknown): boolean {
+  if (typeof pattern !== 'string' || !pattern.length || pattern.length > 2000 || /[\s\\#]/.test(pattern)) {
+    return false;
+  }
+  const queryAt = pattern.indexOf('?');
+  const pathPart = queryAt === -1 ? pattern : pattern.slice(0, queryAt);
+  return pathPart.startsWith('/') && !pathPart.includes('//');
+}
+
 export function isManagedRoute(pattern: unknown): pattern is string {
-  if (typeof pattern !== 'string' || pattern.length > 2000 || !/^\/(?!\/)/.test(pattern)
-    || /[\s\\#]/.test(pattern) || isReservedRoute(pattern) || isReservedSiteRoute(pattern)) return false;
+  if (typeof pattern !== 'string' || !isSafePageRoutePattern(pattern)
+    || isReservedRoute(pattern) || isReservedSiteRoute(pattern)) return false;
   try {
     const normalized = pathOf(pattern);
     return !isReservedRoute(normalized) && !isReservedSiteRoute(normalized);

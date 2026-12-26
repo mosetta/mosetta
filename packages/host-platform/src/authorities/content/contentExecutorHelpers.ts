@@ -1,3 +1,4 @@
+import { AppError } from '@mosetta/core';
 import { ContentError, homeFrameOf, prefabAsPage, unitOf } from '@mosetta/content';
 import type {
   TContentKind,
@@ -21,6 +22,7 @@ import type {
   SqlContentManifest,
   TContentManifestFailure,
 } from '@mosetta/tenancy';
+import { isSafePageRoutePattern } from './managedRoutes';
 
 export type TContentAction = 'create' | 'fork' | 'save' | 'discard' | 'publish' | 'delete' | 'move';
 
@@ -81,6 +83,19 @@ export const ACTION_KEYS: Readonly<Record<TContentAction, readonly string[]>> = 
 
 export const KNOWN_CONTENT_ERROR_CODES = new Set(['NOT_FOUND', 'CONFLICT', 'LOCKED', 'ALREADY_EXISTS', 'NO_DRAFT', 'NO_REVISION', 'TOO_LARGE']);
 
+/** Raised when a page document supplies an unsafe route pattern (e.g. `//foo//bar` or backslashes). */
+export class InvalidPageRouteError extends AppError {
+  constructor(pattern: unknown) {
+    super({
+      appErrorType: 'INVALID_PAGE_ROUTE',
+      message: `Invalid page route pattern: ${typeof pattern === 'string' ? pattern : String(pattern)}`,
+      status: 400,
+      exposure: 'public',
+      publicMessage: 'Page route pattern must start with a single "/" and cannot contain "//" or backslashes',
+    });
+  }
+}
+
 export function mapManifestFailure(failure: TContentManifestFailure): TContentMutationResult<Record<string, unknown>> {
   if (failure.code === 'FORBIDDEN') throw new IdentityError('FORBIDDEN');
   if (failure.code === 'EXISTS') return { ok: false, code: 'ALREADY_EXISTS' };
@@ -101,6 +116,9 @@ export function validateContentDocument(schemas: TContentSchemas, kind: TContent
   }
   const valid = (kind === 'pages' ? schemas.pageDoc : schemas.prefabDoc).safeParse(value);
   if (!valid.success) throw new ContentError('CONFLICT', 'Invalid document');
+  if (kind === 'pages' && !isSafePageRoutePattern((valid.data as { pattern?: unknown }).pattern)) {
+    throw new InvalidPageRouteError((valid.data as { pattern?: unknown }).pattern);
+  }
   try {
     return JSON.parse(JSON.stringify(valid.data)) as unknown;
   } catch {
@@ -189,6 +207,9 @@ export async function collectPagePublishIssues(
     for (const name of names) if (!live.has(name)) issues.push(`the prefab ${name} is not published`);
   }
   if (options.livePattern !== null) {
+    if (!isSafePageRoutePattern(options.livePattern)) {
+      issues.push(`pattern ${options.livePattern} must start with a single "/" and cannot contain "//" or backslashes`);
+    }
     const { results } = await database.prepare(
       'SELECT e.name, e.locked, v.pattern FROM project_content_entities e '
       + 'JOIN project_content_versions v ON v.project_id=e.project_id AND v.resource_id=e.resource_id AND v.rev=e.live_rev '

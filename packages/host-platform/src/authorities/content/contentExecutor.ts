@@ -1,3 +1,4 @@
+import { AppError } from '@mosetta/core';
 import { boundedContentValidationIssues, ContentError, PublishValidationError } from '@mosetta/content';
 import type { TContentKind, IContentMutationPort, IContentMutationTarget, TContentMutationResult } from '@mosetta/content';
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
@@ -218,6 +219,22 @@ export class RootContentExecutor implements IContentMutationPort {
     return action === 'save' ? executeSaveAction(ctx, store) : executePublishAction(ctx, store);
   }
 
+  async #formatPublishValidation(
+    error: PublishValidationError,
+    savedTarget: IResourceOwnership | null,
+    authorityCheck: IResourceAuthorityCheck | null,
+  ): Promise<TContentMutationResult<Record<string, unknown>>> {
+    let issues: readonly string[] | undefined;
+    if (authorityCheck && savedTarget && this.#state.validationDetails) {
+      try {
+        issues = await this.#state.validationDetails(savedTarget, authorityCheck, boundedContentValidationIssues(error.issues));
+      } catch {
+        // safe: disclosure failure never adds a read prerequisite to publication
+      }
+    }
+    return { ok: false, code: 'PUBLISH_VALIDATION', ...(issues ? { issues: boundedContentValidationIssues(issues) } : {}) };
+  }
+
   async #run(action: TContentAction, input: Record<string, unknown>): Promise<TContentMutationResult<Record<string, unknown>>> {
     const started = Date.now();
     const projectId = this.#state.binding.projectId;
@@ -241,15 +258,10 @@ export class RootContentExecutor implements IContentMutationPort {
       logTelemetry('warn', 'content.mutation.refused', { projectId, action, kind: logKind, name: logName, durationMs: Date.now() - started, error: safeErrorOf(error) });
       if (error instanceof IdentityError || error instanceof ReservedRouteError) throw error;
       if (error instanceof PublishValidationError) {
-        let issues: readonly string[] | undefined;
-        if (authorityCheck && savedTarget && this.#state.validationDetails) {
-          try {
-            issues = await this.#state.validationDetails(savedTarget, authorityCheck, boundedContentValidationIssues(error.issues));
-          } catch {
-            // safe: disclosure failure never adds a read prerequisite to publication
-          }
-        }
-        return { ok: false, code: 'PUBLISH_VALIDATION', ...(issues ? { issues: boundedContentValidationIssues(issues) } : {}) };
+        return this.#formatPublishValidation(error, savedTarget, authorityCheck);
+      }
+      if (AppError.isAppError(error, 'INVALID_PAGE_ROUTE')) {
+        return { ok: false, code: 'INVALID_INPUT' };
       }
       if (error instanceof ContentError && KNOWN_CONTENT_ERROR_CODES.has(error.code)) {
         return { ok: false, code: error.code as 'CONFLICT' };

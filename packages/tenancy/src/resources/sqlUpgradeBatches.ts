@@ -1,4 +1,18 @@
+import { AppError } from '@mosetta/core';
 import type { ISqlDatabase } from '../sql';
+
+/** Raised when attempting to record an upgrade batch whose `batchId` already exists for the project. */
+export class UpgradeBatchConflictError extends AppError {
+  constructor(batchId: string) {
+    super({
+      appErrorType: 'UPGRADE_BATCH_CONFLICT',
+      message: `Upgrade batch already exists: ${batchId}`,
+      status: 409,
+      exposure: 'public',
+      publicMessage: 'Upgrade batch already exists',
+    });
+  }
+}
 
 /** Mode in which an upgrade batch wrote updated entities. */
 export type TUpgradeBatchMode = 'draft' | 'publish';
@@ -79,8 +93,8 @@ export class SqlUpgradeBatchStore {
   constructor(private readonly database: ISqlDatabase) {}
 
   async record(projectId: string, batch: IUpgradeBatchRecord): Promise<void> {
-    await this.database.prepare(
-      `INSERT INTO project_upgrade_batches (
+    const res = await this.database.prepare(
+      `INSERT OR IGNORE INTO project_upgrade_batches (
          project_id, batch_id, palette, to_version, mode, created_by, created_at_ms, rolled_back_at_ms, summary_json, entries_json
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
@@ -95,6 +109,9 @@ export class SqlUpgradeBatchStore {
       JSON.stringify(batch.summary),
       JSON.stringify(batch.entries),
     ).run();
+    if (Number(res.meta?.changes ?? 0) === 0) {
+      throw new UpgradeBatchConflictError(batch.batchId);
+    }
   }
 
   async list(
