@@ -27,6 +27,7 @@ import { enrichDescriptorsWithSettings, loadMergedPublicDescriptors } from './st
 export { DISTRIBUTIONS_PATH } from '../platform/palettesSwitch';
 export { EXTERNAL_CODE_PATH } from './externalCodeStore';
 export { limitActionGrants } from '../host/projectCapabilityAdmission';
+export { evaluateCapabilities } from '../host/actionCapabilities';
 export type { IExternalCatalogRelease } from './externalCatalog';
 export type { IExternalTileHostRecord } from '@mosetta/tenancy';
 
@@ -259,7 +260,7 @@ export { isManagedRoute, managedRouteConflicts } from '../authorities/content/ma
 export { SystemPageError } from '../authorities/content/systemPageArtifacts';
 export type { IContentEntityRecord, IContentPaletteOrigin } from '@mosetta/tenancy';
 export { paletteDatabaseId, fetchPaletteService } from '../host/paletteService';
-export { lazyPaletteDatabaseGrant, wrapReadOnlyDatabaseRpc, isReadOnlySql } from '../capabilities/sqlReadOnlyGuard';
+export { lazyPaletteDatabaseGrant, wrapReadOnlyDatabaseRpc, isReadOnlySql, isStatementBatchReadOnly } from '../capabilities/sqlReadOnlyGuard';
 export {
   CAPABILITIES_API_PREFIX,
   READ_ONLY_SITE_CAPABILITIES,

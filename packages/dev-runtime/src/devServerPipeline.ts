@@ -1,7 +1,7 @@
 // Request-pipeline helpers for `serveDev`: principal resolution, protected routes, static assets, and sanitization.
 import { PROJECT_MEMORY_PATH } from '@mosetta/content';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n-host';
-import { MEDIA_PREFIX, MEDIA_RESOURCE_PATH } from '@mosetta/content/media';
+import { MEDIA_LIST_PATH, MEDIA_PREFIX, MEDIA_RESOURCE_PATH } from '@mosetta/content/media';
 import { PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
 import { ProjectAccess } from '@mosetta/server-action/access';
@@ -51,6 +51,19 @@ const withCors = (answered: Response): Response => new Response(answered.body, {
   headers: { ...CORS, ...Object.fromEntries(answered.headers) },
 });
 
+const TWIN_MEDIA_PATHS = new Set([MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH, MEDIA_LIST_PATH, '/__mosetta__/media/library']);
+const PROTECTED_EXACT_PATHS = new Set([
+  PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, DISTRIBUTIONS_PATH, '/__mosetta__/site/icon', '/mcp',
+  '/__mosetta__/content/commands', '/__mosetta__/project', DEV_INFO_PATH,
+]);
+
+function isSessionMediaRead(env: IDevEnv, reqPath: string): boolean {
+  if (env.DEV_ARCHIVE && (reqPath === DEV_MEMBERS_PATH || reqPath === DEV_SCOPES_PATH || reqPath.startsWith(MEDIA_RESOURCE_PATH))) {
+    return true;
+  }
+  return Boolean(env.DEV_TWIN && (reqPath.startsWith(MEDIA_RESOURCE_PATH) || TWIN_MEDIA_PATHS.has(reqPath)));
+}
+
 export async function resolveDevPrincipal(
   request: Request,
   url: URL,
@@ -58,15 +71,10 @@ export async function resolveDevPrincipal(
 ): Promise<IDevContentPrincipal | null> {
   if (options.privatePrincipal) return options.privatePrincipal;
   const { env, state, reqPath } = options;
-  if (env.DEV_ARCHIVE && (reqPath === DEV_MEMBERS_PATH || reqPath === DEV_SCOPES_PATH || reqPath.startsWith(MEDIA_RESOURCE_PATH))) {
-    return devContentContext(request, env, false);
-  }
-  const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, DISTRIBUTIONS_PATH, '/__mosetta__/site/icon', '/mcp'].includes(reqPath)
+  if (isSessionMediaRead(env, reqPath)) return devContentContext(request, env, false);
+  const protectedCall = PROTECTED_EXACT_PATHS.has(reqPath)
     || reqPath.startsWith('/api/server-action')
-    || reqPath.startsWith('/__mosetta__/distributions/')
-    || reqPath === '/__mosetta__/content/commands'
-    || reqPath === '/__mosetta__/project'
-    || reqPath === DEV_INFO_PATH;
+    || reqPath.startsWith('/__mosetta__/distributions/');
   if (protectedCall) {
     return devContentContext(request, env, await verifiedDevWrite(request, url, { env, state }));
   }
@@ -170,6 +178,22 @@ async function serveManagedPublishedIndex(request: Request, env: IDevEnv, reqPat
   return new Response(unchanged ? null : body, { status: unchanged ? 304 : 200, headers });
 }
 
+async function handleMediaOrTwinRoutes(
+  request: Request,
+  url: URL,
+  options: { readonly env: IDevEnv; readonly principal: IDevContentPrincipal | null },
+): Promise<Response | null> {
+  const { env, principal } = options;
+  if (env.DEV_TWIN) {
+    const twinReply = await env.DEV_TWIN.handleRoute(request, url, { principal, expectedRoot: env.DEV_CONTENT_ROOT });
+    if (twinReply) return twinReply;
+  }
+  if (url.pathname === MEDIA_UPLOAD_PATH || url.pathname === MEDIA_COMPLETE_PATH) {
+    return withCors(await handleMediaUpload(request, null));
+  }
+  return handleDevArchivedMedia(request, env, principal);
+}
+
 export async function handleStaticAndContentRoutes(
   request: Request,
   url: URL,
@@ -184,17 +208,11 @@ export async function handleStaticAndContentRoutes(
     const target = previewOpenTarget(url);
     return target ? Response.redirect(target.toString(), 302) : new Response('preview: previewToken and path, please', { status: 400 });
   }
-  if (url.pathname === MEDIA_UPLOAD_PATH || url.pathname === MEDIA_COMPLETE_PATH) {
-    return withCors(await handleMediaUpload(request, null));
-  }
-  const archived = await handleDevArchivedMedia(request, env, principal);
-  if (archived) return archived;
-  const asset = await serveStaticAsset(request, env, reqPath);
-  if (asset) return asset;
-  const managedIndex = await serveManagedPublishedIndex(request, env, reqPath);
-  if (managedIndex) return managedIndex;
-  const sandboxDoc = serveSandboxPublicDoc(stateFor(env), reqPath);
-  if (sandboxDoc) return sandboxDoc;
+  const handled = await handleMediaOrTwinRoutes(request, url, { env, principal })
+    ?? await serveStaticAsset(request, env, reqPath)
+    ?? await serveManagedPublishedIndex(request, env, reqPath)
+    ?? serveSandboxPublicDoc(stateFor(env), reqPath);
+  if (handled) return handled;
   const contentEnv = managedContentEnv(env);
   const virtualContent = await handleVirtualPublicContent(request, { env, contentEnv, reqPath });
   return virtualContent ?? handleContent(request, url, contentEnv, reqPath);

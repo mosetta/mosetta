@@ -6,6 +6,7 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import { createDiskFetcher } from './diskFetcher';
 import type { IFetcher } from './diskFetcher';
 import { DevSecretsError } from './errors';
+import { readDotEnvLocal } from './twin/twinSecrets';
 
 export interface IDevSecretsEnv {
   /** Read-only fetcher over the project's `.mosetta/` directory. */
@@ -49,19 +50,26 @@ export function devSecretOf(
 export function createDevSecrets(
   secretsSource: string | IFetcher | undefined,
   props: IDevSecretsProps = { namespace: '', module: '' },
+  appRoot?: string,
 ): IDevSecretsCapability {
   const folder = typeof secretsSource === 'string'
     ? createDiskFetcher(secretsSource, { writable: false })
     : secretsSource;
+
+  const fallbackEnvLocal = (name: string): string | null => {
+    if (!appRoot || props.namespace === '@host' || props.namespace.startsWith('@host/')) return null;
+    const values = readDotEnvLocal(appRoot);
+    return Object.hasOwn(values, name) ? values[name] : null;
+  };
 
   return {
     async get(name: string): Promise<string | null> {
       if (!NAME_RE.test(name)) {
         throw new DevSecretsError('INVALID_SECRET_NAME', `${name} is not a name a secret may have — UPPER_SNAKE_CASE`);
       }
-      if (!folder) return null;
+      if (!folder) return fallbackEnvLocal(name);
       const res = await folder.fetch('http://secrets/secrets.json');
-      if (res.status === 404) return null;
+      if (res.status === 404) return fallbackEnvLocal(name);
       if (!res.ok) {
         throw new DevSecretsError('SECRETS_READ_FAILED', `.mosetta/secrets.json cannot be read (${res.status})`);
       }
@@ -72,7 +80,7 @@ export function createDevSecrets(
         const cause = Errors.toError(e);
         throw new DevSecretsError('SECRETS_INVALID_JSON', `.mosetta/secrets.json is not JSON (${cause.message})`, cause);
       }
-      return devSecretOf(file, props.namespace, props.module, name);
+      return devSecretOf(file, props.namespace, props.module, name) ?? fallbackEnvLocal(name);
     },
   };
 }
@@ -80,11 +88,12 @@ export function createDevSecrets(
 /** Factory compatible with `IHostContext['exports']['DevSecrets']`. */
 export function createDevSecretsFactory(
   secretsSource: string | IFetcher | undefined,
+  appRoot?: string,
 ): (options: { readonly props: IDevSecretsProps }) => IDevSecretsCapability {
   const folder = typeof secretsSource === 'string'
     ? createDiskFetcher(secretsSource, { writable: false })
     : secretsSource;
-  return ({ props }) => createDevSecrets(folder, props);
+  return ({ props }) => createDevSecrets(folder, props, appRoot);
 }
 
 /** The runner's secrets grant on dev: a capability per server module through `ctx.exports`. */

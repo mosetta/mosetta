@@ -38,6 +38,7 @@ interface IInternalDevRuntimeOptions extends Pick<IMemoryDevRuntimeOptions,
   readonly appRoot?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
   readonly sandbox?: boolean;
+  readonly twin?: IDevRuntimeOptions['twin'];
   readonly archiveBindings?: Pick<IDevEnv, 'DEV_ARCHIVE' | 'DEV_ARCHIVE_MEDIA'>;
   readonly loader?: IWorkerLoader;
   readonly publicFetch?: (request: Request) => Promise<Response>;
@@ -98,6 +99,7 @@ function buildBaseDevEnv(
     DEV_SECRETS: secrets,
     ...options.archiveBindings,
     ...(options.sandbox ? { DEV_SANDBOX: true } : {}),
+    ...(options.twin ? { DEV_TWIN: options.twin } : {}),
     ...(options.appRoot ? { DEV_APP_ROOT: options.appRoot } : {}),
     ...(profile
       ? {
@@ -174,7 +176,10 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
   try {
     await owned?.ready?.();
     projectDatabase = new NodeProjectDatabase(options.databaseDir, { businessOnly: Boolean(contentProfile) });
-    devPalettes = contentProfile ? await openDevPaletteWorkspace(contentProfile, options.archiveBindings?.DEV_ARCHIVE?.disabledDistributions) : null;
+    const initialDisabled = options.twin
+      ? options.twin.synced.snapshot.disabledDistributions
+      : options.archiveBindings?.DEV_ARCHIVE?.disabledDistributions;
+    devPalettes = contentProfile ? await openDevPaletteWorkspace(contentProfile, initialDisabled) : null;
     const baseEnv = { ...buildBaseDevEnv(options, providerOrigin, effectiveLoader), DEV_PALETTES: devPalettes?.palette };
     devContentProject = openContentProject(contentProfile, baseEnv);
     const env: IDevEnv = { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject ?? undefined };

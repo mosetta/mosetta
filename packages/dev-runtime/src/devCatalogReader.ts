@@ -103,14 +103,35 @@ function olderEditorRoots(local: readonly IModuleDescriptor[], refs: readonly st
   });
 }
 
+function mergeSupplementalDescriptors(options: {
+  readonly local: readonly IModuleDescriptor[];
+  readonly twinDescriptors: readonly IModuleDescriptor[];
+  readonly external: readonly IModuleDescriptor[] | undefined;
+  readonly refs: readonly string[];
+}): IModuleDescriptor[] {
+  const { local, twinDescriptors, external, refs } = options;
+  const merged = new Map<string, IModuleDescriptor>();
+  for (const desc of local) merged.set(desc.id, desc);
+  for (const desc of olderEditorRoots(local, refs, new Set(merged.keys()))) merged.set(desc.id, desc);
+  for (const desc of [...twinDescriptors, ...(external ?? [])]) {
+    if (!merged.has(desc.id)) merged.set(desc.id, desc);
+  }
+  const hasLocalEditor = local.some((d) => d.reference?.namespace === '@mosetta/editor');
+  if (twinDescriptors.length && !hasLocalEditor) {
+    for (const desc of olderEditorRoots(twinDescriptors, refs, new Set(merged.keys()))) merged.set(desc.id, desc);
+  }
+  return [...merged.values()];
+}
+
 export async function readDevPublicationCatalog(
-  files: IFetcher | undefined,
-  palettes: Pick<ILocalPalettePlatform, 'descriptors'> | undefined,
-  refs?: readonly string[],
+  ...[files, palettes, refs, twin]: [
+    files: IFetcher | undefined,
+    palettes: Pick<ILocalPalettePlatform, 'descriptors'> | undefined,
+    refs?: readonly string[],
+    twin?: { descriptors(): IModuleDescriptor[] } | undefined,
+  ]
 ): Promise<IModuleDescriptor[] | null> {
   const [local, external] = await Promise.all([readDevPublicCatalog(files, refs), palettes?.descriptors(refs)]);
   if (!local) return null;
-  const localIds = new Set(local.map(({ id }) => id));
-  // The renderer aligns the internal editor frame to its current version.
-  return [...local, ...olderEditorRoots(local, refs ?? [], localIds), ...(external ?? []).filter(({ id }) => !localIds.has(id))];
+  return mergeSupplementalDescriptors({ local, twinDescriptors: twin?.descriptors() ?? [], external, refs: refs ?? [] });
 }

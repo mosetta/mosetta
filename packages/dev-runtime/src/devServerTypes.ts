@@ -14,6 +14,7 @@ import type { INodeWorkerLoaderOptions } from './isolateLoader';
 import type { IMemoryBuildStore } from './memoryBuildStore';
 import type { TMemoryFileInit } from './memoryFetcher';
 import type { SandboxStageStore } from './sandbox/sandboxStage';
+import type { DevTwinRuntime } from './twin/twinRuntime';
 
 /** The one project a dev host serves — its database's name in `.mosetta/database/`. */
 export const DEV_PROJECT = 'dev';
@@ -92,6 +93,7 @@ export interface IDevEnv extends IRenderEnv, IContentEnv, IDevContentEnv, IDevSe
   readonly DEV_ARCHIVE_MEDIA?: IFetcher;
   readonly DEV_PALETTES?: ILocalPalettePlatform;
   readonly DEV_SANDBOX?: boolean;
+  readonly DEV_TWIN?: DevTwinRuntime;
 }
 
 export interface IDevContentProfileConfig {
@@ -118,6 +120,7 @@ export interface IDevRuntimeOptions extends IDevExecutionOptions {
   readonly providersJson?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
   readonly sandbox?: boolean;
+  readonly twin?: DevTwinRuntime;
   readonly publicFetch?: (request: Request) => Promise<Response>;
   readonly log?: (line: string) => void;
 }
