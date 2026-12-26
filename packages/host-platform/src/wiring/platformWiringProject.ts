@@ -183,6 +183,18 @@ function capabilitiesPortOf(input: {
   });
 }
 
+function remoteActionOriginOf(project: IProjectRecord): NonNullable<IHostConfig['remoteActionOrigin']> {
+  return (target) => {
+    const provider = target.source.provider;
+    if (provider?.startsWith('ext/')) {
+      const id = provider.slice('ext/'.length);
+      const external = project.externalTileHosts?.find((host) => host.id === id);
+      if (external?.url) return external.url;
+    }
+    return target.sourceUrl ?? null;
+  };
+}
+
 /** Derives a project's runtime config from the shared platform config and project record. */
 export function projectConfigFor(
   ...args: [
@@ -255,6 +267,7 @@ export function projectConfigFor(
     trustedServiceSources: platform.trustedServiceSources,
     catalogDiscovery: catalogDiscoveryForProject(project, providers, publicOrigin),
     capabilitiesApi: capabilitiesPortOf({ platform, project, providers, host, scheme, api, ports }),
+    remoteActionOrigin: remoteActionOriginOf(project),
     databaseGrant: ports.databaseGrant,
     clientIp: ports.clientIp,
   };

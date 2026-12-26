@@ -5,7 +5,7 @@ import type { IDisabledExtension } from '@mosetta/core/internal';
 import type { ITranslator } from '@mosetta/content/i18n-host';
 import type { TWorkbenchRoles } from '@mosetta/content/workbench';
 import type { ISiteCode } from '@mosetta/server-action/core';
-import type { TDatabaseGrant, TRequestExecution } from '@mosetta/server/factoryGate';
+import type { IExecutionTarget, TDatabaseGrant, TRequestExecution } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import type { IWorkerLoader } from '@mosetta/server/types';
@@ -167,6 +167,8 @@ export interface IHostConfig {
   readonly mediaDimensions?: TMediaDimensionsResolver | null;
   /** optional operator override for trusted same-instance system palette sources */
   readonly trustedServiceSources?: TTrustedServiceSources;
+  /** optional publisher origin resolver for anonymous `remote: true` server actions without an installation */
+  readonly remoteActionOrigin?: (target: IExecutionTarget) => string | null;
 }
 
 export const DEFAULT_EDIT_PAGES = ['/workbench'];

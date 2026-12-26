@@ -39,14 +39,20 @@ interface IPalettePolicyRow {
 
 const COLUMNS = 'source, palette, version, revision, required_json, granted_json';
 
+function legacyNormalizedCapabilities(value: unknown): TActionCapability[] {
+  if (!Array.isArray(value)) return [];
+  const mapped: unknown[] = (value as readonly unknown[]).map((item) => (item === 'host.outbound' ? 'actions.invoke' : item));
+  return paletteCapabilitiesOf(mapped);
+}
+
 function mapRow(row: IPalettePolicyRow): IPaletteCapabilityPolicy {
   return {
     source: row.source,
     palette: row.palette,
     version: row.version,
     revision: row.revision,
-    required: paletteCapabilitiesOf(JSON.parse(row.required_json)),
-    granted: paletteCapabilitiesOf(JSON.parse(row.granted_json)),
+    required: legacyNormalizedCapabilities(JSON.parse(row.required_json)),
+    granted: legacyNormalizedCapabilities(JSON.parse(row.granted_json)),
   };
 }
 

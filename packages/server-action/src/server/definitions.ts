@@ -82,6 +82,8 @@ export interface IServerActionAbout {
   readonly provides?: string | readonly string[];
   /** optional declarative caching policy (`'none'` by default) */
   readonly cache?: TServerActionCache;
+  /** when true, execute remotely on the palette's publisher host instead of the local site isolate */
+  readonly remote?: boolean;
 }
 
 export interface IServerEndpointAbout {
@@ -126,7 +128,7 @@ export function DiServerAction<TIn extends {}, TOut>(
 /** A streaming action of this module, by its token's name. */
 export function DiServerStreamAction<TIn extends {}, TEvent>(
   token: ServerActionStreamToken<TIn, TEvent>,
-  about?: Pick<IServerActionAbout, 'description' | 'mcp' | 'permission' | 'capabilities' | 'optionalCapabilities'>,
+  about?: Pick<IServerActionAbout, 'description' | 'mcp' | 'permission' | 'capabilities' | 'optionalCapabilities' | 'remote'>,
 ): (target: TConstructable<ServerStreamAction<TIn, TEvent>>) => void {
   return function DiServerStreamActionDecorator(target: TConstructable<ServerStreamAction<TIn, TEvent>>): void {
     DiService(__createSyntheticServerActionToken(token.actionName))(target as unknown as TConstructable<ServerAction<TIn, unknown>>);
@@ -139,6 +141,7 @@ export function DiServerStreamAction<TIn extends {}, TEvent>(
           ...(about.permission ? { permission: about.permission } : {}),
           ...(about.capabilities ? { capabilities: about.capabilities } : {}),
           ...(about.optionalCapabilities ? { optionalCapabilities: about.optionalCapabilities } : {}),
+          ...(about.remote !== undefined ? { remote: about.remote } : {}),
         }
         : null,
       stream: true,

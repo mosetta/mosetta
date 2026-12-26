@@ -20,15 +20,14 @@ export interface IPaletteHostGrants {
 
 /** Computes read-only host runtime grants for a palette release from the already-loaded project config. */
 export function resolvePaletteHostGrants(
-  source: string,
+  _source: string,
   host?: Partial<IPaletteHostGrants>,
 ): IPaletteHostGrants {
-  const external = source.startsWith('ext/');
   return {
-    database: !external && Boolean(host?.database),
-    secrets: !external && Boolean(host?.secrets),
+    database: Boolean(host?.database),
+    secrets: Boolean(host?.secrets),
     telemetry: Boolean(host?.telemetry),
-    contentWrite: !external && Boolean(host?.contentWrite),
+    contentWrite: Boolean(host?.contentWrite),
   };
 }
 

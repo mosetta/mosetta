@@ -10,6 +10,7 @@ import type { IHostConfig } from './hostConfigTypes';
 import { boundedHostConfig, visitorBounds, withActionSite } from './hostHeaders';
 import { readablePreview } from './hostPreviewDoors';
 import { limitActionGrants } from './projectCapabilityAdmission';
+import { proxyAnonymousRemoteAction } from './remoteActionProxy';
 
 async function gateActionRequest(selected: Request, config: IHostConfig): Promise<Request | Response> {
   if (!new URL(selected.url).pathname.startsWith('/api/server-action/')) return selected;
@@ -106,6 +107,9 @@ export function createHostExecution(config: IHostConfig, actionTrace?: HostActio
     try {
       const admission = await config.actionCapabilityAdmission?.(target);
       if (admission instanceof Response) return admission;
+      if (target.remote === true) {
+        return await proxyAnonymousRemoteAction({ request: selected, target, config });
+      }
       if (target.cache?.server) {
         return await admitServerCachedAction(selected, target, { config, ctx, measure, admission });
       }

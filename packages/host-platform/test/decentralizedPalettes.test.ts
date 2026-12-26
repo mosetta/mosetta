@@ -78,16 +78,16 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
       source: 'telemetry',
       palette: COLLECTOR.palette,
       version: '0.1.3',
-      required: ['host.outbound'] as const,
-      granted: ['host.outbound'] as const,
+      required: ['actions.invoke'] as const,
+      granted: ['actions.invoke'] as const,
       revision: 1,
     };
     const forgePolicy = {
       source: 'forge',
       palette: FORGE.palette,
       version: '0.0.4',
-      required: ['host.outbound'] as const,
-      granted: ['host.outbound'] as const,
+      required: ['actions.invoke'] as const,
+      granted: ['actions.invoke'] as const,
       revision: 1,
     };
 
@@ -104,7 +104,7 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
       source: { store: 'provider-private', path: 'x', provider: 'telemetry' },
       endpoint: null,
       actionName: 'runMql',
-      capabilities: ['host.outbound'],
+      capabilities: ['actions.invoke'],
     };
     expect(await admit(telemetryTarget)).not.toBeInstanceOf(Response);
     expect(await admit({ ...telemetryTarget, source: { store: 'provider-private', path: 'x', provider: 'ext/spoof' } }))
@@ -126,8 +126,8 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
 
   it('admits Forge and Telemetry MCP tools from canonical owner projects and denies spoofed sources', async () => {
     const policies = [
-      { source: 'forge', palette: FORGE.palette, version: '0.0.4', required: ['host.outbound'] as const, granted: ['host.outbound'] as const, revision: 1 },
-      { source: 'telemetry', palette: COLLECTOR.palette, version: '0.1.3', required: ['host.outbound'] as const, granted: ['host.outbound'] as const, revision: 1 },
+      { source: 'forge', palette: FORGE.palette, version: '0.0.4', required: ['actions.invoke'] as const, granted: ['actions.invoke'] as const, revision: 1 },
+      { source: 'telemetry', palette: COLLECTOR.palette, version: '0.1.3', required: ['actions.invoke'] as const, granted: ['actions.invoke'] as const, revision: 1 },
     ];
     const snapshot: IProjectRecord = { ...project, paletteCapabilities: policies };
     const providers: IStoreConnector[] = [
@@ -148,12 +148,12 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
         {
           module: `${FORGE.palette}@0.0.4/sandbox/server`,
           handlers: [],
-          actions: [{ name: 'checkCode', capabilities: ['host.outbound'], input: {}, mcp: { name: 'check_code', description: 'Check', readOnly: true } }],
+          actions: [{ name: 'checkCode', capabilities: ['actions.invoke'], input: {}, mcp: { name: 'check_code', description: 'Check', readOnly: true } }],
         },
         {
           module: `${COLLECTOR.palette}@0.1.3/query/server`,
           handlers: [],
-          actions: [{ name: 'query', capabilities: ['host.outbound'], input: {}, mcp: { name: 'telemetry_query', description: 'Query', readOnly: true } }],
+          actions: [{ name: 'query', capabilities: ['actions.invoke'], input: {}, mcp: { name: 'telemetry_query', description: 'Query', readOnly: true } }],
         },
       ],
     });
@@ -170,7 +170,7 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
       modules: [{
         module: `${FORGE.palette}@0.0.4/sandbox/server`,
         handlers: [],
-        actions: [{ name: 'checkCode', capabilities: ['host.outbound'], input: {}, mcp: { name: 'check_code', description: 'Check', readOnly: true } }],
+        actions: [{ name: 'checkCode', capabilities: ['actions.invoke'], input: {}, mcp: { name: 'check_code', description: 'Check', readOnly: true } }],
       }],
     }));
     const spoofJson = await spoofRes.json() as { modules: { actions: { tool: string }[] }[] };
@@ -210,7 +210,7 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
       forgeAssetFetch: forgeFetch,
       paletteCapabilities: {
         policy: (source: string, palette: string) => (source === 'forge' && palette === FORGE.palette
-          ? { source: 'forge', palette: FORGE.palette, version: '0.0.4', required: ['host.outbound'], granted: ['host.outbound'], revision: 1 }
+          ? { source: 'forge', palette: FORGE.palette, version: '0.0.4', required: ['actions.invoke'], granted: ['actions.invoke'], revision: 1 }
           : undefined),
       },
     } as unknown as IProjectConfig;
@@ -303,7 +303,7 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
       INSERT INTO projects (id, subdomain, status, mode, storage_prefix, created_at, namespace, ready)
         VALUES ('p-site', 'demo', 'active', 'shared', 'projects/p-site/', '2026-12-23T00:00:00Z', 'demo', 1);
       INSERT INTO project_palette_capabilities (project_id, source, palette, version, revision, required_json, granted_json)
-        VALUES ('p-site', 'host', '@mosetta/telemetry', '0.1.3', 1, '["host.outbound"]', '["host.outbound"]');
+        VALUES ('p-site', 'host', '@mosetta/telemetry', '0.1.3', 1, '["actions.invoke"]', '["actions.invoke"]');
     `);
 
     const dry = await migratePaletteProjectsInSql(db, { domain: 'mosetta.link', ownerUserIds: ['owner-andrey'], apply: false });

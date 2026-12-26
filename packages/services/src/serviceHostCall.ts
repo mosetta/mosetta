@@ -26,6 +26,8 @@ export interface IServiceCallConfig {
   readonly origin: string;
   readonly services: IServicesHost;
   readonly clientIp?: (request: Request) => string | undefined;
+  /** Optional predicate for mixed palettes: when true, the action executes locally instead of forwarding to the publisher. */
+  readonly isLocalAction?: (action: { readonly brand: string; readonly fullId: string; readonly action: string }) => Promise<boolean> | boolean;
 }
 
 /** Optional flags for a single invocation of the `serviceCallFor` handler. */
@@ -240,6 +242,9 @@ export function serviceCallFor(
     const action = ServiceProtocolCodec.actionOfPath(url.pathname);
     const connection = action ? await services.connections?.get(action.brand) : null;
     if (!connection) return null;
+    if (action && config.isLocalAction && await config.isLocalAction({ brand: action.brand, fullId: action.fullId, action: action.action })) {
+      return null;
+    }
     const ip = config.clientIp ? config.clientIp(request) : (request.headers.get('cf-connecting-ip') ?? undefined);
     const invocation = serviceConsumerOf({
       identity,

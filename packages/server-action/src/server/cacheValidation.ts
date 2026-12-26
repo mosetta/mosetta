@@ -17,7 +17,6 @@ const PRIVATE_SERVER_CACHE_CAPABILITIES = new Set<TActionCapability>([
   'database.write',
   'actions.invoke',
   'admin.api',
-  'host.outbound',
 ]);
 
 const PERSONAL_INJECTED_TOKENS = new Set<string>([

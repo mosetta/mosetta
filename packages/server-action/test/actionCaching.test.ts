@@ -254,7 +254,6 @@ describe('PM-0086 @DiServerAction cache contract, validation, and runtime header
       'database.write',
       'actions.invoke',
       'admin.api',
-      'host.outbound',
     ] as const) {
       @DiServerAction(tok, { cache: { server: { ttlSec: 60 } }, capabilities: [cap] })
       class WithCap extends ServerAction<{}, { ok: true }> {

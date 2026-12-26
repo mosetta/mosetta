@@ -149,7 +149,7 @@ async function createCatalogHarness(): Promise<ICatalogHarness> {
       dependencies: [],
       offers: {
         actions: [
-          { name: 'run', capabilities: ['content.read'], optionalCapabilities: ['host.outbound'] },
+          { name: 'run', capabilities: ['content.read'], optionalCapabilities: ['actions.invoke'] },
           { name: 'cached', cache: { server: { ttlSec: 120 } } },
         ],
         handlers: [],
@@ -500,7 +500,7 @@ describe('PM-0101 Dynamic Workers cost optimization (Variant 1a)', () => {
     expect(admittedTargets).toHaveLength(4);
     for (const entry of admittedTargets) {
       expect(entry.capabilities).toEqual(['content.read']);
-      expect(entry.optionalCapabilities).toEqual(['host.outbound']);
+      expect(entry.optionalCapabilities).toEqual(['actions.invoke']);
     }
 
     // PM-0089 actionVersionGate still rejects retired palette releases before invoking the bundled worker.

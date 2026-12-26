@@ -324,7 +324,7 @@ describe('platformRoutes (project.ts)', () => {
       providers: [{ name: 'pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.test/' } }],
       forgeAssetFetch,
       paletteCapabilities: {
-        policy: () => ({ source: 'host', palette: '@mosetta/forge', version: '1.2.3', revision: 1, required: ['host.outbound'], granted: ['host.outbound'] }),
+        policy: () => ({ source: 'host', palette: '@mosetta/forge', version: '1.2.3', revision: 1, required: ['actions.invoke'], granted: ['actions.invoke'] }),
         offers: vi.fn(), put: vi.fn(), external: vi.fn(),
       },
       providerOrigin: 'https://cdn.test',

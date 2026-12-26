@@ -260,7 +260,7 @@ export async function migratePaletteProjectsInSql(db, options) {
     if (apply) {
       await db.prepare(
         `INSERT INTO project_palette_capabilities (project_id, source, palette, version, revision, required_json, granted_json)
-         VALUES (?, ?, ?, ?, 1, '["host.outbound"]', '["host.outbound"]') ON CONFLICT (project_id, source, palette) DO NOTHING`,
+         VALUES (?, ?, ?, ?, 1, '["actions.invoke"]', '["actions.invoke"]') ON CONFLICT (project_id, source, palette) DO NOTHING`,
       ).bind(ownerProjectId, subdomain, spec.palette, spec.version).run();
     }
   }

@@ -208,7 +208,7 @@ test('Zone 2 admin, palettes capabilities/Retire+Restore/upgrades, A/B cycle, Te
       await expect(page.locator('[data-test-id="distributions"][data-opened="@mosetta/telemetry"]')).toBeVisible({ timeout: 25_000 });
       const cs = page.getByTestId('palette-capability-settings');
       await expect(cs).toBeVisible({ timeout: 20_000 });
-      const toggle = cs.locator('[data-capability="host.outbound"]').getByTestId('palette-capability-toggle');
+      const toggle = cs.locator('[data-capability="actions.invoke"], [data-capability="host.outbound"]').first().getByTestId('palette-capability-toggle');
       await toggle.uncheck();
       await cs.getByTestId('palette-capability-save').click();
 

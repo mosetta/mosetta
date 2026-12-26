@@ -17,6 +17,8 @@ export interface IExecutionTarget {
   readonly optionalCapabilities?: readonly TActionCapability[];
   /** Declarative cache policy declared on `@DiServerAction` in the cached catalog. */
   readonly cache?: IServerActionCacheConfig;
+  /** When true, action executes remotely on the palette's publisher host instead of the local site isolate. */
+  readonly remote?: boolean;
 }
 
 /** Private invocation ports. No entry is written into a cached Worker Loader configuration. */

@@ -15,6 +15,7 @@ export interface IPaletteActionOffer {
   readonly name: string;
   readonly required: readonly TActionCapability[];
   readonly optional: readonly TActionCapability[];
+  readonly remote?: boolean;
   readonly legacy?: true;
 }
 
@@ -56,19 +57,29 @@ function tilesOf(descriptors: readonly ITileDescriptorLike[], palette: string, v
 const LEGACY_ACTION_CAPABILITIES: readonly TActionCapability[] = [
   'block.settings',
   'content.read',
-  'host.outbound',
+  'actions.invoke',
 ];
+
+function normalizedOfferCapabilities(value: unknown): TActionCapability[] {
+  if (!Array.isArray(value)) return [];
+  // Compat shim for un-rebuilt stage palette manifests still listing legacy `host.outbound`.
+  const mapped: unknown[] = (value as readonly unknown[]).map((cap) => (cap === 'host.outbound' ? 'actions.invoke' : cap));
+  return paletteCapabilitiesOf(mapped);
+}
 
 function parseAction(moduleId: string, raw: unknown): IPaletteActionOffer | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { name, capabilities, optionalCapabilities } = raw as { name?: unknown; capabilities?: unknown; optionalCapabilities?: unknown };
+  const { name, capabilities, optionalCapabilities, remote } = raw as {
+    name?: unknown; capabilities?: unknown; optionalCapabilities?: unknown; remote?: unknown;
+  };
   if (typeof name !== 'string' || name.length === 0) return null;
   const declared = Array.isArray(capabilities);
   return {
     moduleId,
     name,
-    required: declared ? paletteCapabilitiesOf(capabilities) : [...LEGACY_ACTION_CAPABILITIES],
-    optional: paletteCapabilitiesOf(optionalCapabilities),
+    required: declared ? normalizedOfferCapabilities(capabilities) : [...LEGACY_ACTION_CAPABILITIES],
+    optional: normalizedOfferCapabilities(optionalCapabilities),
+    ...(typeof remote === 'boolean' ? { remote } : {}),
     ...(declared ? {} : { legacy: true }),
   };
 }

@@ -42,8 +42,10 @@ function missingConsent(
     readonly trustedSources?: TTrustedServiceSources;
   },
 ): boolean {
-  return !isTrustedSystemPaletteSource(context.source, context.palette, context.trustedSources)
-    || !context.stored || !target.capabilities?.includes('host.outbound');
+  if (!isTrustedSystemPaletteSource(context.source, context.palette, context.trustedSources) || !context.stored) return true;
+  const required = target.capabilities ?? [];
+  if (required.length === 0) return context.stored.required.length === 0;
+  return !required.every((cap) => context.stored!.required.includes(cap) && context.stored!.granted.includes(cap));
 }
 
 // Private system releases have operator defaults. A user palette needs consent to
@@ -137,9 +139,11 @@ export function limitActionGrants(
     ...(controlled && !evaluation.needsStore ? { store: () => null } : {}),
     ...(!evaluation.needsOutbound ? { callerOutbound: null } : {}),
     ...(evaluation.stripBlock ? { stripBlock: true } : {}),
+    ...(controlled && evaluation.databaseMode === 'none' ? { database: null } : {}),
+    ...(controlled && !evaluation.needsSecrets ? { secrets: null } : {}),
     ...(external ? {
       store: readContentOnly(evaluation.needsStore ? execution.store : undefined),
-      secrets: null, database: null, platform: null, personal: null, code: null,
+      platform: null, personal: null, code: null,
     } : {}),
   };
 }

@@ -178,14 +178,14 @@ describe('host execution callback authority', () => {
     const execute = hostExecutionOf(f.identityPort, { ...f.config, domainsAvailable: true, contentSourcePolicy: { bind } }, f.ctx);
     const methodByAction = { listProjectDomains: 'GET', addProjectDomain: 'POST', verifyProjectDomain: 'PUT', removeProjectDomain: 'DELETE' };
     for (const [actionName, method] of Object.entries(methodByAction)) {
-      await execute(f.admitted(), { ...TARGET, actionName, capabilities: ['host.outbound'] });
+      await execute(f.admitted(), { ...TARGET, actionName, capabilities: ['actions.invoke'] });
       const paths = f.captured.at(-1)?.destinations[0].paths;
       expect(paths?.filter(({ path }) => path === DOMAINS_PATH)).toEqual([{ path: DOMAINS_PATH, methods: [method] }]);
     }
-    await execute(f.admitted(), { ...TARGET, actionName: 'readPage', capabilities: ['host.outbound'] });
+    await execute(f.admitted(), { ...TARGET, actionName: 'readPage', capabilities: ['actions.invoke'] });
     expect(f.captured.at(-1)?.destinations[0].paths.some(({ path }) => path === DOMAINS_PATH)).toBe(false);
     bind.mockResolvedValue(null);
-    await execute(f.admitted(), { ...TARGET, actionName: 'addProjectDomain', capabilities: ['host.outbound'] });
+    await execute(f.admitted(), { ...TARGET, actionName: 'addProjectDomain', capabilities: ['actions.invoke'] });
     expect(f.captured.at(-1)?.destinations[0].paths.some(({ path }) => path === DOMAINS_PATH)).toBe(false);
   });
 

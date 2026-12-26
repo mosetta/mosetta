@@ -62,6 +62,7 @@ export interface ILineChosen {
   readonly actionCapabilities?: readonly TActionCapability[];
   readonly actionOptionalCapabilities?: readonly TActionCapability[];
   readonly actionCache?: IServerActionCacheConfig | null;
+  readonly actionRemote?: boolean;
   readonly actionBundle?: IActionBundle | null;
 }
 
@@ -144,13 +145,14 @@ function actionNeedsBlockSettings(described: IDescribedAction | null): boolean {
     || Boolean(described.optionalCapabilities?.includes('block.settings'));
 }
 
-function actionMetaOf(actionName: string, described: IDescribedAction | null): Pick<ILineChosen, 'actionName' | 'actionDescribed' | 'actionCapabilities' | 'actionOptionalCapabilities' | 'actionCache'> {
+function actionMetaOf(actionName: string, described: IDescribedAction | null): Pick<ILineChosen, 'actionName' | 'actionDescribed' | 'actionCapabilities' | 'actionOptionalCapabilities' | 'actionCache' | 'actionRemote'> {
   return {
     actionName: actionName || null,
     ...(described ? { actionDescribed: true } : {}),
     ...(described?.capabilities !== undefined ? { actionCapabilities: described.capabilities } : {}),
     ...(described?.optionalCapabilities?.length ? { actionOptionalCapabilities: described.optionalCapabilities } : {}),
     ...(described?.cache ? { actionCache: described.cache } : {}),
+    ...(described?.remote !== undefined ? { actionRemote: described.remote } : {}),
   };
 }
 

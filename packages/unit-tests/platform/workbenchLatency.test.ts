@@ -411,13 +411,13 @@ describe('PM-0051 Workbench HTML & ServerAction latency fixes', () => {
     };
     const exec = hostExecutionOf(identityPort, config, ctx);
 
-    // 1. host.outbound only (e.g. readHomeMemory): skips bindStore, binds callback
+    // 1. actions.invoke only (e.g. readHomeMemory): skips bindStore, binds callback
     const memTarget: IExecutionTarget = {
       moduleId: '@mosetta/editor@0.0.115/memory/server',
       source: { store: 'provider-private', path: 'm.js' },
       endpoint: null,
       actionName: 'readHomeMemory',
-      capabilities: ['host.outbound'],
+      capabilities: ['actions.invoke'],
     };
     const memRes = await exec(new Request('https://shop.test/api/server-action/@mosetta/editor@0.0.115/memory/server/readHomeMemory', { method: 'POST' }), memTarget);
     expect(memRes).not.toBeInstanceOf(Response);
@@ -464,7 +464,7 @@ describe('PM-0051 Workbench HTML & ServerAction latency fixes', () => {
     // 4. capabilityPolicy denying a required capability -> fail-closed 403 FORBIDDEN before isolate/grants run
     const strictExec = hostExecutionOf(identityPort, {
       ...config,
-      capabilityPolicy: (_target, cap) => cap !== 'host.outbound',
+      capabilityPolicy: (_target, cap) => cap !== 'actions.invoke',
     }, ctx);
     const deniedRes = await strictExec(new Request('https://shop.test/api/server-action/@mosetta/editor@0.0.115/memory/server/readHomeMemory', { method: 'POST' }), memTarget);
     expect(deniedRes).toBeInstanceOf(Response);
@@ -472,7 +472,7 @@ describe('PM-0051 Workbench HTML & ServerAction latency fixes', () => {
       expect(deniedRes.status).toBe(403);
       const body = await deniedRes.json() as { error: { code: string; capability: string } };
       expect(body.error.code).toBe('FORBIDDEN');
-      expect(body.error.capability).toBe('host.outbound');
+      expect(body.error.capability).toBe('actions.invoke');
     }
     expect(delegate).toHaveBeenCalledTimes(1);
 
@@ -483,7 +483,7 @@ describe('PM-0051 Workbench HTML & ServerAction latency fixes', () => {
       endpoint: null,
       actionName: 'preview',
       capabilities: ['content.read'],
-      optionalCapabilities: ['host.outbound', 'block.settings'],
+      optionalCapabilities: ['actions.invoke', 'block.settings'],
     };
     const degradedRes = await strictExec(new Request('https://shop.test/api/server-action/@acme/analytics@1.0.0/stats/server/preview', { method: 'POST' }), optionalTarget);
     expect(degradedRes).not.toBeInstanceOf(Response);

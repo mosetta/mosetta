@@ -201,7 +201,7 @@ describe('PM-0086 mosetta build preflight for @DiServerAction cache', () => {
 
         const tok = new ServerActionToken<{}, { ok: boolean }>({ actionName: 'privateCapRead' });
 
-        @DiServerAction(tok, { cache: { server: { ttlSec: 120 } }, capabilities: ['host.outbound'] })
+        @DiServerAction(tok, { cache: { server: { ttlSec: 120 } }, capabilities: ['actions.invoke'] })
         class UnsafeCapAction extends ServerAction<{}, { ok: boolean }> {
           authorize() { return true; }
           createSchema({ builder }: ICreateSchema) { return builder.object({}); }
@@ -220,6 +220,6 @@ describe('PM-0086 mosetta build preflight for @DiServerAction cache', () => {
       frameworkDir,
       evaluate: evaluateModule,
       log: () => undefined,
-    })).rejects.toThrow(/private capability "host\.outbound"/i);
+    })).rejects.toThrow(/private capability "actions\.invoke"/i);
   });
 });

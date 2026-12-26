@@ -877,8 +877,8 @@ export function sourceLinkOf(repository) {
   return directory ? `${base}/tree/HEAD/${directory}` : base;
 }
 
-/** what a service may be granted on a site that takes it: palettes, a palette's tile, or the host's doors */
-const SERVICE_GRANT_RE = /^(?:@(?:previews|media|code|repositories)|(?:@[a-z0-9][a-z0-9-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,63}(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*)?)$/;
+/** what a service may be granted on a site that takes it: unified capabilities, palettes, tiles, or legacy host doors */
+const SERVICE_GRANT_RE = /^(?:(?:content|media|code|database)\.(?:read|write|manage)|previews\.share|repositories\.read|actions\.invoke|admin\.api|@(?:previews|media|code|repositories)|(?:@[a-z0-9][a-z0-9-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,63}(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*)?)$/;
 /** an action of the palette named for a workbench: `<tile>.<action>` */
 const WORKBENCH_ACTION_RE = /^[a-z][a-zA-Z0-9-]*(?:\/[a-z][a-zA-Z0-9-]*)*\.[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** the parts a palette may play in a workbench (@mosetta/content/workbench) */

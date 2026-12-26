@@ -57,7 +57,7 @@ function assessActionCapabilities(options: {
     return { status: 'needs-consent', missing: required.length ? [...required] : ['server.approval'] };
   }
   if (!required.length) return { status: 'none', missing: [] };
-  if (requiresPaletteConsent(palette) && (!policy || !required.includes('host.outbound'))) {
+  if (requiresPaletteConsent(palette) && !policy) {
     return { status: 'needs-consent', missing: [...required] };
   }
   if (external && policy?.version !== version) {

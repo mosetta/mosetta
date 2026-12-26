@@ -388,7 +388,6 @@ const PRIVATE_ACTION_CACHE_CAPABILITIES = new Set([
   'database.write',
   'actions.invoke',
   'admin.api',
-  'host.outbound',
 ]);
 
 function isPositiveFiniteTtl(value) {
