@@ -1,0 +1,18 @@
+[package]
+name = "mosetta-host-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Serializable JsEngine, HostOps, InvocationGrant, ExecutionLimits, ModuleGraph, and SSRF policy traits for Mosetta runtime host (zero V8 dependencies)."
+
+[dependencies]
+futures = { workspace = true }
+parking_lot = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+url = { workspace = true }

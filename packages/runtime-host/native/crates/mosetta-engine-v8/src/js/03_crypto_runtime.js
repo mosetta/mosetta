@@ -1,0 +1,785 @@
+// Mosetta V8 Engine — Web API Bootstrap Part 3:
+// Web Crypto (crypto + crypto.subtle), WebAssembly streaming helpers,
+// MessageChannel, WebSocketPair, fetch(), Mosetta HostOps bindings, and request dispatcher.
+(function (globalThis) {
+  'use strict';
+
+  const makeNativeError = globalThis.__mosettaMakeError;
+  const toUint8View = globalThis.__mosettaToUint8View;
+
+  // ---------------------------------------------------------------------------
+  // Web Crypto API (backed by ring + aes-gcm + p256/p384/p521 + rsa in Rust)
+  // ---------------------------------------------------------------------------
+  function b64urlEncode(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function normAlg(alg) {
+    if (typeof alg === 'string') return { name: alg };
+    if (alg && typeof alg === 'object' && typeof alg.name === 'string') return alg;
+    throw new TypeError('Invalid algorithm');
+  }
+
+  function normHashName(hash) {
+    if (!hash) return undefined;
+    return typeof hash === 'string' ? hash : hash.name;
+  }
+
+  function callCrypto(opObj, data1 = null, data2 = null) {
+    try {
+      const b1 = data1 !== null && data1 !== undefined ? toUint8View(data1) : new Uint8Array(0);
+      const b2 = data2 !== null && data2 !== undefined ? toUint8View(data2) : new Uint8Array(0);
+      const [metaJson, bytes] = __nativeCrypto(JSON.stringify(opObj), b1, b2);
+      return { meta: JSON.parse(metaJson), bytes };
+    } catch (e) {
+      throw makeNativeError(e);
+    }
+  }
+
+  class CryptoKey {
+    constructor(keyId, type, extractable, algorithm, usages) {
+      this._keyId = keyId;
+      this.type = type;
+      this.extractable = Boolean(extractable);
+      this.algorithm = algorithm;
+      this.usages = Array.from(usages || []);
+    }
+  }
+  globalThis.CryptoKey = CryptoKey;
+
+  const subtle = {
+    async digest(algorithm, data) {
+      const alg = normAlg(algorithm);
+      const { bytes } = callCrypto({ op: 'digest', hash: alg.name }, data);
+      return bytes.buffer;
+    },
+
+    async importKey(format, keyData, algorithm, extractable, keyUsages) {
+      const alg = normAlg(algorithm);
+      const fmt = String(format).toLowerCase();
+      let payload;
+      if (fmt === 'jwk') {
+        payload = new TextEncoder().encode(JSON.stringify(keyData));
+      } else {
+        payload = toUint8View(keyData);
+      }
+      const { meta } = callCrypto(
+        {
+          op: 'importKey',
+          format: fmt,
+          alg: alg.name,
+          hash: normHashName(alg.hash),
+          namedCurve: alg.namedCurve,
+        },
+        payload,
+      );
+      const keyAlg = { name: alg.name };
+      if (alg.hash) keyAlg.hash = { name: normHashName(alg.hash) };
+      if (alg.namedCurve) keyAlg.namedCurve = alg.namedCurve;
+      if (meta.length) keyAlg.length = meta.length;
+      if (meta.modulusLength) keyAlg.modulusLength = meta.modulusLength;
+      if (alg.publicExponent) keyAlg.publicExponent = new Uint8Array(alg.publicExponent);
+      return new CryptoKey(meta.keyId, meta.keyType, extractable, keyAlg, keyUsages);
+    },
+
+    async exportKey(format, key) {
+      if (!(key instanceof CryptoKey)) throw new TypeError('Expected CryptoKey');
+      if (!key.extractable) throw new DOMException('Key is not extractable', 'InvalidAccessError');
+      const fmt = String(format).toLowerCase();
+      const { meta, bytes } = callCrypto({
+        op: 'exportKey',
+        format: fmt,
+        keyId: key._keyId,
+        alg: key.algorithm.name,
+      });
+      if (meta.kind === 'jwk') return meta.jwk;
+      return bytes.buffer;
+    },
+
+    async generateKey(algorithm, extractable, keyUsages) {
+      const alg = normAlg(algorithm);
+      const { meta } = callCrypto({
+        op: 'generateKey',
+        alg: alg.name,
+        length: alg.length,
+        hash: normHashName(alg.hash),
+        namedCurve: alg.namedCurve,
+        modulusLength: alg.modulusLength,
+      });
+      const keyAlg = { name: alg.name };
+      if (alg.length) keyAlg.length = alg.length;
+      if (alg.hash) keyAlg.hash = { name: normHashName(alg.hash) };
+      if (alg.namedCurve) keyAlg.namedCurve = alg.namedCurve;
+      if (alg.modulusLength) keyAlg.modulusLength = alg.modulusLength;
+      if (alg.publicExponent) keyAlg.publicExponent = new Uint8Array(alg.publicExponent);
+
+      if (meta.pair) {
+        const privUsages = keyUsages.filter((u) => u === 'sign' || u === 'decrypt' || u === 'unwrapKey' || u === 'deriveKey' || u === 'deriveBits');
+        const pubUsages = keyUsages.filter((u) => u === 'verify' || u === 'encrypt' || u === 'wrapKey');
+        return {
+          privateKey: new CryptoKey(meta.privateKeyId, 'private', extractable, keyAlg, privUsages),
+          publicKey: new CryptoKey(meta.publicKeyId, 'public', true, keyAlg, pubUsages),
+        };
+      }
+      return new CryptoKey(meta.keyId, 'secret', extractable, keyAlg, keyUsages);
+    },
+
+    async sign(algorithm, key, data) {
+      if (!(key instanceof CryptoKey)) throw new TypeError('Expected CryptoKey');
+      const alg = normAlg(algorithm);
+      const { bytes } = callCrypto(
+        {
+          op: 'sign',
+          alg: alg.name,
+          keyId: key._keyId,
+          hash: normHashName(alg.hash) || normHashName(key.algorithm.hash),
+          saltLength: alg.saltLength,
+        },
+        data,
+      );
+      return bytes.buffer;
+    },
+
+    async verify(algorithm, key, signature, data) {
+      if (!(key instanceof CryptoKey)) throw new TypeError('Expected CryptoKey');
+      const alg = normAlg(algorithm);
+      const { meta } = callCrypto(
+        {
+          op: 'verify',
+          alg: alg.name,
+          keyId: key._keyId,
+          hash: normHashName(alg.hash) || normHashName(key.algorithm.hash),
+          saltLength: alg.saltLength,
+        },
+        signature,
+        data,
+      );
+      return Boolean(meta.valid);
+    },
+
+    async encrypt(algorithm, key, data) {
+      if (!(key instanceof CryptoKey)) throw new TypeError('Expected CryptoKey');
+      const alg = normAlg(algorithm);
+      const ivBytes = toUint8View(alg.iv || alg.counter);
+      const aad = alg.additionalData ? toUint8View(alg.additionalData) : new Uint8Array(0);
+      const { bytes } = callCrypto(
+        {
+          op: 'encrypt',
+          alg: alg.name,
+          keyId: key._keyId,
+          iv: b64urlEncode(ivBytes),
+          length: alg.length,
+        },
+        data,
+        aad,
+      );
+      return bytes.buffer;
+    },
+
+    async decrypt(algorithm, key, data) {
+      if (!(key instanceof CryptoKey)) throw new TypeError('Expected CryptoKey');
+      const alg = normAlg(algorithm);
+      const ivBytes = toUint8View(alg.iv || alg.counter);
+      const aad = alg.additionalData ? toUint8View(alg.additionalData) : new Uint8Array(0);
+      const { bytes } = callCrypto(
+        {
+          op: 'decrypt',
+          alg: alg.name,
+          keyId: key._keyId,
+          iv: b64urlEncode(ivBytes),
+          length: alg.length,
+        },
+        data,
+        aad,
+      );
+      return bytes.buffer;
+    },
+
+    async deriveBits(algorithm, baseKey, length) {
+      if (!(baseKey instanceof CryptoKey)) throw new TypeError('Expected CryptoKey');
+      const alg = normAlg(algorithm);
+      const salt = alg.salt ? toUint8View(alg.salt) : new Uint8Array(0);
+      const info = alg.info ? toUint8View(alg.info) : new Uint8Array(0);
+      const { bytes } = callCrypto(
+        {
+          op: 'deriveBits',
+          alg: alg.name,
+          keyId: baseKey._keyId,
+          hash: normHashName(alg.hash),
+          iterations: alg.iterations,
+          length: Number(length),
+        },
+        salt,
+        info,
+      );
+      return bytes.buffer;
+    },
+
+    async deriveKey(algorithm, baseKey, derivedKeyType, extractable, keyUsages) {
+      const derivedAlg = normAlg(derivedKeyType);
+      const bits = derivedAlg.length || 256;
+      const rawBits = await subtle.deriveBits(algorithm, baseKey, bits);
+      return subtle.importKey('raw', rawBits, derivedAlg, extractable, keyUsages);
+    },
+  };
+
+  class SubtleCrypto {}
+  Object.assign(SubtleCrypto.prototype, subtle);
+  const subtleInstance = new SubtleCrypto();
+
+  class Crypto {
+    get subtle() {
+      return subtleInstance;
+    }
+    randomUUID() {
+      return callCrypto({ op: 'randomUUID' }).meta.uuid;
+    }
+    getRandomValues(typedArray) {
+      if (!ArrayBuffer.isView(typedArray) || typedArray instanceof DataView || typedArray instanceof Float32Array || typedArray instanceof Float64Array) {
+        throw new DOMException('Expected integer TypedArray', 'TypeMismatchError');
+      }
+      if (typedArray.byteLength > 65536) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      }
+      const { bytes } = callCrypto({ op: 'randomBytes', len: typedArray.byteLength });
+      new Uint8Array(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength).set(bytes);
+      return typedArray;
+    }
+  }
+  globalThis.SubtleCrypto = SubtleCrypto;
+  globalThis.Crypto = Crypto;
+  globalThis.crypto = new Crypto();
+
+  // ---------------------------------------------------------------------------
+  // WebAssembly streaming helpers
+  // ---------------------------------------------------------------------------
+  if (typeof globalThis.WebAssembly === 'object' && globalThis.WebAssembly !== null) {
+    globalThis.WebAssembly.compileStreaming = async function compileStreaming(source) {
+      const response = await source;
+      const buf = await response.arrayBuffer();
+      return WebAssembly.compile(buf);
+    };
+    globalThis.WebAssembly.instantiateStreaming = async function instantiateStreaming(source, imports) {
+      const response = await source;
+      const buf = await response.arrayBuffer();
+      return WebAssembly.instantiate(buf, imports);
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // MessageChannel / MessagePort
+  // ---------------------------------------------------------------------------
+  class MessageEvent extends Event {
+    constructor(type, init = {}) {
+      super(type, init);
+      this.data = init.data ?? null;
+      this.origin = init.origin ?? '';
+      this.lastEventId = init.lastEventId ?? '';
+      this.source = init.source ?? null;
+      this.ports = init.ports ?? [];
+    }
+  }
+  globalThis.MessageEvent = MessageEvent;
+
+  class MessagePort extends EventTarget {
+    constructor() {
+      super();
+      this._peer = null;
+      this._closed = false;
+      this._onmessage = null;
+    }
+    get onmessage() { return this._onmessage; }
+    set onmessage(fn) { this._onmessage = fn; }
+    start() {}
+    close() {
+      this._closed = true;
+      this._peer = null;
+    }
+    postMessage(data, transfer) {
+      if (this._closed || !this._peer || this._peer._closed) return;
+      const peer = this._peer;
+      const cloned = structuredClone(data, transfer ? { transfer } : undefined);
+      setTimeout(() => {
+        if (peer._closed) return;
+        const evt = new MessageEvent('message', { data: cloned });
+        if (typeof peer._onmessage === 'function') peer._onmessage.call(peer, evt);
+        peer.dispatchEvent(evt);
+      }, 0);
+    }
+  }
+
+  class MessageChannel {
+    constructor() {
+      this.port1 = new MessagePort();
+      this.port2 = new MessagePort();
+      this.port1._peer = this.port2;
+      this.port2._peer = this.port1;
+    }
+  }
+  globalThis.MessagePort = MessagePort;
+  globalThis.MessageChannel = MessageChannel;
+
+  // ---------------------------------------------------------------------------
+  // WebSocket & WebSocketPair (in-isolate pair)
+  // ---------------------------------------------------------------------------
+  class WebSocket extends EventTarget {
+    constructor(url) {
+      super();
+      this.url = url ? String(url) : '';
+      this.readyState = 1; // OPEN
+      this._peer = null;
+      this._accepted = false;
+    }
+    accept() {
+      this._accepted = true;
+    }
+    send(data) {
+      if (this.readyState !== 1) throw new DOMException('WebSocket is not open', 'InvalidStateError');
+      if (this._peer && this._peer.readyState === 1) {
+        const peer = this._peer;
+        setTimeout(() => {
+          if (peer.readyState !== 1) return;
+          const evt = new MessageEvent('message', { data });
+          if (typeof peer.onmessage === 'function') peer.onmessage(evt);
+          peer.dispatchEvent(evt);
+        }, 0);
+      }
+    }
+    close(code = 1000, reason = '') {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      const evt = new Event('close');
+      evt.code = code;
+      evt.reason = reason;
+      this.dispatchEvent(evt);
+      if (this._peer && this._peer.readyState !== 3) {
+        const peer = this._peer;
+        peer.readyState = 3;
+        peer.dispatchEvent(evt);
+      }
+    }
+  }
+  WebSocket.CONNECTING = 0;
+  WebSocket.OPEN = 1;
+  WebSocket.CLOSING = 2;
+  WebSocket.CLOSED = 3;
+
+  class WebSocketPair {
+    constructor() {
+      const a = new WebSocket();
+      const b = new WebSocket();
+      a._peer = b;
+      b._peer = a;
+      this[0] = a;
+      this[1] = b;
+    }
+  }
+  globalThis.WebSocket = WebSocket;
+  globalThis.WebSocketPair = WebSocketPair;
+
+  // ---------------------------------------------------------------------------
+  // Async HostOp Bridge (Promises resolved by Rust event loop)
+  // ---------------------------------------------------------------------------
+  let _nextHostOpId = 1;
+  const _pendingHostOps = new Map();
+
+  globalThis.__mosettaResolveHostOp = function (id, ok, payloadJson, payloadBytes) {
+    const entry = _pendingHostOps.get(id);
+    if (!entry) return;
+    _pendingHostOps.delete(id);
+    const prev = __nativeGetAsyncCtx();
+    __nativeSetAsyncCtx(entry.ctx);
+    try {
+      if (ok) {
+        entry.resolve({ meta: payloadJson ? JSON.parse(payloadJson) : null, bytes: payloadBytes });
+      } else {
+        entry.reject(makeNativeError(payloadJson || 'HostOp failed'));
+      }
+    } finally {
+      __nativeSetAsyncCtx(prev);
+    }
+  };
+
+  function callHostOp(opObj, bodyBytes = null) {
+    const id = _nextHostOpId++;
+    const deferred = Promise.withResolvers();
+    const cur = __nativeGetAsyncCtx();
+    _pendingHostOps.set(id, {
+      resolve: deferred.resolve,
+      reject: deferred.reject,
+      ctx: cur instanceof Map ? new Map(cur) : undefined,
+    });
+    const bytes = bodyBytes ? toUint8View(bodyBytes) : new Uint8Array(0);
+    __nativeHostOpStart(id, JSON.stringify(opObj), bytes);
+    return deferred.promise;
+  }
+
+  // ---------------------------------------------------------------------------
+  // fetch() — supports data: URLs locally + SSRF-guarded HostOps::Fetch
+  // ---------------------------------------------------------------------------
+  function handleDataUrl(rawUrl) {
+    const rest = rawUrl.slice(5);
+    const comma = rest.indexOf(',');
+    if (comma === -1) throw new TypeError('Malformed data: URL');
+    const meta = rest.slice(0, comma);
+    const payload = rest.slice(comma + 1);
+    const parts = meta.split(';');
+    const isBase64 = parts.some((p) => p.toLowerCase() === 'base64');
+    const mime = parts[0] && !parts[0].includes('=') && parts[0].toLowerCase() !== 'base64'
+      ? parts[0]
+      : 'text/plain;charset=US-ASCII';
+    let bytes;
+    if (isBase64) {
+      const bin = atob(payload);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } else {
+      bytes = new TextEncoder().encode(decodeURIComponent(payload));
+    }
+    return new Response(bytes, { status: 200, headers: { 'content-type': mime } });
+  }
+
+  globalThis.fetch = async function fetch(input, init) {
+    const req = input instanceof Request && init === undefined ? input : new Request(input, init);
+    if (req.signal?.aborted) throw req.signal.reason;
+    if (req.url.startsWith('data:')) {
+      return handleDataUrl(req.url);
+    }
+    const body = req.method === 'GET' || req.method === 'HEAD' ? new Uint8Array(0) : await req.bytes();
+    const { meta, bytes } = await callHostOp(
+      {
+        op: 'fetch',
+        payload: {
+          request: {
+            method: req.method,
+            url: req.url,
+            headers: req.headers._toPairs(),
+            body: [],
+          },
+          redirect_manual: true,
+        },
+      },
+      body,
+    );
+    const bodyVal =
+      meta.status === 204 || meta.status === 205 || meta.status === 304 || req.method === 'HEAD'
+        ? null
+        : bytes && bytes.byteLength > 0
+          ? bytes
+          : '';
+    const res = new Response(bodyVal, { status: meta.status, headers: meta.headers });
+    res.url = req.url;
+    return res;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Mosetta Zero-Hop Host Bindings (DATABASE, STORE, SECRETS, INVOKE)
+  // ---------------------------------------------------------------------------
+  function buildMosettaBindings(bindingNames) {
+    const allowed = new Set(bindingNames || []);
+    const bindings = {};
+
+    if (allowed.has('DATABASE')) {
+      bindings.DATABASE = {
+        async query(sql, params) {
+          const { meta } = await callHostOp({
+            op: 'db_query',
+            payload: { sql: String(sql), params: Array.isArray(params) ? params : [] },
+          });
+          return meta;
+        },
+        async batch(statements) {
+          const { meta } = await callHostOp({
+            op: 'db_batch',
+            payload: { statements: Array.isArray(statements) ? statements : [] },
+          });
+          return meta;
+        },
+        async migrate(migrations) {
+          const { meta } = await callHostOp({
+            op: 'db_migrate',
+            payload: { migrations: Array.isArray(migrations) ? migrations : [] },
+          });
+          return meta;
+        },
+      };
+    }
+
+    if (allowed.has('STORE')) {
+      bindings.STORE = {
+        async get(key, bucket) {
+          const { meta } = await callHostOp({
+            op: 'store_get',
+            payload: { bucket: bucket ?? null, key: String(key) },
+          });
+          return meta;
+        },
+        async put(key, body, opts = {}) {
+          const bytes =
+            typeof body === 'string'
+              ? new TextEncoder().encode(body)
+              : toUint8View(body);
+          const { meta } = await callHostOp(
+            {
+              op: 'store_put',
+              payload: {
+                bucket: opts?.bucket ?? null,
+                key: String(key),
+                body: [],
+                content_type: opts?.contentType ?? null,
+              },
+            },
+            bytes,
+          );
+          return meta;
+        },
+        async head(key, bucket) {
+          const { meta } = await callHostOp({
+            op: 'store_head',
+            payload: { bucket: bucket ?? null, key: String(key) },
+          });
+          return meta;
+        },
+        async delete(key, bucket) {
+          const { meta } = await callHostOp({
+            op: 'store_delete',
+            payload: { bucket: bucket ?? null, key: String(key) },
+          });
+          return meta;
+        },
+        async list(prefix = '', bucket, limit = 1000) {
+          const { meta } = await callHostOp({
+            op: 'store_list',
+            payload: { bucket: bucket ?? null, prefix: String(prefix), limit: Number(limit) },
+          });
+          return meta;
+        },
+      };
+    }
+
+    if (allowed.has('SECRETS')) {
+      bindings.SECRETS = {
+        async get(name) {
+          const { meta } = await callHostOp({
+            op: 'secret_get',
+            payload: { name: String(name) },
+          });
+          return meta;
+        },
+      };
+    }
+
+    if (allowed.has('INVOKE')) {
+      bindings.INVOKE = {
+        async fetch(input, init) {
+          const req = input instanceof Request && init === undefined ? input : new Request(input, init);
+          const body = req.method === 'GET' || req.method === 'HEAD' ? new Uint8Array(0) : await req.bytes();
+          const targetWorker = req.headers.get('x-mosetta-target-worker') || '';
+          const targetVersion = Number(req.headers.get('x-mosetta-target-version') || '1');
+          const { meta, bytes } = await callHostOp(
+            {
+              op: 'invoke_worker',
+              payload: {
+                target_worker: targetWorker,
+                target_version: targetVersion,
+                request: {
+                  method: req.method,
+                  url: req.url,
+                  headers: req.headers._toPairs(),
+                  body: [],
+                },
+              },
+            },
+            body,
+          );
+          const bodyVal =
+            meta.status === 204 || meta.status === 205 || meta.status === 304 || req.method === 'HEAD'
+              ? null
+              : bytes && bytes.byteLength > 0
+                ? bytes
+                : '';
+          return new Response(bodyVal, { status: meta.status, headers: meta.headers });
+        },
+      };
+    }
+
+    return bindings;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Invocation Dispatcher (supports ESM export default, globalThis.default,
+  // globalThis.__mosetta_worker__, addEventListener('fetch'), streaming SSE,
+  // cancellation, and ctx.waitUntil)
+  // ---------------------------------------------------------------------------
+  let _activeRequestAbort = null;
+  let _activeStreamReader = null;
+
+  globalThis.__mosettaCancelActive = function (reason) {
+    if (_activeRequestAbort) {
+      _activeRequestAbort.abort(new DOMException(reason || 'Cancelled', 'AbortError'));
+    }
+    if (_activeStreamReader) {
+      const r = _activeStreamReader;
+      _activeStreamReader = null;
+      r.cancel(reason || 'Cancelled').catch(() => {});
+    }
+  };
+
+  globalThis.__mosettaDispatch = async function (reqMetaJson, bodyBytes, bindingNamesJson) {
+    const reqMeta = JSON.parse(reqMetaJson);
+    const bindingNames = JSON.parse(bindingNamesJson);
+    const waitUntilPromises = [];
+    const reqAbort = new AbortController();
+    _activeRequestAbort = reqAbort;
+
+    const reqInit = {
+      method: reqMeta.method,
+      headers: reqMeta.headers,
+      signal: reqAbort.signal,
+    };
+    if (
+      reqMeta.method !== 'GET' &&
+      reqMeta.method !== 'HEAD' &&
+      bodyBytes &&
+      bodyBytes.byteLength > 0
+    ) {
+      reqInit.body = bodyBytes;
+    }
+    const request = new Request(reqMeta.url, reqInit);
+    const bindings = buildMosettaBindings(bindingNames);
+    const env = Object.assign({}, bindings);
+    const ctx = {
+      props: { bindings },
+      waitUntil(promise) {
+        waitUntilPromises.push(Promise.resolve(promise).catch(() => {}));
+      },
+      passThroughOnException() {},
+    };
+
+    try {
+      let response;
+      const target =
+        globalThis.__mosetta_entry__ ||
+        globalThis.__mosetta_worker__ ||
+        globalThis.default;
+
+      if (target && typeof target.fetch === 'function') {
+        response = await target.fetch(request, env, ctx);
+      } else if (typeof target === 'function') {
+        response = await target(request, env, ctx);
+      } else {
+        // Check Service Worker `addEventListener('fetch', ...)` (supports async listeners calling respondWith after await)
+        const fetchListeners = globalThis.__mosettaGlobalTarget._listeners.get('fetch');
+        if (fetchListeners && fetchListeners.length > 0) {
+          const responded = Promise.withResolvers();
+          let hasResponded = false;
+          const fetchEvent = new Event('fetch');
+          fetchEvent.request = request;
+          fetchEvent.respondWith = (p) => {
+            if (!hasResponded) {
+              hasResponded = true;
+              responded.resolve(Promise.resolve(p));
+            }
+          };
+          fetchEvent.waitUntil = (p) => ctx.waitUntil(p);
+          const listenerPromises = [];
+          for (const entry of fetchListeners.slice()) {
+            if (entry.once) {
+              globalThis.__mosettaGlobalTarget.removeEventListener('fetch', entry.listener, entry.capture);
+            }
+            const ret =
+              typeof entry.listener === 'function'
+                ? entry.listener.call(globalThis, fetchEvent)
+                : entry.listener?.handleEvent?.(fetchEvent);
+            if (ret && typeof ret.then === 'function') {
+              listenerPromises.push(
+                ret.catch((err) => {
+                  if (!hasResponded) responded.reject(err);
+                }),
+              );
+            }
+          }
+          if (!hasResponded && listenerPromises.length === 0) {
+            throw new TypeError('FetchEvent listener did not call respondWith()');
+          }
+          if (!hasResponded && listenerPromises.length > 0) {
+            Promise.all(listenerPromises).then(() => {
+              if (!hasResponded) {
+                responded.reject(new TypeError('FetchEvent listener did not call respondWith()'));
+              }
+            });
+          }
+          response = await responded.promise;
+        } else {
+          throw new TypeError('Worker does not export a fetch() handler');
+        }
+      }
+
+      if (!(response instanceof Response)) {
+        throw new TypeError('fetch() handler must return a Response');
+      }
+
+      const headJson = JSON.stringify({
+        status: response.status,
+        headers: response.headers._toPairs(),
+      });
+
+      const isHead = reqMeta.method === 'HEAD';
+      const hasStream = !isHead && response._bodyStream !== null;
+      const hasStaticBytes = !isHead && !hasStream && response._bodyBytes !== null && response._bodyBytes.byteLength > 0;
+
+      if (hasStream) {
+        __nativeStreamHead(headJson, true);
+        const reader = response._bodyStream.getReader();
+        _activeStreamReader = reader;
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            const chunk =
+              value instanceof Uint8Array
+                ? value
+                : ArrayBuffer.isView(value)
+                  ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+                  : typeof value === 'string'
+                    ? new TextEncoder().encode(value)
+                    : null;
+            if (chunk === null) {
+              throw new TypeError('Response ReadableStream chunk must be Uint8Array');
+            }
+            if (chunk.byteLength > 0) {
+              __nativeStreamChunk(chunk);
+            }
+          }
+          __nativeStreamEnd();
+        } catch (streamErr) {
+          __nativeStreamError(String(streamErr?.stack || streamErr));
+        } finally {
+          _activeStreamReader = null;
+          try { reader.releaseLock(); } catch {}
+        }
+      } else if (hasStaticBytes) {
+        __nativeStreamHead(headJson, false);
+        __nativeStreamChunk(response._bodyBytes);
+        __nativeStreamEnd();
+      } else {
+        __nativeStreamHead(headJson, false);
+        __nativeStreamEnd();
+      }
+
+      // Wait for all ctx.waitUntil tasks before signaling invocation completion
+      if (waitUntilPromises.length > 0) {
+        await Promise.allSettled(waitUntilPromises);
+      }
+      __nativeInvocationDone(true, String(waitUntilPromises.length));
+    } catch (err) {
+      const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      __nativeInvocationDone(false, msg);
+    } finally {
+      _activeRequestAbort = null;
+      _activeStreamReader = null;
+    }
+  };
+})(globalThis);
