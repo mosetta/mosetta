@@ -6,11 +6,11 @@ import {
   STORE_INDEX_KEY,
 } from '@mosetta/core/catalog';
 import type { IStoreIndex } from '@mosetta/core/catalog';
-import { tileHostsOf, StoreConnectors, publicBaseOf } from '@mosetta/stores';
+import { BLOCK_ORIGIN_HEADER } from '@mosetta/server-action/core';
+import { PRIMARY_TILE_HOST, tileHostsOf, StoreConnectors, publicBaseOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { LruCache } from '../internal/lruCache';
 import { ssrFullIdOf } from '../router/closure';
-import { previewTokenFromRequest } from '../internal/httpHelpers';
 import { parsePreviewToken, previewDocPath } from '../previewToken';
 import { draftSourceOf, overlayOf, overridesOf } from '../previewOverride';
 import type { IPreviewOverride } from '../previewOverride';
@@ -19,6 +19,7 @@ import type { ITileDescriptor, TTileDescriptors } from '../scriptEntries';
 import type { IFactoryTileDescriptor } from '../siteComposition';
 import { descriptorOffers } from '../siteEndpoints';
 import { mergeTileHosts } from '../tileHosts';
+import { registerTrustedSystemHostsFromRegistry } from './actionBundle';
 import { completeSharedDescriptors } from './sharedDescriptors';
 import { toolLeadOf } from '../versionAlignment';
 
@@ -36,10 +37,9 @@ interface IReadSourceOptions {
 }
 
 function allowedPalettesFor(registry: readonly IStoreConnector[], source: string, store: 'public-code' | 'private-code'): ReadonlySet<string> | null {
-  const matched = registry.filter((entry) => (entry.source ?? 'host') === source && entry.store === store);
-  const lists = matched.map((entry) => entry.palettes).filter((p): p is readonly string[] => Array.isArray(p));
-  if (lists.length === 0) return null;
-  return new Set(lists.flat());
+  const matched = registry.filter((entry) => (entry.source ?? PRIMARY_TILE_HOST) === source && entry.store === store);
+  if (matched.length === 0 || matched.some((entry) => !Array.isArray(entry.palettes))) return null;
+  return new Set(matched.flatMap((entry) => entry.palettes!));
 }
 
 function baseHostKeyFor(registry: readonly IStoreConnector[], namespace: string): string {
@@ -240,13 +240,16 @@ export async function mergeSiteCatalogs(options: {
     })),
     ...(override ? { overrides: overridesOf(overlays.map((part) => ({ public: part.public! }))) } : {}),
   };
+  registerTrustedSystemHostsFromRegistry(snap, { registry, sources, draftOf });
   return { snap, incompleteOverlay: overlays.some((part) => !part.public!.length) };
 }
 
 /** Reads per-draft palette override rules from the previewed page draft document, if present. */
 export async function readDraftOverrides(request: Request, manager: StoreConnectors): Promise<string | null> {
   const reads = request.method === 'GET' || request.method === 'HEAD';
-  const token = reads ? new URL(request.url).searchParams.get('previewToken') : previewTokenFromRequest(request);
+  const token = reads
+    ? new URL(request.url).searchParams.get('previewToken')
+    : new URLSearchParams(request.headers.get(BLOCK_ORIGIN_HEADER) ?? '').get('preview');
   const target = token ? parsePreviewToken(token) : null;
   if (!target || target.kind !== 'pages' || target.rev !== undefined) return null;
   const content = manager.pick('content', 'get');

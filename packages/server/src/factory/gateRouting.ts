@@ -105,13 +105,8 @@ export async function buildSiteLine(
   const chosen = engine ?? defaultRootRendererOf(roots) ?? (preview ? await deps.knowledge.previewRootRenderer(site.manager, url, snap.catalog) : null);
   if (!chosen) return text(404, 'mosetta factory gate: nothing is published here');
   const iso = siteLineInstruction({
-    engine: chosen,
-    preview,
-    set: siteLineSet(roots, snap, chosen, disabled, disabledExtensions),
-    registry: site.registry,
-    snap,
-    disabled,
-    disabledExtensions,
+    engine: chosen, preview, set: siteLineSet(roots, snap, chosen, disabled, disabledExtensions),
+    registry: site.registry, snap, disabled, disabledExtensions,
     ...(site.override && snap.overrides ? { override: { key: site.override.key, overrides: snap.overrides, look: site.tab?.key ?? null } } : {}),
   });
   return { iso, roots, catalog: snap.catalog };
@@ -156,14 +151,7 @@ function actionMetaOf(actionName: string, described: IDescribedAction | null): P
 
 async function resolveEndpointLine(
   deps: IGateDeps,
-  ctx: {
-    readonly request: Request;
-    readonly site: ISiteAsked;
-    readonly grants: IGrants;
-    readonly timing: ServerTiming;
-    readonly chosen: TBaseChosen;
-    readonly matched: IMatchedEndpoint;
-  },
+  ctx: { readonly request: Request; readonly site: ISiteAsked; readonly grants: IGrants; readonly timing: ServerTiming; readonly chosen: TBaseChosen; readonly matched: IMatchedEndpoint },
 ): Promise<ILineChosen | Response> {
   const { request, site, grants, timing, chosen, matched } = ctx;
   const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
@@ -259,6 +247,12 @@ async function normalizedRequestUrl(deps: IGateDeps, site: ISiteAsked, asked: UR
   return normalizedSiteUrl(asked, ignored);
 }
 
+function routeAddressOf(options: { readonly scope: string; readonly site: ISiteAsked; readonly preview: boolean; readonly pathname: string }): string {
+  const mode = options.preview ? 'preview' : 'live';
+  const overridePart = options.site.override ? `:ov=${options.site.override.key}` : '';
+  return `${options.scope}|${options.site.selector}:${options.site.epoch}:${mode}${overridePart}:${options.pathname}`;
+}
+
 /** STAGE 2 — routes the request to offers, a site endpoint, a server action, or the site line. */
 export async function chooseLineFor(
   deps: IGateDeps,
@@ -268,14 +262,15 @@ export async function chooseLineFor(
   const asked = new URL(request.url);
   const action = asked.pathname.startsWith(ACTION_ROUTE_PREFIX);
   const url = await normalizedRequestUrl(deps, site, asked);
-  const preview = url.searchParams.has('previewToken');
-  const address = `${deps.scope}|${site.selector}:${site.epoch}:${preview ? 'preview' : 'live'}:${url.pathname}`;
+  const reads = request.method === 'GET' || request.method === 'HEAD';
+  const preview = reads && url.searchParams.has('previewToken');
+  const address = routeAddressOf({ scope: deps.scope, site, preview, pathname: url.pathname });
   const disabled = disabledDistributionsOf(request.headers);
   const disabledExtensions = disabledExtensionsOf(request.headers);
   const chosen: TBaseChosen = { url, preview, address, disabled, vouched: !action && !preview ? site.generation : null };
 
   if (action && url.pathname === ACTION_ROUTE_PREFIX) {
-    return request.method === 'GET' || request.method === 'HEAD'
+    return reads
       ? serveActionOffers(deps, { site, disabled, timing })
       : jsonErrorResponse(405, { code: 'METHOD_NOT_ALLOWED', message: 'GET or HEAD required' }, { allow: 'GET, HEAD' });
   }
@@ -283,9 +278,8 @@ export async function chooseLineFor(
   const written = await resolveWrittenManifest(deps, site, preview);
   const matched = !preview && written ? matchEndpoint(written, url) : null;
   if (matched) return resolveEndpointLine(deps, { request, site, grants, timing, chosen, matched });
-  const line = await timing.measure('route', () => buildSiteLine(deps, {
-    site, preview, engine: deps.engines.peek(address) ?? null, url, disabled, disabledExtensions, readAlready: written,
-  }));
+  const engine = site.override ? null : (deps.engines.peek(address) ?? null);
+  const line = await timing.measure('route', () => buildSiteLine(deps, { site, preview, engine, url, disabled, disabledExtensions, readAlready: written }));
   if (line instanceof Response) return line;
   const policy = siteLinePolicy({
     request, url, preview, hasOverride: site.override !== null, hasViewKey: Boolean(grants.viewKey),

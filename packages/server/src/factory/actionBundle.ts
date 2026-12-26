@@ -2,6 +2,7 @@ import { ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
 import type { IArtifactRef } from '@mosetta/router/core';
 import { parseTileId } from '@mosetta/runtime/naming';
 import { PRIMARY_TILE_HOST } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
 import { artifactPath } from '../router/closure';
 import type { IFactoryTileDescriptor } from '../siteComposition';
 import type { TWorkerModule } from '../types';
@@ -16,7 +17,7 @@ export interface IActionBundle {
   readonly release: string;
   /** Canonical tile ID invoked by this request (`<pkg>@<ver>/<tile>/server`). */
   readonly targetId: string;
-  /** True iff served from the trusted primary system catalog (`@mosetta/*` on `PRIMARY_TILE_HOST`, non-overlay). */
+  /** True iff served from a trusted same-instance system catalog (`@mosetta/*`, non-overlay, non-external). */
   readonly trustedSystem: boolean;
   /** Deterministic sorted map of sibling server tiles in the same `(pkg@ver, hostKey)` release. */
   readonly tiles: Readonly<Record<string, IArtifactRef>>;
@@ -113,11 +114,100 @@ function tileRefOf(fullId: string, snap: IFactoryTileDescriptor, hostKey: string
   };
 }
 
+const SUBDOMAIN_SOURCE_RE = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/;
+
+const TRUSTED_SYSTEM_HOSTS = new WeakMap<IFactoryTileDescriptor, ReadonlyMap<string, ReadonlySet<string> | null>>();
+
+function sameHttpOrigin(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    // safe: malformed publicBase URL is treated as untrusted
+    return false;
+  }
+}
+
+function connectorOriginOf(entry: IStoreConnector | undefined): string | null {
+  if (entry?.connector.transport !== 'web') return null;
+  try {
+    return new URL(entry.connector.url).origin;
+  } catch {
+    // safe: malformed connector URL is treated as untrusted
+    return null;
+  }
+}
+
+function sameStorageBackend(a: IStoreConnector | undefined, b: IStoreConnector | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.connector.transport === 's3' && b.connector.transport === 's3') {
+    return a.connector.endpoint === b.connector.endpoint && a.connector.bucket === b.connector.bucket;
+  }
+  const originA = connectorOriginOf(a);
+  return originA !== null && originA === connectorOriginOf(b);
+}
+
+function allowedPrivatePalettesFor(registry: readonly IStoreConnector[], source: string): ReadonlySet<string> | null {
+  const matched = registry.filter((entry) => (entry.source ?? PRIMARY_TILE_HOST) === source && entry.store === 'private-code');
+  if (matched.length === 0 || matched.some((entry) => !Array.isArray(entry.palettes))) return null;
+  return new Set(matched.flatMap((entry) => entry.palettes!));
+}
+
+function isSameInstanceSource(registry: readonly IStoreConnector[], key: string): boolean {
+  const primaryPublic = registry.find((entry) => (entry.source ?? PRIMARY_TILE_HOST) === PRIMARY_TILE_HOST && entry.store === 'public-code');
+  const primaryPrivate = registry.find((entry) => (entry.source ?? PRIMARY_TILE_HOST) === PRIMARY_TILE_HOST && entry.store === 'private-code');
+  const sourcePublic = registry.find((entry) => entry.source === key && entry.store === 'public-code');
+  const sourcePrivate = registry.find((entry) => entry.source === key && entry.store === 'private-code');
+  if (!sourcePrivate) return false;
+  const publicAligned = !sourcePublic || sameStorageBackend(primaryPublic, sourcePublic);
+  const privateAligned = sameStorageBackend(primaryPrivate, sourcePrivate)
+    || (sourcePrivate.connector.transport === 'web' && sameStorageBackend(primaryPublic, sourcePrivate));
+  return publicAligned && privateAligned;
+}
+
+/** Registers host-verified trusted same-instance system sources for a merged catalog snapshot. */
+export function registerTrustedSystemHostsFromRegistry(
+  snap: IFactoryTileDescriptor,
+  options: {
+    readonly registry: readonly IStoreConnector[];
+    readonly sources: readonly string[];
+    readonly draftOf: ReadonlyMap<string, unknown>;
+  },
+): void {
+  const { registry, sources, draftOf } = options;
+  const trusted = new Map<string, ReadonlySet<string> | null>();
+  if (sources[0] !== PRIMARY_TILE_HOST) {
+    TRUSTED_SYSTEM_HOSTS.set(snap, trusted);
+    return;
+  }
+  if (!draftOf.has(PRIMARY_TILE_HOST)) {
+    trusted.set(PRIMARY_TILE_HOST, allowedPrivatePalettesFor(registry, PRIMARY_TILE_HOST));
+  }
+  for (const key of sources) {
+    if (key === PRIMARY_TILE_HOST || draftOf.has(key) || !SUBDOMAIN_SOURCE_RE.test(key)) continue;
+    const allowed = allowedPrivatePalettesFor(registry, key);
+    if (allowed?.size && isSameInstanceSource(registry, key)) trusted.set(key, allowed);
+  }
+  TRUSTED_SYSTEM_HOSTS.set(snap, trusted);
+}
+
+function isFallbackTrustedHost(pkg: string, hostKey: string, snap: IFactoryTileDescriptor): boolean {
+  if (hostKey === PRIMARY_TILE_HOST) return true;
+  if (!SUBDOMAIN_SOURCE_RE.test(hostKey)) return false;
+  const hostSource = snap.sources?.find((source) => source.key === hostKey && !source.overlay);
+  return Boolean(hostSource?.palettes?.includes(pkg) && sameHttpOrigin(snap.sources?.[0]?.publicBase, hostSource.publicBase));
+}
+
 function isTrustedSystemHost(pkg: string, hostKey: string, snap: IFactoryTileDescriptor): boolean {
-  if (!pkg.startsWith('@mosetta/') || hostKey !== PRIMARY_TILE_HOST) return false;
-  const primaryKey = snap.sources?.[0]?.key ?? PRIMARY_TILE_HOST;
-  const isOverlay = Boolean(snap.sources?.some((source) => source.key === hostKey && source.overlay === true));
-  return !isOverlay && primaryKey === PRIMARY_TILE_HOST;
+  if (!pkg.startsWith('@mosetta/')) return false;
+  if ((snap.sources?.[0]?.key ?? PRIMARY_TILE_HOST) !== PRIMARY_TILE_HOST) return false;
+  if (snap.sources?.some((source) => source.key === hostKey && source.overlay === true)) return false;
+  const registered = TRUSTED_SYSTEM_HOSTS.get(snap);
+  if (registered) {
+    const allowed = registered.get(hostKey);
+    return allowed !== undefined && (allowed === null || allowed.has(pkg));
+  }
+  return isFallbackTrustedHost(pkg, hostKey, snap);
 }
 
 function siblingServerIdsOf(

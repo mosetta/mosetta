@@ -11,11 +11,7 @@ import type { IRequestExecution } from './requestExecution';
 import type { IGrants } from './shared';
 import type { IGateDeps, ILineChosen, ISiteAsked } from './gateRouting';
 
-const PUBLIC_ACTION_ALLOWLIST = [
-  'accept',
-  'content-type',
-  PUBLIC_ORIGIN_HEADER,
-] as const;
+const PUBLIC_ACTION_ALLOWLIST = ['accept', 'content-type', PUBLIC_ORIGIN_HEADER] as const;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -87,18 +83,14 @@ export async function guardActionJsonBody(request: Request, line: ILineChosen): 
 }
 
 /** Deterministic SHA-256 hex hash of canonicalized JSON action arguments (or raw body for custom serializers). */
-export async function canonicalArgsHashOf(options: {
-  readonly body: string | ArrayBuffer | null;
-  readonly contentType: string | null;
-}): Promise<string> {
+export async function canonicalArgsHashOf(options: { readonly body: string | ArrayBuffer | null; readonly contentType: string | null }): Promise<string> {
   const { body, contentType } = options;
   if (body === null) return sha256Hex('');
   const rawBytes = typeof body === 'string' ? textEncoder.encode(body) : new Uint8Array(body);
   if (rawBytes.byteLength === 0) return sha256Hex('');
   if (isJsonContentType(contentType)) {
     try {
-      const parsed: unknown = JSON.parse(textDecoder.decode(rawBytes));
-      return await sha256Hex(stableJsonStringify(parsed));
+      return await sha256Hex(stableJsonStringify(JSON.parse(textDecoder.decode(rawBytes)) as unknown));
     } catch {
       // fallback: invalid JSON body falls back to raw byte digest (action validation will reject with 400)
     }
@@ -117,14 +109,23 @@ export interface IServerActionCacheKeyInput {
   readonly iso: ILineInstruction;
   readonly actionName: string;
   readonly epoch: string;
+  readonly method?: string;
+  readonly search?: string;
   readonly body: string | ArrayBuffer | null;
   readonly contentType: string | null;
   readonly blockWord: string | null;
 }
 
+function canonicalSearchOf(search: string | undefined): string {
+  if (!search) return '';
+  const params = new URLSearchParams(search);
+  params.sort();
+  return params.toString();
+}
+
 /**
  * Builds a synthetic `GET` cache-key Request compatible with both Cloudflare `caches.default`
- * and VPS `FsResponseCache`, keyed by `(projectId + actionId + paletteVersion + canonicalArgsHash)`.
+ * and VPS `FsResponseCache`, keyed by `(projectId + actionId + paletteVersion + method + search + canonicalArgsHash)`.
  */
 export async function buildServerActionCacheKey(input: IServerActionCacheKeyInput): Promise<Request> {
   const moduleId = input.iso.cacheId.slice('sa:'.length);
@@ -134,7 +135,9 @@ export async function buildServerActionCacheKey(input: IServerActionCacheKeyInpu
     sha256Hex(entryIntegrity || input.epoch),
     canonicalArgsHashOf({ body: input.body, contentType: input.contentType }),
   ]);
-  const argsHash = input.blockWord ? await sha256Hex(`${baseArgsHash}\0${input.blockWord}`) : baseArgsHash;
+  const effectiveMethod = (input.method ?? 'POST').toUpperCase();
+  const canonicalSearch = canonicalSearchOf(input.search);
+  const argsHash = await sha256Hex(`${effectiveMethod}\0${canonicalSearch}\0${baseArgsHash}\0${input.blockWord ?? ''}`);
   const keyUrl = new URL('/__mosetta__/action-cache', input.origin);
   keyUrl.searchParams.set('p', projectHash.slice(0, 24));
   keyUrl.searchParams.set('a', `${moduleId}/${input.actionName}`);
@@ -143,12 +146,30 @@ export async function buildServerActionCacheKey(input: IServerActionCacheKeyInpu
   return new Request(keyUrl.toString(), { method: 'GET' });
 }
 
+function isDeclaredClientCacheHeader(line: ILineChosen | undefined, raw: string): boolean {
+  const client = line?.actionCache?.client;
+  return Boolean(client && client.ttlSec > 0 && raw.trim().toLowerCase() === formatClientActionCacheControl(client).toLowerCase());
+}
+
+function hasUncacheableActionControl(headers: Headers, line?: ILineChosen): boolean {
+  const raw = headers.get('cache-control');
+  if (!raw || isDeclaredClientCacheHeader(line, raw)) return false;
+  return raw.toLowerCase().split(',').some((part) => /^(?:private|no-store|no-cache)(?:\s*=|$)|^(?:s-maxage|max-age)\s*=\s*"?0"?$/.test(part.trim()));
+}
+
+function hasUncacheableActionVary(headers: Headers): boolean {
+  const raw = headers.get('vary');
+  return Boolean(raw && raw.split(',').some((part) => {
+    const name = part.trim().toLowerCase();
+    return Boolean(name) && name !== 'accept-encoding';
+  }));
+}
+
 /** True when a server action response is safe to store in the shared `IResponseCache`. */
-export function isServerActionResponseCacheable(answer: Response): boolean {
-  if (answer.status !== 200) return false;
-  if (answer.headers.has(DEGRADED_HEADER) || answer.headers.has('set-cookie')) return false;
-  const contentType = (answer.headers.get('content-type') ?? '').toLowerCase();
-  return !contentType.includes('text/event-stream');
+export function isServerActionResponseCacheable(answer: Response, line?: ILineChosen): boolean {
+  if (answer.status !== 200 || answer.headers.has(DEGRADED_HEADER) || answer.headers.has('set-cookie')) return false;
+  if (hasUncacheableActionControl(answer.headers, line) || hasUncacheableActionVary(answer.headers)) return false;
+  return !(answer.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream');
 }
 
 /** Bounded shared server-cache TTL in seconds (0 when server caching is disabled). */
@@ -160,26 +181,16 @@ export function serverActionCacheTtl(line: ILineChosen): number {
 /** Computes the outward browser `Cache-Control` for a server action declaring `cache`, or `null` when uncached. */
 export function actionOutwardCacheControl(line: ILineChosen, answer: Response): string | null {
   if (!line.actionCache) return null;
-  if (answer.status === 200 && !answer.headers.has(DEGRADED_HEADER) && (line.actionCache.client?.ttlSec ?? 0) > 0) {
+  if (answer.status === 200 && !answer.headers.has(DEGRADED_HEADER) && !hasUncacheableActionControl(answer.headers, line) && (line.actionCache.client?.ttlSec ?? 0) > 0) {
     return formatClientActionCacheControl(line.actionCache.client!);
   }
   return 'private, no-store';
 }
 
 /** True when a routed server action may read from and populate the shared `IResponseCache`. */
-export function mayShareServerAction(input: {
-  readonly line: ILineChosen;
-  readonly hasOverride: boolean;
-  readonly hasViewKey: boolean;
-  readonly method: string;
-}): boolean {
+export function mayShareServerAction(input: { readonly line: ILineChosen; readonly hasOverride: boolean; readonly hasViewKey: boolean; readonly method: string }): boolean {
   const { line, hasOverride, hasViewKey, method } = input;
-  return isServerCachedAction(line)
-    && !line.preview
-    && !hasOverride
-    && !hasViewKey
-    && !line.block?.draft
-    && (method === 'POST' || method === 'GET' || method === 'HEAD');
+  return isServerCachedAction(line) && !line.preview && !hasOverride && !hasViewKey && !line.block?.draft && (method === 'POST' || method === 'GET');
 }
 
 /** Resolves the shared server-action cache key when eligible and a response cache is configured. */
@@ -193,20 +204,12 @@ export async function resolveActionCacheKey(options: {
   readonly blockWord: string | null;
 }): Promise<{ readonly mayShareAction: boolean; readonly cacheKey: Request | null }> {
   const { deps, request, site, line, hasViewKey, body, blockWord } = options;
-  const mayShareAction = mayShareServerAction({
-    line, hasOverride: Boolean(site.override), hasViewKey, method: request.method,
-  });
+  const mayShareAction = mayShareServerAction({ line, hasOverride: Boolean(site.override), hasViewKey, method: request.method });
   if (!mayShareAction || !deps.mosaicCache) return { mayShareAction, cacheKey: null };
   const cacheKey = await buildServerActionCacheKey({
-    scope: deps.scope,
-    selector: site.selector,
-    origin: line.url.origin,
-    iso: line.iso,
-    actionName: line.actionName ?? '',
-    epoch: site.epoch,
-    body,
-    contentType: line.call?.body ? 'application/json' : request.headers.get('content-type'),
-    blockWord,
+    scope: deps.scope, selector: site.selector, origin: line.url.origin, iso: line.iso,
+    actionName: line.actionName ?? '', epoch: site.epoch, method: request.method, search: line.url.search,
+    body, contentType: line.call?.body ? 'application/json' : request.headers.get('content-type'), blockWord,
   });
   return { mayShareAction, cacheKey };
 }
@@ -228,7 +231,7 @@ export function finalizeActionAnswer(options: {
   const { cacheId, line, answer, cacheKey, mayShare, store } = options;
   if (!cacheId.startsWith('sa:')) return answer;
   const control = actionOutwardCacheControl(line, answer);
-  if (mayShare && cacheKey && isServerActionResponseCacheable(answer)) {
+  if (mayShare && cacheKey && isServerActionResponseCacheable(answer, line)) {
     const ttl = serverActionCacheTtl(line);
     const headers = new Headers(answer.headers);
     headers.set('cache-control', control ?? 'private, no-store');
