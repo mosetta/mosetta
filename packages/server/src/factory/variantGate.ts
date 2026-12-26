@@ -4,6 +4,7 @@ import { EXPERIMENTS_ATTR, EXPERIMENTS_PREVIEW_ATTR } from '@mosetta/telemetry-c
 import type { TTelemetryAttrs } from '@mosetta/telemetry-core';
 import type { IRenderEnv } from '../types';
 import { disabledExtensionsOf } from '../ssr/extensions';
+import { isRetiredActionVersion, RETIRED_VERSIONS_HEADER, retiredVersionsOf } from './actionVersionGate';
 import { runSingleProvider, selectExtensionPointCandidates } from './extensionPointGate';
 import type { IExtensionPointCandidate } from './extensionPointGate';
 import { isHtmlOrDocument } from './cachePolicy';
@@ -86,18 +87,23 @@ async function resolveMissing(deps: IGateDeps, ctx: IVariantContext, state: {
     epoch: site.epoch, override: site.override, neededVersions: new Map(),
   }).catch(() => null);
   if (!snap?.offers) return;
+  const retired = retiredVersionsOf(request.headers);
   const candidates = selectExtensionPointCandidates({
     point: POINT, offers: snap.offers, privateTileHostOf: snap.privateTileHostOf,
     primaryHost: snap.sources?.[0]?.key, disabledDistributions: line.disabled,
     disabledExtensions: disabledExtensionsOf(request.headers),
-  });
+  }).filter((candidate) => !isRetiredActionVersion(candidate.moduleId, retired));
   const owners = new Map<string, IExtensionPointCandidate | null>();
   for (const candidate of candidates) {
     owners.set(candidate.palette, owners.has(candidate.palette) ? null : candidate);
   }
   const { visitorId, subjectHash } = state.passport;
+  const baseHeaders: Record<string, string> = {};
   const project = request.headers.get(PROJECT_ACCESS_HEADER);
-  const baseRequest = new Request(request.url, { headers: project ? { [PROJECT_ACCESS_HEADER]: project } : {} });
+  if (project) baseHeaders[PROJECT_ACCESS_HEADER] = project;
+  const retiredHeader = request.headers.get(RETIRED_VERSIONS_HEADER);
+  if (retiredHeader) baseHeaders[RETIRED_VERSIONS_HEADER] = retiredHeader;
+  const baseRequest = new Request(request.url, { headers: baseHeaders });
   const requestContext = contextOf(request, subjectHash !== 'anon');
   async function resolveOwner([owner, candidate]: [string, IExtensionPointCandidate | null]): Promise<void> {
     const missingIds = state.missing.filter((id) => id.startsWith(owner + ':'));
@@ -118,7 +124,8 @@ export async function withPageVariants(deps: IGateDeps, ctx: IVariantContext): P
   if (!ids.length) return line;
   const now = Math.floor(Date.now() / 1000);
   const disabled = disabledExtensionsOf(request.headers).filter((entry) => entry.kind === 'point' && entry.name === POINT);
-  const scope = JSON.stringify([deps.scope, site.selector, line.url.origin, line.disabled, disabled, site.override?.key]);
+  const retired = retiredVersionsOf(request.headers);
+  const scope = JSON.stringify([deps.scope, site.selector, line.url.origin, line.disabled, disabled, retired, site.override?.key]);
   const key = await codec.key(visit.env?.VARIANT_SECRET);
   const userId = await visit.env?.variantSubject?.();
   const passport = await codec.read(key, scope, { request, userId, now });
