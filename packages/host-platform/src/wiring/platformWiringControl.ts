@@ -153,10 +153,17 @@ export function portableProjectAuthorizationSourceOf(options: {
       if (!db) throw new IdentityError('INVALID_CONFIG');
       const config = options.platform();
       const catalogues = new SqlProjectResourceCatalogues(db);
-      const source = await catalogues.source(projectId);
-      if (source.project.status !== 'active' || source.project.ready !== true || !source.sourceKey) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      const lookup = await catalogues.lookupSource(projectId);
+      if (lookup.kind === 'missing') throw new IdentityError('FORBIDDEN');
+      const project = lookup.kind === 'found' ? lookup.source.project : lookup.project;
+      if (project.status !== 'active' || project.ready !== true || project.retired === true) {
+        throw new IdentityError('FORBIDDEN');
+      }
+      if (lookup.kind !== 'found' || !lookup.source.sourceKey) {
+        throw new IdentityError('IDENTITY_UNAVAILABLE');
+      }
       return new MaterializedProjectAuthorization(
-        catalogues, new SqlRegistry(db), source.sourceKey, (project) => providersFor(config.storeTemplate, project), projectPermissions,
+        catalogues, new SqlRegistry(db), lookup.source.sourceKey, (record) => providersFor(config.storeTemplate, record), projectPermissions, Date.now, lookup.source,
       ).read(personId, projectId, true);
     },
     consentTemplates: (personId, resource) => consentOf().templates(personId, resource),

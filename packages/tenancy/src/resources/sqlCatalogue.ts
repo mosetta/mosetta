@@ -7,9 +7,9 @@ import { EXTERNAL_HOSTS_SQL, SqlRegistryMappers } from '../sql/mappers';
 import { RESOURCE_CLOCK_SKEW_MS, RESOURCE_SQL_NOW } from './reserveSql';
 
 interface ISourceRow {
-  id: string; subdomain: string; namespace: string | null; status: TProjectStatus; ready: number; mode: TProjectMode; storage_bucket: string | null;
+  id: string; subdomain: string; namespace: string | null; status: TProjectStatus; ready: number; retired: number; mode: TProjectMode; storage_bucket: string | null;
   storage_prefix: string; created_at: string; public_origin: string | null; disabled_distributions: string | null; attachments: string;
-  source_key: string | null; source_generation: number; revision: number; external_tile_hosts_json: string | null;
+  source_key: string | null; source_generation: number | null; revision: number | null; external_tile_hosts_json: string | null;
 }
 interface ICatalogueRow {
   source_key: string; source_generation: number; revision: number; operations_hash: string; operations_json: string; checked_at_ms: number; expires_at_ms: number;
@@ -20,6 +20,10 @@ export interface IResourceCatalogueSource {
   readonly sourceGeneration: number;
   readonly revision: number;
 }
+export type TResourceCatalogueLookup
+  = | { readonly kind: 'missing' }
+    | { readonly kind: 'uncatalogued'; readonly project: IProjectRecord }
+    | { readonly kind: 'found'; readonly source: IResourceCatalogueSource };
 export interface IMaterializedResourceCatalogue {
   readonly witness: IProjectCatalogueWitness;
   readonly operations: readonly IOperationDefinition[];
@@ -29,12 +33,14 @@ export interface IMaterializedResourceCatalogue {
 
 /** Primary materialized authority; only trusted Root code may bind a provider/source configuration. */
 export class SqlProjectResourceCatalogues {
-  static readonly sourceStatement = 'SELECT p.*, c.source_key, c.source_generation, c.revision, '
+  static readonly sourceStatement = 'SELECT p.*, '
+    + 'EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id = p.id) AS retired, '
+    + 'c.source_key, c.source_generation, c.revision, '
     + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by, \'owner\', owner_subdomain)) FROM '
     + '(SELECT a.brand, a.served_by, owner.subdomain AS owner_subdomain FROM palette_attachments a '
     + 'LEFT JOIN tile_palettes tp ON tp.brand = a.brand LEFT JOIN projects owner ON owner.id = tp.project_id '
     + `WHERE a.project_id = p.id ORDER BY a.attached_at, a.brand)) AS attachments, ${EXTERNAL_HOSTS_SQL} `
-    + 'FROM projects p JOIN project_resource_catalogues c ON c.project_id = p.id WHERE p.id = ?';
+    + 'FROM projects p LEFT JOIN project_resource_catalogues c ON c.project_id = p.id WHERE p.id = ?';
 
   static readonly currentStatement = `WITH clock(now_ms) AS (SELECT ${RESOURCE_SQL_NOW})
       SELECT c.source_key, c.source_generation, c.revision, c.operations_hash, c.operations_json,
@@ -48,9 +54,10 @@ export class SqlProjectResourceCatalogues {
 
   constructor(private readonly db: ISqlDatabase, private readonly primaryReadLease = false) {}
 
-  async source(projectId: string): Promise<IResourceCatalogueSource> {
+  /** Looks up the project and its materialized catalogue row in one query, distinguishing missing projects from uncatalogued ones. */
+  async lookupSource(projectId: string): Promise<TResourceCatalogueLookup> {
     const row = await this.db.prepare(SqlProjectResourceCatalogues.sourceStatement).bind(projectId).first<ISourceRow>();
-    if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (!row) return { kind: 'missing' };
     const disabled = row.disabled_distributions === null ? [] : JSON.parse(row.disabled_distributions) as unknown;
     const attached = JSON.parse(row.attachments) as { brand: string; served: string | null; owner?: string | null }[];
     if (!Array.isArray(disabled) || !disabled.every((one: unknown) => typeof one === 'string') || !Array.isArray(attached)) throw new IdentityError('IDENTITY_UNAVAILABLE');
@@ -59,12 +66,22 @@ export class SqlProjectResourceCatalogues {
       if (one.owner) paletteOwners[one.brand] = one.owner;
     }
     const externalTileHosts = SqlRegistryMappers.externalTileHostsOf(row.external_tile_hosts_json);
-    return { project: { id: row.id, subdomain: row.subdomain, namespace: row.namespace ?? row.subdomain, status: row.status, ready: row.ready === 1, mode: row.mode,
+    const project: IProjectRecord = {
+      id: row.id, subdomain: row.subdomain, namespace: row.namespace ?? row.subdomain, status: row.status,
+      ready: row.ready === 1, retired: row.retired === 1, mode: row.mode,
       storage: { bucket: row.storage_bucket, prefix: row.storage_prefix }, createdAt: row.created_at, publicOrigin: row.public_origin,
       disabledDistributions: disabled, palettes: attached.map((one) => one.brand), servedPalettes: attached.filter((one) => one.served !== null).map((one) => one.brand),
       ...(Object.keys(paletteOwners).length > 0 ? { paletteOwners } : {}),
-      ...(externalTileHosts.length > 0 ? { externalTileHosts } : {}) },
-    sourceKey: row.source_key, sourceGeneration: row.source_generation, revision: row.revision };
+      ...(externalTileHosts.length > 0 ? { externalTileHosts } : {}),
+    };
+    if (row.source_generation === null || row.revision === null) return { kind: 'uncatalogued', project };
+    return { kind: 'found', source: { project, sourceKey: row.source_key, sourceGeneration: row.source_generation, revision: row.revision } };
+  }
+
+  async source(projectId: string): Promise<IResourceCatalogueSource> {
+    const lookup = await this.lookupSource(projectId);
+    if (lookup.kind !== 'found') throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return lookup.source;
   }
 
   /** Operator/deployment configuration only. A stale invocation cannot replace this key on refresh. */
