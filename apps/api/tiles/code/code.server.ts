@@ -203,7 +203,7 @@ export class CodePublishController {
     return json(200, { ok: true, release: record, traced: traced.ok });
   }
 
-  /** @action-case api.code.draft [auth,validation,happy,error] — Publish a tile palette tar build into the draft pool */
+  /** @action-case api.code.draft [auth,validation,happy,error,e2e] — Publish a tile palette tar build into the draft pool */
   private async draft(request: Request): Promise<Response> {
     if (!this.target.palette) {
       return refused(`draft refused: "${this.target.name}" is no tile palette — a draft goes into a palette`);
@@ -226,7 +226,7 @@ export class CodePublishController {
     return json(200, { ok: true, ...made });
   }
 
-  /** @action-case api.code.drafts [auth,validation,happy,error] — List drafts kept for a tile palette newest first */
+  /** @action-case api.code.drafts [auth,validation,happy,error,e2e] — List drafts kept for a tile palette newest first */
   private async drafts(): Promise<Response> {
     const drafts = this.target.palette ? await new DraftPoolManager(this.stores).list(this.target.palette) : [];
     return json(200, { ok: true, drafts });

@@ -307,13 +307,18 @@ export function scanWorkspace({
     ...(palettePkgName === '@mosetta/platform' ? [] : ['platform.']),
     ...(palettePkgName === '@mosetta/forge' ? [] : ['forge.']),
     ...(palettePkgName === '@mosetta/assistant' ? [] : ['assistant.']),
+    ...(palettePkgName === '@mosetta/experiments' ? [] : ['experiments.', 'workbench.experiments.']),
+    ...(palettePkgName === '@mosetta/telemetry-app' ? [] : ['workbench.telemetry-']),
     ...(palettePkgName === '@mosetta/editor' ? [] : [
       'workbench.media.',
       'workbench.media-picker.',
       'workbench.publish.',
       'workbench.memory.',
       'workbench.distributions.needs-consent-badge',
+      'workbench.distributions.server-versions',
       'workbench.assistant.pending-capabilities-notice',
+      'workbench.canvas.ab-testing',
+      'workbench.tree.ab-badges',
     ]),
   ];
   return scanUiRegistry({
