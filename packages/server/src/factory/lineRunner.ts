@@ -2,11 +2,14 @@
 // against their integrities, with the glue), loaded through the Worker Loader under a content-addressed
 // name of its code and trust tier — and run with per-invocation bindings, learning on the way, replaying
 // once in the grown composition.
+import { extractPackageVersionsFromRefs } from '@mosetta/core/catalog';
 import { ISOLATE_ENTRY_MODULE, RECOMPOSE_REFS_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
-import type { IStoreConnector } from '@mosetta/stores';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
+import type { IStoreConnector, StoreConnectors } from '@mosetta/stores';
 import { LruCache } from '../internal/lruCache';
-import { artifactPath } from '../router/closure';
+import type { IPreviewOverride } from '../previewOverride';
+import { artifactPath, isCssEntityId, isRuntimeSubstitutedId } from '../router/closure';
 import type { ServerTiming } from '../serverTiming';
 import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
 import { actionBundleSourceIdentity } from './actionBundle';
@@ -37,6 +40,9 @@ export interface IRunLearningOptions {
   readonly timing: ServerTiming;
   readonly look?: string | null;
   readonly variantKey?: string;
+  readonly disabled?: readonly string[];
+  readonly manager?: StoreConnectors;
+  readonly override?: IPreviewOverride | null;
 }
 
 interface IRunLineInput {
@@ -54,13 +60,22 @@ interface IRunLineInput {
   readonly loadExtraModules?: TExtraModulesLoader | null;
 }
 
-interface ILearnedEntry {
-  readonly ids: readonly string[];
-  readonly key: string | null;
+type TLearnedOptions = { readonly key: string; readonly catalogAt: string; readonly resolver: StoreResolver; readonly epoch: string }
+  & Partial<Pick<IRunLearningOptions, 'disabled' | 'manager' | 'registry' | 'selector' | 'override'>>;
+
+interface ILearnedEntry { readonly ids: readonly string[]; readonly key: string | null }
+
+const allRefsPinned = (refs: readonly IArtifactRef[]): boolean => refs.length > 0 && refs.every((ref) => Boolean(ref.integrity));
+
+function disabledOf(options: IRunLearningOptions): readonly string[] {
+  const source = options.disabled?.length ? options.disabled : options.iso.data?.DISABLED_NAMESPACES;
+  return Array.isArray(source) ? [...new Set(source.filter((v): v is string => typeof v === 'string'))].sort() : [];
 }
 
-function allRefsPinned(refs: readonly IArtifactRef[]): boolean {
-  return refs.length > 0 && refs.every((ref) => Boolean(ref.integrity));
+function isDisconnectedRef(id: string, disabled: readonly string[]): boolean {
+  if (!disabled.length) return false;
+  const parsed = parseBlueprintRef(id);
+  return parsed !== null && disabled.includes(parsed.pkg);
 }
 
 export class LineRunner {
@@ -78,9 +93,7 @@ export class LineRunner {
 
   private readonly learned = new LruCache<string, ILearnedEntry>(ARTIFACT_LRU);
 
-  constructor(
-    ...args: [loader: IWorkerLoader | null, scope: string, fetchImpl: typeof fetch, mosaicCache: IResponseCache | null, knowledge: SiteKnowledge]
-  ) {
+  constructor(...args: [loader: IWorkerLoader | null, scope: string, fetchImpl: typeof fetch, mosaicCache: IResponseCache | null, knowledge: SiteKnowledge]) {
     const [loader, scope, _fetchImpl, mosaicCache, knowledge] = args;
     this.loader = loader;
     this.scope = scope;
@@ -127,26 +140,28 @@ export class LineRunner {
   }
 
   private async runSelectedLine(options: IRunLearningOptions): Promise<Response> {
-    const { iso, actionBundle = null, replay, flags, resolver, selector, epoch, registry, grants, timing, look = null } = options;
+    const { iso, actionBundle = null, replay, flags, resolver, selector, epoch, registry, grants, timing, look = null, manager, override = null } = options;
+    const disabled = disabledOf(options);
+    const disabledPart = disabled.length ? `:off=${disabled.join(',')}` : '';
     const catalogAt = look ? `${selector}|${look}` : selector;
-    const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${catalogAt}:${epoch}:${siteOf(iso.cacheId)}${options.variantKey ?? ''}` : null;
+    const learnedKey = isSiteIsolate(iso) ? `${this.scope}|${catalogAt}:${epoch}:${siteOf(iso.cacheId)}${disabledPart}${options.variantKey ?? ''}` : null;
     const known = learnedKey ? this.learned.get(learnedKey) : undefined;
     const loadExtraModules = known && learnedKey
-      ? () => this.learnedModules({ key: learnedKey, resolver, epoch, catalogAt }, known)
+      ? () => this.learnedModules({ key: learnedKey, resolver, epoch, catalogAt, disabled, manager, registry, selector, override }, known)
       : null;
     const first = await this.executeLine({
       iso, actionBundle, request: replay(flags), resolver, selector, epoch, registry, grants, timing,
       extraModules: null, extraKey: known?.key ?? null, loadExtraModules,
     });
     return learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)
-      ? this.replayLearnedRefs(first, options, { learnedKey, catalogAt })
+      ? this.replayLearnedRefs(first, options, { learnedKey, catalogAt, disabled })
       : first;
   }
 
   private async replayLearnedRefs(
     first: Response,
     options: IRunLearningOptions,
-    ctx: { readonly learnedKey: string; readonly catalogAt: string },
+    ctx: { readonly learnedKey: string; readonly catalogAt: string; readonly disabled: readonly string[] },
   ): Promise<Response> {
     let ids: string[];
     try {
@@ -161,6 +176,7 @@ export class LineRunner {
     this.learned.set(ctx.learnedKey, entry);
     const grown = await this.learnedModules({
       key: ctx.learnedKey, resolver: options.resolver, epoch: options.epoch, catalogAt: ctx.catalogAt,
+      disabled: ctx.disabled, manager: options.manager, registry: options.registry, selector: options.selector, override: options.override ?? null,
     }, entry);
     options.timing.add('recompose', 0, `learned=${grown?.ids.length ?? 0}`);
     const second = await this.executeLine({
@@ -168,35 +184,35 @@ export class LineRunner {
       resolver: options.resolver, selector: options.selector, epoch: options.epoch, registry: options.registry, grants: options.grants,
       extraModules: grown?.modules ?? null, timing: options.timing, extraKey: grown?.key ?? null,
     });
-    if (second.headers.has(RECOMPOSE_REFS_HEADER)) {
-      return text(502, 'mosetta factory gate: recompose hop limit (1) exceeded');
-    }
-    return second;
+    return second.headers.has(RECOMPOSE_REFS_HEADER) ? text(502, 'mosetta factory gate: recompose hop limit (1) exceeded') : second;
   }
 
   parseRecomposeRefs(body: string): string[] {
     return parseRecomposeRefs(body);
   }
 
-  async learnedModules(options: {
-    readonly key: string;
-    readonly resolver: StoreResolver;
-    readonly epoch: string;
-    readonly catalogAt: string;
-  }, entry: ILearnedEntry): Promise<{ modules: Record<string, TWorkerModule>; key: string; ids: string[] } | null> {
+  async learnedModules(options: TLearnedOptions, entry: ILearnedEntry): Promise<{ modules: Record<string, TWorkerModule>; key: string; ids: string[] } | null> {
     const { ids } = entry;
-    const catalog = this.knowledge.keptCatalog(options.catalogAt, options.epoch);
+    const disabled = options.disabled ?? [];
+    let catalog = this.knowledge.keptCatalog(options.catalogAt, options.epoch);
+    if (Object.keys(catalog).length === 0 && options.manager && options.registry && options.selector) {
+      const reloaded = await this.knowledge.tileDescriptorFor({
+        manager: options.manager, registry: options.registry, selector: options.selector,
+        epoch: options.epoch, override: options.override ?? null, neededVersions: extractPackageVersionsFromRefs(ids),
+      });
+      if (reloaded) catalog = reloaded.catalog;
+    }
     const codes = await Promise.all(ids.map(async (id) => {
-      const { integrity, provider } = catalog[id] ?? {};
+      if (isCssEntityId(id) || isRuntimeSubstitutedId(id) || isDisconnectedRef(id, disabled) || !Object.prototype.hasOwnProperty.call(catalog, id)) return null;
+      const { integrity, provider } = catalog[id];
       const located = options.resolver.locate({ store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}), ...(provider ? { provider } : {}) });
       return located ? this.artifact(located, options.epoch) : null;
     }));
     const modules: Record<string, TWorkerModule> = {};
     const kept: string[] = [];
     ids.forEach((id, i) => {
-      const code = codes[i];
-      if (code === null) return;
-      modules[`${id}.js`] = code;
+      if (codes[i] === null) return;
+      modules[`${id}.js`] = codes[i]!;
       kept.push(id);
     });
     // Only publish a complete snapshot. A late read cannot evict a newer, wider set.
@@ -205,27 +221,11 @@ export class LineRunner {
       return null;
     }
     const key = await extraModulesSuffix(modules, null);
-    if (this.learned.peek(options.key) === entry && key !== entry.key) {
-      this.learned.set(options.key, { ids: kept, key });
-    }
+    if (this.learned.peek(options.key) === entry && key !== entry.key) this.learned.set(options.key, { ids: kept, key });
     return { modules, key, ids: kept };
   }
 
-  async runLine(
-    ...args: [
-      iso: ILineInstruction,
-      request: Request,
-      resolver: StoreResolver,
-      selector: string,
-      epoch: string,
-      registry: readonly IStoreConnector[],
-      grants: IGrants,
-      extraModules?: Record<string, TWorkerModule> | null,
-      timing?: ServerTiming | null,
-      extraKey?: string | null,
-      actionBundle?: IActionBundle | null,
-    ]
-  ): Promise<Response> {
+  async runLine(...args: [iso: ILineInstruction, request: Request, resolver: StoreResolver, selector: string, epoch: string, registry: readonly IStoreConnector[], grants: IGrants, extraModules?: Record<string, TWorkerModule> | null, timing?: ServerTiming | null, extraKey?: string | null, actionBundle?: IActionBundle | null]): Promise<Response> {
     const [iso, request, resolver, selector, epoch, registry, grants, extraModules = null, timing = null, extraKey = null, actionBundle = null] = args;
     return this.executeLine({ iso, actionBundle, request, resolver, selector, epoch, registry, grants, extraModules, timing, extraKey });
   }

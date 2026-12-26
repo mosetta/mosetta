@@ -144,7 +144,7 @@ async function switchToEngine(
   },
 ): Promise<Response | null> {
   if (!isEngineId(options.next)) return text(502, `mosetta factory gate: bad engine hand-over (${options.next})`);
-  deps.engines.set(ctx.line.address, options.next);
+  if (!ctx.site.override) deps.engines.set(ctx.line.address, options.next);
   const readAlready = ctx.site.manifest !== undefined ? (ctx.site.manifest ? ctx.site.manifest.roots : null) : undefined;
   const handed = await buildSiteLine(deps, {
     site: ctx.site,
@@ -198,6 +198,7 @@ async function runWithEngineHandOver(
     iso: state.iso, actionBundle: ctx.line.actionBundle ?? null, replay, flags, resolver: site.resolver, selector: site.selector,
     variantKey: ctx.line.variantIds?.length ? JSON.stringify([site.generation, ctx.line.url.pathname, ctx.line.variants]) : undefined,
     epoch: site.epoch, registry: site.registry, grants, timing, look: site.override?.key ?? null,
+    disabled: ctx.line.disabled, manager: site.manager, override: site.override,
   });
   const first = await invoke(state.engine ? { engine: state.engine } : {});
   if (state.engine !== null || !isSiteIsolate(state.iso) || !first.headers.has(SITE_ENGINE_HEADER)) {

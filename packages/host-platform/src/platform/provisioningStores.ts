@@ -2,7 +2,7 @@ import { GENERATION_PATH } from '@mosetta/content/paths';
 import { Errors } from '@mosetta/core';
 import { parseStoreIndex } from '@mosetta/core/catalog';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
-import { ConnectorHandle, parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
+import { ConnectorHandle, parseStoreConnectors, PRIMARY_TILE_HOST, StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { IProjectDeletion, IProjectRecord, IProjectRegistry, TProjectMode, TProjectStatus } from '@mosetta/tenancy';
 import { externalCodeProviders } from '../palettes/externalCodeStore';
@@ -226,8 +226,9 @@ export function providersFor(
   const byOwner = new Map<string, { readonly all: string[]; readonly local: string[] }>();
   for (const brand of project.palettes ?? []) {
     const owner = project.paletteOwners?.[brand] ?? project.subdomain;
-    // The operator project owns the primary store. Do not mount it again as a secondary source.
-    if (owner === 'platform' && brand === '@mosetta/platform') continue;
+    // The operator project owns the primary store, and 'host' is reserved for PRIMARY_TILE_HOST.
+    // Never mount a secondary source under either so it cannot collide with the primary tile host.
+    if ((owner === 'platform' && brand === '@mosetta/platform') || owner === PRIMARY_TILE_HOST) continue;
     const bucket = byOwner.get(owner) ?? { all: [], local: [] };
     if (!bucket.all.includes(brand)) bucket.all.push(brand);
     if (!served.has(brand) && !bucket.local.includes(brand)) bucket.local.push(brand);
