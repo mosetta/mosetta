@@ -1,17 +1,13 @@
 import { isReservedRoute } from '@mosetta/content/endpoints';
 import { underFrozenRoute } from '@mosetta/content/paths';
-import { parsePattern } from '@mosetta/core/internal';
+import { parsePattern, routeCollisionKey } from '@mosetta/core/internal';
 import type { IContentEntityRecord } from '@mosetta/tenancy';
 import { isTrustedSystemPaletteSource } from '../../palettes/systemPaletteOwners';
 import { WORKBENCH_EDITOR_SLOTS, WORKBENCH_RESERVED_SEGMENTS } from '../platform/platformWorkbenchSeed';
 
 export function managedRouteKey(pattern: string): string {
-  const { segments, query } = parsePattern(pattern);
-  return JSON.stringify([
-    segments.map((segment) => segment.kind === 'literal' ? [segment.kind, segment.text] : [segment.kind]),
-    query.map((rule) => JSON.stringify(rule.kind === 'literal'
-      ? [rule.key, rule.kind, rule.value] : [rule.key, rule.kind])).sort(),
-  ]);
+  parsePattern(pattern);
+  return routeCollisionKey(pattern);
 }
 
 const pathOf = (pattern: string): string => '/' + parsePattern(pattern).segments.map((segment) => {

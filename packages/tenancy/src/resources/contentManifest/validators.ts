@@ -1,5 +1,6 @@
 import { blobPath, DRAFT_ID_RE, ENTITY_NAME_RE, isBlobPath } from '@mosetta/content';
 import type { TContentKind, ISiteManifestIcon, TPrefabType } from '@mosetta/content';
+import { routePatternIssue } from '@mosetta/core/internal';
 import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import { ResourceAuthorityCodec } from '../authorityCodec';
 import type { IResourceAuthorityCheck } from '../model';
@@ -65,7 +66,7 @@ export class ContentManifestValidator {
 
   static assertPattern(pattern: string | null | undefined): string | null {
     if (pattern === undefined || pattern === null) return null;
-    if (typeof pattern !== 'string' || !pattern.startsWith('/') || pattern.length > 512) {
+    if (typeof pattern !== 'string' || routePatternIssue(pattern) !== null) {
       throw new IdentityError('INVALID_REQUEST');
     }
     return pattern;

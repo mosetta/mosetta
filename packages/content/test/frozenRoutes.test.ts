@@ -21,6 +21,27 @@ describe('frozen routes', () => {
     expect(underFrozenRoute('/workbench/pages', '/workbench')).toBe(false);
   });
 
+  it('blocks double slashes, trailing slashes, percent-encoding, and optional query captures under frozen routes', () => {
+    const workbench = '/workbench/{...rest}';
+    for (const bypass of [
+      '//workbench/pages',
+      '/workbench//pages',
+      '/%77orkbench/settings',
+      '/%77orkbench/%70ages',
+      '/workbench/',
+      '//workbench/',
+      '/workbench/pages?x={x}',
+      '/%77orkbench?x={x}',
+    ]) {
+      expect(underFrozenRoute(bypass, workbench), bypass).toBe(true);
+    }
+
+    for (const bypass of ['/account/', '//account', '/%61ccount', '/account?x={x}', '/account?mode=admin']) {
+      expect(underFrozenRoute(bypass, '/account'), bypass).toBe(true);
+    }
+    expect(underFrozenRoute('/account/profile', '/account')).toBe(false);
+  });
+
   it('a frozen root tail owns the whole site', () => {
     expect(underFrozenRoute('/anything', '/{...rest}')).toBe(true);
     expect(underFrozenRoute('/', '/{...rest}')).toBe(true);

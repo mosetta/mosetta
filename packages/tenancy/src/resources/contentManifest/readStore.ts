@@ -1,4 +1,4 @@
-import { EMPTY_ROOTS, parseRoots, routeVariantFields, sortManifestRoutes } from '@mosetta/content';
+import { EMPTY_ROOTS, isEntryTransitivelyPrivate, parseRoots, routeVariantFields, sortManifestRoutes } from '@mosetta/content';
 import type { TContentKind, ISiteManifest, ISiteManifestPrefab, ISiteManifestRoute } from '@mosetta/content';
 import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '../../sql';
@@ -105,13 +105,29 @@ export class ContentManifestReadStore {
     const liveRows = results.filter((row) => row.source === 'entry');
     const gone = results.filter((row) => row.source === 'gone').map((row) => row.pattern);
     const { routes, prefabs, pageRoots, prefabRoots } = this.assembleLiveEntries(liveRows);
-    const hasRoots = Object.keys(pageRoots).length > 0 || Object.keys(prefabRoots).length > 0;
-    const roots = hasRoots ? parseRoots({ pages: pageRoots, prefabs: prefabRoots }) : EMPTY_ROOTS;
-
     const config = head ? ContentManifestMappers.parseConfigJson(head.config_json) : {};
-    const projected = routes.map((route) => ({
-      ...route, ...routeVariantFields(pageRoots[route.name], prefabRoots, config.namespace),
-    }));
+    const projectPrivacy = (entries: Readonly<Record<string, unknown>>): Record<string, unknown> => Object.fromEntries(
+      Object.entries(entries).map(([name, entry]) => (
+        entry && typeof entry === 'object' && !Array.isArray(entry)
+        && isEntryTransitivelyPrivate(entry, prefabRoots, { namespace: config.namespace })
+          ? [name, { ...(entry as Record<string, unknown>), private: true }]
+          : [name, entry]
+      )),
+    );
+    const hasRoots = Object.keys(pageRoots).length > 0 || Object.keys(prefabRoots).length > 0;
+    const roots = hasRoots
+      ? parseRoots({ pages: projectPrivacy(pageRoots), prefabs: projectPrivacy(prefabRoots) })
+      : EMPTY_ROOTS;
+
+    const projected = routes.map((route) => {
+      const isPrivate = route.private === true
+        || isEntryTransitivelyPrivate(pageRoots[route.name], prefabRoots, { namespace: config.namespace });
+      return {
+        ...route,
+        ...(isPrivate ? { private: true } : {}),
+        ...routeVariantFields(pageRoots[route.name], prefabRoots, config.namespace),
+      };
+    });
     return {
       version: 1,
       revision: head?.revision ?? 0,

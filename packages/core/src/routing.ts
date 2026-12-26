@@ -102,6 +102,10 @@ export class RoutePatternError extends AppError {
 
 const PARAM_RE = /^\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 const REST_RE = /^\{\.\.\.([A-Za-z_][A-Za-z0-9_]*)\}$/;
+const FORBIDDEN_PATTERN_CHARS_RE = /[\s\\#]/;
+
+/** Maximum length of a stored route pattern. */
+export const MAX_ROUTE_PATTERN_LENGTH = 512;
 
 const safeDecode = (s: string): string => {
   try {
@@ -195,5 +199,79 @@ export function compareSpecificity(a: IParsedPattern, b: IParsedPattern): number
   if (qa !== qb) return qb - qa;
   if (a.query.length !== b.query.length) return b.query.length - a.query.length;
   return a.pattern.localeCompare(b.pattern);
+}
+
+function hasForbiddenPatternChar(pattern: string): boolean {
+  if (FORBIDDEN_PATTERN_CHARS_RE.test(pattern)) return true;
+  for (let i = 0; i < pattern.length; i++) {
+    const code = pattern.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function routePathIssue(path: string): string | null {
+  if (path.includes('//')) return 'route pattern must not contain empty path segments (//)';
+  if (path.length > 1 && path.endsWith('/')) return 'route pattern must not end with a trailing /';
+  if (path.includes('%')) return 'route pattern path must not contain percent-encoding';
+  const rawSegments = path === '/' ? [] : path.slice(1).split('/');
+  return rawSegments.some((seg) => seg === '.' || seg === '..')
+    ? 'route pattern must not contain dot segments (. or ..)'
+    : null;
+}
+
+/**
+ * Validates that `pattern` is a canonical, syntactically valid route pattern.
+ * Rejects empty segments (`//`), trailing slashes (except `/`), percent-encoding in the path,
+ * dot segments (`.` / `..`), whitespace/control/`\\`/`#`, empty query strings, over-length patterns,
+ * and `parsePattern` syntax violations (duplicate captures or multiple `{...rest}` segments).
+ * Returns `null` when valid, or a human-readable issue string otherwise.
+ */
+export function routePatternIssue(pattern: string): string | null {
+  if (typeof pattern !== 'string' || !pattern.startsWith('/')) return 'route pattern must start with /';
+  if (pattern.length > MAX_ROUTE_PATTERN_LENGTH) return `route pattern must be at most ${MAX_ROUTE_PATTERN_LENGTH} characters`;
+  if (hasForbiddenPatternChar(pattern)) return 'route pattern must not contain whitespace, backslashes, control characters, or #';
+  const qIndex = pattern.indexOf('?');
+  const path = qIndex === -1 ? pattern : pattern.slice(0, qIndex);
+  const pathIssue = routePathIssue(path);
+  if (pathIssue) return pathIssue;
+  if (qIndex !== -1 && qIndex === pattern.length - 1) return 'route pattern must not end with an empty query string';
+  try {
+    parsePattern(pattern);
+    return null;
+  } catch (error) {
+    // safe: syntax errors are reported to the caller as a validation issue string
+    return error instanceof RoutePatternError ? error.message : 'invalid route pattern';
+  }
+}
+
+/**
+ * Canonical collision key for route uniqueness checks.
+ * Normalizes path segments (decoded, without empty/trailing slashes, parameter names erased)
+ * and keeps only required query literals — ignoring optional query-capture rules (`?x={x}`)
+ * so an optional query capture cannot hijack or duplicate an existing route.
+ */
+export function routeCollisionKey(pattern: string): string {
+  const qIndex = pattern.indexOf('?');
+  const path = qIndex === -1 ? pattern : pattern.slice(0, qIndex);
+  const search = qIndex === -1 ? '' : pattern.slice(qIndex + 1);
+  const segments = splitPath(path).map((raw) => {
+    if (REST_RE.test(raw)) return ['r'];
+    if (PARAM_RE.test(raw)) return ['p'];
+    return ['l', raw];
+  });
+  const requiredQuery: [string, string][] = [];
+  if (search) {
+    new URLSearchParams(search).forEach((value, key) => {
+      if (!PARAM_RE.test(value)) requiredQuery.push([key, value]);
+    });
+    requiredQuery.sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])));
+  }
+  return JSON.stringify([segments, requiredQuery]);
+}
+
+/** Whether two route patterns collide on the same normalized path and required query literals. */
+export function routePatternsConflict(a: string, b: string): boolean {
+  return routeCollisionKey(a) === routeCollisionKey(b);
 }
 

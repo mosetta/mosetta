@@ -31,6 +31,8 @@ export interface IRootsEntry {
   readonly endpoint?: IEndpointEntry;
   /** True when the page/prefab contains a `private: true` tile or carries a manual `private: true` override. */
   readonly private?: boolean;
+  /** Server-rendered prefab references embedded in this page or prefab. */
+  readonly prefabs?: readonly string[];
 }
 
 export interface IRootsEntryOptions {
@@ -96,16 +98,10 @@ function isPrivateTileRef(ref: string, privateTiles: ReadonlySet<string>): boole
   return parsed !== null && privateTiles.has(formatTileId(parsed));
 }
 
-function collectServerPrefabs(node: INodeLike, prefabs: Set<string>): void {
+function collectServerPrefabRefs(node: INodeLike, prefabs: Set<string>): void {
   if (node.ssr === false || node.lazy === true) return;
-  if (typeof node.reference === 'string') {
-    const unit = unitOf(node.reference);
-    if (unit) {
-      prefabs.add(unit.name);
-      prefabs.add(`${unit.namespace}/${unit.name}`);
-    }
-  }
-  for (const child of node.children ?? []) collectServerPrefabs(child, prefabs);
+  if (typeof node.reference === 'string' && unitOf(node.reference) !== null) prefabs.add(node.reference);
+  for (const child of node.children ?? []) collectServerPrefabRefs(child, prefabs);
 }
 
 function hasPrivateTile(
@@ -117,25 +113,83 @@ function hasPrivateTile(
   return Boolean(root && isPrivateTileRef(root, privateTiles)) || refs.some((ref) => isPrivateTileRef(ref, privateTiles));
 }
 
-function hasPrivatePrefabInPage(doc: unknown, privatePrefabs: ReadonlySet<string> | undefined): boolean {
+function hasPrivatePrefabInRefs(
+  prefabRefs: readonly string[],
+  privatePrefabs: ReadonlySet<string> | undefined,
+): boolean {
   if (!privatePrefabs || privatePrefabs.size === 0) return false;
-  const page = (doc ?? {}) as INodeLike;
-  if (page.ssr !== true) return false;
-  const usedPrefabs = new Set<string>();
-  collectServerPrefabs(page, usedPrefabs);
-  for (const key of usedPrefabs) {
-    if (privatePrefabs.has(key)) return true;
+  for (const ref of prefabRefs) {
+    const unit = unitOf(ref);
+    if (unit && (privatePrefabs.has(unit.name) || privatePrefabs.has(`${unit.namespace}/${unit.name}`))) return true;
+  }
+  return false;
+}
+
+/** Extracts the local prefab name from `<ns>@live/<name>/prefab` or `<ns>/<name>/prefab` (optionally scoped to `namespace`). */
+export function prefabNameOfRef(ref: string, namespace?: string | null): string | null {
+  const unit = unitOf(ref);
+  if (unit) return !namespace || unit.namespace === namespace ? unit.name : null;
+  if (!ref.endsWith('/prefab')) return null;
+  const parts = ref.slice(0, -'/prefab'.length).split('/');
+  const pkgLen = parts[0]?.startsWith('@') ? 2 : 1;
+  if (parts.length <= pkgLen) return null;
+  const pkg = parts.slice(0, pkgLen).join('/');
+  const name = parts.slice(pkgLen).join('/');
+  return pkg && name && (!namespace || pkg === namespace) ? name : null;
+}
+
+function embeddedPrefabRefsOf(raw: Record<string, unknown>): readonly string[] {
+  const fields = raw.prefabs === undefined ? ['refs', 'variantPrefabs'] : ['prefabs', 'refs'];
+  return fields.flatMap((field) => (
+    Array.isArray(raw[field]) ? raw[field].filter((item): item is string => typeof item === 'string') : []
+  ));
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function isDirectPrivate(record: Record<string, unknown>, check?: (candidate: unknown) => boolean): boolean {
+  return record.private === true || Boolean(check?.(record));
+}
+
+/** True if `entry` is private directly or transitively embeds a private prefab in `prefabs`. */
+export function isEntryTransitivelyPrivate(
+  entry: unknown,
+  prefabs: Readonly<Record<string, unknown>>,
+  options?: { readonly namespace?: string | null; readonly isEntryPrivate?: (candidate: unknown) => boolean },
+): boolean {
+  const root = asRecord(entry);
+  if (!root) return false;
+  if (isDirectPrivate(root, options?.isEntryPrivate)) return true;
+  const queue = [...embeddedPrefabRefsOf(root)];
+  const visited = new Set<string>();
+  while (queue.length > 0) {
+    const name = prefabNameOfRef(queue.pop()!, options?.namespace);
+    if (!name || visited.has(name)) continue;
+    visited.add(name);
+    const candidate = asRecord(prefabs[name]);
+    if (!candidate) continue;
+    if (isDirectPrivate(candidate, options?.isEntryPrivate)) return true;
+    queue.push(...embeddedPrefabRefsOf(candidate));
   }
   return false;
 }
 
 function prefabRootsEntryOf(doc: unknown, options?: IRootsEntryOptions): IRootsEntry {
   const refs = new Set<string>();
+  const prefabs = new Set<string>();
   const root = (doc as { root?: INodeLike } | null)?.root;
-  for (const child of root?.children ?? []) serverRefsOf(child, refs);
+  for (const child of root?.children ?? []) {
+    serverRefsOf(child, refs);
+    collectServerPrefabRefs(child, prefabs);
+  }
   if (root && isLinkable(root.fallback)) refs.add(root.fallback);
   const sorted = [...refs].sort();
-  return { refs: sorted, ...(hasPrivateTile(undefined, sorted, options?.privateTiles) ? { private: true } : {}) };
+  const sortedPrefabs = [...prefabs].sort();
+  const isPrivate = hasPrivateTile(undefined, sorted, options?.privateTiles)
+    || hasPrivatePrefabInRefs(sortedPrefabs, options?.privatePrefabs);
+  return { refs: sorted, ...(sortedPrefabs.length ? { prefabs: sortedPrefabs } : {}), ...(isPrivate ? { private: true } : {}) };
 }
 
 function pageRootsEntryOf(doc: unknown, options?: IRootsEntryOptions): IRootsEntry {
@@ -144,15 +198,19 @@ function pageRootsEntryOf(doc: unknown, options?: IRootsEntryOptions): IRootsEnt
     return { refs: [], ...(endpoint ? { endpoint } : {}) };
   }
   const refs = new Set<string>();
+  const prefabs = new Set<string>();
   const page = (doc ?? {}) as INodeLike;
   const root = isLinkable(page.reference) ? page.reference : undefined;
-  if (page.ssr === true) serverRefsOf(page, refs);
-  else if (isLinkable(page.fallback)) refs.add(page.fallback);
+  if (page.ssr === true) {
+    serverRefsOf(page, refs);
+    collectServerPrefabRefs(page, prefabs);
+  } else if (isLinkable(page.fallback)) refs.add(page.fallback);
   const sorted = [...refs].sort();
+  const sortedPrefabs = [...prefabs].sort();
   const isPrivate = (doc as { private?: unknown } | null)?.private === true
     || hasPrivateTile(root, sorted, options?.privateTiles)
-    || hasPrivatePrefabInPage(doc, options?.privatePrefabs);
-  return { ...(root ? { root } : {}), refs: sorted, ...(isPrivate ? { private: true } : {}) };
+    || hasPrivatePrefabInRefs(sortedPrefabs, options?.privatePrefabs);
+  return { ...(root ? { root } : {}), refs: sorted, ...(sortedPrefabs.length ? { prefabs: sortedPrefabs } : {}), ...(isPrivate ? { private: true } : {}) };
 }
 
 /**
@@ -185,12 +243,16 @@ export function parseRoots(raw: unknown): IBlueprintManifest {
     const out: Record<string, IRootsEntry> = {};
     if (!value || typeof value !== 'object') return out;
     for (const [name, entry] of Object.entries(value as Record<string, unknown>)) {
-      const e = entry as { root?: unknown; refs?: unknown; endpoint?: unknown; private?: unknown } | null;
+      const e = entry as { root?: unknown; refs?: unknown; prefabs?: unknown; endpoint?: unknown; private?: unknown } | null;
       if (!e || !Array.isArray(e.refs)) continue;
       const endpoint = e.endpoint === undefined ? null : parseEndpointEntry(e.endpoint);
+      const prefabs = Array.isArray(e.prefabs)
+        ? e.prefabs.filter((ref): ref is string => typeof ref === 'string' && unitOf(ref) !== null)
+        : [];
       out[name] = {
         ...(isLinkable(e.root) ? { root: e.root } : {}),
         refs: e.refs.filter(isLinkable),
+        ...(prefabs.length ? { prefabs } : {}),
         ...(endpoint ? { endpoint } : {}),
         ...(e.private === true ? { private: true } : {}),
       };

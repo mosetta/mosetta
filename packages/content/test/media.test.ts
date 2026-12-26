@@ -1,7 +1,18 @@
 // Media rules are pure data: what may go up, how big, under which key. The key carries a
 // time stamp (unique → cacheable forever), a readable slug and the extension of the DECLARED type.
 import { describe, expect, it } from 'vitest';
-import { acceptedTypes, isAllowedMediaType, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, mediaIssue, mediaKindOf, mediaObjectKey } from '../src/media';
+import {
+  acceptedTypes,
+  isAllowedMediaType,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  mediaIssue,
+  mediaKindOf,
+  mediaObjectKey,
+  mediaReference,
+  mediaReferences,
+  parseMediaReference,
+} from '../src/media';
 
 describe('media', () => {
   it('takes raster images and web video only', () => {
@@ -27,5 +38,27 @@ describe('media', () => {
     expect(mediaObjectKey('###', 'video/webm', now)).toMatch(/-media\.webm$/);
     expect(mediaObjectKey('x'.repeat(200), 'image/gif', now).length).toBeLessThan(100);
     expect(() => mediaObjectKey('a.svg', 'image/svg+xml', now)).toThrow(/unsupported/);
+  });
+
+  it('extracts exact and embedded media references (Markdown, HTML, query strings, uppercase UUIDs) while keeping parseMediaReference strict', () => {
+    const a = { resourceId: '11111111-1111-4111-8111-111111111111', incarnation: '22222222-2222-4222-8222-222222222222' };
+    const b = { resourceId: '33333333-3333-4333-8333-333333333333', incarnation: '44444444-4444-4444-8444-444444444444' };
+    const c = { resourceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', incarnation: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' };
+    const refA = mediaReference(a);
+    const refB = mediaReference(b);
+    const refC = mediaReference(c);
+
+    expect(parseMediaReference(refA)).toEqual(a);
+    expect(parseMediaReference(`${refA}?variant=thumb`)).toBeNull();
+    expect(parseMediaReference(`![pic](${refA})`)).toBeNull();
+
+    const found = mediaReferences({
+      direct: `${refA}?variant=thumb`,
+      md: `Look ![pic](${refB}) and again ![pic](${refB}?variant=thumb)`,
+      html: `<img src="https://site.test${refC.toUpperCase()}#top" />`,
+      paletteAsset: `site-assets/${'a'.repeat(64)}`,
+      trailingExtra: `${refA}/extra`,
+    });
+    expect(found).toEqual([a, b, c]);
   });
 });

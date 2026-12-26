@@ -1,9 +1,11 @@
 import { mediaReference, mediaReferences } from '@mosetta/content/media';
 import type { IMediaResourceTarget } from '@mosetta/content/media';
+import { Errors } from '@mosetta/core';
 import type { FixedCredentialStoreReadAuthority } from '@mosetta/host-platform/authorities';
+import { IdentityError } from '@mosetta/identity';
 import { SqlContentManifest, SqlMediaApproval, SqlMediaListing } from '@mosetta/tenancy';
 import type { IContentDraftRecord, IMediaListedRow, IMediaSavedRecord, IResourceAuthorityChallenge, IResourceOwnership } from '@mosetta/tenancy';
-import { MediaAuthError, MediaIntegrityError, MediaRequestError } from './errors';
+import { MediaAuthError, MediaIntegrityError, MediaRequestError, MediaUnavailableError } from './errors';
 import { MediaResourceGate } from './mediaResourceGate';
 import { MediaValidator } from './mediaValidation';
 
@@ -66,7 +68,10 @@ export class MediaApproval {
     let interrupted = false;
     try {
       await this.release(plan);
-    } catch {
+    } catch (error) {
+      if (error instanceof MediaAuthError || (error instanceof IdentityError && (error.status === 401 || error.status === 403))) {
+        throw error;
+      }
       // fallback: reconcile against the primary ledger, never assume a failed request made no writes.
       interrupted = true;
     }
@@ -81,14 +86,32 @@ export class MediaApproval {
     return { ...pending(current), statuses, ...(error ? { error } : {}) };
   }
 
+  private async readDraftDocument(blobKey: string): Promise<unknown> {
+    if (!this.readBlob) return null;
+    try {
+      return await this.readBlob(blobKey);
+    } catch (error) {
+      if (!(error instanceof MediaUnavailableError)) throw error;
+      // fallback: allow pre-indexed media_blob_refs when no content blob provider is wired
+      return null;
+    }
+  }
+
   private async references(draft: IContentDraftRecord): Promise<IMediaResourceTarget[]> {
+    const document = await this.readDraftDocument(draft.blobKey);
+    if (document !== null && document !== undefined) {
+      try {
+        return mediaReferences(document);
+      } catch (error) {
+        throw new MediaRequestError('Draft contains malformed media references', {
+          parentError: Errors.toError(error),
+        });
+      }
+    }
     const indexed = await this.gate.database.prepare('SELECT refs_json FROM media_blob_refs WHERE project_id=? AND blob_key=?')
       .bind(this.gate.projectId, draft.blobKey).first<{ refs_json: string }>();
     if (indexed) return JSON.parse(indexed.refs_json) as IMediaResourceTarget[];
-    if (!this.readBlob) throw MediaAuthError.forbidden('Draft unavailable');
-    const document = await this.readBlob(draft.blobKey);
-    if (!document) throw MediaAuthError.forbidden('Draft unavailable');
-    return mediaReferences(document);
+    throw MediaAuthError.forbidden('Draft unavailable');
   }
 
   private async plan(input: Record<string, unknown>, reader: FixedCredentialStoreReadAuthority): Promise<IApprovalPlan> {

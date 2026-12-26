@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { z } from 'zod';
 import { createContentSchemas, HostContentMutations, MANIFEST_PATH, parseSiteManifest } from '../../content/src/content';
 import type { IContentMutationTarget, ISiteManifest, TContentMutationResult } from '../../content/src/content';
+import { PatternRouter } from '../../server/src/Router';
 import { RootContentController, RootContentExecutor } from '../../host-platform/src/authorities';
 import type { TContentPhysicalGate } from '../../host-platform/src/authorities';
 import { contentStoreBinding } from '../../host-platform/src/authorities';
@@ -553,5 +554,197 @@ describe('managed content commands', () => {
     expect(detached?.paletteOrigin).toBeUndefined();
     expect(await f.executor.fork({ target: created.target, source: {} })).toMatchObject({ ok: true });
     expect(await f.executor.managed('managedDetach', { target: created.target })).toEqual({ ok: false, code: 'CONFLICT' });
+  });
+});
+
+describe('PM-0142 frozen and cross-scope route hijacking defenses', () => {
+  it('blocks double slashes, percent-encoding, trailing slashes, optional query captures, and invalid route syntax across scopes', async () => {
+    const f = await fixture();
+    const adminScope = await f.registry.createScope(f.projectId, { title: 'Admin' });
+    const blogScope = await f.registry.createScope(f.projectId, { title: 'Blog' });
+    if (!adminScope.ok || !blogScope.ok) throw new Error('scope fixture');
+
+    // Owner publishes locked /workbench/{...rest}, locked /account, and /pricing in Admin scope
+    const wb = await f.create('workbench', page('/workbench/{...rest}'));
+    okay(await f.executor.publish({ target: wb.target, draftId: wb.draftId }));
+    f.db.prepare('UPDATE project_content_entities SET locked = 1 WHERE project_id = ? AND name = ?').run(f.projectId, 'workbench');
+
+    const acct = await f.create('account', page('/account'));
+    okay(await f.executor.publish({ target: acct.target, draftId: acct.draftId }));
+    f.db.prepare('UPDATE project_content_entities SET locked = 1 WHERE project_id = ? AND name = ?').run(f.projectId, 'account');
+
+    const pricing = okay(await f.executor.create({ kind: 'pages', name: 'pricing', scopeId: adminScope.scope.id, document: page('/pricing') }));
+    okay(await f.executor.publish({ target: pricing.target, draftId: pricing.draftId }));
+
+    // Scoped token with rights ONLY on Blog scope
+    const blogTokens = await new IdentitySessionManager(f.policy, f.keys, f.sessions).open({
+      personId: f.person.id,
+      kind: 'program',
+      label: 'BlogEditor',
+      grant: {
+        id: crypto.randomUUID(),
+        ceiling: [
+          { projectId: f.projectId, permission: 'content.create', scopeId: blogScope.scope.id },
+          { projectId: f.projectId, permission: 'content.edit', scopeId: blogScope.scope.id },
+          { projectId: f.projectId, permission: 'content.publish', scopeId: blogScope.scope.id },
+        ],
+      },
+    });
+    const blogExec = f.make(new FixedCredentialResourceAuthority(blogTokens.accessToken, f.verifier, f.current).authority);
+
+    // 1) Non-canonical & malformed patterns rejected at create before any blob PUT
+    f.store.calls.length = 0;
+    for (const [idx, badPattern] of [
+      '//workbench/pages',
+      '/%77orkbench/settings',
+      '/%2fworkbench/pages',
+      '/account/',
+      '//pricing',
+      '/%70ricing',
+      '/{a}/{a}',
+      '/{...a}/{...b}',
+      '/' + 'x'.repeat(513),
+    ].entries()) {
+      expect(
+        await blogExec.create({ kind: 'pages', name: `bad${idx}`, scopeId: blogScope.scope.id, document: page(badPattern) }),
+        badPattern,
+      ).toEqual({ ok: false, code: 'CONFLICT' });
+    }
+    expect(f.store.calls.filter((c) => c.method === 'put')).toEqual([]);
+
+    // 2) Optional query-capture hijack (/pricing?x={x}) and locked /workbench/pages blocked at publish
+    const hijackPricing = okay(await blogExec.create({ kind: 'pages', name: 'hijackPricing', scopeId: blogScope.scope.id, document: page('/pricing?x={x}') }));
+    expect(await blogExec.publish({ target: hijackPricing.target, draftId: hijackPricing.draftId })).toEqual({ ok: false, code: 'PUBLISH_VALIDATION' });
+
+    const hijackWb = okay(await blogExec.create({ kind: 'pages', name: 'hijackWb', scopeId: blogScope.scope.id, document: page('/workbench/pages') }));
+    expect(await blogExec.publish({ target: hijackWb.target, draftId: hijackWb.draftId })).toEqual({ ok: false, code: 'LOCKED' });
+
+    // 3) Defense-in-depth on legacy pre-existing drafts bypassing create schema
+    const seedLegacyDraft = async (name: string, rawPattern: string) => {
+      const made = okay(await blogExec.create({ kind: 'pages', name, scopeId: blogScope.scope.id, document: page('/safe-' + name) }));
+      const rawDoc = { ...page(rawPattern), seq: 1 };
+      const body = JSON.stringify(rawDoc);
+      const legacyKey = `blobs/${'e'.repeat(62)}${name.length.toString(16).padStart(2, '0')}.json`;
+      await f.store.put(legacyKey, body);
+      f.db.prepare('UPDATE project_content_drafts SET blob_key = ?, pattern = ? WHERE project_id = ? AND resource_id = ? AND draft_id = ?')
+        .run(legacyKey, rawPattern, f.projectId, made.target.resourceId, made.draftId);
+      return made;
+    };
+    for (const [name, rawPattern, expectedCode] of [
+      ['legWbSlash', '//workbench/pages', 'LOCKED'],
+      ['legWbPct', '/%77orkbench/settings', 'LOCKED'],
+      ['legAcctTrail', '/account/', 'LOCKED'],
+      ['legDupCap', '/{a}/{a}', 'PUBLISH_VALIDATION'],
+    ] as const) {
+      const legacy = await seedLegacyDraft(name, rawPattern);
+      expect(await blogExec.publish({ target: legacy.target, draftId: legacy.draftId }), rawPattern).toEqual({ ok: false, code: expectedCode });
+    }
+
+    // 4) Direct SqlContentManifest.publish() enforces canonical pattern, locked subtree, and optional query-capture collisions
+    const directBlob = `blobs/${'a'.repeat(64)}.json`;
+    const directSha = 'a'.repeat(64);
+    const directCheck = await (async () => {
+      const ent = (await f.manifests.readEntity(f.projectId, 'pages', 'hijackPricing'))!;
+      const challenge = {
+        ownership: ent.ownership,
+        intent: {
+          operationId: crypto.randomUUID(), projectId: f.projectId, resourceId: ent.ownership.resourceId,
+          incarnation: ent.ownership.incarnation, accessVersion: ent.ownership.accessVersion,
+          operation: 'publish' as const, payloadDigest: directSha, recovery: { payload: '{}' },
+        },
+      };
+      return { ent, check: f.root.authority.consume(await f.root.authority.prepare(challenge), challenge) };
+    })();
+    await expect(f.manifests.publish(directCheck.check, {
+      projectId: f.projectId, resourceId: directCheck.ent.ownership.resourceId,
+      incarnation: directCheck.ent.ownership.incarnation, accessVersion: directCheck.ent.ownership.accessVersion,
+      blobKey: directBlob, blobSha256: directSha, pattern: '//workbench/pages',
+      rootsEntry: { refs: [] }, generation: 'g-bad',
+    })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await f.manifests.publish(directCheck.check, {
+      projectId: f.projectId, resourceId: directCheck.ent.ownership.resourceId,
+      incarnation: directCheck.ent.ownership.incarnation, accessVersion: directCheck.ent.ownership.accessVersion,
+      blobKey: directBlob, blobSha256: directSha, pattern: '/workbench/pages',
+      rootsEntry: { refs: [] }, generation: 'g-locked',
+    })).toEqual({ ok: false, code: 'LOCKED' });
+    expect(await f.manifests.publish(directCheck.check, {
+      projectId: f.projectId, resourceId: directCheck.ent.ownership.resourceId,
+      incarnation: directCheck.ent.ownership.incarnation, accessVersion: directCheck.ent.ownership.accessVersion,
+      blobKey: directBlob, blobSha256: directSha, pattern: '/pricing?x={x}',
+      rootsEntry: { refs: [] }, generation: 'g-conflict',
+    })).toEqual({ ok: false, code: 'CONFLICT' });
+
+    // 5) PatternRouter resolves every protected and cross-scope route to its rightful owner
+    const manifest = f.store.json(MANIFEST_PATH) as ISiteManifest;
+    const router = new PatternRouter();
+    expect(router.resolve(manifest.routes, new URL('https://site.test/workbench/pages'))?.route.name).toBe('workbench');
+    expect(router.resolve(manifest.routes, new URL('https://site.test/workbench/settings'))?.route.name).toBe('workbench');
+    expect(router.resolve(manifest.routes, new URL('https://site.test/account'))?.route.name).toBe('account');
+    expect(router.resolve(manifest.routes, new URL('https://site.test/pricing'))?.route.name).toBe('pricing');
+  });
+});
+
+describe('PM-0147 dynamic transitive prefab privacy in site manifest', () => {
+  it('immediately marks already-published SSR pages and outer prefabs private when a nested prefab becomes private', async () => {
+    const f = await fixture();
+    const publicTile = '@acme/ui@1.0.0/text/component';
+    const privateTile = '@acme/auth@1.0.0/user/component';
+    const projectNamespace = (f.db.prepare('SELECT namespace FROM projects WHERE id = ?').get(f.projectId) as { namespace: string }).namespace;
+    f.db.prepare('INSERT INTO project_content_heads (project_id, revision, generation, config_json, synced_revision, updated_at_ms) VALUES (?, 0, \'\', ?, 0, 0) ON CONFLICT(project_id) DO UPDATE SET config_json = excluded.config_json')
+      .run(f.projectId, JSON.stringify({ namespace: projectNamespace }));
+    const source = await f.catalogue.source(f.projectId);
+    const executor = new RootContentExecutor({
+      database: f.sql,
+      authority: f.root.authority,
+      binding: { projectId: f.projectId, sourceKey: f.sourceKey, sourceGeneration: source.sourceGeneration, open: f.open },
+      schemas: createContentSchemas(z),
+      catalogue: {
+        descriptors: () => Promise.resolve([
+          { id: reference, reference: { namespace: 'project', name: 'Page', type: 'component', version: '1.0.0' } },
+          { id: publicTile, reference: { namespace: '@acme/ui', name: 'text', type: 'component', version: '1.0.0' } },
+          { id: privateTile, private: true, reference: { namespace: '@acme/auth', name: 'user', type: 'component', version: '1.0.0' } },
+        ]),
+      },
+    });
+
+    // 1) Publish public inner prefab, outer prefab embedding inner, and SSR page about embedding outer
+    const inner = okay(await executor.create({
+      kind: 'prefabs', name: 'innerNav', scopeId: 'common',
+      document: { root: { id: 'r', reference, children: [{ id: 't1', reference: publicTile, children: [] }] } },
+    }));
+    okay(await executor.publish({ target: inner.target, draftId: inner.draftId }));
+
+    const outer = okay(await executor.create({
+      kind: 'prefabs', name: 'pagePreset', scopeId: 'common',
+      document: { root: { id: 'r', reference, children: [{ id: 'p1', reference: `${projectNamespace}@live/innerNav/prefab`, children: [] }] } },
+    }));
+    okay(await executor.publish({ target: outer.target, draftId: outer.draftId }));
+
+    const about = okay(await executor.create({
+      kind: 'pages', name: 'about', scopeId: 'common',
+      document: {
+        ...page('/about'), ssr: true,
+        children: [{ id: 's1', reference: `${projectNamespace}@live/pagePreset/prefab`, children: [] }],
+      },
+    }));
+    okay(await executor.publish({ target: about.target, draftId: about.draftId }));
+
+    const beforeManifest = f.store.json(MANIFEST_PATH) as ISiteManifest;
+    expect(beforeManifest.routes.find((r) => r.name === 'about')?.private).toBeUndefined();
+    expect(beforeManifest.roots.pages.about?.private).toBeUndefined();
+
+    // 2) Update ONLY innerNav to include a private: true tile and republish innerNav (without republishing pagePreset or about)
+    const forked = okay(await executor.fork({ target: inner.target, source: { revision: 1 } }));
+    okay(await executor.save({
+      target: inner.target, draftId: forked.draftId,
+      document: { seq: 2, root: { id: 'r', reference, children: [{ id: 'u1', reference: privateTile, children: [] }] } },
+    }));
+    okay(await executor.publish({ target: inner.target, draftId: forked.draftId }));
+
+    const afterManifest = f.store.json(MANIFEST_PATH) as ISiteManifest;
+    expect(afterManifest.roots.prefabs.innerNav?.private).toBe(true);
+    expect(afterManifest.roots.prefabs.pagePreset?.private).toBe(true);
+    expect(afterManifest.roots.pages.about?.private).toBe(true);
+    expect(afterManifest.routes.find((r) => r.name === 'about')?.private).toBe(true);
   });
 });

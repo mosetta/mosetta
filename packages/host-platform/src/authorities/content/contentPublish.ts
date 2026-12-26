@@ -2,8 +2,9 @@ import { ContentError, contentBlobOf, draftTitleOf, endpointIssues, endpointSpec
 import type { TContentKind, IContentMutationTarget, IPageDoc, IPrefabDoc, TContentMutationResult } from '@mosetta/content';
 import { resolveDocumentMediaRefs, SqlMediaLibrary } from '@mosetta/tenancy';
 import { PageEditEngine } from '@mosetta/content/pageEdits';
-import { privateTileIdsOf, rootsEntryOf, variantTilesOf } from '@mosetta/content/roots';
+import { isEntryTransitivelyPrivate, privateTileIdsOf, rootsEntryOf, variantTilesOf } from '@mosetta/content/roots';
 import type { IRootsEntryOptions } from '@mosetta/content/roots';
+import { routePatternIssue } from '@mosetta/core/internal';
 import { AccessPassPolicy, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
@@ -203,7 +204,7 @@ async function privatePrefabsForRefs(
   if (!refs.some((ref) => ref.includes('/prefab'))) return undefined;
   const manifest = await host.manifests.buildManifest(projectId);
   const flagged = Object.entries(manifest.roots.prefabs)
-    .filter(([, entry]) => entry.private === true)
+    .filter(([, entry]) => isEntryTransitivelyPrivate(entry, manifest.roots.prefabs, { namespace: manifest.config.namespace }))
     .map(([prefabName]) => prefabName);
   return flagged.length ? new Set(flagged) : undefined;
 }
@@ -232,12 +233,15 @@ async function validatePublishedDocument(
   const fromDrafts = (published as IPageDoc).previewOverride;
   if (fromDrafts) issues.push(`this page shows blocks from drafts (${fromDrafts}) — release them, then take the released version in each block's version menu`);
   let livePattern: string | null = null;
-  let privatePrefabs: Set<string> | undefined;
+  const privatePrefabs = address ? undefined : await privatePrefabsForRefs(host, projectId, refs);
   if (kind === 'pages') {
     const pattern = (published as { pattern?: unknown }).pattern;
     livePattern = typeof pattern === 'string' ? pattern : null;
+    if (livePattern !== null) {
+      const patternIssue = routePatternIssue(livePattern);
+      if (patternIssue && !issues.some((one) => one.startsWith('pattern:'))) issues.push(`pattern: ${patternIssue}`);
+    }
     issues.push(...await host.pagePublishIssues({ projectId, name, livePattern, refs }));
-    privatePrefabs = await privatePrefabsForRefs(host, projectId, refs);
   }
   if (issues.length > 0) throw new PublishValidationError(issues);
   return { livePattern, rootsOptions: { ...tileOptions, privatePrefabs } };

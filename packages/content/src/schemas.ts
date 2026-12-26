@@ -1,4 +1,5 @@
 // Zod schema FACTORIES. Zod is injected (the isolate glue carries zod, monoliths stay lean).
+import { routePatternIssue } from '@mosetta/core/internal';
 import type { z as Z } from 'zod';
 import {
   CANONICAL_REFERENCE_RE,
@@ -102,7 +103,10 @@ export function createContentSchemas(z: typeof Z): TContentSchemas {
   const pageBody = z.object({
     id: z.string().min(1),
     reference: canonicalReference,
-    pattern: z.string().regex(/^\//, 'route pattern must start with /'),
+    pattern: z.string().superRefine((value, ctx) => {
+      const issue = routePatternIssue(value);
+      if (issue) ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue });
+    }),
     endpoint: endpoint.optional(),
     meta: createPageMetaSchema(z).optional(),
     fallback: canonicalReference.optional(),

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { AppError } from '../src/core';
-import { compareSpecificity, matchPattern, parsePattern, RoutePatternError, splitPath } from '../src/internal';
+import {
+  compareSpecificity,
+  matchPattern,
+  MAX_ROUTE_PATTERN_LENGTH,
+  parsePattern,
+  routeCollisionKey,
+  RoutePatternError,
+  routePatternIssue,
+  routePatternsConflict,
+  splitPath,
+} from '../src/internal';
 
 describe('route patterns', () => {
   it('parses and matches literal, param, rest, and query segments', () => {
@@ -43,5 +53,47 @@ describe('route patterns', () => {
     const param = parsePattern('/blog/{slug}');
     const rest = parsePattern('/{...all}');
     expect([rest, param, exact].sort(compareSpecificity)).toEqual([exact, param, rest]);
+  });
+
+  it('validates canonical route patterns and rejects non-canonical or malformed forms', () => {
+    for (const valid of ['/', '/pricing', '/blog/{slug}', '/workbench/{...rest}', '/search?q={query}', '/promo/{id}?kind=vip&ref={r}', '/блог/статья']) {
+      expect(routePatternIssue(valid), valid).toBeNull();
+    }
+    const invalid = [
+      'pricing',
+      '//workbench/pages',
+      '/a//b',
+      '/account/',
+      '/workbench/',
+      '/%77orkbench/settings',
+      '/%2fworkbench/pages',
+      '/a/%zz',
+      '/./workbench',
+      '/foo/../workbench',
+      '/pricing?',
+      '/a b',
+      '/a\\b',
+      '/a#frag',
+      '/a\u0000b',
+      '/{a}/{a}',
+      '/{...a}/{...b}',
+      '/{a}?x={a}',
+      '/' + 'a'.repeat(MAX_ROUTE_PATTERN_LENGTH),
+    ];
+    for (const bad of invalid) {
+      expect(routePatternIssue(bad), bad).not.toBeNull();
+    }
+  });
+
+  it('detects collisions across normalized paths, param renames, and optional query captures', () => {
+    expect(routePatternsConflict('/pricing', '/pricing?x={x}')).toBe(true);
+    expect(routePatternsConflict('/pricing', '//pricing')).toBe(true);
+    expect(routePatternsConflict('/pricing', '/pricing/')).toBe(true);
+    expect(routePatternsConflict('/pricing', '/%70ricing')).toBe(true);
+    expect(routePatternsConflict('/pricing?a={a}', '/pricing?b={b}')).toBe(true);
+    expect(routePatternsConflict('/blog/{slug}', '/blog/{id}?tab={t}')).toBe(true);
+    expect(routePatternsConflict('/promo/{id}?a=1&b=2', '/promo/{slug}?b=2&a=1&x={x}')).toBe(true);
+    expect(routeCollisionKey('/promo/{id}')).not.toBe(routeCollisionKey('/promo/{id}?kind=vip'));
+    expect(routePatternsConflict('/promo/{id}', '/promo/{id}?kind=vip')).toBe(false);
   });
 });
