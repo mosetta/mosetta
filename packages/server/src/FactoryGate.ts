@@ -19,6 +19,7 @@ import type { IFactoryTelemetry } from './factory/gateTelemetry';
 import { LineRunner } from './factory/lineRunner';
 import type { TRequestExecution } from './factory/requestExecution';
 import { ARTIFACT_LRU, PROVIDER_HEADER, StoreResolver, outward, shortTag, text, withSlash } from './factory/shared';
+import { buildRequestGrants } from './factory/shared';
 import type { IGrants, TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './factory/shared';
 import { recordVariantExposure, variantAttrs, withPageVariants } from './factory/variantGate';
 import type { IVariantVisit } from './factory/variantGate';
@@ -119,18 +120,13 @@ export class FactoryGate {
       const [g, asked, view, assets] = grantArgs;
       return createStoreCapability(storeGrantFor(g, asked, view, assets), this.fetchImpl);
     };
-    const grants: IGrants = {
-      viewKey: grant?.viewKey ?? null,
-      store: grant ?? defaultStoreGrant,
-      secrets: secrets ?? null,
-      database: database ?? null,
-      telemetry: createTelemetryGrant(telemetry),
+    const grants = buildRequestGrants({
+      defaultStoreGrant,
+      defaultActions: this.actionGrants,
+      telemetryGrant: createTelemetryGrant(telemetry),
       onWorkerDecision: telemetry?.onWorkerDecision,
-      actions: actionGrants ?? this.actionGrants,
-      actionsKey: actionGrants ? actionGrants.map((g) => g.name).sort().join(',') : null,
-      outbound: outbound ?? null,
-      callerOutbound: null,
-    };
+      env, grant, secrets, actionGrants, outbound, database,
+    });
     const visit: IVariantVisit = { env };
     const rawAnswer = await this.serve({
       visit, request, grants, timing, waitUntil: waitUntil ?? ((work) => void work), execution, telemetry,

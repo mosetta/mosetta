@@ -86,7 +86,7 @@ async function describeProject<C extends IHostConfig>(request: Request, config: 
   return new Response(JSON.stringify({
     host: url.host,
     publicOrigin: config.publicOrigin,
-    workbench: config.editPages[0] ?? '/workbench',
+    workbench: config.editPages?.[0] ?? null,
     pages: summary.pages,
     signedIn: session ? { id: session.sub, via: session.via, login: session.login } : null,
     editor: session ? isMember(config, session.sub) : false,

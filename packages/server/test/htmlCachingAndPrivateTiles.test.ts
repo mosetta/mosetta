@@ -353,7 +353,8 @@ describe('PM-0085 HTML caching, public SSR stripping, private tiles, and ETag/30
     expect(isPrivateSiteRoute({ ...base, request: new Request('https://demo.test/'), url: new URL('https://demo.test/') })).toBe(false);
     expect(isPrivateSiteRoute({ ...base, request: new Request('https://demo.test/ru/account'), url: new URL('https://demo.test/ru/account') })).toBe(true);
     expect(isPrivateSiteRoute({ ...base, request: new Request('https://demo.test/profile'), url: new URL('https://demo.test/profile') })).toBe(true);
-    expect(isPrivateSiteRoute({ ...base, request: new Request('https://demo.test/workbench/pages'), url: new URL('https://demo.test/workbench/pages') })).toBe(true);
+    // PM-0135: no path hardcode for /workbench; privacy comes solely from private: true tiles/routes or preview/host headers.
+    expect(isPrivateSiteRoute({ ...base, request: new Request('https://demo.test/workbench/pages'), url: new URL('https://demo.test/workbench/pages') })).toBe(false);
     expect(isPrivateSiteRoute({ ...base, preview: true, request: new Request('https://demo.test/'), url: new URL('https://demo.test/') })).toBe(true);
     expect(isPrivateSiteRoute({
       ...base,

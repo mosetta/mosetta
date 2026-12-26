@@ -1,12 +1,14 @@
 import type { TPageVariants } from '@mosetta/runtime/variants';
 import type { ILanguages } from '@mosetta/content/i18n';
-import type { IDisabledExtension, TExtensionSlotMap } from '@mosetta/core/internal';
+import type { IDisabledExtension, TExtensionSlotMap, TRedirectStatus } from '@mosetta/core/internal';
 import type { ITelemetryEvent } from '@mosetta/telemetry-core';
 import type { TOverrides } from '../previewOverride';
 import type { fullGraphOf, IBrowserBoot, TTileDescriptors } from '../scriptEntries';
 import type { IHeadTag } from '../seo';
-import type { IBlueprint } from '../types';
+import type { IBlueprint, IPrivateCaller, IRedirectPolicyEnv } from '../types';
 import type { IHeadEntry } from './headChannel';
+
+export type { IPrivateCaller, IRedirectPolicyEnv };
 
 /**
  * What a binding hands the engine: runtime-substituted namespaces and a shell stream renderer.
@@ -17,9 +19,19 @@ export interface ISsrBinding {
 }
 
 /** The page envelope stamped into `#pageContent` and handed to the server-rendered root. */
-export type TMosaicEnvelope = IBlueprint & { hostBase: string; ssrRendered: boolean; readonly variants?: TPageVariants; readonly extensions?: TExtensionSlotMap };
+export type TMosaicEnvelope = IBlueprint & {
+  hostBase: string;
+  ssrRendered: boolean;
+  readonly variants?: TPageVariants;
+  readonly extensions?: TExtensionSlotMap;
+  readonly redirectPolicy?: {
+    readonly canonicalOrigin?: string | null;
+    readonly authOrigin?: string | null;
+    readonly allowedOrigins?: readonly string[];
+  };
+};
 
-/** The per-request head channel carried on the root's props. */
+/** The per-request head and HTTP response channel carried on the root's props. */
 export interface IShellChannel {
   readonly holder?: ILinkedClosure['holder'];
   addToHead(...args: [key: string, tag: string, attributes: Record<string, string>, html?: string]): void;
@@ -27,6 +39,11 @@ export interface IShellChannel {
   completeAction(): void;
   shipSettings(nodeId: string, settings: Record<string, unknown>): void;
   readonly requestOrigin: string;
+  redirect(location: string, status?: TRedirectStatus): void;
+  setStatus(status: number): void;
+  readonly canonicalOrigin?: string | null;
+  readonly authConfigured?: boolean;
+  readonly caller?: IPrivateCaller | null;
 }
 
 export interface IShellRequest {
@@ -64,6 +81,8 @@ export interface ISiteLineEnv {
   readonly COMPOSED?: readonly string[];
   readonly SITE_ENGINE?: string;
   readonly TELEMETRY?: { emit(events: readonly ITelemetryEvent[]): Promise<void> | void } | null;
+  readonly REDIRECT_POLICY?: IRedirectPolicyEnv | null;
+  readonly PRIVATE_CALLER?: IPrivateCaller | null;
 }
 
 export interface IRootRenderer {
@@ -101,4 +120,5 @@ export interface IShellOptions {
   readonly seo?: readonly IHeadTag[];
   readonly boot: IBrowserBoot;
   readonly app: { Component: unknown } | null;
+  readonly env?: ISiteLineEnv;
 }

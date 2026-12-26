@@ -1,6 +1,7 @@
 // HeadChannel: the per-request head-writing channel of an ssr render — a keyed tag
-// collector plus the pending-actions counter whose STABILIZED zero tells HeadTags (a Suspense
-// boundary inside <head>) that the body settled and the collected tags may ship.
+// collector, HTTP response control (first-write-wins redirect with immediate abort, status code),
+// and the pending-actions counter whose STABILIZED zero tells HeadTags (a Suspense boundary
+// inside <head>) that the body settled and the collected tags may ship.
 //
 // The zero rules — without them the scheme races:
 // - completeAction() must be called from the RETRY RENDER that consumed the resolved data
@@ -13,6 +14,8 @@
 // - a page with no actions: the check is armed on first use (HeadTags suspending / render
 //   start) — the body renders synchronously, nothing increments, the same stable zero resolves
 //   on the next macrotask. Nothing hangs, nothing resolves early.
+import { RedirectPolicy } from '@mosetta/core/internal';
+import type { IRedirectPolicyContext, TRedirectStatus } from '@mosetta/core/internal';
 
 export interface IHeadEntry {
   readonly tag: string;
@@ -21,8 +24,25 @@ export interface IHeadEntry {
   readonly html?: string;
 }
 
+export interface IRedirectTarget {
+  readonly location: string;
+  readonly status: TRedirectStatus;
+}
+
+export interface IHeadChannelOptions {
+  readonly redirectContext?: IRedirectPolicyContext;
+  readonly onRedirect?: (target: IRedirectTarget) => void;
+  readonly onRedirectBlocked?: (location: string, reason: string) => void;
+}
+
+function isValidHttpStatus(status: unknown): status is number {
+  return typeof status === 'number' && Number.isInteger(status) && status >= 200 && status <= 599 && (status < 300 || status >= 400);
+}
+
 export class HeadChannel {
   private readonly tags = new Map<string, IHeadEntry>();
+
+  private readonly shippedSettings = new Map<string, Record<string, unknown>>();
 
   private pending = 0;
 
@@ -35,16 +55,25 @@ export class HeadChannel {
   private resolveSettled!: () => void;
 
   private readonly settledPromise = new Promise<void>((r) => {
-    this.resolveSettled = r; 
+    this.resolveSettled = r;
   });
 
-  /** true once the counter's zero survived stabilization (or the guard force-resolved) */
+  /** true once the counter's zero survived stabilization (or the guard/redirect settled it) */
   settled = false;
 
   /** true when the guard timeout force-resolved a hung render — the caller aborts the stream */
   forced = false;
 
-  constructor(private readonly timeoutMs: number) {}
+  /** first-write-wins redirect target recorded during SSR; null when no redirect occurred */
+  redirectTarget: IRedirectTarget | null = null;
+
+  /** HTTP status code set via `setStatus()` during SSR (default 200 when null) */
+  statusCode: number | null = null;
+
+  constructor(
+    private readonly timeoutMs: number,
+    private readonly options: IHeadChannelOptions = {},
+  ) {}
 
   /** key = tag identity: dedup, last write wins */
   addToHead(...args: [key: string, tag: string, attributes: Record<string, string>, html?: string]): void {
@@ -56,8 +85,6 @@ export class HeadChannel {
     return [...this.tags.entries()];
   }
 
-  private readonly shippedSettings = new Map<string, Record<string, unknown>>();
-
   /** a node's settings as they ship in the envelope — keyed by node id, last write wins */
   shipSettings(nodeId: string, settings: Record<string, unknown>): void {
     this.shippedSettings.set(nodeId, settings);
@@ -65,6 +92,33 @@ export class HeadChannel {
 
   shipped(): ReadonlyMap<string, Record<string, unknown>> {
     return this.shippedSettings;
+  }
+
+  /**
+   * Records an SSR redirect (first-write-wins), validates `location` against the redirect policy,
+   * settles the head immediately (without marking `forced`), and fires `onRedirect` so the caller
+   * can abort pending Suspense / server-action work immediately.
+   */
+  redirect(location: string, status?: TRedirectStatus): void {
+    if (this.redirectTarget !== null) return;
+    if (this.options.redirectContext) {
+      const decision = RedirectPolicy.evaluate(location, this.options.redirectContext);
+      if (!decision.allowed) {
+        this.options.onRedirectBlocked?.(String(location), decision.reason);
+        return;
+      }
+      location = decision.location;
+    }
+    const target: IRedirectTarget = { location, status: RedirectPolicy.normalizeStatus(status) };
+    this.redirectTarget = target;
+    if (!this.settled) this.settle();
+    this.options.onRedirect?.(target);
+  }
+
+  /** Sets the SSR HTML response status code (e.g. `404`, `403`, `410`). */
+  setStatus(status: number): void {
+    if (!isValidHttpStatus(status)) return;
+    this.statusCode = status;
   }
 
   /** an action started during render — the settle signal now waits for it */

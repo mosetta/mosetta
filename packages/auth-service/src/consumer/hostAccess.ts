@@ -114,7 +114,11 @@ export class IdentityHostAccess implements IHostIdentity {
     }
     // A disconnected editor cannot link to the host's read-only recovery form.
     // Allow address-bar navigation only. Callbacks and writes still require firstParty().
-    if (url.pathname === RECOVERY_PATH && request.method === 'GET' && request.headers.get('sec-fetch-site') === 'none') return true;
+    if (url.pathname.startsWith('/__mosetta__/')) {
+      return url.pathname === RECOVERY_PATH && request.method === 'GET' && request.headers.get('sec-fetch-site') === 'none';
+    }
+    if (url.pathname.startsWith('/api/')) return false;
+    if (!this.editPages.length) return true;
     const path = pagePath(url.pathname);
     return this.editPages.some((page) => path === page || path.startsWith((page === '/' ? '' : page) + '/'));
   }

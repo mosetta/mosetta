@@ -1,4 +1,4 @@
-import { asDisabledDistributions, asRetiredPaletteVersions } from '../model';
+import { asAllowedRedirectOrigins, asDisabledDistributions, asRetiredPaletteVersions } from '../model';
 import { externalCatalogPinOf } from '../externalTileHosts';
 import type { IExternalTileHostRecord } from '../externalTileHosts';
 import { MCP_OVERRIDES_SQL, readProjectMcpOverrides } from '../mcpOverrides';
@@ -38,6 +38,7 @@ export interface IProjectRow {
   namespace: string | null;
   disabled_distributions: string | null;
   retired_palette_versions?: string | null;
+  allowed_redirect_origins?: string | null;
 }
 
 interface IProjectLookupRow extends IProjectRow {
@@ -76,7 +77,7 @@ export interface IPaletteRow {
 
 export const USER_COLUMNS = 'id, via, login, project_limit, created_at';
 
-export const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.ready, EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id=p.id) AS retired, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace, p.disabled_distributions, p.retired_palette_versions';
+export const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.ready, EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id=p.id) AS retired, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace, p.disabled_distributions, p.retired_palette_versions, p.allowed_redirect_origins';
 
 export const EXTERNAL_HOSTS_SQL = '(SELECT json_group_array(json_object(\'id\', e.id, \'projectId\', e.project_id, \'url\', e.url, \'label\', e.label, \'allowServerActions\', e.allow_server_actions, \'enabled\', e.enabled, \'createdAt\', e.created_at, \'pin\', json(e.pin_json))) FROM project_external_tile_hosts e WHERE e.project_id = p.id) AS external_tile_hosts_json';
 
@@ -140,6 +141,18 @@ export class SqlRegistryMappers {
     }
   }
 
+  /** Parses the stored JSON list of allowed redirect origins; unreadable data falls back to empty. */
+  static allowedRedirectOriginsOf(text: string | null | undefined): string[] {
+    if (!text) return [];
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      return Array.isArray(parsed) ? asAllowedRedirectOrigins(parsed) ?? [] : [];
+    } catch {
+      // fallback: corrupted allowed_redirect_origins JSON is treated as empty allowlist (fail-closed)
+      return [];
+    }
+  }
+
   static projectOf(row: IProjectRow): IProjectRecord {
     return {
       id: row.id,
@@ -154,6 +167,7 @@ export class SqlRegistryMappers {
       publicOrigin: row.public_origin ?? null,
       disabledDistributions: SqlRegistryMappers.disabledOf(row.disabled_distributions),
       retiredPaletteVersions: SqlRegistryMappers.retiredPaletteVersionsOf(row.retired_palette_versions),
+      allowedRedirectOrigins: SqlRegistryMappers.allowedRedirectOriginsOf(row.allowed_redirect_origins),
     };
   }
 

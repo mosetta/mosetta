@@ -123,10 +123,12 @@ describe('reconcileRegistrySchema (0045..0048 pre-squash catchup)', () => {
     const paletteExtensions = REGISTRY_MIGRATIONS.find(({ name }) => name === '0016_palette_extensions')!;
     const retiredPaletteVersions = REGISTRY_MIGRATIONS.find(({ name }) => name === '0020_retired_palette_versions')!;
     const mcpOverrides = REGISTRY_MIGRATIONS.find(({ name }) => name === '0023_project_mcp_overrides')!;
+    const allowedRedirectOrigins = REGISTRY_MIGRATIONS.find(({ name }) => name === '0024_allowed_redirect_origins')!;
     db.exec(palettePolicy.sql);
     db.exec(paletteExtensions.sql);
     db.exec(retiredPaletteVersions.sql);
     db.exec(mcpOverrides.sql);
+    db.exec(allowedRedirectOrigins.sql);
     // Verify SqlRegistry queries touching 0045..0048 tables/columns work end-to-end.
     const registry = new SqlRegistry(d1Like(db));
     const project = await registry.byId('proj_1');

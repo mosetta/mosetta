@@ -5,7 +5,7 @@ import type { ISiteCode } from '@mosetta/server-action/core';
 import { DISABLED_DISTRIBUTIONS_HEADER, DISABLED_EXTENSIONS_HEADER, encodeDisabledExtensions, PRIVATE_PAGE_HEADER, RETIRED_VERSIONS_HEADER } from '@mosetta/server/factoryGate';
 import { PREVIEW_OVERRIDE_HEADER } from '@mosetta/server/previewOverride';
 import { PUBLIC_ORIGIN_HEADER, SITE_ICON_HEADER } from '@mosetta/server/seo';
-import type { IResponseCache } from '@mosetta/server/types';
+import type { IRenderEnv, IResponseCache } from '@mosetta/server/types';
 import { disabledAtPath } from '../palettes/installedServices';
 import { MOSETTA_ICON } from './siteIcon';
 import { crossOrigin, isEditingSurface, withProjectIdentity } from './gateKeeper';
@@ -206,4 +206,25 @@ export async function visitorBounds(request: Request, config: IHostConfig): Prom
   if (request.method === 'GET' || request.method === 'HEAD') return request;
   const body = await boundedBody(request, VISITOR_BODY_MAX);
   return body ? new Request(request, { body }) : tooLarge();
+}
+
+/** Builds trusted per-request `IRenderEnv` with redirect allowlist and lazy private SSR identity. */
+export function renderEnvOf(config: IHostConfig): IRenderEnv {
+  return {
+    VARIANT_SECRET: config.sessionSecret ?? undefined,
+    variantSubject: async () => (await config.identity?.caller())?.person.id,
+    redirectPolicy: {
+      canonicalOrigin: config.canonicalOrigin ?? config.publicOrigin ?? null,
+      authOrigin: config.authOrigin ?? null,
+      allowedOrigins: config.allowedRedirectOrigins ?? [],
+      authConfigured: Boolean(config.identity),
+    },
+    privateIdentity: config.identity
+      ? async () => {
+        const caller = await config.identity!.caller();
+        if (!caller) return null;
+        return { id: caller.person.id, via: caller.person.via, login: caller.person.login, may: caller.current.may };
+      }
+      : undefined,
+  };
 }

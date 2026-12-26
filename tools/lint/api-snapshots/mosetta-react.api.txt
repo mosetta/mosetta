@@ -1,5 +1,5 @@
 // Author SDK API Snapshot — @mosetta/react
-// Frozen public surface (41 public exports; 0 @internal excluded)
+// Frozen public surface (44 public exports; 0 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export declare function defineComponentSide<TSettings>(module: IComponentSide<TSettings>): IComponentSide<TSettings>;
 export declare function defineFallbackSide<TSettings>(module: IFallbackSide<TSettings>): IFallbackSide<TSettings>;
@@ -31,6 +31,10 @@ export interface IFallbackSide<TSettings> extends IComponentSide<TSettings> {}
 export interface IHrefOptions {
   readonly lang?: string | undefined;
   readonly query?: Readonly<Record<string, string | null>> | undefined;
+}
+export interface IHttpResponseControl {
+  redirect(location: string, status?: TRedirectStatus): void;
+  setStatus(status: number): void;
 }
 export interface ILinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
   readonly href: string;
@@ -69,6 +73,7 @@ export interface IThemeState {
 export declare const Link: React.ForwardRefExoticComponent<ILinkProps & React.RefAttributes<HTMLAnchorElement>>;
 export declare const PALETTE_PREVIEW: "palette";
 export type TPreviewType = 'fullApp' | 'palette';
+export type TRedirectStatus = 301 | 302 | 303 | 307 | 308;
 export declare function useAddToHead(): IHeadWriter["addToHead"];
 export declare function useChildren(place: IChildrenSlot): ReactNode[];
 export declare function useComponent(): { reference: ITileReference; };
@@ -79,6 +84,7 @@ export declare function useError(): Error | undefined;
 export declare function useExtensionContext<T = unknown>(): T | undefined;
 export declare function useHref(target?: string, options?: IHrefOptions): string;
 export declare function useHrefBuilder(): (target?: string, options?: IHrefOptions) => string;
+export declare function useHttpResponse(): IHttpResponseControl;
 export declare function useIsCurrent(target: string, options?: { under?: boolean; }): boolean;
 export declare function useIsPreviewMode(): boolean;
 export declare function useLanguages(): { readonly current: string; readonly all: readonly string[]; };

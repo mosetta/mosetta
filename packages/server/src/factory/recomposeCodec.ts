@@ -19,6 +19,7 @@ import {
   isLiveSite,
   isSiteIsolate,
   secretsEnv,
+  sitePolicyEnv,
   telemetryEnv,
   toBase64,
 } from './shared';
@@ -185,6 +186,7 @@ export function buildInvocationBindings(options: {
     [PERSONAL_MEMORY_BINDING]: view === 'action' ? grants.personal ?? null : null,
     [PLATFORM_BINDING]: view === 'action' ? grants.platform ?? null : null,
     [CODE_IO_BINDING]: view === 'action' ? grants.code ?? null : null,
+    ...sitePolicyEnv(iso, grants),
     ...(actionTarget ? { [ACTION_TARGET_BINDING]: actionTarget } : {}),
   };
 }

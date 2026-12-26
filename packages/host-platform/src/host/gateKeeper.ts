@@ -32,7 +32,7 @@ const underPage = (path: string, page: string): boolean => path === page || path
 
 export function isEditingSurface(url: URL, config: Pick<IHostConfig, 'editPages'>): boolean {
   const path = pagePath(url.pathname);
-  return config.editPages.some((page) => underPage(path, pagePath(page))) || url.pathname.startsWith(ACTIONS_PREFIX);
+  return (config.editPages ?? []).some((page) => underPage(path, pagePath(page))) || url.pathname.startsWith(ACTIONS_PREFIX);
 }
 
 /** True when Origin or Sec-Fetch-Site indicates a cross-origin browser request. */
@@ -103,8 +103,8 @@ async function keyOfLink(
  * A link with a view key traded for cookies of this host — a preview's, a look's — and the way back
  * to the address without the key. The key must show exactly what the link asks for; a key for
  * another view, another host, or one expired is refused, said why. Null — no key here, an action
- * path, or an editing surface (`/workbench/*`) requested by anyone other than an already signed-in
- * editor of this site (a shared link never opens the workbench for visitors).
+ * path, or an explicitly configured editing surface requested by anyone other than an already
+ * signed-in editor of this site (a shared link never opens an editing surface for visitors).
  */
 async function ensurePreviewLinkOpenable(
   held: { readonly key: string; readonly previewToken: string },
@@ -125,7 +125,7 @@ async function ensurePreviewLinkOpenable(
 async function mayTradeOnPath(url: URL, config: Pick<IHostConfig, 'editPages' | 'identity'>): Promise<boolean> {
   if (url.pathname.startsWith(ACTIONS_PREFIX)) return false;
   const path = pagePath(url.pathname);
-  if (!config.editPages.some((page) => underPage(path, pagePath(page)))) return true;
+  if (!(config.editPages ?? []).some((page) => underPage(path, pagePath(page)))) return true;
   const caller = await config.identity?.caller() ?? null;
   return Boolean(caller?.current.may.length);
 }

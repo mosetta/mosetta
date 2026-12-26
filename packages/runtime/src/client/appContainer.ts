@@ -17,6 +17,13 @@ import {
 } from './tokens';
 import type { TPreviewType } from './tokens';
 import { DomHeadWriter, HEAD_WRITER_TOKEN, IHeadWriter, ISsrRenderChannel } from './headWriter';
+import {
+  BrowserHttpResponseControl,
+  HTTP_RESPONSE_TOKEN,
+  NullHttpResponseControl,
+  SsrHttpResponseControl,
+} from './httpResponse';
+import type { IBrowserHttpResponsePolicy, IHttpResponseControl } from './httpResponse';
 import { browserRouterHost, ClientRouter, InertRouter, IRouter, ROUTER_TOKEN } from './router';
 
 // The browser bootstrap publishes its holder here. SSR passes a request-local holder
@@ -95,6 +102,22 @@ export interface ICreateAppContainerOptions {
   headWriter?: IHeadWriter;
 }
 
+function readRedirectPolicy(moduleTreeNode: IBlueprintNode): IBrowserHttpResponsePolicy {
+  const policy = (moduleTreeNode as { redirectPolicy?: IBrowserHttpResponsePolicy }).redirectPolicy;
+  return policy && typeof policy === 'object' ? policy : {};
+}
+
+function createHttpResponseControl(options: {
+  readonly ssrChannel?: ISsrRenderChannel;
+  readonly isPreview: boolean;
+  readonly router: IRouter;
+  readonly moduleTreeNode: IBlueprintNode;
+}): IHttpResponseControl {
+  if (options.ssrChannel) return new SsrHttpResponseControl(options.ssrChannel);
+  if (options.isPreview) return new NullHttpResponseControl();
+  return new BrowserHttpResponseControl(options.router, readRedirectPolicy(options.moduleTreeNode));
+}
+
 /**
  * Build the base DI container every app root needs (modules holder, page manager, head writer,
  * router, previewness, and telemetry). Must stay pure for React StrictMode double initialization.
@@ -109,11 +132,19 @@ export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, par
   di.registerValueOfToken(REF_VIEWS_TOKEN, new MemoryRefViews());
 
   const realmPreview = isRealmPreview();
-  di.registerValueOfToken(PREVIEW_TYPE_TOKEN, resolvePreviewType(preview, realmPreview));
+  const previewType = resolvePreviewType(preview, realmPreview);
+  di.registerValueOfToken(PREVIEW_TYPE_TOKEN, previewType);
   if (preview?.services?.length) di.registerServices(...preview.services);
 
   const ownBoot = typeof window !== 'undefined' && !ssrChannel && !parentDi && !preview && !realmPreview;
-  di.registerValueOfToken(ROUTER_TOKEN, createRouterForContainer(di, ownBoot));
+  const router = createRouterForContainer(di, ownBoot);
+  di.registerValueOfToken(ROUTER_TOKEN, router);
+  di.registerValueOfToken(HTTP_RESPONSE_TOKEN, createHttpResponseControl({
+    ssrChannel,
+    isPreview: previewType !== null,
+    router,
+    moduleTreeNode,
+  }));
   di.registerValueOfToken(TELEMETRY_TOKEN, resolveTelemetryHandle(moduleTreeNode, ownBoot));
   return di;
 }

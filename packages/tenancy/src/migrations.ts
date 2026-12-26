@@ -293,4 +293,7 @@ CREATE INDEX project_io_catalogue_pending ON project_io_catalogues (brand, opera
   WHERE state <> 'completed';
 ` },
   { name: '0023_project_mcp_overrides', sql: PROJECT_MCP_OVERRIDES_SQL },
+  { name: '0024_allowed_redirect_origins', sql: `-- Project-level allowlist of external HTTPS redirect origins (exact origins and https://*.domain wildcards).
+ALTER TABLE projects ADD COLUMN allowed_redirect_origins TEXT;
+` },
 ];

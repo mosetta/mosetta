@@ -91,6 +91,11 @@ export type {
   TDnsVerifyResult,
 } from './platform/projectDomainsHttp';
 export {
+  REDIRECT_ORIGINS_PATH,
+  handleProjectRedirectOrigins,
+} from './platform/projectRedirectOriginsHttp';
+export type { IProjectRedirectOriginsHere } from './platform/projectRedirectOriginsHttp';
+export {
   SITE_EXPORT_PATH,
   SITE_IMPORT_MAX_BYTES,
   SITE_IMPORT_PATH,

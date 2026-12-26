@@ -10,7 +10,7 @@ import type { IRootSourceAdmission } from '../bridges/sourcePolicyPort';
 import { callerOutboundRequest } from '../host/callerOutbound';
 import type { ICallerOutboundProps } from '../host/callerOutbound';
 import { edgeCache, serveHost } from '../host/host';
-import { DEFAULT_EDIT_PAGES, HOST_PROJECT, ProjectConfigError } from '../host/hostConfigTypes';
+import { HOST_PROJECT, ProjectConfigError } from '../host/hostConfigTypes';
 import type { IHostConfig } from '../host/hostConfigTypes';
 import { hostTelemetryOf } from '../host/hostTelemetry';
 import { INTERNAL_SECRET_HEADER, identityFailureResponse } from '../internal/internalAuth';
@@ -112,7 +112,7 @@ export function portableHostConfigOf(env: IPortableHostEnv, ports: IHostPorts = 
     scopeIds: ['common'],
     projectId: (env.PROJECT_ID ?? '').trim() || HOST_PROJECT,
     secrets: hostSecretsOf(env),
-    editPages: editPages.length ? editPages : DEFAULT_EDIT_PAGES,
+    editPages,
     loader: env.LOADER ?? null,
     translator: ports.translator ?? null,
     platformDomain: (env.PLATFORM_DOMAIN ?? '').toLowerCase() || null,

@@ -5,7 +5,7 @@
 // node:sqlite database or a Postgres client becomes one through a thin wrapper.
 import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
-import { asDisabledDistributions, asPublicOrigin, asRetiredPaletteVersions, limitOf, projectPrefix, subdomainIssue } from './model';
+import { asAllowedRedirectOrigins, asDisabledDistributions, asPublicOrigin, asRetiredPaletteVersions, limitOf, projectPrefix, subdomainIssue } from './model';
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus } from './model';
 import type { ICreateProjectInput, IProjectRegistry, IRegistryClock, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
@@ -135,7 +135,7 @@ export class SqlRegistry implements IProjectRegistry {
       project: {
         id, subdomain: input.subdomain, namespace: input.namespace ?? input.subdomain,
         status: input.status ?? 'provisioning', mode: input.mode ?? 'shared', storage, createdAt,
-        publicOrigin: null, disabledDistributions: [], retiredPaletteVersions: [], palettes: [], servedPalettes: [],
+        publicOrigin: null, disabledDistributions: [], retiredPaletteVersions: [], allowedRedirectOrigins: [], palettes: [], servedPalettes: [],
       },
     };
   }
@@ -184,6 +184,12 @@ export class SqlRegistry implements IProjectRegistry {
     const value = asRetiredPaletteVersions(versions);
     if (value === null) return Promise.resolve(false);
     return this.updateProjectColumn(id, 'UPDATE projects SET retired_palette_versions = ? WHERE id = ?', value.length ? JSON.stringify(value) : null);
+  }
+
+  setAllowedRedirectOrigins(id: string, origins: readonly string[]): Promise<boolean> {
+    const value = asAllowedRedirectOrigins(origins);
+    if (value === null) return Promise.resolve(false);
+    return this.updateProjectColumn(id, 'UPDATE projects SET allowed_redirect_origins = ? WHERE id = ?', value.length ? JSON.stringify(value) : null);
   }
 
   palette = (brand: string): Promise<IPaletteRecord | null> => this.paletteStore.palette(brand);

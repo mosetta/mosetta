@@ -173,9 +173,7 @@ export class HostActionTrace {
   }
 }
 
-const TRACKED_WORKBENCH_PAGES = new Set(['/workbench', '/workbench/pages']);
-
-/** Request-local trace for authorized GET /workbench and /workbench/pages HTML diagnostics. */
+/** Request-local trace for authorized editing-surface HTML diagnostics. */
 export class HostWorkbenchTrace {
   private readonly trace: RequestTrace;
 
@@ -247,8 +245,11 @@ export function startHostWorkbenchTrace(
   if (!config.telemetry || !config.projectId || request.method !== 'GET') return undefined;
   const url = new URL(request.url);
   if (!isEditingSurface(url, config)) return undefined;
+  const base = config.editPages?.[0];
+  if (!base) return undefined;
+  const normalizedBase = `/${splitPath(base).join('/')}`;
   const path = `/${splitPath(url.pathname).join('/')}`;
-  if (!TRACKED_WORKBENCH_PAGES.has(path)) return undefined;
+  if (path !== normalizedBase && path !== `${normalizedBase}/pages`) return undefined;
   if (admittedProjectId !== config.projectId) return undefined;
   return new HostWorkbenchTrace(config.telemetry, { projectId: config.projectId, host: url.host }, startedAt);
 }

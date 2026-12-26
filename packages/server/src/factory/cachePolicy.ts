@@ -1,4 +1,5 @@
 // Public vs private HTML caching policy, strict public SSR header allowlist, and ETag/304 helpers.
+import { RedirectPolicy } from '@mosetta/core/internal';
 import { languageOfPath } from '@mosetta/content/i18n-host';
 import type { ISiteManifest, ISiteManifestRoute } from '@mosetta/content/manifest';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
@@ -10,6 +11,7 @@ import { languagesOfConfig } from '../internal/httpHelpers';
 import { PatternRouter } from '../Router';
 import type { TTileDescriptors } from '../scriptEntries';
 import { PUBLIC_ORIGIN_HEADER, SITE_ICON_HEADER } from '../seo';
+import type { IRedirectPolicyEnv } from '../types';
 import { inwardHeaders, MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER, PRIVATE_PAGE_HEADER, RENDER_CONTROL_HEADER } from './boundaryHeaders';
 
 const routeMatcher = new PatternRouter();
@@ -22,10 +24,6 @@ const PUBLIC_SITE_ALLOWLIST = [
 ] as const;
 
 const encoder = new TextEncoder();
-
-export function isWorkbenchPath(pathname: string): boolean {
-  return pathname === '/workbench' || pathname.startsWith('/workbench/');
-}
 
 /**
  * Strict fail-safe allowlist of headers allowed into a `public` SSR site isolate.
@@ -95,10 +93,11 @@ export function notModifiedResponse(source: Headers): Response {
   return new Response(null, { status: 304, headers });
 }
 
-/** Stamps `Cache-Control: private, no-store` and removes any validator ETag from a private/degraded response. */
+/** Stamps `Cache-Control: private, no-store` (preserving `no-store` on 3xx redirects) and removes any ETag. */
 export function markPrivateNoStoreResponse(response: Response): Response {
   const headers = new Headers(response.headers);
-  headers.set('cache-control', 'private, no-store');
+  const isNoStoreRedirect = response.status >= 300 && response.status < 400 && headers.get('cache-control') === 'no-store';
+  if (!isNoStoreRedirect) headers.set('cache-control', 'private, no-store');
   headers.delete('etag');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
@@ -179,13 +178,34 @@ function isMatchedRoutePrivate(input: IRoutePrivacyInput, route: ISiteManifestRo
 
 /**
  * Classifies a site-page request as `private` (`true`) or `public` (`false`) before running the isolate.
- * Private: previews, palette draft overrides, view-scoped hosts, `/workbench/*`, host-asserted editing
+ * Private: previews, palette draft overrides, view-scoped hosts, host-asserted editing
  * surfaces, routes marked `private: true` in `manifest.json`, or routes containing a `private: true` tile.
  */
 export function isPrivateSiteRoute(input: IRoutePrivacyInput, route = routeFor(input)): boolean {
   if (input.preview || input.hasOverride || input.hasViewKey) return true;
-  if (input.request.headers.get(PRIVATE_PAGE_HEADER) === '1' || isWorkbenchPath(input.url.pathname)) return true;
+  if (input.request.headers.get(PRIVATE_PAGE_HEADER) === '1') return true;
   return Boolean(route && isMatchedRoutePrivate(input, route));
+}
+
+/** Defense-in-depth site redirect validation at the FactoryGate boundary (fail-closed). */
+export function guardSiteRedirectResponse(request: Request, answer: Response, policy: IRedirectPolicyEnv | null | undefined): Response {
+  const location = answer.headers.get('location');
+  if (!location || !RedirectPolicy.isValidStatus(answer.status)) return answer;
+  const requestOrigin = new URL(request.url).origin;
+  const decision = RedirectPolicy.evaluate(location, {
+    requestOrigin,
+    canonicalOrigin: policy?.canonicalOrigin ?? request.headers.get(PUBLIC_ORIGIN_HEADER),
+    authOrigin: policy?.authOrigin,
+    allowedOrigins: policy?.allowedOrigins,
+    allowLocalhost: RedirectPolicy.isLocalhostOrigin(requestOrigin),
+  });
+  if (decision.allowed) return answer;
+  void answer.body?.cancel().catch(() => undefined);
+  console.warn('[mosetta factory gate] blocked disallowed site redirect', { reason: decision.reason });
+  return new Response('mosetta factory gate: disallowed redirect target', {
+    status: 500,
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+  });
 }
 
 /** Classify the route against the exact roots and catalog selected for this render. */

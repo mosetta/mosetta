@@ -78,6 +78,8 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
   setDisabledDistributions(id: string, namespaces: readonly string[]): Promise<boolean>;
   /** the legacy `pkg@ver` releases retired from ServerAction calls; false — no such project or invalid entries */
   setRetiredPaletteVersions(id: string, versions: readonly string[]): Promise<boolean>;
+  /** external HTTPS redirect origins (exact or `https://*.domain`); false — no such project or invalid entries */
+  setAllowedRedirectOrigins(id: string, origins: readonly string[]): Promise<boolean>;
 
   /** the tile palette of this brand, or null */
   palette(brand: string): Promise<IPaletteRecord | null>;

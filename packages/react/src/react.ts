@@ -29,6 +29,8 @@ export { PALETTE_PREVIEW, useIsPreviewMode, usePreviewType } from './hooks/usePr
 export type { TPreviewType } from './hooks/usePreviewType';
 export { useMediaSource } from './hooks/useMediaUpload';
 export { useAddToHead } from './hooks/useAddToHead';
+export { useHttpResponse } from './hooks/useHttpResponse';
+export type { IHttpResponseControl, TRedirectStatus } from './hooks/useHttpResponse';
 export { useShippedSettings } from './hooks/useShippedSettings';
 export { useStyler } from './hooks/useStyler';
 export type { IStyler } from './hooks/useStyler';
