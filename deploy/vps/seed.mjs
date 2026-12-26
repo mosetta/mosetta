@@ -1327,7 +1327,63 @@ async function main() {
     }
   }
 
+  await ensureDefaultSystemPaletteAttachments(db);
   console.log('seed: complete');
+}
+
+/**
+ * Ensures first-party system palette attachments and telemetry capability consent exist
+ * on active system projects (`template`, `docs`, `landing`) whenever those palettes are registered.
+ */
+export async function ensureDefaultSystemPaletteAttachments(
+  db,
+  { now = new Date().toISOString(), telemetryVersion = '0.1.0' } = {},
+) {
+  const paletteRows = await db.query(
+    'SELECT brand FROM tile_palettes WHERE brand IN (\'@mosetta/media-library\', \'@mosetta/telemetry\')',
+  );
+  const brands = new Set(paletteRows.map((row) => String(row.brand)));
+  if (!brands.size) return { attached: 0, capabilities: 0 };
+
+  const projectRows = await db.query(
+    'SELECT id, subdomain FROM projects WHERE status = \'active\' AND subdomain IN (\'template\', \'docs\', \'landing\')',
+  );
+  const bySubdomain = new Map(projectRows.map((row) => [String(row.subdomain), String(row.id)]));
+  const stmts = [];
+  let attached = 0;
+  let capabilities = 0;
+
+  if (brands.has('@mosetta/media-library')) {
+    for (const subdomain of ['template', 'docs', 'landing']) {
+      const projectId = bySubdomain.get(subdomain);
+      if (!projectId) continue;
+      stmts.push({
+        sql: 'INSERT INTO palette_attachments (project_id, brand, attached_at) VALUES (?, ?, ?) ON CONFLICT (project_id, brand) DO NOTHING',
+        params: [projectId, '@mosetta/media-library', now],
+      });
+      attached += 1;
+    }
+  }
+
+  if (brands.has('@mosetta/telemetry')) {
+    for (const subdomain of ['docs', 'landing']) {
+      const projectId = bySubdomain.get(subdomain);
+      if (!projectId) continue;
+      stmts.push({
+        sql: 'INSERT INTO palette_attachments (project_id, brand, attached_at) VALUES (?, ?, ?) ON CONFLICT (project_id, brand) DO NOTHING',
+        params: [projectId, '@mosetta/telemetry', now],
+      });
+      attached += 1;
+      stmts.push({
+        sql: 'INSERT INTO project_palette_capabilities (project_id, source, palette, version, revision, required_json, granted_json) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, source, palette) DO NOTHING',
+        params: [projectId, 'telemetry', '@mosetta/telemetry', telemetryVersion, 1, '["host.outbound"]', '["host.outbound"]'],
+      });
+      capabilities += 1;
+    }
+  }
+
+  if (stmts.length) await db.batch(stmts);
+  return { attached, capabilities };
 }
 
 function systemSeedStores(envRecord, fetchImpl) {
@@ -1450,6 +1506,7 @@ export async function seedSystemSiteContent(
     }
   }
 
+  await ensureDefaultSystemPaletteAttachments(db);
   return seededSites;
 }
 

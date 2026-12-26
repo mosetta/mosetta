@@ -156,7 +156,12 @@ export function tryHostEditorDoor<C extends IHostConfig>(
       fetchImpl: config.siteFetch,
     }));
   }
-  if (pathname === SETTINGS_MIGRATE_PATH) return editorsOnly(request, config, () => handleSettingsMigrationRequest(request, config.loader));
+  if (pathname === SETTINGS_MIGRATE_PATH) {
+    return editorsOnly(request, config, (session) => {
+      if (!mayHere(config, session.sub, 'content.edit', 'common')) return Promise.resolve(jsonError(403, 'FORBIDDEN'));
+      return handleSettingsMigrationRequest(request, config.loader);
+    });
+  }
   if (pathname === PREVIEW_SHARE_PATH) return editorsOnly(request, config, (session) => sharePreview(request, config, { session, keepAlive }));
   if (pathname === PREVIEW_OPEN_PATH) return openPreview(request, config, { keepAlive });
   if (pathname === PREVIEW_DRAFTS_PATH) return serveDrafts(request, config.providers, config.sessionSecret, undefined, config.projectId ?? new URL(request.url).hostname);

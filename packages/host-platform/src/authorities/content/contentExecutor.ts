@@ -1,3 +1,4 @@
+import { AppError } from '@mosetta/core';
 import { boundedContentValidationIssues, ContentError, PublishValidationError } from '@mosetta/content';
 import type { TContentKind, IContentMutationPort, IContentMutationTarget, TContentMutationResult } from '@mosetta/content';
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
@@ -248,6 +249,9 @@ export class RootContentExecutor implements IContentMutationPort {
           }
         }
         return { ok: false, code: 'PUBLISH_VALIDATION', ...(issues ? { issues: boundedContentValidationIssues(issues) } : {}) };
+      }
+      if (AppError.isAppError(error, 'INVALID_PAGE_ROUTE')) {
+        return { ok: false, code: 'INVALID_INPUT' };
       }
       if (error instanceof ContentError && KNOWN_CONTENT_ERROR_CODES.has(error.code)) {
         return { ok: false, code: error.code as 'CONFLICT' };

@@ -1,3 +1,4 @@
+import { AppError } from '@mosetta/core';
 import { IdentityError } from '@mosetta/identity';
 import type { IContentMutationPort, IContentReuseInput, IContentReuseResult, TContentCommand } from '@mosetta/content';
 import { requireContentReuseInput } from '@mosetta/content';
@@ -142,6 +143,12 @@ export class RootContentController {
       return json(200, await this.dispatch(command, authorization[1]));
     } catch (error) {
       // safe: all controller exceptions are logged and converted to bounded HTTP error responses
+      if (AppError.isAppError(error, 'UPGRADE_BATCH_CONFLICT')) {
+        logTelemetry('warn', 'content.controller.error', {
+          projectId: this.projectId, action, status: 409, code: 'CONFLICT', durationMs: Date.now() - started, error: safeErrorOf(error),
+        });
+        return json(409, { error: { code: 'CONFLICT' } });
+      }
       const safe = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
       logTelemetry(safe.status >= 500 ? 'error' : 'warn', 'content.controller.error', {
         projectId: this.projectId, action, status: safe.status, code: safe.code, durationMs: Date.now() - started, error: safeErrorOf(error),

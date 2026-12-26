@@ -87,7 +87,7 @@ export type { IProjectResource, TResourceLink } from './resources';
 export { REGISTRY_MIGRATIONS } from './migrations';
 export type { IMigration } from './migrations';
 export { reconcileRegistrySchema } from './schemaCatchup';
-export { SqlUpgradeBatchStore } from './resources/sqlUpgradeBatches';
+export { SqlUpgradeBatchStore, UpgradeBatchConflictError } from './resources/sqlUpgradeBatches';
 export type {
   IUpgradeBatchEntryRecord,
   IUpgradeBatchRecord,

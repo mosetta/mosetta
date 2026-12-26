@@ -1,11 +1,14 @@
-import { Errors } from '@mosetta/core';
 import type { IWorkerLoader } from '@mosetta/server/types';
+import { boundedBody } from '../../host/hostHeaders';
 
 /** Host-internal editor door for running pure `*.settings.ts` migrations inside an I/O-free isolate. */
 export const SETTINGS_MIGRATE_PATH = '/__mosetta__/content/migrate';
 
+const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 const MAX_CODE_BYTES = 512 * 1024;
 const MAX_ITEMS = 500;
+const MAX_ITEM_ID_LEN = 128;
+const MAX_VERSION_LEN = 64;
 const COMPAT_DATE = '2024-11-01';
 
 /** One settings payload sent to the sandboxed migration isolate. */
@@ -137,6 +140,14 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function parseMigrationItem(item: unknown): IMigrationBatchItem | null {
+  if (!isPlainRecord(item) || !isPlainRecord(item.settings)) return null;
+  if (typeof item.id !== 'string' || item.id.length > MAX_ITEM_ID_LEN) return null;
+  if (typeof item.fromVersion !== 'string' || item.fromVersion.length > MAX_VERSION_LEN) return null;
+  if (typeof item.toVersion !== 'string' || item.toVersion.length > MAX_VERSION_LEN) return null;
+  return { id: item.id, fromVersion: item.fromVersion, toVersion: item.toVersion, settings: item.settings };
+}
+
 function parseMigrationRequestBody(raw: unknown): {
   readonly migrationsCode: string;
   readonly items: readonly IMigrationBatchItem[];
@@ -147,17 +158,15 @@ function parseMigrationRequestBody(raw: unknown): {
   }
   if (!Array.isArray(raw.items) || raw.items.length > MAX_ITEMS) return null;
   const items: IMigrationBatchItem[] = [];
-  for (const item of raw.items) {
-    if (!isPlainRecord(item)) return null;
-    if (typeof item.id !== 'string' || typeof item.fromVersion !== 'string' || typeof item.toVersion !== 'string' || !isPlainRecord(item.settings)) {
-      return null;
-    }
-    items.push({ id: item.id, fromVersion: item.fromVersion, toVersion: item.toVersion, settings: item.settings });
+  for (const rawItem of raw.items) {
+    const parsed = parseMigrationItem(rawItem);
+    if (!parsed) return null;
+    items.push(parsed);
   }
   return { migrationsCode: raw.migrationsCode, items };
 }
 
-/** HTTP handler for `POST /__mosetta__/content/migrate` (authenticated editors only). */
+/** HTTP handler for `POST /__mosetta__/content/migrate` (authenticated editors with `content.edit` only). */
 export async function handleSettingsMigrationRequest(
   request: Request,
   loader: IWorkerLoader | null,
@@ -168,9 +177,17 @@ export async function handleSettingsMigrationRequest(
   if (!loader) {
     return Response.json({ error: { code: 'MIGRATION_RUNNER_UNAVAILABLE' } }, { status: 503, headers: { 'cache-control': 'no-store' } });
   }
+  const declaredLen = Number(request.headers.get('content-length') ?? 0);
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_REQUEST_BODY_BYTES) {
+    return Response.json({ error: { code: 'TOO_LARGE' } }, { status: 413, headers: { 'cache-control': 'no-store' } });
+  }
+  const bytes = await boundedBody(request, MAX_REQUEST_BODY_BYTES);
+  if (!bytes) {
+    return Response.json({ error: { code: 'TOO_LARGE' } }, { status: 413, headers: { 'cache-control': 'no-store' } });
+  }
   let raw: unknown;
   try {
-    raw = await request.json();
+    raw = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   } catch {
     // fallback: invalid JSON body returns 400
     return Response.json({ error: { code: 'INVALID_REQUEST' } }, { status: 400, headers: { 'cache-control': 'no-store' } });
@@ -182,9 +199,8 @@ export async function handleSettingsMigrationRequest(
   try {
     const results = await runMigrationsInIsolate(loader, parsed.migrationsCode, parsed.items);
     return Response.json({ ok: true, results }, { status: 200, headers: { 'cache-control': 'no-store' } });
-  } catch (caught) {
+  } catch {
     // fallback: isolate execution failure surfaces cleanly as 500 without leaking host internals
-    const message = Errors.toError(caught).message;
-    return Response.json({ ok: false, error: { code: 'MIGRATION_FAILED', message } }, { status: 500, headers: { 'cache-control': 'no-store' } });
+    return Response.json({ ok: false, error: { code: 'MIGRATION_FAILED' } }, { status: 500, headers: { 'cache-control': 'no-store' } });
   }
 }
