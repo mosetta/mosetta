@@ -143,4 +143,41 @@ describe('Declarative action capabilities & blockContext parity', () => {
 
     expect(() => ServiceDescriber.describe([BadCapAction])).toThrow(/unknown capability/);
   });
+
+  it('accepts all unified ADR-0095 capabilities in ACTION_CAPABILITIES', () => {
+    const allCaps: readonly TActionCapability[] = [
+      'content.read',
+      'content.write',
+      'media.read',
+      'media.write',
+      'previews.share',
+      'code.read',
+      'code.manage',
+      'repositories.read',
+      'database.read',
+      'database.write',
+      'actions.invoke',
+      'admin.api',
+      'block.settings',
+      'secrets',
+    ];
+    const token = new ServerActionToken<{}, { ok: true }>({ actionName: 'allCaps', blockContext: true });
+    @DiServerAction(token, { capabilities: allCaps })
+    class AllCapsAction extends ServerAction<{}, { ok: true }> {
+      authorize() {
+        return true;
+      }
+
+      createSchema({ builder }: ICreateSchema) {
+        return builder.object({});
+      }
+
+      action() {
+        return Promise.resolve({ ok: true as const });
+      }
+    }
+
+    const described = ServiceDescriber.describe([AllCapsAction]);
+    expect(described.actions[0]?.capabilities).toEqual(allCaps);
+  });
 });

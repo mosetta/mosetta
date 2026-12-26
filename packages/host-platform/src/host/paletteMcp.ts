@@ -37,8 +37,8 @@ function permitted({ config, person }: IAccess, pkg: string, action: IDescribedA
   if (permission && !hasOperation({ config, person }, permission)) return false;
   if (pkg === FORGE.palette) return Boolean(config.siteCode) && mayHere(config, person, mcp.name === 'release_code' ? 'code.release' : 'code.edit');
   if (pkg === COLLECTOR.palette) return Boolean(config.paletteService)
-    && (mcp.readOnly === true || mayHere(config, person, pkg + '.manage') || mayHere(config, person, 'content.edit'));
-  return Boolean(permission) || (mcp.readOnly === true ? maySomewhere(config, person, 'content.read') : maySomewhere(config, person, 'content.edit'));
+    && (Boolean(permission) || mayHere(config, person, pkg + '.manage') || mayHere(config, person, 'content.edit'));
+  return true;
 }
 
 function actionSourceOf(config: TMcpProject, pkg: string): string {

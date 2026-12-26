@@ -242,7 +242,20 @@ describe('PM-0086 @DiServerAction cache contract, validation, and runtime header
     }
     expect(() => ServiceDescriber.describe([WithPermission])).toThrow(/permission/);
 
-    for (const cap of ['content.read', 'host.outbound', 'admin.api'] as const) {
+    for (const cap of [
+      'content.read',
+      'content.write',
+      'media.read',
+      'media.write',
+      'previews.share',
+      'code.read',
+      'code.manage',
+      'repositories.read',
+      'database.write',
+      'actions.invoke',
+      'admin.api',
+      'host.outbound',
+    ] as const) {
       @DiServerAction(tok, { cache: { server: { ttlSec: 60 } }, capabilities: [cap] })
       class WithCap extends ServerAction<{}, { ok: true }> {
         authorize() {
@@ -274,6 +287,24 @@ describe('PM-0086 @DiServerAction cache contract, validation, and runtime header
         }
       }
       expect(() => ServiceDescriber.describe([WithOptCap])).toThrow(/private capability/);
+    }
+
+    for (const cap of ['database.read', 'secrets'] as const) {
+      @DiServerAction(tok, { cache: { server: { ttlSec: 60 } }, capabilities: [cap] })
+      class WithPublicSafeCap extends ServerAction<{}, { ok: true }> {
+        authorize() {
+          return true;
+        }
+
+        createSchema({ builder }: ICreateSchema) {
+          return builder.object({});
+        }
+
+        action() {
+          return Promise.resolve({ ok: true as const });
+        }
+      }
+      expect(ServiceDescriber.describe([WithPublicSafeCap]).actions[0]?.cache).toEqual({ server: { ttlSec: 60 } });
     }
 
     @DiServerAction(tok, { cache: { server: { ttlSec: 60 } }, readOnly: false })

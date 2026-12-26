@@ -7,8 +7,17 @@ import type { ACTION_ABOUT, IMarkedAction } from './definitions';
 
 const PRIVATE_SERVER_CACHE_CAPABILITIES = new Set<TActionCapability>([
   'content.read',
-  'host.outbound',
+  'content.write',
+  'media.read',
+  'media.write',
+  'previews.share',
+  'code.read',
+  'code.manage',
+  'repositories.read',
+  'database.write',
+  'actions.invoke',
   'admin.api',
+  'host.outbound',
 ]);
 
 const PERSONAL_INJECTED_TOKENS = new Set<string>([

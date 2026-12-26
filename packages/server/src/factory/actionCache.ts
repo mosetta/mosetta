@@ -4,6 +4,7 @@ import { DEGRADED_HEADER, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { formatClientActionCacheControl } from '@mosetta/server-action/core';
 import { BROWSER_CACHE_MAX_S } from '../browserCaching';
+import { jsonErrorResponse } from '../internal/httpHelpers';
 import { PUBLIC_ORIGIN_HEADER } from '../seo';
 import { inwardHeaders } from './boundaryHeaders';
 import type { IRequestExecution } from './requestExecution';
@@ -62,6 +63,27 @@ function isJsonContentType(contentType: string | null): boolean {
   if (!contentType) return true;
   const lower = contentType.toLowerCase();
   return lower.includes('application/json') || lower.includes('+json');
+}
+
+/** Rejects empty or malformed JSON bodies for POST server-action requests before entering an action isolate. */
+export async function guardActionJsonBody(request: Request, line: ILineChosen): Promise<Response | null> {
+  if (!line.iso.cacheId.startsWith('sa:') || line.endpointWord !== null || line.call?.body || request.method !== 'POST') {
+    return null;
+  }
+  const contentType = request.headers.get('content-type');
+  if (!isJsonContentType(contentType)) return null;
+  const raw = await request.clone().text();
+  if (!raw.trim()) {
+    if (!contentType && !line.actionDescribed) return null;
+    return jsonErrorResponse(400, { code: 'INVALID_JSON', message: 'Request body must be valid JSON' });
+  }
+  try {
+    JSON.parse(raw);
+    return null;
+  } catch {
+    // safe: malformed JSON body rejected with structured 400 before invoking action isolate
+    return jsonErrorResponse(400, { code: 'INVALID_JSON', message: 'Request body must be valid JSON' });
+  }
 }
 
 /** Deterministic SHA-256 hex hash of canonicalized JSON action arguments (or raw body for custom serializers). */

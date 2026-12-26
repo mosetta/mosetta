@@ -53,18 +53,17 @@
  * Project discovery uses the caller's current allowances. A read-only hint never authorizes a call.
  *
  * Host capabilities (`TActionCapability`):
- * - `'block.settings'` — reads the calling block's settings (`IBlock`) from the page/draft via
- *   `x-mosetta-block-origin`; requires `blockContext: true` on the matching `ServerActionToken`
- *   (verified at `mosetta build`). Actions without `'block.settings'` skip `BlockReader` on the
- *   server and deduplicate queries page-wide on the client automatically.
- * - `'content.read'` — private site content store read grant (`ResourceStoreCapability`).
- * - `'host.outbound'` — delegated host/API callback pass (`SITE_TOKEN.fetch`, content mutations,
- *   project memory).
- *
- * Future host extensions will declare `'db'`, `'telemetry'`, and `'secrets'` through the same
- * `capabilities` / `optionalCapabilities` fields. Disabling a required capability via host policy
- * fails closed with `403 FORBIDDEN` before the isolate runs; disabling an optional capability runs
- * the action without that grant so it can degrade cleanly.
+ * - Site resources: `'content.read'`, `'content.write'`, `'media.read'`, `'media.write'`,
+ *   `'previews.share'`, `'code.read'`, `'code.manage'`, `'repositories.read'`, `'database.read'`,
+ *   `'database.write'`, `'actions.invoke'`, `'admin.api'`.
+ * - Local isolate runtime: `'block.settings'` (reads the calling block's settings via
+ *   `x-mosetta-block-origin`; requires `blockContext: true` on the matching `ServerActionToken`,
+ *   verified at `mosetta build`) and `'secrets'` (reads sealed palette secrets via `SECRETS_TOKEN`).
+ * - Actions without `'block.settings'` skip `BlockReader` on the server and deduplicate queries
+ *   page-wide on the client automatically.
+ * - Disabling a required capability via host policy fails closed with `403 FORBIDDEN` before the
+ *   isolate runs; disabling an optional capability runs the action without that grant so it can
+ *   degrade cleanly.
  *
  * Declarative caching (`cache`, default `'none'`):
  * - `cache: { client: { ttlSec, swrSec? } }` caches successful read-only responses strictly in the

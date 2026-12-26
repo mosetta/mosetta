@@ -207,7 +207,7 @@ export declare abstract class ServerStreamAction<TIn, TEvent> {
   abstract stream(payload: IServerStreamPayload<TIn, TEvent>): Promise<void>;
 }
 export declare const SITE_TOKEN: SingleDiToken<ISiteOfCall>;
-export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound' | 'admin.api';
+export type TActionCapability = | 'content.read' | 'content.write' | 'media.read' | 'media.write' | 'previews.share' | 'code.read' | 'code.manage' | 'repositories.read' | 'database.read' | 'database.write' | 'actions.invoke' | 'admin.api' | 'block.settings' | 'secrets' | 'host.outbound';
 export type TDatabaseValue = string | number | boolean | null | ArrayBuffer;
 export declare const TELEMETRY_TOKEN: SingleDiToken<ITelemetry>;
 export type TServerActionCache = 'none' | IServerActionCacheConfig;
