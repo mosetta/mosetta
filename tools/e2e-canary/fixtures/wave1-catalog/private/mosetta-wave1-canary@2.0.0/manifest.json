@@ -16,7 +16,7 @@
             },
             "capabilities": [
               "content.read",
-              "host.outbound"
+              "actions.invoke"
             ],
             "readOnly": true
           }

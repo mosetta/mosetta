@@ -7,7 +7,7 @@ import { lazyPaletteDatabaseGrant } from '../capabilities/sqlReadOnlyGuard';
 import type { IHostConfig } from './hostConfigTypes';
 
 const OUTBOUND_CAPABILITIES: readonly TActionCapability[] = [
-  'host.outbound', 'content.write', 'media.read', 'media.write', 'previews.share',
+  'content.write', 'media.read', 'media.write', 'previews.share',
   'code.read', 'code.manage', 'repositories.read', 'actions.invoke',
 ];
 
@@ -33,7 +33,7 @@ async function evaluateLegacyCapabilities(
   const [needsStore, needsOutbound, allowBlock] = policy
     ? await Promise.all([
       Promise.resolve(policy(target, 'content.read')),
-      Promise.resolve(policy(target, 'host.outbound')),
+      Promise.resolve(policy(target, 'actions.invoke')),
       Promise.resolve(policy(target, 'block.settings')),
     ])
     : [true, true, true];

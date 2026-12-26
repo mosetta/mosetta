@@ -150,7 +150,7 @@ describe('PM-0119 same-instance palette attachment via palette_attachments', () 
       version: '0.0.5',
       tile: 'experiments',
       actionName: 'listExperiments',
-      capabilities: [],
+      capabilities: ['database.read'],
     });
     const urlMap = new Map<string, string>();
     for (const [k, v] of releaseFiles.publicFiles) urlMap.set(`${expBase}${k}`, v);
@@ -232,7 +232,7 @@ describe('PM-0119 same-instance palette attachment via palette_attachments', () 
       new Request('https://demo-site.mosetta.link/__mosetta__/distributions/capabilities?palette=%40mosetta%2Fexperiments&version=0.0.5&source=ext%2Fsame-instance%3Aexperiments', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ revision: capSnapshot.revision, granted: [] }),
+        body: JSON.stringify({ revision: capSnapshot.revision, granted: ['database.read'] }),
       }),
       afterConnect.ports.paletteCapabilities,
       true,
@@ -257,7 +257,7 @@ describe('PM-0119 same-instance palette attachment via palette_attachments', () 
       moduleId: '@mosetta/experiments@0.0.5/experiments/server',
       actionName: 'listExperiments',
       source: { store: 'provider-private', path: '@mosetta/experiments@0.0.5/experiments/server', provider: 'experiments' },
-      capabilities: [],
+      capabilities: ['database.read'],
       endpoint: null,
     });
     expect(admission instanceof Response).toBe(false);
@@ -268,7 +268,7 @@ describe('PM-0119 same-instance palette attachment via palette_attachments', () 
     expect((limited as IRequestExecution).database).toBe(fakeDb);
   });
 
-  it('enforces explicit host.outbound consent for same-instance @mosetta/telemetry before admitting actions', async () => {
+  it('enforces explicit actions.invoke consent for same-instance @mosetta/telemetry before admitting actions', async () => {
     const f = await creationFixture();
     const registry = new SqlRegistry(f.sql);
     const ownerUser = await registry.signIn({ issuer: 'https://auth.test', subject: 'owner-2', login: 'owner2' });
@@ -288,7 +288,7 @@ describe('PM-0119 same-instance palette attachment via palette_attachments', () 
       version: '0.1.4',
       tile: 'telemetryWorkspace',
       actionName: 'query',
-      capabilities: ['host.outbound'],
+      capabilities: ['actions.invoke'],
     });
     const urlMap = new Map<string, string>();
     for (const [k, v] of releaseFiles.publicFiles) urlMap.set(`${telBase}${k}`, v);
@@ -350,17 +350,17 @@ describe('PM-0119 same-instance palette attachment via palette_attachments', () 
       moduleId: '@mosetta/telemetry@0.1.4/telemetryWorkspace/server',
       actionName: 'query',
       source: { store: 'provider-private', path: '@mosetta/telemetry@0.1.4/telemetryWorkspace/server', provider: 'telemetry' },
-      capabilities: ['host.outbound'],
+      capabilities: ['actions.invoke'],
       endpoint: null,
     });
     expect(denied instanceof Response && denied.status).toBe(403);
 
-    // Save capability consent for host.outbound -> now approved and admitted
+    // Save capability consent for actions.invoke -> now approved and admitted
     const saveCap = await handlePaletteCapabilities(
       new Request('https://tel-site.mosetta.link/__mosetta__/distributions/capabilities?palette=%40mosetta%2Ftelemetry&version=0.1.4&source=ext%2Fsame-instance%3Atelemetry', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ revision: 0, granted: ['host.outbound'] }),
+        body: JSON.stringify({ revision: 0, granted: ['actions.invoke'] }),
       }),
       beforeConsent.ports.paletteCapabilities,
       true,
@@ -384,7 +384,7 @@ describe('PM-0119 same-instance palette attachment via palette_attachments', () 
       moduleId: '@mosetta/telemetry@0.1.4/telemetryWorkspace/server',
       actionName: 'query',
       source: { store: 'provider-private', path: '@mosetta/telemetry@0.1.4/telemetryWorkspace/server', provider: 'telemetry' },
-      capabilities: ['host.outbound'],
+      capabilities: ['actions.invoke'],
       endpoint: null,
     });
     expect(admitted instanceof Response).toBe(false);

@@ -9,7 +9,7 @@ export declare function defineServerSide({ services }: IServerSideDefinition): I
 export declare function DiInject<Injected>(token: SingleDiToken<Injected>): (object: TConstructable<unknown>, propertyName: string | undefined, index: number) => void;
 export declare function DiServerAction<TIn extends {}, TOut>(serverActionToken: ServerActionToken<TIn, TOut>, about?: IServerActionAbout): (target: TConstructable<ServerAction<TIn, TOut>>) => void;
 export declare function DiServerEndpoint(name: string, about?: IServerEndpointAbout): (target: TConstructable<ServerEndpoint>) => void;
-export declare function DiServerStreamAction<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, about?: Pick<IServerActionAbout, "description" | "mcp" | "permission" | "capabilities" | "optionalCapabilities">): (target: TConstructable<ServerStreamAction<TIn, TEvent>>) => void;
+export declare function DiServerStreamAction<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, about?: Pick<IServerActionAbout, "description" | "mcp" | "permission" | "capabilities" | "optionalCapabilities" | "remote">): (target: TConstructable<ServerStreamAction<TIn, TEvent>>) => void;
 export interface IBlock {
   readonly draft: boolean;
   readonly node: string;
@@ -59,6 +59,7 @@ export interface IDescribedAction {
   readonly permission?: IDescribedPermission | undefined;
   readonly provides?: readonly string[] | undefined;
   readonly readOnly?: boolean | undefined;
+  readonly remote?: boolean | undefined;
   readonly stream?: boolean | undefined;
   readonly tool?: string | undefined;
 }
@@ -113,6 +114,7 @@ export interface IServerActionAbout {
   readonly permission?: IDescribedPermission | undefined;
   readonly provides?: string | readonly string[] | undefined;
   readonly readOnly?: boolean | undefined;
+  readonly remote?: boolean | undefined;
   readonly tool?: boolean | { readonly name?: string; } | undefined;
 }
 export interface IServerActionAccess<TIn> {
@@ -207,7 +209,7 @@ export declare abstract class ServerStreamAction<TIn, TEvent> {
   abstract stream(payload: IServerStreamPayload<TIn, TEvent>): Promise<void>;
 }
 export declare const SITE_TOKEN: SingleDiToken<ISiteOfCall>;
-export type TActionCapability = | 'content.read' | 'content.write' | 'media.read' | 'media.write' | 'previews.share' | 'code.read' | 'code.manage' | 'repositories.read' | 'database.read' | 'database.write' | 'actions.invoke' | 'admin.api' | 'block.settings' | 'secrets' | 'host.outbound';
+export type TActionCapability = | 'content.read' | 'content.write' | 'media.read' | 'media.write' | 'previews.share' | 'code.read' | 'code.manage' | 'repositories.read' | 'database.read' | 'database.write' | 'actions.invoke' | 'admin.api' | 'block.settings' | 'secrets';
 export type TDatabaseValue = string | number | boolean | null | ArrayBuffer;
 export declare const TELEMETRY_TOKEN: SingleDiToken<ITelemetry>;
 export type TServerActionCache = 'none' | IServerActionCacheConfig;

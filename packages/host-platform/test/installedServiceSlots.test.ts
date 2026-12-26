@@ -3,7 +3,7 @@ import { resolveSlotExtensions } from '../../server/src/ssr/extensions';
 import { COLLECTOR, disabledAtPath, renderDisabledOf } from '../src/palettes/installedServices';
 
 const service = COLLECTOR.palette;
-const consent = { palette: service, source: 'host', version: '0.1.0', required: ['host.outbound'], granted: ['host.outbound'], revision: 1 } as const;
+const consent = { palette: service, source: 'host', version: '0.1.0', required: ['actions.invoke'], granted: ['actions.invoke'], revision: 1 } as const;
 const target = 'workbench.home.banners';
 const home = '@example/shell@1.2.3/home/component';
 const guest = service + '@0.1.0/banner/component';

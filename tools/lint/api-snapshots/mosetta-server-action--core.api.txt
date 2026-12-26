@@ -36,6 +36,7 @@ export interface IDescribedAction {
   readonly permission?: IDescribedPermission | undefined;
   readonly provides?: readonly string[] | undefined;
   readonly readOnly?: boolean | undefined;
+  readonly remote?: boolean | undefined;
   readonly stream?: boolean | undefined;
   readonly tool?: string | undefined;
 }
@@ -149,5 +150,5 @@ export declare class ServerActionToken<TIn extends {}, TOut> {
   readonly serverModuleName?: string | undefined;
   readonly tags?: readonly string[] | undefined;
 }
-export type TActionCapability = | 'content.read' | 'content.write' | 'media.read' | 'media.write' | 'previews.share' | 'code.read' | 'code.manage' | 'repositories.read' | 'database.read' | 'database.write' | 'actions.invoke' | 'admin.api' | 'block.settings' | 'secrets' | 'host.outbound';
+export type TActionCapability = | 'content.read' | 'content.write' | 'media.read' | 'media.write' | 'previews.share' | 'code.read' | 'code.manage' | 'repositories.read' | 'database.read' | 'database.write' | 'actions.invoke' | 'admin.api' | 'block.settings' | 'secrets';
 export type TServerActionCache = 'none' | IServerActionCacheConfig;

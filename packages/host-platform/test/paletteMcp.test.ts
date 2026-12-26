@@ -6,13 +6,13 @@ import type { IProjectRecord } from '@mosetta/tenancy';
 
 const forge = '@mosetta/forge';
 const telemetry = '@mosetta/telemetry';
-const approved = { source: 'host', palette: forge, version: '1.0.0', required: ['host.outbound'], granted: ['host.outbound'], revision: 1 } as const;
+const approved = { source: 'host', palette: forge, version: '1.0.0', required: ['actions.invoke'], granted: ['actions.invoke'], revision: 1 } as const;
 
 function entry(palette: string, names: string[]) {
   return {
     module: `${palette}@1.0.0/sandbox/server`, handlers: [],
     actions: names.map((name) => ({
-      name, capabilities: ['host.outbound'], input: { type: 'object' },
+      name, capabilities: ['actions.invoke'], input: { type: 'object' },
       mcp: { name, description: name, readOnly: name !== 'save_dashboard' },
     })),
   };

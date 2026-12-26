@@ -242,6 +242,7 @@ export class FactoryGate {
       ...(line.actionCapabilities !== undefined ? { capabilities: line.actionCapabilities } : {}),
       ...(line.actionOptionalCapabilities?.length ? { optionalCapabilities: line.actionOptionalCapabilities } : {}),
       ...(line.actionCache ? { cache: line.actionCache } : {}),
+      ...(line.actionRemote !== undefined ? { remote: line.actionRemote } : {}),
     }));
     if (context instanceof Response) return context;
     const effectiveLine: ILineChosen = context.stripBlock ? { ...checkedLine, block: null } : checkedLine;

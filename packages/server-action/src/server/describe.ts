@@ -150,6 +150,25 @@ function providesOffer(marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>):
   return { provides: parsed };
 }
 
+function optionalActionFields(
+  marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>,
+  optionalCapabilities: readonly TActionCapability[],
+): Partial<IDescribedAction> {
+  const about = marked.about;
+  const tool = describedToolName(marked.name, about?.tool);
+  const address = describedAddress(about?.address);
+  return {
+    ...(optionalCapabilities.length ? { optionalCapabilities } : {}),
+    ...(about?.permission ? { permission: about.permission } : {}),
+    ...(about?.remote !== undefined ? { remote: about.remote } : {}),
+    ...(marked.stream ? { stream: true } : {
+      ...(tool ? { tool } : {}),
+      ...(about?.readOnly ? { readOnly: true } : {}),
+      ...(address ? { address } : {}),
+    }),
+  };
+}
+
 function describeActionEntry(
   service: unknown,
   marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>,
@@ -161,7 +180,7 @@ function describeActionEntry(
   const optionalCapabilities = normalizeCapabilities(marked.name, about?.optionalCapabilities)
     .filter((cap) => !capabilities.includes(cap));
   validateBlockSettingsParity(marked, capabilities, optionalCapabilities);
-  const base = {
+  return {
     ...mcpOffer(marked),
     ...providesOffer(marked),
     ...cacheOffer(service, marked, { capabilities, optionalCapabilities }),
@@ -169,17 +188,7 @@ function describeActionEntry(
     description: about?.description ?? '',
     input,
     capabilities,
-    ...(optionalCapabilities.length ? { optionalCapabilities } : {}),
-    ...(about?.permission ? { permission: about.permission } : {}),
-  };
-  if (marked.stream) return { ...base, stream: true };
-  const tool = describedToolName(marked.name, about?.tool);
-  const address = describedAddress(about?.address);
-  return {
-    ...base,
-    ...(tool ? { tool } : {}),
-    ...(about?.readOnly ? { readOnly: true } : {}),
-    ...(address ? { address } : {}),
+    ...optionalActionFields(marked, optionalCapabilities),
   };
 }
 

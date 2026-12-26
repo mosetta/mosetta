@@ -40,7 +40,7 @@ function fixtureFiles(): Record<string, string> {
   const files: Record<string, string> = { 'private/index.json': index, 'public/index.json': index };
   const actions = tools.map((name, i) => ({
     name: i === 0 ? 'read' : 'query' + i,
-    input: { type: 'object' }, capabilities: ['host.outbound'], mcp: { name, description: name, readOnly: true },
+    input: { type: 'object' }, capabilities: ['actions.invoke', 'database.write'], mcp: { name, description: name, readOnly: true },
     ...(i === 0 ? { provides: [point] } : {}),
   }));
   for (const [pkg, body] of [[palette, code], ['testsite', check]]) {
@@ -89,7 +89,7 @@ describe('installed services in the local Workbench', () => {
       };
       expect(await names()).toEqual([]);
       expect((await run(actionPath, 'POST', {})).status).toBe(403);
-      const consent = await run(policy, 'PATCH', { revision: 0, granted: ['host.outbound'] });
+      const consent = await run(policy, 'PATCH', { revision: 0, granted: ['actions.invoke', 'database.write'] });
       expect(consent.status, await consent.clone().text()).toBe(200);
       expect(await names()).toEqual(tools);
       expect((await runtime.fetch(actionPath, { method: 'POST', body: '{}' })).status).toBe(403);

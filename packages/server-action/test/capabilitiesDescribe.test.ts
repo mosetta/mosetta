@@ -30,7 +30,7 @@ describe('Declarative action capabilities & blockContext parity', () => {
       mcp,
       description: 'Reads block settings and content',
       capabilities: ['content.read', 'block.settings', 'content.read'],
-      optionalCapabilities: ['content.read', 'host.outbound', 'host.outbound'],
+      optionalCapabilities: ['content.read', 'actions.invoke', 'actions.invoke'],
     })
     class RichAction extends ServerAction<{}, { ok: true }> {
       authorize() {
@@ -49,8 +49,9 @@ describe('Declarative action capabilities & blockContext parity', () => {
     @DiServerStreamAction(streamToken, {
       mcp: { ...mcp, name: 'stream_stats' },
       description: 'Streaming action with optional block settings',
-      capabilities: ['host.outbound'],
+      capabilities: ['actions.invoke'],
       optionalCapabilities: ['block.settings'],
+      remote: true,
     })
     class EventsAction extends ServerStreamAction<{}, { n: number }> {
       authorize() {
@@ -69,8 +70,8 @@ describe('Declarative action capabilities & blockContext parity', () => {
     const described = ServiceDescriber.describe([PlainAction, RichAction, EventsAction]);
     expect(described.actions).toEqual([
       expect.objectContaining({ name: 'plain', capabilities: [] }),
-      expect.objectContaining({ name: 'rich', mcp, input: expect.objectContaining({ type: 'object' }), capabilities: ['content.read', 'block.settings'], optionalCapabilities: ['host.outbound'] }),
-      expect.objectContaining({ name: 'events', mcp: { ...mcp, name: 'stream_stats' }, stream: true, capabilities: ['host.outbound'], optionalCapabilities: ['block.settings'] }),
+      expect.objectContaining({ name: 'rich', mcp, input: expect.objectContaining({ type: 'object' }), capabilities: ['content.read', 'block.settings'], optionalCapabilities: ['actions.invoke'] }),
+      expect.objectContaining({ name: 'events', mcp: { ...mcp, name: 'stream_stats' }, stream: true, remote: true, capabilities: ['actions.invoke'], optionalCapabilities: ['block.settings'] }),
     ]);
     expect(described.actions[0]?.mcp).toBeUndefined();
     expect(described.actions[0]?.optionalCapabilities).toBeUndefined();

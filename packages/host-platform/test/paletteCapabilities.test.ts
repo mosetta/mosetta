@@ -132,7 +132,7 @@ describe('palette capability admission', () => {
       contentSourcePolicy: { bind },
     }, { exports: { CallerOutbound: callback } });
     await execute(new Request('https://one.example.test/callback'), {
-      ...target, source: { ...target.source, provider: 'ext/demo' }, capabilities: ['host.outbound'],
+      ...target, source: { ...target.source, provider: 'ext/demo' }, capabilities: ['actions.invoke'],
     });
     expect(bind).not.toHaveBeenCalled();
     expect(callback).toHaveBeenCalledExactlyOnceWith({ props: expect.objectContaining({ destinations: [{
@@ -183,13 +183,13 @@ describe('palette capability HTTP configuration', () => {
     expect(invalidate).toHaveBeenCalledExactlyOnceWith(project.subdomain);
   });
 
-  it('reports truthful read-only hostGrants distinguishing own/same-instance palettes from external ext/* without extra SQL', async () => {
+  it('reports uniform truthful read-only hostGrants across own, same-instance, and external palettes without extra SQL', async () => {
     expect(resolvePaletteHostGrants('host', { database: true, secrets: true, telemetry: true, contentWrite: true }))
       .toEqual({ database: true, secrets: true, telemetry: true, contentWrite: true });
     expect(resolvePaletteHostGrants('media', { database: true, secrets: true, telemetry: false, contentWrite: true }))
       .toEqual({ database: true, secrets: true, telemetry: false, contentWrite: true });
     expect(resolvePaletteHostGrants('ext/demo', { database: true, secrets: true, telemetry: true, contentWrite: true }))
-      .toEqual({ database: false, secrets: false, telemetry: true, contentWrite: false });
+      .toEqual({ database: true, secrets: true, telemetry: true, contentWrite: true });
     expect(resolvePaletteHostGrants('host')).toEqual({ database: false, secrets: false, telemetry: false, contentWrite: false });
 
     const { options } = anonymousPlatform(project);
@@ -215,7 +215,7 @@ describe('palette capability HTTP configuration', () => {
       database: true, secrets: true, telemetry: true, contentWrite: true,
     });
     expect(config.paletteCapabilities?.hostGrants?.(externalRelease)).toEqual({
-      database: false, secrets: false, telemetry: true, contentWrite: false,
+      database: true, secrets: true, telemetry: true, contentWrite: true,
     });
 
     const url = `https://one.test${PALETTE_CAPABILITIES_PATH}?palette=${encodeURIComponent(name)}&version=1.2.0`;
@@ -237,7 +237,7 @@ describe('palette capability HTTP configuration', () => {
       put: () => Promise.resolve(null),
     };
     const extBody = await (await handlePaletteCapabilities(new Request(url), extPort, true)).json() as { hostGrants: unknown };
-    expect(extBody.hostGrants).toEqual({ database: false, secrets: false, telemetry: true, contentWrite: false });
+    expect(extBody.hostGrants).toEqual({ database: true, secrets: true, telemetry: true, contentWrite: true });
     expect(sqlSpy).not.toHaveBeenCalled();
   });
 });

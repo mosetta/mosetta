@@ -36,7 +36,8 @@ export function renderDisabledOf(
   const disabled = new Set(project.disabledDistributions);
   for (const { palette } of [COLLECTOR, FORGE]) {
     const policy = findTrustedPalettePolicy(project.paletteCapabilities, palette, trustedServiceSources);
-    if (!policy?.required.includes('host.outbound') || !policy.granted.includes('host.outbound')) disabled.add(palette);
+    const consented = Boolean(policy && policy.required.length > 0 && policy.required.every((cap) => policy.granted.includes(cap)));
+    if (!consented) disabled.add(palette);
   }
   return [...disabled];
 }

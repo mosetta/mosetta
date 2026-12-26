@@ -152,7 +152,7 @@ async function upgradeExternal(page, origin) {
   await openWorkbenchSection(page, origin, 'distributions');
   await page.getByTestId('external-tile-host-item').filter({ hasText: fixture }).getByTestId('external-tile-host-upgrade').click();
   await reviewExternalRelease(page, '2.0.0');
-  const outbound = page.locator('[data-test-id="palette-capability-row"][data-capability="host.outbound"]');
+  const outbound = page.locator('[data-test-id="palette-capability-row"][data-capability="actions.invoke"]');
   await expect(outbound.getByTestId('palette-capability-toggle')).toBeChecked();
   await page.getByTestId('external-tile-host-install').click();
   await expect(page.getByTestId('external-tile-host-installed')).toContainText('client-only');

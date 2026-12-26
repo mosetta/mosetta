@@ -21,7 +21,7 @@ function approvedForgeRelease(config: IProjectConfig): { readonly source: string
   if (config.disabledDistributions?.includes(FORGE)) return null;
   for (const candidate of trustedPaletteSourceKeysOf(FORGE, config.trustedServiceSources)) {
     const policy = config.paletteCapabilities?.policy(candidate, FORGE);
-    if (!policy?.granted.includes('host.outbound') || !policy.required.includes('host.outbound')) continue;
+    if (!policy || policy.required.length === 0 || !policy.required.every((cap) => policy.granted.includes(cap))) continue;
     const version = parseReleaseManifestKey(releaseManifestKeyOf(FORGE, policy.version))?.version ?? null;
     if (!version) continue;
     const source = isTrustedSystemPaletteSource(policy.source, FORGE, config.trustedServiceSources) ? policy.source : candidate;

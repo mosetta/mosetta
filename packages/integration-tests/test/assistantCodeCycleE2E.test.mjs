@@ -712,7 +712,7 @@ describe('PM-0104 deterministic assistant code-cycle E2E on dev-runtime', () => 
     const forge = '@mosetta/forge';
     const approvedForge = {
       source: 'host', palette: forge, version: '0.0.6',
-      required: ['host.outbound'], granted: ['host.outbound'], revision: 1,
+      required: ['actions.invoke'], granted: ['actions.invoke'], revision: 1,
     };
     const modules = [
       {
@@ -727,9 +727,9 @@ describe('PM-0104 deterministic assistant code-cycle E2E on dev-runtime', () => 
         module: `${forge}@0.0.6/sandbox/server`,
         handlers: [],
         actions: [
-          { name: 'checkCode', capabilities: ['host.outbound'], input: { type: 'object' }, mcp: { name: 'check_code', description: 'Check code', readOnly: true } },
-          { name: 'buildDraft', capabilities: ['host.outbound'], input: { type: 'object' }, mcp: { name: 'build_draft', description: 'Build draft', readOnly: false } },
-          { name: 'releaseCode', capabilities: ['host.outbound'], input: { type: 'object' }, mcp: { name: 'release_code', description: 'Release code', readOnly: false } },
+          { name: 'checkCode', capabilities: ['actions.invoke'], input: { type: 'object' }, mcp: { name: 'check_code', description: 'Check code', readOnly: true } },
+          { name: 'buildDraft', capabilities: ['actions.invoke'], input: { type: 'object' }, mcp: { name: 'build_draft', description: 'Build draft', readOnly: false } },
+          { name: 'releaseCode', capabilities: ['actions.invoke'], input: { type: 'object' }, mcp: { name: 'release_code', description: 'Release code', readOnly: false } },
         ],
       },
     ];

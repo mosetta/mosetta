@@ -84,14 +84,11 @@ import type { IServerActionCacheConfig } from './cache';
  * Local isolate runtime capabilities:
  * - `'block.settings'` — read the calling block's settings (`IBlock`) from the page/draft via `x-mosetta-block-origin`
  * - `'secrets'` — read sealed palette secrets (`SECRETS_TOKEN`)
- *
- * Temporary compatibility alias (removed once all external palettes migrate):
- * - `'host.outbound'` — legacy delegated host/API callback pass
  */
 export type TActionCapability
   = | 'content.read' | 'content.write' | 'media.read' | 'media.write' | 'previews.share'
     | 'code.read' | 'code.manage' | 'repositories.read' | 'database.read' | 'database.write'
-    | 'actions.invoke' | 'admin.api' | 'block.settings' | 'secrets' | 'host.outbound';
+    | 'actions.invoke' | 'admin.api' | 'block.settings' | 'secrets';
 
 export const ACTION_CAPABILITIES: readonly TActionCapability[] = [
   'content.read',
@@ -108,7 +105,6 @@ export const ACTION_CAPABILITIES: readonly TActionCapability[] = [
   'admin.api',
   'block.settings',
   'secrets',
-  'host.outbound',
 ] as const;
 
 /** a permission operation declared by an action or endpoint for its palette's catalogue */
@@ -145,6 +141,8 @@ export interface IDescribedAction {
   readonly provides?: readonly string[];
   /** normalized declarative caching policy (`undefined` when `'none'` / uncached) */
   readonly cache?: IServerActionCacheConfig;
+  /** when true, execute remotely on the palette's publisher host instead of the local site isolate */
+  readonly remote?: boolean;
 }
 
 /** @internal Host batch endpoint path for querying data extension points. */
