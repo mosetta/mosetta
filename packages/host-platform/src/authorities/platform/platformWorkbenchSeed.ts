@@ -14,6 +14,7 @@ export const WORKBENCH_RESERVED_SEGMENTS: ReadonlySet<string> = new Set([
   'api',
   'actions',
   'database',
+  'mcp',
   'domains',
   'secrets',
   'scopes',
@@ -35,7 +36,9 @@ const OMITTED_TEMPLATE_PAGES = new Set([
 
 export function workbenchTemplateEntries(template: IWorkbenchTemplate): readonly IProjectTemplateEntry[] {
   return template.configurationId === 'mosetta-template-v1'
-    ? template.templateEntities.filter((entry) => !(entry.kind === 'pages' && entry.locked && OMITTED_TEMPLATE_PAGES.has(entry.name)))
+    ? template.templateEntities.filter((entry) => !(
+      entry.kind === 'pages' && (entry.name === 'mcp' || (entry.locked && OMITTED_TEMPLATE_PAGES.has(entry.name)))
+    ))
     : template.templateEntities;
 }
 
@@ -50,6 +53,7 @@ export const WORKBENCH_EDITOR_SLOTS: ReadonlyMap<string, string> = new Map([
   ['workbenchApi', '/workbench/api/{...rest}'],
   ['workbenchActions', '/workbench/actions'],
   ['workbenchDatabase', '/workbench/database'],
+  ['workbenchMcp', '/workbench/mcp'],
   ['workbenchDomains', '/workbench/domains'],
   ['workbenchSecrets', '/workbench/secrets'],
   ['workbenchScopes', '/workbench/scopes/{...rest}'],

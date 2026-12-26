@@ -19,6 +19,7 @@ import { IDENTITY_LIFECYCLE_SQL } from './migrations/identityLifecycle';
 import { CATALOGUE_RECOVERY_SQL } from './migrations/catalogueRecovery';
 import { PROJECT_RETIREMENT_GUARD_SQL } from './migrations/projectRetirementGuard';
 import { SERVICE_TECHNICAL_RECONCILE_SQL } from './migrations/serviceTechnicalReconcile';
+import { PROJECT_MCP_OVERRIDES_SQL } from './migrations/projectMcpOverrides';
 import type { IMigration } from './migrations/types';
 
 export type { IMigration };
@@ -291,4 +292,5 @@ BEGIN SELECT RAISE(ABORT,'Retired project cannot be restored'); END;
 CREATE INDEX project_io_catalogue_pending ON project_io_catalogues (brand, operation_id)
   WHERE state <> 'completed';
 ` },
+  { name: '0023_project_mcp_overrides', sql: PROJECT_MCP_OVERRIDES_SQL },
 ];

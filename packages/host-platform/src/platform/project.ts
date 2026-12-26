@@ -4,6 +4,7 @@
 // service) — its turns, its tools, dictation and what it draws are that palette's own code. Every
 // Worker of the platform's ends here — the dedicated one (one project, config from env), the shared
 // one (a project found by host), the cabinet; a standalone host serves host.ts alone.
+import type { IOfferingModule } from '@mosetta/server-action/mcp';
 import type { FactoryGate } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { THostCapabilities } from '@mosetta/content/host';
@@ -30,6 +31,13 @@ import { handlePaletteExtensions, PALETTE_EXTENSIONS_PATH } from './paletteExten
 import type { IPaletteExtensionsHere } from './paletteExtensionsHttp';
 import { handlePaletteServerVersions, PALETTE_SERVER_VERSIONS_PATH } from './paletteServerVersionsHttp';
 import type { IPaletteServerVersionsHere } from './paletteServerVersionsHttp';
+import {
+  handleProjectMcpCatalog,
+  handleProjectMcpOverrides,
+  MCP_CATALOG_PATH,
+  MCP_OVERRIDES_PATH,
+} from './projectMcpHttp';
+import type { IProjectMcpHere } from './projectMcpHttp';
 import {
   handleSiteExport,
   handleSiteImport,
@@ -111,6 +119,8 @@ export interface IProjectConfig extends IHostConfig {
   readonly paletteCapabilities?: IPaletteCapabilitiesHere | null;
   readonly paletteExtensions?: IPaletteExtensionsHere | null;
   readonly paletteServerVersions?: IPaletteServerVersionsHere | null;
+  /** built-in site MCP catalog and override settings; absent — returns 501 */
+  readonly projectMcp?: IProjectMcpHere | null;
   /** portable single-site .tar.gz export/import port; absent — returns 501 */
   readonly sitePortability?: ISitePortabilityHere | null;
   /** custom domains attached to this project; absent — returns 501 */
@@ -137,7 +147,21 @@ function platformCapabilitiesOf(config: IProjectConfig): THostCapabilities {
   return declared;
 }
 
-type TPlatformRouteHandler = (request: Request, config: IProjectConfig) => Promise<Response>;
+type TPlatformRouteHandler = (
+  request: Request,
+  config: IProjectConfig,
+  again: (inner: Request) => Promise<Response>,
+) => Promise<Response>;
+
+async function loadProjectOffers(request: Request, again: (inner: Request) => Promise<Response>): Promise<readonly IOfferingModule[]> {
+  const res = await again(new Request(new URL('/api/server-action/', request.url), {
+    method: 'GET',
+    headers: { accept: 'application/json' },
+  }));
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => null) as { modules?: IOfferingModule[] } | null;
+  return Array.isArray(data?.modules) ? data.modules : [];
+}
 
 const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
   [REPOSITORIES_PATH]: (request, config) => editorsOrGranted(request, config, REPOSITORIES_GRANT, (session) => handleRepositories(request, personOf(session), config.repositories)),
@@ -151,6 +175,15 @@ const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
   [PALETTE_CAPABILITIES_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteCapabilities(request, config.paletteCapabilities, ownsHere(config, session.sub))),
   [PALETTE_EXTENSIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteExtensions(request, config.paletteExtensions, ownsHere(config, session.sub))),
   [PALETTE_SERVER_VERSIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePaletteServerVersions(request, config.paletteServerVersions, ownsHere(config, session.sub) || mayHere(config, session.sub, 'palettes.manage'))),
+  [MCP_CATALOG_PATH]: (request, config, again) => editorsOnly(request, config, (session) => handleProjectMcpCatalog(request, config.projectMcp, {
+    canManage: ownsHere(config, session.sub) || mayHere(config, session.sub, 'palettes.manage'),
+    listOffers: () => loadProjectOffers(request, again),
+  })),
+  [MCP_OVERRIDES_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectMcpOverrides(
+    request,
+    config.projectMcp,
+    ownsHere(config, session.sub) || mayHere(config, session.sub, 'palettes.manage'),
+  )),
   [SITE_EXPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteExport(request, config.sitePortability, ownsHere(config, session.sub))),
   [SITE_IMPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteImport(request, config.sitePortability, ownsHere(config, session.sub))),
   [DOMAINS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectDomains(request, config.domains, {
@@ -173,7 +206,8 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
   needsEditors: (pathname) => pathname in EXACT_PLATFORM_ROUTES
     || pathname === '/__mosetta__/invitations'
     || (pathname.startsWith(`${FORGE_PREFIX}/`) && !pathname.startsWith(`${FORGE_PREFIX}/assets/`)),
-  async serve(request, config) {
+  async serve(...args: Parameters<IHostExtension<IProjectConfig>['serve']>) {
+    const [request, config, , again] = args;
     const { pathname } = new URL(request.url);
     if (pathname === WELL_KNOWN_CATALOG_PATH) {
       return handleCatalogDiscovery(request, config.catalogDiscovery);
@@ -189,7 +223,7 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
       return editorsOnly(request, config, (session) => handleForgeProxy(request, config, mayHere(config, session.sub, 'code.edit')));
     }
     const exact = EXACT_PLATFORM_ROUTES[pathname];
-    if (exact) return exact(request, config);
+    if (exact) return exact(request, config, again);
     // connecting a person's GitHub — optional extension on provisioning hosts
     const github = config.githubRoutes;
     if (github && config.provisioning && (pathname === github.prefix || pathname.startsWith(`${github.prefix}/`))) {

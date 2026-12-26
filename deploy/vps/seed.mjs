@@ -730,7 +730,7 @@ function readDiskEntities(appDir, kind, resolver, alignOpts) {
 
 function buildPlatformEntities(resolver, platformDir = PLATFORM_APP, editorPages = EDITOR_PAGES) {
   const portable = buildTemplateEntities(resolver, editorPages)
-    .filter(({ name }) => name === 'mcp' || name.startsWith('workbench'));
+    .filter(({ name }) => name.startsWith('workbench'));
   if (!platformDir) return [...buildLandingEntities(resolver), ...portable];
   const alignOpts = { legacyNamespace: '@mosetta/platform' };
   const prefabs = readDiskEntities(platformDir, 'prefabs', resolver, alignOpts);
@@ -962,7 +962,6 @@ function buildWelcomeHomeChildren(resolver) {
 function buildTemplateEntities(resolver, editorPages = EDITOR_PAGES) {
   const pageRootRef = resolver.require('@mosetta/editor', 'component', 'page');
   const hostFallbackRef = resolver.require('@mosetta/editor', 'component', 'hostFallback');
-  const mcpServerRef = resolver.require('@mosetta/editor', 'server', 'mcp');
 
   const bundle = JSON.parse(fs.readFileSync(editorPages, 'utf8'));
   if (bundle.format !== 1 || bundle.palette !== '@mosetta/editor') throw new Error('seed: invalid editor declaration');
@@ -1009,21 +1008,6 @@ function buildTemplateEntities(resolver, editorPages = EDITOR_PAGES) {
             children: buildWelcomeHomeChildren(resolver),
           },
         ],
-      },
-    },
-    {
-      kind: 'pages',
-      name: 'mcp',
-      locked: false,
-      type: null,
-      endpoint: 'handler',
-      doc: {
-        id: 'mcp',
-        reference: mcpServerRef,
-        pattern: '/mcp',
-        endpoint: { kind: 'handler', handler: 'mcp' },
-        settings: {},
-        children: [],
       },
     },
     ...workbench,

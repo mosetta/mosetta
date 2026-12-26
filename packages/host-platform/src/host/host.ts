@@ -45,6 +45,7 @@ import { asLooked, lookOf } from './previewOverride';
 import { withSsrMediaDimensions } from './ssrMediaDimensions';
 import { isPaletteMcpQuery, paletteMcpListing } from './paletteMcp';
 import { limitActionGrants } from './projectCapabilityAdmission';
+import { handleSiteMcp, handleSiteMcpResourceMetadata, isSiteMcpPath } from './siteMcp';
 
 export {
   boundedHostConfig,
@@ -237,6 +238,8 @@ async function serveThroughRunner(
 
 async function serveHostRequest<C extends IHostConfig>(input: IServeHostContext<C>): Promise<Response> {
   const cleanRequest = stripHostRouting(input.request);
+  const metadata = handleSiteMcpResourceMetadata(cleanRequest, input.config);
+  if (metadata) return metadata;
   const waitUntil = input.ctx?.waitUntil ? (work: Promise<unknown>) => input.ctx!.waitUntil!(work) : undefined;
   const keepAlive: TKeepAlive = <T>(work: Promise<T>): Promise<T> => {
     waitUntil?.(work.then(() => undefined, () => undefined));
@@ -259,6 +262,16 @@ async function serveHostRequest<C extends IHostConfig>(input: IServeHostContext<
   );
   if (preGate.response) return preGate.response;
   const url = new URL(preGate.request.url);
+  if (isSiteMcpPath(url.pathname)) {
+    return handleSiteMcp({
+      request: preGate.request,
+      config: preGate.config,
+      dispatchInternal: (inner) => serveThroughRunner({
+        request: inner, url: new URL(inner.url), config: preGate.config, runner: input.runner, ctx: input.ctx,
+        execution, run, waitUntil, keepAlive, previewToken: null,
+      }),
+    });
+  }
   const previewGate = await checkPreviewGate(preGate.request, url, preGate.config);
   if (previewGate.response) return previewGate.response;
   return serveThroughRunner({

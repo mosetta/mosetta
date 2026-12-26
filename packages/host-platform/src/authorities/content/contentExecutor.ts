@@ -22,6 +22,7 @@ import { executeCreateAction, executeForkAction, executePublishAction, executeSa
 import type { ITargetActionContext } from './contentPublish';
 import { isManagedRoute, managedRouteConflicts } from './managedRoutes';
 import { syncSiteManifest } from './manifestSync';
+import { assertNotReservedSiteRoute, ReservedRouteError } from './reservedRoutes';
 
 export type TManagedContentAction = 'managedDetach' | 'managedCopy';
 
@@ -100,7 +101,7 @@ export class RootContentExecutor implements IContentMutationPort {
       }
       return await this.#copyManaged({ entity, scopeId, check, input });
     } catch (error) {
-      if (error instanceof IdentityError) throw error;
+      if (error instanceof IdentityError || error instanceof ReservedRouteError) throw error;
       if (error instanceof ContentError && KNOWN_CONTENT_ERROR_CODES.has(error.code)) return { ok: false, code: error.code as 'CONFLICT' };
       throw new IdentityError('IDENTITY_UNAVAILABLE');
     }
@@ -116,6 +117,7 @@ export class RootContentExecutor implements IContentMutationPort {
     if (!this.#state.assertCopyRead) throw new IdentityError('FORBIDDEN');
     await this.#state.assertCopyRead(entity.ownership, check);
     const pattern = input.pattern;
+    if (entity.kind === 'pages') assertNotReservedSiteRoute(pattern);
     if (entity.kind === 'pages' && !isManagedRoute(pattern) || entity.kind === 'prefabs' && pattern !== undefined) {
       return { ok: false, code: 'INVALID_INPUT' };
     }
@@ -237,7 +239,7 @@ export class RootContentExecutor implements IContentMutationPort {
         : await this.#executeTargetAction(action, input, onTrace);
     } catch (error) {
       logTelemetry('warn', 'content.mutation.refused', { projectId, action, kind: logKind, name: logName, durationMs: Date.now() - started, error: safeErrorOf(error) });
-      if (error instanceof IdentityError) throw error;
+      if (error instanceof IdentityError || error instanceof ReservedRouteError) throw error;
       if (error instanceof PublishValidationError) {
         let issues: readonly string[] | undefined;
         if (authorityCheck && savedTarget && this.#state.validationDetails) {

@@ -1081,10 +1081,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
           locked: true,
           document: { reference: root, children: [{ reference: '@mosetta/editor@live/workbench/prefab' }] },
         });
-        expect(entries.find((entry) => entry.name === 'mcp')).toMatchObject({
-          locked: true,
-          document: { reference: `@mosetta/editor@${editor}/mcp/server`, endpoint: { handler: 'mcp' } },
-        });
+        expect(entries.find((entry) => entry.name === 'mcp')).toBeUndefined();
         if (name === '@mosetta/docs') {
           expect(entries.find((entry) => entry.name === 'home')?.document).toMatchObject({
             pattern: '/', reference: `@mosetta/editor@${editor}/page`,

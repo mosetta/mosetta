@@ -18,6 +18,7 @@ import type { ISqlDatabase, ISqlStatement } from './sql/database';
 import { PROJECT_COLUMNS, PROJECT_LOOKUPS, SqlRegistryMappers } from './sql/mappers';
 import type { IProjectRow, IProjectSnapshotRow } from './sql/mappers';
 import { SqlExternalTileHostsStore } from './externalTileHosts';
+import { SqlProjectMcpOverridesStore } from './mcpOverrides';
 import { SqlPaletteCapabilityStore } from './paletteCapabilities';
 import { SqlPaletteExtensionStore } from './paletteExtensions';
 import { SqlProjectDomainsStore } from './projectDomains';
@@ -49,6 +50,8 @@ export class SqlRegistry implements IProjectRegistry {
 
   readonly paletteExtensions: SqlPaletteExtensionStore;
 
+  readonly mcpOverrides: SqlProjectMcpOverridesStore;
+
   readonly domains: SqlProjectDomainsStore;
 
   constructor(private readonly db: ISqlDatabase, { now = () => new Date().toISOString(), newId = () => crypto.randomUUID() }: IRegistryClock = {}) {
@@ -58,6 +61,7 @@ export class SqlRegistry implements IProjectRegistry {
     this.externalTileHosts = new SqlExternalTileHostsStore(this.db, this.now, this.newId);
     this.paletteCapabilities = new SqlPaletteCapabilityStore(this.db);
     this.paletteExtensions = new SqlPaletteExtensionStore(this.db, this.now);
+    this.mcpOverrides = new SqlProjectMcpOverridesStore(this.db, this.now);
     this.domains = new SqlProjectDomainsStore(this.db, this.now, this.newId);
     this.paletteStore = new SqlPaletteStore({ db: this.db, now: this.now, newId: this.newId, byId: (id) => this.byId(id), byNamespace: (namespace) => this.byNamespace(namespace) });
     this.userAndScopeStore = new SqlUserAndScopeStore({ db: this.db, now: this.now, newId: this.newId, byId: (id) => this.byId(id), roleState: (projectId) => this.roleState(projectId) });
@@ -151,6 +155,7 @@ export class SqlRegistry implements IProjectRegistry {
       // Its own palettes go with it, detached from every site first.
       this.db.prepare('DELETE FROM palette_attachments WHERE project_id = ? OR brand IN (SELECT brand FROM tile_palettes WHERE project_id = ?)').bind(id, id),
       this.db.prepare('DELETE FROM project_external_tile_hosts WHERE project_id = ?').bind(id),
+      this.db.prepare('DELETE FROM project_mcp_overrides WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM project_domains WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM tile_palettes WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM grants WHERE project_id = ?').bind(id),

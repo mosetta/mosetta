@@ -5,7 +5,7 @@ import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import { publicBaseOf } from '@mosetta/stores';
 import type { ConnectorHandle, IStoreConnector } from '@mosetta/stores';
 import { REGISTRY_MIGRATIONS, SqlRegistry } from '@mosetta/tenancy';
-import type { IExternalTileHostRecord } from '@mosetta/tenancy';
+import type { IExternalTileHostRecord, IProjectMcpOverride } from '@mosetta/tenancy';
 import { HostPlatformUnavailableError } from '../errors';
 import { crossOrigin } from '../host/gateKeeper';
 import { projectCapabilityAdmissionOf } from '../host/projectCapabilityAdmission';
@@ -16,6 +16,7 @@ import { editorRecovery, RECOVERY_PATH } from '../platform/editorRecovery';
 import { handlePaletteCapabilities, PALETTE_CAPABILITIES_PATH, paletteReleaseNeedsConsent } from '../platform/paletteCapabilitiesHttp';
 import { handlePaletteExtensions, PALETTE_EXTENSIONS_PATH } from '../platform/paletteExtensionsHttp';
 import { handlePaletteServerVersions, PALETTE_SERVER_VERSIONS_PATH } from '../platform/paletteServerVersionsHttp';
+import { handleProjectMcpCatalog, handleProjectMcpOverrides, MCP_CATALOG_PATH, MCP_OVERRIDES_PATH } from '../platform/projectMcpHttp';
 import { DISTRIBUTIONS_PATH, handlePalettesSwitch } from '../platform/palettesSwitch';
 import { palettesKeyOf, platformDistributionsOf } from '../platform/provisioningStores';
 import { renderDisabledOf } from './installedServices';
@@ -40,6 +41,7 @@ export interface ILocalPaletteRequest {
   readonly paletteKey: string;
   readonly disabled: readonly string[];
   readonly disabledExtensions: readonly IDisabledExtension[];
+  readonly mcpOverrides: readonly IProjectMcpOverride[];
   readonly retiredPaletteVersions: readonly string[];
   readonly renderDisabled: readonly string[];
   readonly admit: TProjectCapabilityAdmission;
@@ -59,6 +61,8 @@ export function isLocalPaletteRoute(pathname: string): boolean {
     || pathname === PALETTE_CAPABILITIES_PATH
     || pathname === PALETTE_EXTENSIONS_PATH
     || pathname === PALETTE_SERVER_VERSIONS_PATH
+    || pathname === MCP_CATALOG_PATH
+    || pathname === MCP_OVERRIDES_PATH
     || pathname.startsWith(EXTERNAL_CODE_PATH);
 }
 
@@ -123,6 +127,72 @@ export function localPaletteAssetBase(host: IExternalTileHostRecord, origin: str
   return connector?.transport === 'web' ? connector.url : undefined;
 }
 
+interface ILocalRouteContext {
+  readonly origin: string;
+  readonly providers: readonly IStoreConnector[];
+  readonly composed: readonly IStoreConnector[];
+  readonly project: NonNullable<Awaited<ReturnType<SqlRegistry['byId']>>>;
+  readonly registry: SqlRegistry;
+  readonly ports: ReturnType<typeof projectPalettePorts>;
+  readonly mirror: ConnectorHandle;
+  readonly fetchImpl: typeof fetch;
+}
+
+function serveLocalMcpRoute(request: Request, pathname: string, ctx: ILocalRouteContext): Promise<Response> {
+  const mcpHere = {
+    endpointUrl: `${ctx.origin}/mcp`,
+    providers: ctx.composed,
+    disabledDistributions: ctx.project.disabledDistributions ?? [],
+    disabledExtensions: ctx.project.disabledExtensions ?? [],
+    mcpOverrides: ctx.project.mcpOverrides ?? [],
+    paletteCapabilities: ctx.project.paletteCapabilities ?? [],
+    externalTileHosts: ctx.project.externalTileHosts ?? [],
+    setOverride: (input: Parameters<typeof ctx.registry.mcpOverrides.set>[1]) => ctx.registry.mcpOverrides.set(PROJECT_ID, input),
+  };
+  return pathname === MCP_OVERRIDES_PATH
+    ? handleProjectMcpOverrides(request, mcpHere, true)
+    : handleProjectMcpCatalog(request, mcpHere, { canManage: true });
+}
+
+function serveLocalDistributionsRoute(request: Request, ctx: ILocalRouteContext): Promise<Response> {
+  return handlePalettesSwitch(request, {
+    disabled: ctx.project.disabledDistributions ?? [],
+    known: async () => {
+      const base = publicBaseOf(ctx.providers);
+      const reply = await ctx.fetchImpl(new URL('index.json', base));
+      if (!reply.ok) {
+        await reply.body?.cancel();
+        return [];
+      }
+      return platformDistributionsOf(await reply.json(), base, 'installed');
+    },
+    set: (disabled) => ctx.registry.setDisabledDistributions(PROJECT_ID, disabled),
+  }, true);
+}
+
+async function serveLocalPaletteRequest(
+  request: Request,
+  ctx: ILocalRouteContext,
+  access: { readonly editor: boolean; readonly pages?: TLocalManagedPalettePages },
+): Promise<Response | null> {
+  const { pathname } = new URL(request.url);
+  if (pathname.startsWith(EXTERNAL_CODE_PATH)) return serveExternalCode(request, ctx.project, ctx.mirror);
+  if (!isLocalPaletteRoute(pathname)) return null;
+  if (!access.editor || (request.method !== 'GET' && crossOrigin(request))) {
+    return Response.json({ error: { code: 'FORBIDDEN', message: 'A local Workbench session is required' } }, {
+      status: 403, headers: { 'cache-control': 'no-store' },
+    });
+  }
+  if (pathname === RECOVERY_PATH) return editorRecovery(request, true);
+  if (pathname === DISTRIBUTIONS_PATH) return serveLocalDistributionsRoute(request, ctx);
+  if (pathname === PALETTE_EXTENSIONS_PATH) return handlePaletteExtensions(request, ctx.ports.paletteExtensions, true);
+  if (pathname === PALETTE_SERVER_VERSIONS_PATH) return handlePaletteServerVersions(request, ctx.ports.paletteServerVersions, true);
+  if (pathname === MCP_CATALOG_PATH || pathname === MCP_OVERRIDES_PATH) return serveLocalMcpRoute(request, pathname, ctx);
+  return pathname === EXTERNAL_TILE_HOSTS_PATH
+    ? handleExternalTileHosts(request, { ...ctx.ports.externalTileHosts, ...access.pages }, { manage: true, owner: true, publish: true })
+    : handlePaletteCapabilities(request, ctx.ports.paletteCapabilities, true);
+}
+
 /** Local development uses the same revision, attachment, and source policy as a hosted project. */
 export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror: ConnectorHandle, disabled: readonly string[] = []): Promise<ILocalPalettePlatform> {
   await database.migrate(REGISTRY_MIGRATIONS);
@@ -158,12 +228,14 @@ export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror:
       const baseCatalogFetch = externalCatalogFetch({ project, publicOrigin: origin, store: mirror, fetch: fetchImpl });
       const catalogFetch = localExtensionFilteredFetch(baseCatalogFetch, project.disabledExtensions);
       const ports = projectPalettePorts({ registry }, project, { providers: composed, codeBase: publicBaseOf(providers), catalogFetch: baseCatalogFetch, mirror, hostCapabilities: { database: true } });
+      const routeCtx: ILocalRouteContext = { origin, providers, composed, project, registry, ports, mirror, fetchImpl };
       return {
         providers: composed,
         catalogFetch,
         paletteKey: palettesKeyOf(project),
         disabled: project.disabledDistributions ?? [],
         disabledExtensions: project.disabledExtensions ?? [],
+        mcpOverrides: project.mcpOverrides ?? [],
         retiredPaletteVersions: project.retiredPaletteVersions ?? [],
         renderDisabled: renderDisabledOf(project),
         admit: projectCapabilityAdmissionOf(() => Promise.resolve(project)),
@@ -173,35 +245,7 @@ export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror:
           const policy = ports.paletteCapabilities.policy(release.source, palette);
           return { serverAllowed: policy?.version === version, needsConsent: paletteReleaseNeedsConsent(release, policy) };
         },
-        async serve(request, editor, pages) {
-          const { pathname } = new URL(request.url);
-          if (pathname.startsWith(EXTERNAL_CODE_PATH)) return serveExternalCode(request, project, mirror);
-          if (!isLocalPaletteRoute(pathname)) return null;
-          if (!editor || (request.method !== 'GET' && crossOrigin(request))) {
-            return Response.json({ error: { code: 'FORBIDDEN', message: 'A local Workbench session is required' } }, {
-              status: 403, headers: { 'cache-control': 'no-store' },
-            });
-          }
-          if (pathname === RECOVERY_PATH) return editorRecovery(request, true);
-          if (pathname === DISTRIBUTIONS_PATH) return handlePalettesSwitch(request, {
-            disabled: project.disabledDistributions ?? [],
-            known: async () => {
-              const base = publicBaseOf(providers);
-              const reply = await fetchImpl(new URL('index.json', base));
-              if (!reply.ok) {
-                await reply.body?.cancel();
-                return [];
-              }
-              return platformDistributionsOf(await reply.json(), base, 'installed');
-            },
-            set: (disabled) => registry.setDisabledDistributions(PROJECT_ID, disabled),
-          }, true);
-          if (pathname === PALETTE_EXTENSIONS_PATH) return handlePaletteExtensions(request, ports.paletteExtensions, true);
-          if (pathname === PALETTE_SERVER_VERSIONS_PATH) return handlePaletteServerVersions(request, ports.paletteServerVersions, true);
-          return pathname === EXTERNAL_TILE_HOSTS_PATH
-            ? handleExternalTileHosts(request, { ...ports.externalTileHosts, ...pages }, { manage: true, owner: true, publish: true })
-            : handlePaletteCapabilities(request, ports.paletteCapabilities, true);
-        },
+        serve: (request, editor, pages) => serveLocalPaletteRequest(request, routeCtx, { editor, pages }),
       };
     },
   };

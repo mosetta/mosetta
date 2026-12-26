@@ -8,6 +8,7 @@ import {
   IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus,
 } from './model';
 import { MemoryExternalTileHostsStore } from './externalTileHosts';
+import { MemoryProjectMcpOverridesStore } from './mcpOverrides';
 import { MemoryPaletteCapabilityStore } from './paletteCapabilities';
 import { MemoryPaletteExtensionStore } from './paletteExtensions';
 import { MemoryProjectDomainsStore } from './projectDomains';
@@ -57,6 +58,8 @@ export class MemoryRegistry implements IProjectRegistry {
 
   readonly paletteExtensions: MemoryPaletteExtensionStore;
 
+  readonly mcpOverrides: MemoryProjectMcpOverridesStore;
+
   readonly domains: MemoryProjectDomainsStore;
 
   constructor({ now = () => new Date().toISOString(), newId = () => crypto.randomUUID(), people = [] }: IMemoryRegistryOptions = {}) {
@@ -68,6 +71,7 @@ export class MemoryRegistry implements IProjectRegistry {
     this.externalTileHosts = new MemoryExternalTileHostsStore((id) => this.projects.has(id), now, newId);
     this.domains = new MemoryProjectDomainsStore((id) => this.projects.has(id), now, newId);
     this.paletteExtensions = new MemoryPaletteExtensionStore((id) => this.projects.get(id)?.status === 'active', now);
+    this.mcpOverrides = new MemoryProjectMcpOverridesStore((id) => this.projects.get(id)?.status === 'active', now);
   }
 
   private hydrate(project: IProjectRecord | undefined): IProjectRecord | null {
@@ -75,11 +79,13 @@ export class MemoryRegistry implements IProjectRegistry {
     const externalTileHosts = this.externalTileHosts.listSync(project.id);
     const paletteCapabilities = this.paletteCapabilities.listSync(project.id);
     const disabledExtensions = this.paletteExtensions.disabledSync(project.id);
+    const mcpOverrides = this.mcpOverrides.listSync(project.id);
     return {
       ...this.paletteStore.withPalettes(project),
       ...(externalTileHosts.length ? { externalTileHosts } : {}),
       ...(paletteCapabilities.length ? { paletteCapabilities } : {}),
       ...(disabledExtensions.length ? { disabledExtensions } : {}),
+      ...(mcpOverrides.length ? { mcpOverrides } : {}),
     };
   }
 
@@ -158,6 +164,7 @@ export class MemoryRegistry implements IProjectRegistry {
     this.externalTileHosts.clearProject(id);
     this.paletteCapabilities.clearProject(id);
     this.paletteExtensions.clearProject(id);
+    this.mcpOverrides.clearProject(id);
     this.domains.clearProject(id);
     return Promise.resolve(true);
   }

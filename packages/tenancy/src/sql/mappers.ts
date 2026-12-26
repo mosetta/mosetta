@@ -1,6 +1,7 @@
 import { asDisabledDistributions, asRetiredPaletteVersions } from '../model';
 import { externalCatalogPinOf } from '../externalTileHosts';
 import type { IExternalTileHostRecord } from '../externalTileHosts';
+import { MCP_OVERRIDES_SQL, readProjectMcpOverrides } from '../mcpOverrides';
 import { PALETTE_POLICIES_SQL, readPalettePolicyRows } from '../paletteCapabilities';
 import { DISABLED_EXTENSIONS_SQL, readDisabledExtensionRows } from '../paletteExtensions';
 import type {
@@ -43,6 +44,7 @@ interface IProjectLookupRow extends IProjectRow {
   external_tile_hosts_json?: string | null;
   palette_capabilities_json?: string | null;
   disabled_extensions_json?: string | null;
+  mcp_overrides_json?: string | null;
 }
 
 interface IAttachmentRow {
@@ -92,7 +94,7 @@ const ATTACHMENTS_SQL = `(SELECT json_group_array(json_object(
 )) AS attachments_json`;
 
 /** One snapshot per project. Compute and transfer the project policies once regardless of palette count. */
-export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, ${ATTACHMENTS_SQL}, ${EXTERNAL_HOSTS_SQL}, ${PALETTE_POLICIES_SQL}, ${DISABLED_EXTENSIONS_SQL} FROM projects p`;
+export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, ${ATTACHMENTS_SQL}, ${EXTERNAL_HOSTS_SQL}, ${PALETTE_POLICIES_SQL}, ${DISABLED_EXTENSIONS_SQL}, ${MCP_OVERRIDES_SQL} FROM projects p`;
 
 export const PROJECT_LOOKUPS = Object.freeze({
   subdomain: PROJECT_WITH_PALETTES + ' WHERE p.subdomain = ?',
@@ -194,6 +196,7 @@ export class SqlRegistryMappers {
     const externalTileHosts = SqlRegistryMappers.externalTileHostsOf(rows[0].external_tile_hosts_json);
     const paletteCapabilities = readPalettePolicyRows(rows[0].palette_capabilities_json);
     const disabledExtensions = readDisabledExtensionRows(rows[0].disabled_extensions_json);
+    const mcpOverrides = readProjectMcpOverrides(rows[0].mcp_overrides_json);
     const paletteOwners: Record<string, string> = {};
     for (const row of attached) {
       if (row.owner_subdomain) paletteOwners[row.palette] = row.owner_subdomain;
@@ -206,6 +209,7 @@ export class SqlRegistryMappers {
       ...(externalTileHosts.length > 0 ? { externalTileHosts } : {}),
       ...(paletteCapabilities.length > 0 ? { paletteCapabilities } : {}),
       ...(disabledExtensions.length > 0 ? { disabledExtensions } : {}),
+      ...(mcpOverrides.length > 0 ? { mcpOverrides } : {}),
     };
   }
 

@@ -46,6 +46,7 @@ export interface IUserRecord extends IPerson {
  * - deleted: cleanup succeeded; the project and its retirement receipt reserve the address
  */
 import type { IExternalTileHostRecord } from './externalTileHosts';
+import type { IProjectMcpOverride } from './mcpOverrides';
 import type { IPaletteCapabilityPolicy } from './paletteCapabilities';
 
 export type TProjectStatus = 'provisioning' | 'active' | 'suspended' | 'deleting' | 'deleted';
@@ -107,6 +108,8 @@ export interface IProjectRecord {
   readonly paletteCapabilities?: readonly IPaletteCapabilityPolicy[];
   /** Explicitly disabled UI slots or data extension points for connected palettes (default: enabled). */
   readonly disabledExtensions?: readonly IDisabledExtension[];
+  /** Per-palette and per-action MCP exposure overrides loaded inside the project snapshot. */
+  readonly mcpOverrides?: readonly IProjectMcpOverride[];
 }
 
 /**
