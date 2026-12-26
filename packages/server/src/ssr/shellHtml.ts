@@ -10,13 +10,10 @@ import type { IPageMeta } from '@mosetta/content/articleLists';
 import { AppError } from '@mosetta/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core/internal';
 import type { IRouteMatch } from '@mosetta/core';
-import { DEGRADED_HEADER } from '@mosetta/router/core';
 import type { TPageVariants } from '@mosetta/runtime/variants';
-import { parseBlueprintRef } from '@mosetta/runtime/naming';
-import { RequestTrace, TelemetrySanitizer, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry-core';
+import { TelemetrySanitizer, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry-core';
 import { SsrTimeoutError } from '../errors';
 import { VARIANTS_HEADER } from '../factory/boundaryHeaders';
-import { MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER } from '../factory/shared';
 import { safeScriptJson } from '../internal/httpHelpers';
 import type { TOverrides } from '../previewOverride';
 import { matchPattern, parsePattern } from '../Router';
@@ -27,8 +24,19 @@ import type { IBlueprint } from '../types';
 import type { IAlignedPage } from '../versionAlignment';
 import { linkIdsOf } from './closureLinker';
 import { HeadChannel } from './headChannel';
+import {
+  buildHtmlResponseHeaders,
+  buildShellChannel,
+  buildSsrRedirectContext,
+  buildSsrRedirectResponse,
+  emitSsrDegradedTelemetry,
+  envelopeRedirectPolicyOf,
+  REDIRECT_ABORT_REASON,
+  reportBlockedRedirect,
+  tracePageId,
+} from './httpResponseSupport';
 import { withShippedSettings } from './shipped';
-import type { ILinkedClosure, IShellChannel, IShellOptions, ISiteLineEnv, ISsrBinding, TMosaicEnvelope } from './types';
+import type { ILinkedClosure, IShellOptions, ISiteLineEnv, ISsrBinding, TMosaicEnvelope } from './types';
 
 const RENDER_TIMEOUT_MS = 10_000;
 const ABORT_DELAY_MS = 100;
@@ -121,23 +129,23 @@ export function collectPageBoot(view: IAlignedPage<IBlueprint>, tileHostBases: R
   return { boot, slice: mosaicTileSlice(view.doc, view.catalog) };
 }
 
-/** Renders an HTML shell response through the binding, enforcing timeout abort and hard deadline. */
+/** Renders an HTML shell response through the binding, enforcing timeout abort, early redirect abort, and hard deadline. */
 export async function renderShellDocument(binding: ISsrBinding, request: Request, options: IShellOptions): Promise<Response> {
-  const channel = new HeadChannel(RENDER_TIMEOUT_MS);
-  for (const t of options.seo ?? []) channel.addToHead(t.key, t.tag, t.attributes);
-  let degraded = options.degraded;
-  let traceId = request.headers.get(TRACE_ID_HEADER)?.trim();
-  const shellChannel: IShellChannel = {
-    holder: options.holder,
-    addToHead: channel.addToHead.bind(channel),
-    beginAction: channel.beginAction.bind(channel),
-    completeAction: channel.completeAction.bind(channel),
-    shipSettings: channel.shipSettings.bind(channel),
-    requestOrigin: new URL(request.url).origin,
-  };
   const abort = new AbortController();
+  const redirectContext = buildSsrRedirectContext(request, options.env);
+  const channel = new HeadChannel(RENDER_TIMEOUT_MS, {
+    redirectContext,
+    onRedirect: () => abort.abort(REDIRECT_ABORT_REASON),
+    onRedirectBlocked: (_location, reason) => reportBlockedRedirect({ env: options.env, request, reason }),
+  });
+  for (const t of options.seo ?? []) channel.addToHead(t.key, t.tag, t.attributes);
+  let degraded = Boolean(options.degraded);
+  let traceId = request.headers.get(TRACE_ID_HEADER)?.trim();
+  const shellChannel = buildShellChannel(request, options, channel);
   void channel.waitSettled().then(() => {
-    if (channel.forced) setTimeout(() => abort.abort(new SsrTimeoutError('mosetta ssr render timeout')), ABORT_DELAY_MS);
+    if (channel.forced && !channel.redirectTarget) {
+      setTimeout(() => abort.abort(new SsrTimeoutError('mosetta ssr render timeout')), ABORT_DELAY_MS);
+    }
   });
   const produce = binding.renderShell({
     envelope: options.envelope,
@@ -146,6 +154,7 @@ export async function renderShellDocument(binding: ISsrBinding, request: Request
     app: options.app,
     channel: shellChannel,
     onError(error, tile) {
+      if (channel.redirectTarget) return;
       degraded = true;
       traceId ||= TraceIdGenerator.newTraceId();
       const failure = AppError.isAnyAppError(error) ? error : undefined;
@@ -165,52 +174,30 @@ export async function renderShellDocument(binding: ISsrBinding, request: Request
   const hardDeadline = new Promise<never>((_, reject) => {
     hardTimer = setTimeout(() => reject(new SsrTimeoutError('mosetta ssr render deadline')), HARD_DEADLINE_MS);
   });
+  const responseMeta = { matchedRoute: options.matchedRoute, matchedPage: options.matchedPage, traceId };
   try {
     const stream = await Promise.race([produce, hardDeadline]);
-    const html = await withBootTail(stream, () => bootTailHtml(withShippedSettings(options.envelope, channel.shipped()), options.boot));
-    const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
-    if (degraded || channel.forced) {
-      headers.set(DEGRADED_HEADER, '1');
-      headers.set('cache-control', 'no-store');
+    if (channel.redirectTarget) {
+      await stream.cancel().catch(() => undefined);
+      return buildSsrRedirectResponse(channel.redirectTarget, responseMeta);
     }
-    if (options.matchedRoute) headers.set(MATCHED_ROUTE_HEADER, options.matchedRoute);
-    if (options.matchedPage) headers.set(MATCHED_PAGE_HEADER, options.matchedPage);
-    if (traceId) headers.set(TRACE_ID_HEADER, traceId);
-    return new Response(html, { headers });
+    const html = await withBootTail(stream, () => bootTailHtml(withShippedSettings(options.envelope, channel.shipped()), options.boot));
+    const headers = buildHtmlResponseHeaders({
+      degraded: degraded || channel.forced,
+      matchedRoute: options.matchedRoute,
+      matchedPage: options.matchedPage,
+      traceId,
+    });
+    return new Response(html, { status: channel.statusCode ?? 200, headers });
+  } catch (caught) {
+    if (channel.redirectTarget) {
+      return buildSsrRedirectResponse(channel.redirectTarget, responseMeta);
+    }
+    throw caught;
   } finally {
     clearTimeout(hardTimer!);
     produce.catch(() => undefined);
   }
-}
-
-function tracePageId(page: IBlueprint): string {
-  if (typeof page.name === 'string' && page.name) return page.name;
-  return typeof page.id === 'string' && /^[\x21-\x7e]{1,128}$/.test(page.id) ? page.id : '';
-}
-
-function emitSsrDegradedTelemetry(options: {
-  readonly env: ISiteLineEnv | undefined;
-  readonly request: Request;
-  readonly page: IBlueprint;
-  readonly caught: unknown;
-}): void {
-  const { env, request, page, caught } = options;
-  if (!env?.TELEMETRY) return;
-  const url = new URL(request.url);
-  const ref = parseBlueprintRef(typeof page.reference === 'string' ? page.reference : '');
-  const trace = new RequestTrace({
-    traceId: request.headers.get(TRACE_ID_HEADER)?.trim() || undefined,
-    stage: 'ssr',
-    host: url.host,
-    route: typeof page.pattern === 'string' ? page.pattern : url.pathname,
-    pageId: tracePageId(page),
-    path: url.pathname,
-    tile: { brand: ref?.pkg, name: ref?.tile, version: ref?.version, side: 'ssr' },
-  });
-  trace.error('ssr.error', 'ssr', caught, { degraded: true });
-  void Promise.resolve(env.TELEMETRY.emit(trace.toEvents())).catch(() => {
-    console.warn('[mosetta ssr] failed to deliver ssr.error telemetry event');
-  });
 }
 
 /** Renders a live page (HTML or JSON document mode), degrading to an empty shell on SSR errors. */
@@ -243,13 +230,25 @@ export async function renderLiveDocument(options: {
     icon: siteIconOf(request),
   });
   const shellOf = (ssrRendered: boolean): IShellOptions => ({
-    envelope: { ...page, meta, route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: slice, ...(origin ? { origin } : {}), ...lookOf(env) },
+    envelope: {
+      ...page,
+      meta,
+      route,
+      hostBase: base,
+      ...providersOf(tileHostBases),
+      ssrRendered,
+      catalog: slice,
+      ...(origin ? { origin } : {}),
+      ...lookOf(env),
+      ...envelopeRedirectPolicyOf(env),
+    },
     preview: false,
     matchedRoute: typeof page.pattern === 'string' ? page.pattern : '',
     matchedPage: tracePageId(page),
     seo,
     boot,
     app: null,
+    env,
   });
   if (url.searchParams.has(DOCUMENT_QUERY_PARAM)) {
     return new Response(JSON.stringify({ ...shellOf(false).envelope, head: seo }), {

@@ -23,6 +23,8 @@ import { personOf } from '../tokens/tokens';
 import type { IFrontDoor, ISiteFront } from './frontDoor';
 import { DOMAINS_PATH, handleProjectDomains, MANAGE_DOMAINS_PERMISSION } from './projectDomainsHttp';
 import type { IProjectDomainsHere } from './projectDomainsHttp';
+import { handleProjectRedirectOrigins, REDIRECT_ORIGINS_PATH } from './projectRedirectOriginsHttp';
+import type { IProjectRedirectOriginsHere } from './projectRedirectOriginsHttp';
 import { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './externalTileHostsHttp';
 import type { IExternalTileHostsHere } from './externalTileHostsHttp';
 import { editorRecovery, RECOVERY_PATH } from '../platform/editorRecovery';
@@ -126,6 +128,8 @@ export interface IProjectConfig extends IHostConfig {
   readonly sitePortability?: ISitePortabilityHere | null;
   /** custom domains attached to this project; absent — returns 501 */
   readonly domains?: IProjectDomainsHere | null;
+  /** project-level allowlist of external HTTPS redirect origins; absent — returns 501 */
+  readonly redirectOrigins?: IProjectRedirectOriginsHere | null;
   /** the project's people and roles, managed from its site; absent — no list of them here */
   readonly members?: IMembersHere | null;
   readonly scopes?: IScopesHere | null;
@@ -193,6 +197,11 @@ const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
     owner: ownsHere(config, session.sub),
     canManage: mayHere(config, session.sub, MANAGE_DOMAINS_PERMISSION),
   })),
+  [REDIRECT_ORIGINS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectRedirectOrigins(
+    request,
+    config.redirectOrigins,
+    ownsHere(config, session.sub),
+  )),
   [MEMBERS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleMembers(request, config.members, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] })),
   [SCOPES_PATH]: (request, config) => editorsOnly(request, config, (session) => handleScopes(request, config.scopes, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] })),
 };

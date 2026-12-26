@@ -68,21 +68,18 @@ describe('managed Workbench application routes', () => {
     expect(result.apply()).toMatchObject([{ pattern, operation: 'add', locked: true, paletteOrigin: { palette } }]);
   });
 
-  it('reserves core editor slots and blocks query-string or occupied Workbench routes', async () => {
+  it('blocks spoofed shell owners, parameterized foreign routes, query strings, and already-occupied managed routes', async () => {
+    const withEditorPages = [
+      shell,
+      page('workbenchDomains', '/workbench/domains'),
+      page('workbenchSecrets', '/workbench/secrets'),
+      page('workbenchPalettes', '/workbench/palettes/{...name}'),
+    ];
     for (const result of await Promise.all([
-      plan('/workbench/pages', '@acme/tool', 'ext/acme'),
-      plan('/workbench/pages/sub', '@acme/tool', 'ext/acme'),
-      plan('/workbench/prefabs', '@acme/tool', 'ext/acme'),
-      plan('/workbench/palettes', '@acme/tool', 'ext/acme'),
       plan('/workbench/palettes/{...name}', '@mosetta/editor', 'ext/spoof'),
-      plan('/workbench/api', '@acme/tool', 'ext/acme'),
-      plan('/workbench/domains', '@acme/tool', 'ext/acme'),
-      plan('/workbench/secrets', '@acme/tool', 'ext/acme'),
-      plan('/workbench/scopes', '@acme/tool', 'ext/acme'),
-      plan('/workbench/people', '@acme/tool', 'ext/acme'),
-      plan('/workbench/roles', '@acme/tool', 'ext/acme'),
-      plan('/workbench/memory', '@acme/tool', 'ext/acme'),
-      plan('/workbench/assistant', '@acme/tool', 'ext/acme'),
+      plan('/workbench/domains', '@acme/tool', 'ext/acme', withEditorPages),
+      plan('/workbench/secrets', '@acme/tool', 'ext/acme', withEditorPages),
+      plan('/workbench/palettes/foo', '@acme/tool', 'ext/acme', withEditorPages),
       plan('/workbench/{kind}', '@acme/tool', 'ext/acme'),
       plan('/workbench/{kind}/{name}', '@acme/tool', 'ext/acme'),
       plan('/workbench/{...rest}', '@mosetta/editor', 'editor'),

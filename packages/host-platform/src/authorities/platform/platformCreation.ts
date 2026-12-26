@@ -10,7 +10,7 @@ import { portableProjectMemoryForPlatformInitialization } from '../projectMemory
 import type { IPortableProjectMemoryRuntime } from '../projectMemory/projectMemoryRuntime';
 import { PlatformActor } from './platformActor';
 import { readProjectTemplate } from './platformTemplate';
-import { WORKBENCH_OPTIONAL_TEMPLATE_PAGES, workbenchTemplateEntries } from './platformWorkbenchSeed';
+import { workbenchTemplateEntries } from './platformWorkbenchSeed';
 import {
   bootstrapProjectManifest,
   bufferedResponse,
@@ -138,8 +138,7 @@ export class PortableRootProjectCreation {
     const previous = await this.#ledger.inspect(wanted.requestId);
     if (previous) return this.revisit(previous, digest);
     const template = await new SqlProjectTemplateSources(this.runtime.database, (operation) => this.#actor.io(operation, interactive))
-      .select(this.runtime.templateSubdomain, workbenchTemplateEntries(this.runtime),
-        this.runtime.configurationId === 'mosetta-template-v1' ? WORKBENCH_OPTIONAL_TEMPLATE_PAGES : undefined);
+      .select(this.runtime.templateSubdomain, workbenchTemplateEntries(this.runtime));
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const templatePalettes = template.source.project.palettes ?? [];

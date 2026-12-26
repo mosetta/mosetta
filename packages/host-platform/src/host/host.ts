@@ -31,6 +31,7 @@ import {
   withDisabledExtensions,
   withDraftAccess,
   prepareRunnerInward,
+  renderEnvOf,
   withPublicOrigin,
   withRetiredVersions,
 } from './hostHeaders';
@@ -213,10 +214,7 @@ async function serveThroughRunner(
     traceSession.markRunnerStart?.();
     actionTrace?.markRunnerStart();
     return runner.fetch(
-      targetRequest, {
-        VARIANT_SECRET: config.sessionSecret ?? undefined,
-        variantSubject: async () => (await config.identity?.caller())?.person.id,
-      }, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
+      targetRequest, renderEnvOf(config), hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
       secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution,
       actionTrace?.factoryTelemetry ?? workbenchTrace?.factoryTelemetry ?? traceSession.factoryTelemetry,
     );

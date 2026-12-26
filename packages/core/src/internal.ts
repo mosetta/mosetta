@@ -15,5 +15,6 @@ export * from './styler';
 export * from './theme';
 export * from './languages';
 export * from './routing';
+export * from './redirectPolicy';
 export * from './naming.mjs';
 export * from './catalog.mjs';

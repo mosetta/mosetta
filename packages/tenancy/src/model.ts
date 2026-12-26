@@ -1,3 +1,4 @@
+import { RedirectPolicy } from '@mosetta/core/internal';
 import type { IDisabledExtension } from '@mosetta/core/internal';
 import { isValidPackageName, parsePackageName, parseTileId } from '@mosetta/core/naming';
 import type { IRoleDefinition, IRoleAssignment } from '@mosetta/server-action/access';
@@ -87,6 +88,8 @@ export interface IProjectRecord {
   readonly disabledDistributions?: readonly string[];
   /** legacy palette releases (`pkg@ver`) emergency-retired from ServerAction calls; sorted, unique */
   readonly retiredPaletteVersions?: readonly string[];
+  /** external HTTPS origins and `https://*.domain` wildcards permitted for SSR/SPA redirects; sorted, unique */
+  readonly allowedRedirectOrigins?: readonly string[];
   /**
    * The tile palettes the project's site takes tiles from besides the platform's, by brand, in the
    * order attached. Read with the project by `bySubdomain` and `byId`; absent elsewhere.
@@ -158,6 +161,11 @@ export function asRetiredPaletteVersions(entries: readonly unknown[]): string[] 
     normalized.push(`${parsed.pkg}@${parsed.version}`);
   }
   return [...new Set(normalized)].sort();
+}
+
+/** normalized sorted list of unique external HTTPS redirect origin rules; null when any entry is invalid */
+export function asAllowedRedirectOrigins(entries: readonly unknown[]): string[] | null {
+  return RedirectPolicy.normalizeAllowedOrigins(entries);
 }
 
 /** the role that holds everything on a project: whoever made it, and whoever they share that with — a project always has one */

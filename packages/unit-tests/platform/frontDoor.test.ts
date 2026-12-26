@@ -164,14 +164,14 @@ describe('the cabinet host in front of the platform site', () => {
     expect(seen).toHaveLength(5);
   });
 
-  it('keeps cabinet endpoints local and redirects workbench editing to the site host', async () => {
+  it('keeps cabinet endpoints local and proxies site routes without hardcoded /workbench redirects', async () => {
     const { own, pages, serve, cookie } = await setup();
     expect(await (await serve(new Request(CABINET + '/__mosetta__/projects', { headers: firstParty(cookie) }))).text()).toBe('own');
     expect(own[0].headers.get('cookie')).toBe(cookie);
-    const moved = await serve(new Request(CABINET + '/workbench/pages/home?x=1'));
-    expect(moved.status).toBe(308);
-    expect(moved.headers.get('location')).toBe('https://cabinet.mosetta.app/workbench/pages/home?x=1');
-    expect(pages).toHaveLength(0);
+    const forwardedPage = await serve(new Request(CABINET + '/workbench/pages/home?x=1'));
+    expect(forwardedPage.status).toBe(200);
+    expect(pages).toHaveLength(1);
+    expect(pages[0].url).toBe('https://cabinet.mosetta.app/workbench/pages/home?x=1');
   });
 
   it('forwards site secrets through the selected real pass, strips assertions and cookies, and preserves CSRF rules', async () => {

@@ -5,7 +5,7 @@ import type { IStoreConnector } from '@mosetta/stores';
 import { SqlContentManifest, SqlRegistry } from '@mosetta/tenancy';
 import type { IContentEntityRecord, IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
 import { isTrustedSystemPaletteSource } from '../../palettes/systemPaletteOwners';
-import { WORKBENCH_ADDED_SLOTS, workbenchOrigin } from '../platform/platformWorkbenchSeed';
+import { workbenchOrigin } from '../platform/platformWorkbenchSeed';
 import { systemPageBundle, systemPageCommand } from './systemPageBundle';
 import type { ISystemPageCommand, ISystemPageEntry } from './systemPageBundle';
 import { calculateChanges, commitPageBundleChanges, publishSystemPages } from './systemPageRelease';
@@ -31,14 +31,14 @@ function eligible(entry: ISystemPageEntry, entities: readonly IContentEntityReco
   const origin = workbenchOrigin(entry, entry.document);
   if (!origin || origin.version !== version) throw new SystemPageError('INVALID_BUNDLE', 'Expected the released Workbench pages');
   const held = entities.find((entity) => entity.kind === 'pages' && entity.name === entry.name);
-  if (!held && WORKBENCH_ADDED_SLOTS.has(entry.name)) {
+  if (!held) {
     const pattern = (entry.document as IPageDoc).pattern;
-    // Add the new slot only to a managed shell and never displace a local route.
-    return entities.some((entity) => entity.name === 'workbench' && entity.locked
+    // Add any newly declared page from @mosetta/editor's site-pages.json onto an existing managed shell without displacing a local route.
+    return entities.some((entity) => entity.locked
       && entity.paletteOrigin?.palette === origin.palette && !entity.paletteOrigin.routeOverride)
       && !entities.some((entity) => entity.versions.some((v) => v.rev === entity.liveRev && v.pattern === pattern));
   }
-  if (!held?.locked || held.paletteOrigin?.palette !== origin.palette || held.paletteOrigin.entry !== entry.name
+  if (!held.locked || held.paletteOrigin?.palette !== origin.palette || held.paletteOrigin.entry !== entry.name
     || held.paletteOrigin.routeOverride) return false;
   const live = held.versions.find((release) => release.rev === held.liveRev);
   return live?.pattern === (entry.document as IPageDoc).pattern;

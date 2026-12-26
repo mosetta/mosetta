@@ -2,8 +2,7 @@ import { isReservedRoute } from '@mosetta/content/endpoints';
 import { underFrozenRoute } from '@mosetta/content/paths';
 import { parsePattern, routeCollisionKey } from '@mosetta/core/internal';
 import type { IContentEntityRecord } from '@mosetta/tenancy';
-import { isTrustedSystemPaletteSource } from '../../palettes/systemPaletteOwners';
-import { WORKBENCH_EDITOR_SLOTS, WORKBENCH_RESERVED_SEGMENTS } from '../platform/platformWorkbenchSeed';
+import { canonicalPaletteOwnerOf, isTrustedSystemPaletteSource } from '../../palettes/systemPaletteOwners';
 import { isReservedSiteRoute } from './reservedRoutes';
 
 export function managedRouteKey(pattern: string): string {
@@ -38,37 +37,50 @@ export function isManagedRoute(pattern: unknown): pattern is string {
   }
 }
 
-const EDITOR_ONLY_PATTERNS = new Set(
-  [...WORKBENCH_EDITOR_SLOTS.values()].filter((pattern) => pattern !== '/workbench/{...rest}'),
-);
+interface IManagedShell {
+  readonly pattern: string;
+  readonly prefix: string;
+  readonly palette: string | null;
+}
+
+function detectManagedShell(entity: IContentEntityRecord, live: string): IManagedShell | null {
+  const parsed = parsePattern(live);
+  if (parsed.query.length > 0 || parsed.segments.length !== 2) return null;
+  const [root, tail] = parsed.segments;
+  if (root?.kind !== 'literal' || tail?.kind !== 'rest') return null;
+  const palette = entity.paletteOrigin?.palette ?? (entity.name === root.text ? '@mosetta/editor' : null);
+  return { pattern: pathOf(live), prefix: root.text, palette };
+}
 
 /**
- * Decides whether `release` may occupy a route under the locked `/workbench/{...rest}` shell.
- * Core editor routes (`pages`, `prefabs`, `palettes`, `api`, `domains`, `secrets`, `scopes`,
- * `people`, `roles`, `memory`, `assistant`, `{kind}`, `{kind}/{name}`, `{...rest}`) remain
- * reserved for trusted `@mosetta/editor` releases; any other literal `/workbench/<slug>(/*)`
- * slot is open to any connected palette (first-party or external) once approved by the owner.
+ * Decides whether `release` may occupy a sub-route under a locked catch-all managed shell (`/<prefix>/{...rest}`):
+ * - the shell's own palette (trusted if system palette) may claim any sub-route (literal or parameterized);
+ * - any other connected palette may claim an unoccupied literal sub-route (`/<prefix>/<slug>(/*)` with no query).
  */
-function canOccupyWorkbenchSlot(
+function canOccupyManagedShellSlot(
   pattern: string,
+  shell: IManagedShell,
   release?: { readonly source?: string; readonly palette: string },
 ): boolean {
+  if (!release?.palette) return false;
   let parsed: ReturnType<typeof parsePattern>;
   try {
     parsed = parsePattern(pattern);
   } catch {
-    // safe: invalid route patterns cannot claim a workbench slot.
+    // safe: invalid route patterns cannot claim a managed shell slot.
     return false;
   }
   if (parsed.query.length > 0 || parsed.segments.length < 2) return false;
   const [root, first] = parsed.segments;
-  if (root?.kind !== 'literal' || root.text !== 'workbench') return false;
-  if (EDITOR_ONLY_PATTERNS.has(pattern)) {
-    return release?.palette === '@mosetta/editor' && isTrustedSystemPaletteSource(release.source, '@mosetta/editor');
+  if (root?.kind !== 'literal' || root.text !== shell.prefix) return false;
+  const isShellOwner = shell.palette !== null && release.palette === shell.palette;
+  if (isShellOwner) {
+    if (canonicalPaletteOwnerOf(release.palette) && !isTrustedSystemPaletteSource(release.source, release.palette)) {
+      return false;
+    }
+    return true;
   }
-  if (first?.kind !== 'literal') return false;
-  if (WORKBENCH_RESERVED_SEGMENTS.has(first.text)) return false;
-  return Boolean(release?.palette);
+  return first?.kind === 'literal';
 }
 
 export function managedRouteConflicts(
@@ -77,13 +89,14 @@ export function managedRouteConflicts(
 ): (pattern: string) => boolean {
   const keys = new Set<string>();
   const frozen: string[] = [];
-  let shell: string | undefined;
+  const shells: IManagedShell[] = [];
   for (const entity of entities) {
     if (entity.kind !== 'pages') continue;
     const live = entity.versions.find((record) => record.rev === entity.liveRev)?.pattern;
     if (live && entity.locked) {
       try {
-        if (entity.name === 'workbench' && (!entity.paletteOrigin || entity.paletteOrigin.palette === '@mosetta/editor') && live === '/workbench/{...rest}') shell = live;
+        const shell = detectManagedShell(entity, live);
+        if (shell) shells.push(shell);
         else frozen.push(pathOf(live));
       } catch {
         // fallback: legacy invalid routes still reserve their original spelling.
@@ -102,5 +115,5 @@ export function managedRouteConflicts(
   }
   return (pattern) => keys.has(pattern) || keys.has(managedRouteKey(pattern))
     || frozen.some((route) => underFrozenRoute(pathOf(pattern), route))
-    || Boolean(shell && underFrozenRoute(pathOf(pattern), shell) && !canOccupyWorkbenchSlot(pattern, release));
+    || shells.some((shell) => underFrozenRoute(pathOf(pattern), shell.pattern) && !canOccupyManagedShellSlot(pattern, shell, release));
 }

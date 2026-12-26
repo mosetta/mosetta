@@ -72,7 +72,7 @@ function failure(status: number, code: string, message: string): Response {
   return reply(status, { error: { code, message } });
 }
 
-/** Serves the complete MCP tools catalog (including disabled/pending tools) for Workbench `/workbench/mcp`. */
+/** Serves the complete MCP tools catalog (including disabled/pending tools) for the Workbench MCP screen. */
 export async function handleProjectMcpCatalog(
   request: Request,
   here: IProjectMcpHere | undefined | null,

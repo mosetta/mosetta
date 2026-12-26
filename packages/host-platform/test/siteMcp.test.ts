@@ -11,7 +11,7 @@ import { RootContentController } from '../src/authorities/content/contentControl
 import { RootContentExecutor } from '../src/authorities/content/contentExecutor';
 import { isManagedRoute } from '../src/authorities/content/managedRoutes';
 import { assertNotReservedSiteRoute, isReservedSiteRoute, ReservedRouteError } from '../src/authorities/content/reservedRoutes';
-import { WORKBENCH_EDITOR_SLOTS, WORKBENCH_RESERVED_SEGMENTS, workbenchTemplateEntries } from '../src/authorities/platform/platformWorkbenchSeed';
+import { workbenchTemplateEntries } from '../src/authorities/platform/platformWorkbenchSeed';
 import { serveHost } from '../src/host/host';
 import type { IHostConfig } from '../src/host/hostConfigTypes';
 import { projectCapabilityAdmissionOf } from '../src/host/projectCapabilityAdmission';
@@ -430,9 +430,7 @@ describe('reserved /mcp and /mcp/* route validation (400 RESERVED_ROUTE) and boo
     }
   });
 
-  it('omits legacy mcp page from mosetta-template-v1 bootstrap and registers workbenchMcp slot', () => {
-    expect(WORKBENCH_RESERVED_SEGMENTS.has('mcp')).toBe(true);
-    expect(WORKBENCH_EDITOR_SLOTS.get('workbenchMcp')).toBe('/workbench/mcp');
+  it('omits legacy mcp page from mosetta-template-v1 bootstrap while keeping managed workbenchMcp', () => {
     const filtered = workbenchTemplateEntries({
       configurationId: 'mosetta-template-v1',
       templateEntities: [

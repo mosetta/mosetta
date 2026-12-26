@@ -8,12 +8,12 @@ import { CACHE_KEY_PARAM, disabledDistributionsOf } from '../siteComposition';
 import { disabledExtensionsOf } from '../ssr/extensions';
 import type { IResponseCache } from '../types';
 import { actionInwardHeaders, finalizeActionAnswer, resolveActionCacheKey } from './actionCache';
-import { etagMatches, isHtmlOrDocument, markPrivateNoStoreResponse, notModifiedResponse, privateSiteInwardHeaders, publicSiteInwardHeaders, sharedFreshness, weakEtagOf } from './cachePolicy';
+import { etagMatches, guardSiteRedirectResponse, isHtmlOrDocument, markPrivateNoStoreResponse, notModifiedResponse, privateSiteInwardHeaders, publicSiteInwardHeaders, sharedFreshness, weakEtagOf } from './cachePolicy';
 import { VARIANTS_HEADER, VARIANTS_PREVIEW_HEADER } from './boundaryHeaders';
 import { buildSiteLine } from './gateRouting';
 import type { IGateDeps, ILineChosen, ISiteAsked } from './gateRouting';
 import type { IFactoryTelemetry } from './gateTelemetry';
-import { BLOCK_WORD_MAX, CACHEABLE_ID_RE, RENDER_CONTROL_HEADER, asServed, handOverRecord, iconTagOf, isEngineId, isSiteIsolate, text } from './shared';
+import { BLOCK_WORD_MAX, CACHEABLE_ID_RE, RENDER_CONTROL_HEADER, asServed, handOverRecord, iconTagOf, isEngineId, isSiteIsolate, resolvePrivateGrants, text } from './shared';
 import type { IGrants } from './shared';
 
 interface IAnswerContext {
@@ -242,10 +242,11 @@ async function finalizeRenderedAnswer(
   ctx: IAnswerContext,
   options: { readonly state: IExecutionState; readonly answer: Response; readonly ifNoneMatch: string | null; readonly mayShareAction: boolean },
 ): Promise<Response> {
-  const { state, answer, ifNoneMatch, mayShareAction } = options;
+  const { state, ifNoneMatch, mayShareAction } = options;
   if (!isSiteIsolate(state.iso)) {
-    return finalizeActionAnswer({ cacheId: state.iso.cacheId, line: ctx.line, answer, cacheKey: state.cacheKey, mayShare: mayShareAction, store: (entry) => storeRenderedInCache(deps, ctx, entry) });
+    return finalizeActionAnswer({ cacheId: state.iso.cacheId, line: ctx.line, answer: options.answer, cacheKey: state.cacheKey, mayShare: mayShareAction, store: (entry) => storeRenderedInCache(deps, ctx, entry) });
   }
+  const answer = guardSiteRedirectResponse(ctx.request, options.answer, ctx.grants.redirectPolicy);
   if (ctx.line.isPrivate || ctx.line.variantPreview) return markPrivateNoStoreResponse(answer);
   const ttl = sharedFreshness(answer);
   if (!(ttl > 0)) {
@@ -287,7 +288,9 @@ export async function runAndCacheAnswer(deps: IGateDeps, ctx: IAnswerContext): P
   const edgeHit = await tryServeFromEdgeCache(deps, ctx, { state, keysOf, ifNoneMatch });
   if (edgeHit) return edgeHit;
 
-  const { response: answer, fromCache } = await runWithEngineHandOver(deps, ctx, { state, keysOf, replay, ifNoneMatch });
+  const effectiveGrants = await resolvePrivateGrants(state.iso, Boolean(line.isPrivate), ctx.grants);
+  const effectiveCtx: IAnswerContext = effectiveGrants === ctx.grants ? ctx : { ...ctx, grants: effectiveGrants };
+  const { response: answer, fromCache } = await runWithEngineHandOver(deps, effectiveCtx, { state, keysOf, replay, ifNoneMatch });
   if (fromCache) return answer;
-  return finalizeRenderedAnswer(deps, ctx, { state, answer, ifNoneMatch, mayShareAction });
+  return finalizeRenderedAnswer(deps, effectiveCtx, { state, answer, ifNoneMatch, mayShareAction });
 }

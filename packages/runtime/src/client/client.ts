@@ -6,6 +6,7 @@ export * from './tile';
 export * from './tokens';
 export * from './pageManager';
 export * from './headWriter';
+export * from './httpResponse';
 export * from './appContainer';
 export * from './serverRender';
 export * from './getIsClient';

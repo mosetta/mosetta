@@ -131,7 +131,6 @@ export async function serveSiteFront(
     return forwardToSite({ request, siteHost: word[1] + '.' + domain, through: front.platform, forward, path: '/__mosetta__/' + word[2] });
   }
   if (url.pathname !== TELEMETRY_BEACON_PATH && url.pathname.startsWith('/__mosetta__/')) return own(request);
-  if (url.host !== front.site && (url.pathname === '/workbench' || url.pathname.startsWith('/workbench/'))) return moved('https://' + front.site + url.pathname + url.search, 308);
   return forwardToSite({
     request,
     siteHost: front.site,

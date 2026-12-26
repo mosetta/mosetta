@@ -1,4 +1,5 @@
 import { SingleDiToken } from '@mosetta/di';
+import type { TRedirectStatus } from '@mosetta/core/internal';
 import type { ITilesHolder } from './tokens';
 
 // The head-writing channel — ONE API, two worlds:
@@ -32,6 +33,21 @@ export interface ISsrRenderChannel extends IHeadWriter {
   // origin of the ORIGINAL request (the runner) — server-executed actions target the same
   // HTTP endpoint the browser uses, but the isolate needs it absolute
   readonly requestOrigin?: string;
+  /** Redirects the SSR HTTP response immediately and aborts pending renders (first-write-wins). */
+  redirect?(location: string, status?: TRedirectStatus): void;
+  /** Sets the SSR HTTP status code (e.g. `404`, `403`, `410`). */
+  setStatus?(status: number): void;
+  /** Canonical origin of the site (from host policy; never spoofable by browser headers). */
+  readonly canonicalOrigin?: string | null;
+  /** True when the host has Mosetta identity configured for this project. */
+  readonly authConfigured?: boolean;
+  /** Verified Mosetta caller on `private: true` SSR renders (`null` when anonymous, `undefined` on public renders). */
+  readonly caller?: {
+    readonly id: string;
+    readonly via?: string;
+    readonly login?: string;
+    readonly may?: readonly unknown[];
+  } | null;
 }
 
 export const HEAD_WRITER_TOKEN = new SingleDiToken<IHeadWriter>('@mosetta/runtime/head-writer');

@@ -99,16 +99,21 @@ function domainsOf(
   };
 }
 
-function projectHostCapabilities(
-  platform: Pick<IPortablePlatformConfig, 'secrets' | 'telemetry'>,
-  project: Pick<IProjectRecord, 'id'>,
-  databaseGrant?: IHostConfig['databaseGrant'],
-) {
+function redirectOriginsOf(
+  platform: IPortablePlatformConfig,
+  project: IProjectRecord,
+  canonicalOrigin: string,
+): NonNullable<IProjectConfig['redirectOrigins']> {
   return {
-    database: Boolean(project.id && databaseGrant),
-    secrets: Boolean(project.id && platform.secrets),
-    telemetry: Boolean(platform.telemetry),
+    list: () => project.allowedRedirectOrigins ?? [],
+    set: (origins) => platform.registry.setAllowedRedirectOrigins(project.id, origins),
+    canonicalOrigin, authOrigin: platform.authOrigin,
+    invalidate: () => platform.invalidatePublicProject?.(project.subdomain),
   };
+}
+
+function projectHostCapabilities(platform: Pick<IPortablePlatformConfig, 'secrets' | 'telemetry'>, project: Pick<IProjectRecord, 'id'>, databaseGrant?: IHostConfig['databaseGrant']) {
+  return { database: Boolean(project.id && databaseGrant), secrets: Boolean(project.id && platform.secrets), telemetry: Boolean(platform.telemetry) };
 }
 
 function projectMcpOf(
@@ -214,6 +219,7 @@ export function projectConfigFor(
 ): IProjectConfig {
   const [platform, project, host, people, ports = {}] = args;
   const scheme = ports.scheme ?? 'https';
+  const canonicalOrigin = `${scheme}://${hostOf(project, platform)}`;
   const publicOrigin = project.publicOrigin ?? `${scheme}://${host}`;
   const providers = providersFor(platform.storeTemplate, project, ports.catalogOrigin ?? `${scheme}://${host}`);
   const codeBase = publicBaseOf(providers);
@@ -223,6 +229,8 @@ export function projectConfigFor(
     providerOrigin: codeBase,
     forgeAssetFetch: ports.catalogFetch,
     publicOrigin,
+    canonicalOrigin,
+    allowedRedirectOrigins: project.allowedRedirectOrigins ?? [],
     sessionSecret: platform.sessionSecret,
     authOrigin: platform.authOrigin,
     accountUrl: platform.accountUrl ?? null,
@@ -250,6 +258,7 @@ export function projectConfigFor(
     }),
     sitePortability: platform.sitePortabilityFor?.(project) ?? null,
     domains: domainsOf(platform, project, scheme),
+    redirectOrigins: redirectOriginsOf(platform, project, canonicalOrigin),
     members: membersOf(platform, project),
     scopes: scopesOf(platform, project),
     siteCode: api ? { api, palette: project.namespace } : null,

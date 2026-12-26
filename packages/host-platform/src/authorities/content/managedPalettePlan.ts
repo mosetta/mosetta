@@ -32,7 +32,7 @@ export interface IManagedPageSelection {
 export const managedEntryKey = ({ kind, name }: { readonly kind: TContentKind; readonly name: string }): string => `${kind}/${name}`;
 export const managedEntryPattern = (entry: ISystemPageEntry): string | null => entry.kind === 'pages' ? (entry.document as IPageDoc).pattern : null;
 
-/** Legacy locked Workbench slots handed off from `@mosetta/editor` to dedicated palettes, or locked `/workbench/*` source migrations. */
+/** Legacy locked managed slots handed off from `@mosetta/editor` to dedicated palettes, or locked palette source migrations. */
 export function isLegacySlotHandoff(
   entity: IContentEntityRecord,
   release: { readonly source?: string; readonly palette: string },
@@ -41,9 +41,9 @@ export function isLegacySlotHandoff(
   const live = entity.versions.find((record) => record.rev === entity.liveRev);
   if (release.palette === '@mosetta/media-library' && entity.name === 'workbenchMedia'
     && entity.paletteOrigin.palette === '@mosetta/editor' && entity.paletteOrigin.entry === 'workbenchMedia') {
-    return live?.pattern === '/workbench/media';
+    return Boolean(live?.pattern);
   }
-  return entity.paletteOrigin.palette === release.palette && Boolean(live?.pattern?.startsWith('/workbench/'));
+  return entity.paletteOrigin.palette === release.palette && Boolean(live?.pattern);
 }
 
 function originsOf(

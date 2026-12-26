@@ -111,6 +111,10 @@ export interface IHostConfig {
   readonly providerOrigin: string;
   /** canonical/hreflang/sitemap are built against this, never against the Worker's host */
   readonly publicOrigin: string;
+  /** canonical platform subdomain origin for this project (e.g. `https://acme.mosetta.dev`) */
+  readonly canonicalOrigin?: string | null;
+  /** project-level allowlist of external HTTPS redirect origins (exact and `https://*.domain`) */
+  readonly allowedRedirectOrigins?: readonly string[];
   readonly sessionSecret: string | null;
   readonly authOrigin: string | null;
   /** Public configured Root account URL; data only, never a credential or role. */
@@ -121,7 +125,8 @@ export interface IHostConfig {
   readonly scopeIds?: readonly string[];
   /** A narrow resource lookup port; otherwise read from the bound project store. */
   readonly resourceScopes?: IResourceScopes;
-  readonly editPages: readonly string[];
+  /** Optional operator-configured edit paths; empty by default (tiles declare `private: true` and redirect via `HTTP_RESPONSE_TOKEN`). */
+  readonly editPages?: readonly string[];
   readonly loader: IWorkerLoader | null;
   /** the translator behind `/__mosetta__/translate`; null when the host has none */
   readonly translator: ITranslator | null;
@@ -170,8 +175,6 @@ export interface IHostConfig {
   /** optional publisher origin resolver for anonymous `remote: true` server actions without an installation */
   readonly remoteActionOrigin?: (target: IExecutionTarget) => string | null;
 }
-
-export const DEFAULT_EDIT_PAGES = ['/workbench'];
 
 /** a malformed registry is a configuration error worth failing loudly on — silence would serve nothing */
 export class ProjectConfigError extends HostPlatformError {

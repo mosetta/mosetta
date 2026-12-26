@@ -6,6 +6,7 @@
 // - Schema and queries stay portable across SQLite/libSQL (`sqld`), D1, and `node:sqlite` (zero
 //   Durable Object assumptions and zero `cloudflare:*` imports).
 export {
+  asAllowedRedirectOrigins,
   asDisabledDistributions,
   asPublicOrigin,
   asRetiredPaletteVersions,

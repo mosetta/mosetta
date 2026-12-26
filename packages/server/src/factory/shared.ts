@@ -8,6 +8,7 @@ import type { ICapabilityGrant, IStoreConnector, TCapabilityGrant } from '@moset
 import type { ITelemetryEvent } from '@mosetta/telemetry-core';
 import { jsonErrorResponse, readCapped, sriOf, textResponse, toBase64, withSlash } from '../internal/httpHelpers';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
+import type { IPrivateCaller, IRedirectPolicyEnv } from '../types';
 import { engineOf, isLiveSite, isSiteIsolate, modeOfIsolate } from './boundaryHeaders';
 
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
@@ -179,6 +180,9 @@ export interface IGrants {
   readonly personal?: ICallerFetch | null;
   readonly platform?: ICallerFetch | null;
   readonly code?: ICallerFetch | null;
+  readonly redirectPolicy?: IRedirectPolicyEnv | null;
+  readonly privateIdentity?: (() => Promise<IPrivateCaller | null>) | null;
+  readonly privateCaller?: IPrivateCaller | null;
 }
 
 /** The secrets capability of a server action's isolate — none for any other isolate. */
@@ -213,4 +217,49 @@ export function telemetryEnv(iso: ILineInstruction, telemetry: TTelemetryGrant |
     return binding ? { TELEMETRY: binding } : {};
   }
   return {};
+}
+
+/** Per-invocation redirect policy and optional private caller bindings for site SSR isolates. */
+export function sitePolicyEnv(iso: ILineInstruction, grants: IGrants): Record<string, unknown> {
+  if (!isSiteIsolate(iso)) return {};
+  return {
+    ...(grants.redirectPolicy ? { REDIRECT_POLICY: grants.redirectPolicy } : {}),
+    ...(grants.privateCaller !== undefined ? { PRIVATE_CALLER: grants.privateCaller } : {}),
+  };
+}
+
+/** Resolves lazy private caller identity only when rendering a private site isolate. */
+export async function resolvePrivateGrants(iso: ILineInstruction, isPrivate: boolean, grants: IGrants): Promise<IGrants> {
+  if (!isSiteIsolate(iso) || !isPrivate || !grants.privateIdentity) return grants;
+  return { ...grants, privateCaller: await grants.privateIdentity() };
+}
+
+/** Builds per-request `IGrants` from `FactoryGate.fetch()` arguments. */
+export function buildRequestGrants(options: {
+  readonly defaultStoreGrant: TRequestStoreGrant;
+  readonly defaultActions: readonly IStoreConnector[];
+  readonly telemetryGrant: TTelemetryGrant | null;
+  readonly onWorkerDecision?: (reason: string) => void;
+  readonly env?: { readonly redirectPolicy?: IRedirectPolicyEnv | null; readonly privateIdentity?: (() => Promise<IPrivateCaller | null>) | null };
+  readonly grant?: TRequestStoreGrant;
+  readonly secrets?: TSecretsGrant;
+  readonly actionGrants?: readonly IStoreConnector[];
+  readonly outbound?: unknown;
+  readonly database?: TDatabaseGrant;
+}): IGrants {
+  const { env, grant, secrets, actionGrants, outbound, database } = options;
+  return {
+    viewKey: grant?.viewKey ?? null,
+    store: grant ?? options.defaultStoreGrant,
+    secrets: secrets ?? null,
+    database: database ?? null,
+    telemetry: options.telemetryGrant,
+    onWorkerDecision: options.onWorkerDecision,
+    actions: actionGrants ?? options.defaultActions,
+    actionsKey: actionGrants ? actionGrants.map((g) => g.name).sort().join(',') : null,
+    outbound: outbound ?? null,
+    callerOutbound: null,
+    redirectPolicy: env?.redirectPolicy ?? null,
+    privateIdentity: env?.privateIdentity ?? null,
+  };
 }

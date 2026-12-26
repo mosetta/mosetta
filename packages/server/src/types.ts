@@ -38,10 +38,28 @@ export interface IWorkerLoader {
 // composes EVERY isolate (router, monoliths, ssr) with it, absent → 501; PROVIDERS: the explicit
 // registry (JSON text: IStoreConnector[] with credentials) for the default origin — prod installs
 // name their stores here, dev derives them by the single-origin formula when it is absent.
+export interface IRedirectPolicyEnv {
+  readonly canonicalOrigin?: string | null;
+  readonly authOrigin?: string | null;
+  readonly allowedOrigins?: readonly string[];
+  readonly authConfigured?: boolean;
+}
+
+export interface IPrivateCaller {
+  readonly id: string;
+  readonly via?: string;
+  readonly login?: string;
+  readonly may?: readonly unknown[];
+}
+
 export interface IRenderEnv {
   /** Trusted host input. Both are used only for routes declaring variants. */
   readonly VARIANT_SECRET?: string;
   readonly variantSubject?: () => Promise<string | undefined>;
+  /** Trusted host redirect allowlist & canonical/auth origins for SSR redirects. */
+  readonly redirectPolicy?: IRedirectPolicyEnv | null;
+  /** Lazy verified caller lookup invoked only for `private: true` site SSR renders. */
+  readonly privateIdentity?: () => Promise<IPrivateCaller | null>;
   readonly DEFAULT_PROVIDER_ORIGIN?: string;
   readonly LOADER?: IWorkerLoader;
   readonly PROVIDERS?: string;

@@ -140,6 +140,13 @@ export class CachedRegistry implements IProjectRegistry {
     return result;
   }
 
+  async setAllowedRedirectOrigins(id: string, origins: readonly string[]): Promise<boolean> {
+    const result = await this.inner.setAllowedRedirectOrigins(id, origins);
+    this.cache.clear();
+    this.domainCache.clear();
+    return result;
+  }
+
   palette(brand: string): Promise<IPaletteRecord | null> {
     return this.inner.palette(brand);
   }

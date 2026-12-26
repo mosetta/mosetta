@@ -22,7 +22,6 @@ export { invalidatePublicProjectRecord, publicRegistryFor };
 import type { IRootSourceDeployment } from '../authorities/sourcePolicy';
 import type { IRootSourcePolicies } from '../bridges/sourceBindings';
 import { HostPlatformError } from '../errors';
-import { DEFAULT_EDIT_PAGES } from '../host/hostConfigTypes';
 import type { IDefaultService, IHostTelemetry, IRateLimiter } from '../host/hostConfigTypes';
 import { hostTelemetryOf } from '../host/hostTelemetry';
 import type { ITelemetryEnv } from '../host/hostTelemetry';
@@ -178,8 +177,7 @@ function githubAppOf(env: Pick<IPortablePlatformEnv, 'GITHUB_APP_ID' | 'GITHUB_A
 }
 
 function editPagesOf(raw: string | undefined): readonly string[] {
-  const editPages = (raw ?? '').split(',').map((p) => p.trim()).filter(Boolean);
-  return editPages.length ? editPages : DEFAULT_EDIT_PAGES;
+  return (raw ?? '').split(',').map((p) => p.trim()).filter(Boolean);
 }
 
 function platformRegistryOf(ports: IPlatformPorts, freshRegistry: boolean): IProjectRegistry {
