@@ -4,7 +4,7 @@
 // browser renders (ssr: false, lazy, a foreign provider) is not named, a prefab reference is not a
 // module, a fallback is.
 import { describe, expect, it } from 'vitest';
-import { EMPTY_ROOTS, parseRoots, referencesOfRoots, rootsEntryOf, withRootsEntry } from '../src/roots';
+import { EMPTY_ROOTS, isEntryTransitivelyPrivate, parseRoots, referencesOfRoots, rootsEntryOf, withRootsEntry } from '../src/roots';
 
 const ROOT = 'app@1.0.0/main/component';
 const HEADING = '@acme/ui@1.0.0/heading/component';
@@ -26,7 +26,7 @@ describe('roots of a published document', () => {
         { id: 'e', reference: '@acme/ui@1.0.0/lazy/component', lazy: true, children: [] },
       ],
     });
-    expect(entry).toEqual({ root: ROOT, refs: [FALLBACK, HEADING, ROOT, TEXT].sort() });
+    expect(entry).toEqual({ root: ROOT, refs: [FALLBACK, HEADING, ROOT, TEXT].sort(), prefabs: [FRAME] });
   });
 
   it('a page the browser renders names its root alone (the engine renders its shell) and its fallback', () => {
@@ -37,6 +37,24 @@ describe('roots of a published document', () => {
   it('a prefab names the modules of its blocks, whatever page it lands in decides the rest', () => {
     expect(rootsEntryOf('prefabs', { root: { id: 'frame', reference: ROOT, children: [{ id: 'h', reference: HEADING, children: [] }, { id: 'o', reference: '@acme/ui@1.0.0/outlet/component', children: [] }] } }))
       .toEqual({ refs: [HEADING, '@acme/ui@1.0.0/outlet/component'].sort() });
+  });
+
+  it('propagates private: true through nested prefabs and detects transitive prefab privacy cycle-safely', () => {
+    const nested = rootsEntryOf('prefabs', {
+      root: { id: 'outer', reference: ROOT, children: [{ id: 'f', reference: FRAME, children: [] }] },
+    }, { privatePrefabs: new Set(['frame']) });
+    expect(nested).toEqual({ refs: [], prefabs: [FRAME], private: true });
+
+    const prefabs = {
+      outer: { refs: [], prefabs: ['site@live/inner/prefab'] },
+      inner: { refs: [], private: true },
+      cycleA: { refs: [], prefabs: ['site@live/cycleB/prefab'] },
+      cycleB: { refs: [], prefabs: ['site@live/cycleA/prefab'] },
+    };
+    expect(isEntryTransitivelyPrivate({ refs: [], prefabs: ['site@live/outer/prefab'] }, prefabs, { namespace: 'site' })).toBe(true);
+    expect(isEntryTransitivelyPrivate({ refs: ['site/outer/prefab'] }, prefabs, { namespace: 'site' })).toBe(true);
+    expect(isEntryTransitivelyPrivate({ refs: [], prefabs: ['site@live/cycleA/prefab'] }, prefabs, { namespace: 'site' })).toBe(false);
+    expect(isEntryTransitivelyPrivate({ refs: [], prefabs: ['other@live/inner/prefab'] }, prefabs, { namespace: 'site' })).toBe(false);
   });
 });
 

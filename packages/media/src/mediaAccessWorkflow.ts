@@ -180,10 +180,7 @@ export class MediaAccessWorkflow {
       throw new MediaRequestError('Preview token or preview reader is unavailable');
     }
     const authority = this.#gate.requireAuthority();
-    const savedMedia = await this.#gate.database.prepare(
-      'SELECT EXISTS(SELECT 1 FROM media_saved_resources WHERE project_id = ?) AS has_media',
-    ).bind(this.#gate.projectId).first<{ readonly has_media: number }>();
-    if (!savedMedia?.has_media) return { grant: null };
+    if (this.#reads) await this.#reads();
 
     const ownership = await this.#gate.ownership.lookup(
       this.#gate.projectId,
@@ -195,6 +192,11 @@ export class MediaAccessWorkflow {
     }
     const intent = await this.#createShareIntent(ownership, input);
     const pageCheck = await this.#gate.authorize(authority, intent, ownership);
+    const savedMedia = await this.#gate.database.prepare(
+      'SELECT EXISTS(SELECT 1 FROM media_saved_resources WHERE project_id = ?) AS has_media',
+    ).bind(this.#gate.projectId).first<{ readonly has_media: number }>();
+    if (!savedMedia?.has_media) return { grant: null };
+
     const document = await this.#preview.read(target, ownership);
     const { assets, check } = await this.#collectSharedAssets(document, authority, { intent, pageCheck });
     if (assets.length === 0) return { grant: null };

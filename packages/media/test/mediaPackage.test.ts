@@ -7,11 +7,15 @@ import {
   MEDIA_UPLOAD_PATH,
 } from '@mosetta/content/media';
 import type { IMediaPublished, IMediaSaved, IMediaUploadTicket } from '@mosetta/content/media';
+import { FixedCredentialResourceAuthority, MaterializedProjectAuthorization } from '@mosetta/host-platform/authorities';
 import { ProjectPermissionCatalogues } from '@mosetta/host-platform/permissions';
 import {
   AccessKeyRepository,
   AccessPassPolicy,
   AccessPassVerifier,
+  CurrentIdentity,
+  CurrentProjectAccess,
+  IdentityContinuations,
   IdentityError,
   IdentitySessionManager,
 } from '@mosetta/identity';
@@ -24,16 +28,20 @@ import {
   SqlResourceOwnership,
   mediaBindingValues,
   mediaStorageFingerprint,
+  resolveDocumentMediaRefs,
 } from '@mosetta/tenancy';
 import { describe, expect, it } from 'vitest';
 import { d1Like, migrated } from '../../unit-tests/tenancy/sqlite';
+import { MediaApproval } from '../src/mediaApproval';
 import {
   HostMediaBridge,
   MEDIA_BRIDGE_PATH,
+  MediaAccessWorkflow,
   MediaConfigError,
   MediaIntegrityError,
   MediaPreviewGrants,
   MediaPublicationGuard,
+  MediaResourceGate,
   PortableMediaRuntime,
   hostMediaPath,
 } from '../src/media';
@@ -194,6 +202,11 @@ async function setupPortableFixture() {
     memory,
     providers,
     permissions,
+    registry,
+    owner,
+    manager,
+    catalogues,
+    sessions,
   };
 }
 
@@ -446,5 +459,257 @@ describe('@mosetta/media portable package (zero Cloudflare / zero R2)', () => {
         () => undefined,
       ),
     ).rejects.toBeInstanceOf(MediaConfigError);
+  });
+
+  it('PM-0147: rejects forged/unauthorized tokens in MediaAccessWorkflow.share() with zero media presence oracle', async () => {
+    const f = await setupPortableFixture();
+    await new SqlResourceOwnership(f.db).seed([{
+      projectId: f.projectId,
+      resourceId: crypto.randomUUID(),
+      incarnation: crypto.randomUUID(),
+      accessVersion: 1,
+      scopeId: 'common',
+      kind: 'pages',
+      lookupKey: 'pages/home',
+    }]);
+
+    const controller = new PortableMediaRuntime({
+      database: f.db,
+      backend: f.memory.backend,
+      permissions: f.permissions,
+      providers: f.providers,
+      previewKey: 'portable-preview-key',
+      verifier: () => ({ ttlMs: 0, verifier: f.verifier }),
+    }).createController(f.projectId);
+
+    const sharePayload = JSON.stringify({ previewToken: 'home.d-000001', expiresAtMs: Date.now() + 60_000 });
+    const missingPayload = JSON.stringify({ previewToken: 'missing.d-000001', expiresAtMs: Date.now() + 60_000 });
+
+    // 1) With 0 media in project: forged token MUST get 401 (never 200 { grant: null }), identically for existing and missing pages
+    const forgedExisting0 = await controller.fetch(new Request(`https://site.invalid${MEDIA_SHARE_PATH}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer forged.invalid.token', 'content-type': 'application/json' },
+      body: sharePayload,
+    }));
+    expect(forgedExisting0.status).toBe(401);
+
+    const forgedMissing0 = await controller.fetch(new Request(`https://site.invalid${MEDIA_SHARE_PATH}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer forged.invalid.token', 'content-type': 'application/json' },
+      body: missingPayload,
+    }));
+    expect(forgedMissing0.status).toBe(401);
+
+    // 2) Direct MediaAccessWorkflow without reads still rejects forged authority on 0 media (before EXISTS query)
+    const boundSource = await f.catalogues.source(f.projectId);
+    const currentId = new CurrentIdentity(f.sessions, f.sessions);
+    const current = new CurrentProjectAccess(
+      f.sessions,
+      f.sessions,
+      new MaterializedProjectAuthorization(f.catalogues, f.registry, f.sourceKey, f.providers, f.permissions),
+      Date.now,
+      0,
+    );
+    const forgedAuth = new FixedCredentialResourceAuthority(
+      'forged.invalid.token',
+      f.verifier,
+      current,
+      ({ ownership }) => ({ permission: 'content.read', scopeId: ownership.scopeId! }),
+    ).authority;
+    const opened = await f.memory.backend.open(boundSource, [], {
+      projectId: f.projectId, bindingId: 'b1', profileId: 'p1', endpoint: 'https://memory.invalid/',
+      privateBucket: 'priv', privatePrefix: 'p/', publicBucket: 'pub', publicPrefix: 'p/',
+      publicBase: 'https://cdn.invalid/p/', physicalFingerprint: 'fp',
+    });
+    let previewReads = 0;
+    const directWorkflow = new MediaAccessWorkflow({
+      gate: new MediaResourceGate({
+        database: f.db,
+        projectId: f.projectId,
+        authority: forgedAuth,
+        continuations: new IdentityContinuations(currentId, current),
+        storage: opened.storage,
+      }),
+      preview: {
+        grants: new MediaPreviewGrants({
+          database: f.db,
+          projectId: f.projectId,
+          secret: 'portable-preview-key',
+          source: { sourceKey: f.sourceKey, sourceGeneration: f.sourceGeneration },
+        }),
+        read: () => {
+          previewReads += 1;
+          return Promise.resolve({});
+        },
+      },
+    });
+    await expect(directWorkflow.share({ previewToken: 'home.d-000001', expiresAtMs: Date.now() + 60_000 })).rejects.toMatchObject({ status: 401 });
+    expect(previewReads).toBe(0);
+
+    // 3) Valid owner token on 0 media returns 200 { grant: null } without reading preview document
+    const validZero = await controller.fetch(new Request(`https://site.invalid${MEDIA_SHARE_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${f.tokens.accessToken}`, 'content-type': 'application/json' },
+      body: sharePayload,
+    }));
+    expect(validZero.status).toBe(200);
+    expect(await validZero.json()).toEqual({ grant: null });
+  });
+
+  it('PM-0147: aligns MediaPublicationGuard & MediaApproval for embedded refs, prevents cross-scope SHA-256 leaks, and propagates 403 on release', async () => {
+    const f = await setupPortableFixture();
+    const adminScope = await f.registry.createScope(f.projectId, { title: 'Admin' });
+    const blogScope = await f.registry.createScope(f.projectId, { title: 'Blog' });
+    if (!adminScope.ok || !blogScope.ok) throw new Error('scope fixture');
+
+    const blobs = new Map<string, unknown>();
+    const runtime = new PortableMediaRuntime({
+      database: f.db,
+      backend: f.memory.backend,
+      permissions: f.permissions,
+      providers: f.providers,
+      previewKey: 'portable-preview-key',
+      verifier: () => ({ ttlMs: 0, verifier: f.verifier }),
+    });
+    const controller = runtime.createController(f.projectId);
+
+    const uploadToScope = async (scopeId: string, name: string, bytes: Uint8Array) => {
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      const issueRes = await controller.fetch(new Request(`https://site.invalid${MEDIA_UPLOAD_PATH}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${f.tokens.accessToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ scopeId, name, type: 'image/png', size: bytes.length, sha256 }),
+      }));
+      expect(issueRes.status).toBe(200);
+      const issued = await issueRes.json() as IMediaUploadTicket;
+      const key = issued.upload.url.slice('https://memory.invalid/upload/'.length);
+      f.memory.staged.set(key, { bytes, type: 'image/png', version: 'v1' });
+      const doneRes = await controller.fetch(new Request(`https://site.invalid${MEDIA_COMPLETE_PATH}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${f.tokens.accessToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ ticket: issued.ticket }),
+      }));
+      expect(doneRes.status).toBe(200);
+      return { saved: await doneRes.json() as IMediaSaved, sha256 };
+    };
+
+    // Upload private media in Admin scope and Blog scope
+    const secretBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 99, 100]);
+    const { saved: adminSecret, sha256: secretSha } = await uploadToScope(adminScope.scope.id, 'secret.png', secretBytes);
+    const blogBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2]);
+    const { saved: blogPhoto } = await uploadToScope(blogScope.scope.id, 'blog.png', blogBytes);
+
+    // 1) MediaPublicationGuard blocks embedded Markdown, HTML, and ?variant=thumb refs to unpublished private media
+    const guard = new MediaPublicationGuard(f.db);
+    await expect(guard.assertPublished(f.projectId, { md: `![pic](${blogPhoto.reference})` })).rejects.toBeInstanceOf(IdentityError);
+    await expect(guard.assertPublished(f.projectId, { html: `<img src="${blogPhoto.reference}" />` })).rejects.toBeInstanceOf(IdentityError);
+    await expect(guard.assertPublished(f.projectId, { thumb: `${blogPhoto.reference}?variant=thumb` })).rejects.toBeInstanceOf(IdentityError);
+
+    // 2) Cross-scope SHA-256 collision: Blog draft references palette asset site-assets/<secretSha>
+    // Even after resolveDocumentMediaRefs indexes adminSecret into media_blob_refs, MediaApproval reads the draft blob
+    // via mediaReferences(document) so it neither blocks Blog editor with 403 nor exposes Admin's private file!
+    const blogPageTarget = { resourceId: crypto.randomUUID(), incarnation: crypto.randomUUID(), accessVersion: 1 };
+    await new SqlResourceOwnership(f.db).seed([{
+      ...blogPageTarget, projectId: f.projectId, kind: 'pages', scopeId: blogScope.scope.id, lookupKey: 'pages/post',
+    }]);
+    f.raw.prepare('INSERT INTO project_content_entities(project_id,resource_id,kind,name) VALUES (?,?,\'pages\',\'post\')')
+      .run(f.projectId, blogPageTarget.resourceId);
+    const paletteDoc = { id: 'root', children: [{ id: 'bg', settings: { src: `site-assets/${secretSha}` } }] };
+    blobs.set('blobs/palette-doc.json', paletteDoc);
+    f.raw.prepare('INSERT INTO project_content_drafts(project_id,resource_id,draft_id,seq,blob_key,blob_sha256,updated_at_ms) VALUES (?,?,\'d1\',1,\'blobs/palette-doc.json\',\'h1\',0)')
+      .run(f.projectId, blogPageTarget.resourceId);
+    const mediaSql = new SqlMediaLibrary(f.db);
+    await mediaSql.index(f.projectId, [{
+      blobKey: 'blobs/palette-doc.json',
+      refs: await resolveDocumentMediaRefs(mediaSql, f.projectId, paletteDoc),
+    }]);
+
+    // Build MediaApproval backed by blobs map and verify both Blog-scoped reader and Owner see 0 pending private media
+    const boundSource = await f.catalogues.source(f.projectId);
+    const currentId = new CurrentIdentity(f.sessions, f.sessions);
+    const current = new CurrentProjectAccess(
+      f.sessions,
+      f.sessions,
+      new MaterializedProjectAuthorization(f.catalogues, f.registry, f.sourceKey, f.providers, f.permissions),
+      Date.now,
+      0,
+    );
+    const opened = await f.memory.backend.open(boundSource, [], {
+      projectId: f.projectId, bindingId: 'b2', profileId: 'p1', endpoint: 'https://memory.invalid/',
+      privateBucket: 'priv', privatePrefix: 'p/', publicBucket: 'pub', publicPrefix: 'p/',
+      publicBase: 'https://cdn.invalid/p/', physicalFingerprint: 'fp',
+    });
+    const makeApproval = async (token: string) => {
+      const { FixedCredentialStoreReadAuthority } = await import('@mosetta/host-platform/authorities');
+      const { SqlResourceReadGuard } = await import('@mosetta/tenancy');
+      const readGuard = new SqlResourceReadGuard(f.db);
+      const auth = new FixedCredentialResourceAuthority(token, f.verifier, current).authority;
+      const gate = new MediaResourceGate({
+        database: f.db,
+        projectId: f.projectId,
+        authority: auth,
+        continuations: new IdentityContinuations(currentId, current),
+        storage: opened.storage,
+      });
+      return new MediaApproval(
+        gate,
+        () => FixedCredentialStoreReadAuthority.bind(f.projectId, token, f.verifier, current, {
+          lookup: readGuard.lookup.bind(readGuard),
+          list: readGuard.list.bind(readGuard),
+          confirm: readGuard.confirm.bind(readGuard),
+          confirmBatch: readGuard.confirmMediaBatch.bind(readGuard),
+        }, currentId),
+        (key) => Promise.resolve(blobs.get(key) ?? null),
+      );
+    };
+
+    const blogReadOnlyToken = await f.manager.open({
+      personId: f.owner.id,
+      kind: 'program',
+      label: 'BlogReaderOnly',
+      grant: {
+        id: crypto.randomUUID(),
+        ceiling: [{ projectId: f.projectId, permission: 'content.read', scopeId: blogScope.scope.id }],
+      },
+    });
+    const blogApproval = await makeApproval(blogReadOnlyToken.accessToken);
+    expect(await blogApproval.run({ target: blogPageTarget, kind: 'pages', name: 'post', draftId: 'd1' }))
+      .toEqual({ revision: '1', files: [] });
+    const ownerApproval = await makeApproval(f.tokens.accessToken);
+    expect(await ownerApproval.run({ target: blogPageTarget, kind: 'pages', name: 'post', draftId: 'd1' }))
+      .toEqual({ revision: '1', files: [] });
+
+    // 3) Embedded Markdown + ?variant=thumb media in draft IS detected by MediaApproval,
+    // and caller with only content.read (no content.publish) gets 403 FORBIDDEN (NOT 200 { error: 'failed' })!
+    const embeddedDoc = { id: 'root', children: [{ id: 'm', settings: { md: `![blog](${blogPhoto.reference}?variant=thumb)` } }] };
+    blobs.set('blobs/embedded-doc.json', embeddedDoc);
+    f.raw.prepare('UPDATE project_content_drafts SET seq=2, blob_key=\'blobs/embedded-doc.json\' WHERE project_id=? AND resource_id=? AND draft_id=\'d1\'')
+      .run(f.projectId, blogPageTarget.resourceId);
+
+    const pending = await blogApproval.run({ target: blogPageTarget, kind: 'pages', name: 'post', draftId: 'd1' });
+    expect(pending).toMatchObject({ revision: '2', files: [{ reference: blogPhoto.reference }] });
+
+    await expect(
+      blogApproval.run({
+        target: blogPageTarget,
+        kind: 'pages',
+        name: 'post',
+        draftId: 'd1',
+        approval: { revision: '2', references: [blogPhoto.reference] },
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Owner with publish rights approves & publishes -> MediaPublicationGuard now passes for Markdown/HTML/thumb!
+    const approved = await ownerApproval.run({
+      target: blogPageTarget,
+      kind: 'pages',
+      name: 'post',
+      draftId: 'd1',
+      approval: { revision: '2', references: [blogPhoto.reference] },
+    });
+    expect(approved).toMatchObject({ files: [], statuses: [{ reference: blogPhoto.reference, published: true }] });
+    await expect(guard.assertPublished(f.projectId, embeddedDoc)).resolves.toBeUndefined();
+    // Admin's private file was never published
+    await expect(guard.assertPublished(f.projectId, { secret: adminSecret.reference })).rejects.toBeInstanceOf(IdentityError);
   });
 });

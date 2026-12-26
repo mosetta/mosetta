@@ -1,4 +1,5 @@
 // Source-folder layout of a revisioned entity. Single source of truth for transport paths.
+import { splitPath } from '@mosetta/core/internal';
 import { ENTITY_NAME_RE } from './model';
 import type { TContentKind } from './model';
 
@@ -48,13 +49,24 @@ export interface IPublishedRoute {
   readonly rev: number;
 }
 
+const REST_SEGMENT_RE = /^\{\.\.\.[^}]*\}$/;
+const PARAM_SEGMENT_RE = /^\{[A-Za-z_][A-Za-z0-9_]*\}$/;
+
+function segmentCoversFrozen(candidateSeg: string, frozenSeg: string): boolean {
+  if (candidateSeg === frozenSeg) return true;
+  return PARAM_SEGMENT_RE.test(frozenSeg) && !REST_SEGMENT_RE.test(candidateSeg);
+}
+
 /** Whether a route would take addresses that belong to a FROZEN page's route. */
 export function underFrozenRoute(candidate: string, frozen: string): boolean {
-  const path = candidate.split('?')[0];
-  const tail = /\/\{\.\.\.[^}]*\}$/.exec(frozen);
-  if (!tail) return path === frozen;
-  const base = frozen.slice(0, tail.index) || '/';
-  return path === base || path === frozen || path.startsWith(base === '/' ? '/' : `${base}/`);
+  const candSegs = splitPath(candidate.split('?')[0]);
+  const frozenSegs = splitPath(frozen.split('?')[0]);
+  const hasRestTail = frozenSegs.length > 0 && REST_SEGMENT_RE.test(frozenSegs[frozenSegs.length - 1]);
+  if (!hasRestTail) {
+    return candSegs.length === frozenSegs.length && frozenSegs.every((seg, i) => segmentCoversFrozen(candSegs[i], seg));
+  }
+  const baseSegs = frozenSegs.slice(0, -1);
+  return candSegs.length >= baseSegs.length && baseSegs.every((seg, i) => segmentCoversFrozen(candSegs[i], seg));
 }
 
 export const publishedKey = ({ pattern, name, rev }: IPublishedRoute): string => `${encodeURIComponent(pattern)}~${name}~${rev}`;

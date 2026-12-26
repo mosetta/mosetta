@@ -3,7 +3,7 @@ import type { ISiteManifest } from '@mosetta/content/manifest';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { IDENTITY_HEADER } from '@mosetta/server-action/core';
 import { RequestTrace } from '@mosetta/telemetry-core';
-import { isPrivateSiteRoute, etagMatches, sharedFreshness } from '../src/factory/cachePolicy';
+import { isPrivateSiteRoute, etagMatches, sharedFreshness, siteLinePolicy } from '../src/factory/cachePolicy';
 import { runAndCacheAnswer } from '../src/factory/gateAnswer';
 import type { IGateDeps, ILineChosen, ISiteAsked } from '../src/factory/gateRouting';
 import { PRIVATE_PAGE_HEADER } from '../src/factory/shared';
@@ -360,6 +360,63 @@ describe('PM-0085 HTML caching, public SSR stripping, private tiles, and ETag/30
       request: new Request('https://demo.test/', { headers: { [PRIVATE_PAGE_HEADER]: '1' } }),
       url: new URL('https://demo.test/'),
     })).toBe(true);
+  });
+
+  it('classifies SSR pages referencing private prefabs (direct, nested, or catalog-flagged) as private', () => {
+    const manifest: ISiteManifest = {
+      version: 1,
+      revision: 2,
+      generation: 'g2',
+      config: { namespace: 'site' },
+      icon: null,
+      routes: [
+        { pattern: '/about', name: 'about', rev: 1, blob: 'pages/about/versions/1.json' },
+        { pattern: '/nested', name: 'nested', rev: 1, blob: 'pages/nested/versions/1.json' },
+        { pattern: '/catalog-priv', name: 'catalogPriv', rev: 1, blob: 'pages/catalogPriv/versions/1.json' },
+        { pattern: '/public', name: 'pub', rev: 1, blob: 'pages/pub/versions/1.json' },
+        { pattern: '/cyclic', name: 'cyclic', rev: 1, blob: 'pages/cyclic/versions/1.json' },
+      ],
+      gone: [],
+      prefabs: {},
+      roots: {
+        v: 1,
+        pages: {
+          about: { root: '@acme/site@1.0.0/root/component', refs: ['site/nav/prefab'] },
+          nested: { root: '@acme/site@1.0.0/root/component', refs: [], prefabs: ['site@live/shell/prefab'] },
+          catalogPriv: { root: '@acme/site@1.0.0/root/component', refs: [], prefabs: ['site@live/staleNav/prefab'] },
+          pub: { root: '@acme/site@1.0.0/root/component', refs: [], prefabs: ['site@live/footer/prefab'] },
+          cyclic: { root: '@acme/site@1.0.0/root/component', refs: [], prefabs: ['site@live/loopA/prefab'] },
+        },
+        prefabs: {
+          nav: { refs: ['@acme/auth@1.0.0/user/component'], private: true },
+          shell: { refs: [], prefabs: ['site@live/nav/prefab'] },
+          staleNav: { refs: ['@acme/auth@1.0.0/user/component'] },
+          footer: { refs: ['@acme/site@1.0.0/text/component'] },
+          loopA: { refs: [], prefabs: ['site@live/loopB/prefab'] },
+          loopB: { refs: [], prefabs: ['site@live/loopA/prefab'] },
+        },
+      },
+    };
+    const catalog = {
+      '@acme/auth@1.0.0/user/component': { id: '@acme/auth@1.0.0/user/component', private: true },
+      '@acme/site@1.0.0/text/component': { id: '@acme/site@1.0.0/text/component' },
+    };
+    const check = (path: string) => siteLinePolicy({
+      request: new Request(`https://demo.test${path}`),
+      url: new URL(`https://demo.test${path}`),
+      preview: false,
+      hasOverride: false,
+      hasViewKey: false,
+      manifest,
+      roots: manifest.roots,
+      catalog,
+    });
+
+    expect(check('/about')).toEqual({ isPrivate: true, variantIds: undefined });
+    expect(check('/nested')).toEqual({ isPrivate: true, variantIds: undefined });
+    expect(check('/catalog-priv')).toEqual({ isPrivate: true, variantIds: undefined });
+    expect(check('/public')).toEqual({ isPrivate: false, variantIds: undefined });
+    expect(check('/cyclic')).toEqual({ isPrivate: false, variantIds: undefined });
   });
 
   it('allows transport Vary: Accept-Encoding from edge runtimes while skipping non-encoding Vary headers', () => {

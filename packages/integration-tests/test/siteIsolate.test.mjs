@@ -88,7 +88,11 @@ describe('the site isolate', () => {
     const res = await signedFetch(`${dev.origin}/__mosetta_s3__/content/roots.json`, {}, dev.keys.read);
     expect(res.status).toBe(200);
     const roots = await res.json();
-    expect(roots.pages.framed).toEqual({ root: MAIN, refs: [FALLBACK, MAIN, TEXT].sort() });
+    expect(roots.pages.framed).toEqual({
+      root: MAIN,
+      refs: [FALLBACK, MAIN, TEXT].sort(),
+      prefabs: ['editorapp@live/frame/prefab'],
+    });
     expect(roots.prefabs.frame.refs).toEqual([HEADING, OUTLET].sort());
     expect(roots.pages.sitewb.refs, 'a library prefab names nothing here').toEqual([FALLBACK, MAIN].sort());
   });
