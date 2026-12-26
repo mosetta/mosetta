@@ -24,7 +24,7 @@ for (const name of [`.env.${target}.local`, '.env.local']) {
 
 const report = process.env.MOSETTA_E2E_REPORT;
 if (report && (!['stage-cf', 'stage-vps'].includes(target)
-    || !['public-front', 'platform-full', 'workbench-ui', 'site-archive'].includes(report))) {
+    || !['public-front', 'stage-fleet', 'platform-full', 'workbench-ui', 'site-archive'].includes(report))) {
   throw new Error('Invalid stage browser report directory');
 }
 const results = report ? `test-results/${report}` : 'test-results';

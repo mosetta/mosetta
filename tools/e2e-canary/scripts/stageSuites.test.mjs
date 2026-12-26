@@ -3,7 +3,7 @@ import test from 'node:test';
 import { runStageSuites } from './stageSuites.mjs';
 import StageTimings from './stageTimings.mjs';
 
-const names = ['public-front', 'api-smoke', 'adapter-parity', 'workbench-ui', 'platform-full', 'site-archive'];
+const names = ['public-front', 'api-smoke', 'adapter-parity', 'stage-fleet', 'workbench-ui', 'platform-full', 'site-archive'];
 
 test('only the anonymous browser overlaps parity, both finish before the next browser', async () => {
   const calls = [];
@@ -23,6 +23,7 @@ test('only the anonymous browser overlaps parity, both finish before the next br
     ['node', 'scripts/apiSmoke.mjs'],
     ['pnpm', 'run', 'test:public'],
     ['node', 'scripts/adapterParity.mjs', '--adapter', 'stage-cf', '--out', 'reports/parity-stage-cf.json'],
+    ['pnpm', 'run', 'test:fleet'],
     ['pnpm', 'run', 'test:ui'],
     ['pnpm', 'run', 'test:full'],
     ['pnpm', 'run', 'test:archive'],
@@ -39,7 +40,7 @@ test('failures in either parallel branch fail the run without dropping subsequen
     return 0;
   });
   assert.equal(summary.ok, false);
-  assert.deepEqual(summary.suites.map((s) => s.status), ['failed', 'passed', 'failed', 'passed', 'passed', 'passed']);
+  assert.deepEqual(summary.suites.map((s) => s.status), ['failed', 'passed', 'failed', 'passed', 'passed', 'passed', 'passed']);
   assert.equal(summary.suites[2].exitCode, 12);
 });
 
@@ -94,6 +95,10 @@ test('pooled stages isolate signed-in suites, keep latency separate and overlap 
       assert.equal(env.MOSETTA_E2E_POOL, '0');
       assert.equal(env.MOSETTA_E2E_LEASE, '');
       assert.equal(env.E2E_SIGN_IN_SECRET, '');
+    } else if (name === 'stage-fleet') {
+      assert.equal(env.MOSETTA_E2E_POOL, '0');
+      assert.equal(env.MOSETTA_E2E_LEASE, '');
+      assert.equal(Object.hasOwn(env, 'E2E_SIGN_IN_SECRET'), false);
     } else {
       assert.equal(env.MOSETTA_E2E_POOL, '1');
       perSuite.set(name, env.MOSETTA_E2E_LEASE);
@@ -106,11 +111,12 @@ test('pooled stages isolate signed-in suites, keep latency separate and overlap 
   }, pool);
   assert.equal(summary.ok, true);
   assert.deepEqual(summary.suites.map((entry) => entry.suite), names);
-  assert.deepEqual(reports, ['api-smoke', 'public-front', 'adapter-parity', 'workbench-ui', 'platform-full', 'site-archive']);
+  assert.deepEqual(reports, ['api-smoke', 'public-front', 'adapter-parity', 'stage-fleet', 'workbench-ui', 'platform-full', 'site-archive']);
   assert.deepEqual(overlaps, [
     ['public-front', 'adapter-parity'],
-    ['workbench-ui', 'platform-full'],
-    ['workbench-ui', 'platform-full', 'site-archive'],
+    ['stage-fleet', 'workbench-ui'],
+    ['stage-fleet', 'workbench-ui', 'platform-full'],
+    ['stage-fleet', 'workbench-ui', 'platform-full', 'site-archive'],
   ]);
   assert.equal(new Set(perSuite.values()).size, 5);
   assert.deepEqual([...perSuite.values()], leases);
@@ -140,9 +146,9 @@ test('pool exhaustion, child failures and rejected release fail closed with no s
     return env.MOSETTA_E2E_LEASE === 'lease-3' ? 8 : 0;
   }, pool);
   assert.equal(summary.ok, false);
-  assert.deepEqual(summary.suites.map((entry) => entry.status), ['passed', 'failed', 'failed', 'failed', 'failed', 'passed']);
-  assert.equal(summary.suites[3].exitCode, 8);
-  assert.deepEqual(commands, ['public-front', 'adapter-parity', 'workbench-ui', 'platform-full', 'site-archive']);
+  assert.deepEqual(summary.suites.map((entry) => entry.status), ['passed', 'failed', 'failed', 'passed', 'failed', 'failed', 'passed']);
+  assert.equal(summary.suites[4].exitCode, 8);
+  assert.deepEqual(commands, ['public-front', 'adapter-parity', 'stage-fleet', 'workbench-ui', 'platform-full', 'site-archive']);
   assert.deepEqual(released.sort(), ['lease-2', 'lease-3', 'lease-4', 'lease-5']);
   assert.ok(!JSON.stringify(messages.mock.calls).includes('do-not-log'));
   assert.ok(!JSON.stringify(summary).includes('lease-'));

@@ -27,6 +27,13 @@ async function runSuite(command, suite, run, pool) {
       MOSETTA_E2E_LEASE: '', E2E_SIGN_IN_SECRET: '', MOSETTA_OPERATOR_TOKEN: '',
     });
   }
+  if (suite === 'stage-fleet') {
+    // Stage fleet checks are read-only against permanent showcase sites and use a fixed account.
+    return run(command, {
+      MOSETTA_E2E_REPORT: suite, MOSETTA_E2E_POOL: '0',
+      MOSETTA_E2E_LEASE: '', MOSETTA_OPERATOR_TOKEN: '',
+    });
+  }
   const lease = await pool.acquire();
   try {
     return await run(command, {
@@ -41,6 +48,7 @@ export async function runStageSuites(target, selection, run, pool) {
   if (!['stage-cf', 'stage-vps'].includes(target)) throw new Error('Expected stage-cf or stage-vps');
   const commands = {
     'public-front': ['pnpm', 'run', 'test:public'],
+    'stage-fleet': ['pnpm', 'run', 'test:fleet'],
     'api-smoke': ['node', 'scripts/apiSmoke.mjs'],
     'adapter-parity': ['node', 'scripts/adapterParity.mjs', '--adapter', target, '--out', `reports/parity-${target}.json`],
     'workbench-ui': ['pnpm', 'run', 'test:ui'],
@@ -72,7 +80,7 @@ export async function runStageSuites(target, selection, run, pool) {
   // only with independent owner quotas, sessions, project cleanup and reports.
   const api = await check('api-smoke');
   const [front, parity] = await Promise.all([check('public-front'), check('adapter-parity')]);
-  const browsers = ['workbench-ui', 'platform-full', 'site-archive'];
+  const browsers = ['stage-fleet', 'workbench-ui', 'platform-full', 'site-archive'];
   const suites = [front, api, parity];
   if (pool) suites.push(...await Promise.all(browsers.map(check)));
   else for (const suite of browsers) suites.push(await check(suite));
