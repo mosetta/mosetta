@@ -155,6 +155,15 @@ impl ObjectIndex {
         self.total_bytes
     }
 
+    pub fn origin(&self) -> Result<String, StorageError> {
+        let origin: String = self.conn.query_row(
+            "SELECT origin FROM source WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(origin)
+    }
+
     pub fn object_path(
         &self,
         bucket: &str,

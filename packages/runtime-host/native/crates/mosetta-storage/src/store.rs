@@ -668,6 +668,16 @@ impl ObjectStore {
     pub fn total_indexed_bytes(&self) -> u64 {
         self.index.lock().total_bytes()
     }
+
+    /// Return the persisted `.objects.sqlite` origin tag (`"digest:v1"`, `"local"`, or custom).
+    pub fn origin(&self) -> Result<String, StorageError> {
+        self.index.lock().origin()
+    }
+
+    /// Return all active `(ObjectMeta, disk_path)` records from `.objects.sqlite`.
+    pub fn all_entries(&self) -> Result<Vec<(ObjectMeta, PathBuf)>, StorageError> {
+        self.index.lock().all_entries()
+    }
 }
 
 fn walk_and_clean_orphans(

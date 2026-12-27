@@ -8,6 +8,7 @@ members = [
   "crates/mosetta-host-ops",
   "crates/mosetta-orchestrator",
   "crates/mosetta-ingress",
+  "crates/mosetta-backup",
   "crates/mosetta-rt",
 ]
 
@@ -26,6 +27,7 @@ mosetta-storage = { path = "crates/mosetta-storage" }
 mosetta-host-ops = { path = "crates/mosetta-host-ops" }
 mosetta-orchestrator = { path = "crates/mosetta-orchestrator" }
 mosetta-ingress = { path = "crates/mosetta-ingress" }
+mosetta-backup = { path = "crates/mosetta-backup" }
 
 # Upstream denoland/rusty_v8 — strictly pinned version, isolated ONLY in mosetta-engine-v8
 v8 = "=158.1.0"
@@ -87,7 +89,7 @@ pkcs8 = { version = "0.10", features = ["pem", "alloc"] }
 elliptic-curve = { version = "0.13", features = ["jwk", "sec1"] }
 signature = "2"
 rand_core = { version = "0.6", features = ["getrandom"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream"] }
 libc = "0.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
