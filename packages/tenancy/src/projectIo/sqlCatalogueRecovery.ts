@@ -1,6 +1,7 @@
 import { IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '../sql';
 import { RESOURCE_SQL_NOW } from '../resources/reserveSql';
+import { preCatalogueSettlePredicate } from '../resources/sqlReconciler';
 
 export interface IRecoverableCatalogue {
   project_id: string; target_name: string; source_key: string; source_generation: number; provider_generation: string;
@@ -85,15 +86,17 @@ export class SqlCatalogueRecovery {
       .bind(id).first<IPreCatalogueOperation>();
   }
 
-  /** Settles one expired pre-catalogue operation after its credential deadline has elapsed. */
+  /** Settles one expired or stale-uncertain pre-catalogue operation safely. */
   async settleExpiredPreCatalogueOperation(id: string): Promise<'completed' | 'active' | 'missing'> {
+    const predicateO = preCatalogueSettlePredicate('o', RESOURCE_SQL_NOW);
+    const predicateDirect = preCatalogueSettlePredicate('project_io_operations', RESOURCE_SQL_NOW);
     const updated = await this.db.batch([
       this.db.prepare(`UPDATE project_io_steps SET state='confirmed' WHERE operation_id=? AND state IN ('claimed','uncertain')
  AND EXISTS(SELECT 1 FROM project_io_operations o WHERE o.operation_id=project_io_steps.operation_id
-   AND o.target_name<>'services' AND o.state IN ('uncertain','active') AND o.credential_end_ms<=${RESOURCE_SQL_NOW}
+   AND o.target_name<>'services' AND ${predicateO}
    AND NOT EXISTS(SELECT 1 FROM project_io_catalogues c WHERE c.operation_id=o.operation_id))`).bind(id),
       this.db.prepare(`UPDATE project_io_operations SET state='completed' WHERE operation_id=? AND target_name<>'services'
- AND state IN ('uncertain','active') AND credential_end_ms<=${RESOURCE_SQL_NOW}
+ AND ${predicateDirect}
  AND NOT EXISTS(SELECT 1 FROM project_io_catalogues c WHERE c.operation_id=project_io_operations.operation_id)`).bind(id),
     ]);
     if (updated[1].meta.changes === 1) return 'completed';

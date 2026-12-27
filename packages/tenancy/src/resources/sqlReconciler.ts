@@ -3,6 +3,19 @@ import type { ISqlDatabase } from '../sql';
 import { RESOURCE_SQL_NOW } from './reserveSql';
 
 export const DEFAULT_ABANDONED_CREATION_MS = 5 * 60_000;
+export const DEFAULT_PRE_CATALOGUE_UNCERTAIN_STALE_MS = 15 * 60_000;
+
+/**
+ * SQL predicate for pre-catalogue operations safe to settle: either the credential lease elapsed
+ * (`uncertain`/`active`), or an `uncertain` operation (which can never claim another step) has
+ * been idle since its last step/creation beyond `staleMs` (covers long-lived CI program tokens).
+ */
+export function preCatalogueSettlePredicate(alias: string, nowExpr: string, staleMs = DEFAULT_PRE_CATALOGUE_UNCERTAIN_STALE_MS): string {
+  const prefix = alias ? `${alias}.` : '';
+  const lastActivity = `COALESCE((SELECT MAX(s.started_at_ms) FROM project_io_steps s WHERE s.operation_id = ${prefix}operation_id), ${prefix}created_at_ms)`;
+  return `((${prefix}state IN ('uncertain', 'active') AND ${prefix}credential_end_ms <= ${nowExpr})`
+    + ` OR (${prefix}state = 'uncertain' AND (${nowExpr} - ${lastActivity}) >= ${Math.trunc(staleMs)}))`;
+}
 
 /**
  * Primary SQL primitive for retiring abandoned `ready = 0` project creations so an
@@ -100,23 +113,26 @@ export class SqlResourceReconciler {
   }
 
   /**
-   * Settles expired pre-catalogue `project_io_operations` (`state IN ('uncertain', 'active')`)
-   * whose credential lease has elapsed and that never entered `project_io_catalogues`.
+   * Settles expired or stale-uncertain pre-catalogue `project_io_operations`
+   * that never entered `project_io_catalogues`.
    */
   async reconcileExpiredPreCatalogueOperations(options: {
     readonly projectId?: string;
     readonly operationId?: string;
     readonly nowMs?: number;
+    readonly uncertainStaleMs?: number;
   } = {}): Promise<number> {
     const useClock = options.nowMs === undefined;
     const nowExpr = useClock ? RESOURCE_SQL_NOW : '?';
+    const staleMs = options.uncertainStaleMs ?? DEFAULT_PRE_CATALOGUE_UNCERTAIN_STALE_MS;
+    const predicateO = preCatalogueSettlePredicate('o', nowExpr, staleMs);
+    const predicateDirect = preCatalogueSettlePredicate('project_io_operations', nowExpr, staleMs);
     const where = [
       'o.target_name <> \'services\'',
-      'o.state IN (\'uncertain\', \'active\')',
-      `o.credential_end_ms <= ${nowExpr}`,
+      predicateO,
       'NOT EXISTS (SELECT 1 FROM project_io_catalogues c WHERE c.operation_id = o.operation_id)',
     ];
-    const bindings: unknown[] = useClock ? [] : [options.nowMs];
+    const bindings: unknown[] = useClock ? [] : [options.nowMs, options.nowMs];
     if (options.projectId !== undefined) {
       where.push('o.project_id = ?');
       bindings.push(options.projectId);
@@ -130,17 +146,17 @@ export class SqlResourceReconciler {
         `SELECT o.operation_id FROM project_io_operations o WHERE ${where.join(' AND ')} LIMIT 50`,
       ).bind(...bindings).all<{ operation_id: string }>();
       if (!rows.results.length) return 0;
-      const nowBindings = useClock ? [] : [options.nowMs];
+      const nowBindings = useClock ? [] : [options.nowMs, options.nowMs];
       const stmts = rows.results.flatMap(({ operation_id: id }) => [
         this.db.prepare(
           `UPDATE project_io_steps SET state = 'confirmed' WHERE operation_id = ? AND state IN ('claimed', 'uncertain')
            AND EXISTS (SELECT 1 FROM project_io_operations o WHERE o.operation_id = project_io_steps.operation_id
-             AND o.target_name <> 'services' AND o.state IN ('uncertain', 'active') AND o.credential_end_ms <= ${nowExpr}
+             AND o.target_name <> 'services' AND ${predicateO}
              AND NOT EXISTS (SELECT 1 FROM project_io_catalogues c WHERE c.operation_id = o.operation_id))`,
         ).bind(id, ...nowBindings),
         this.db.prepare(
           `UPDATE project_io_operations SET state = 'completed' WHERE operation_id = ? AND target_name <> 'services'
-           AND state IN ('uncertain', 'active') AND credential_end_ms <= ${nowExpr}
+           AND ${predicateDirect}
            AND NOT EXISTS (SELECT 1 FROM project_io_catalogues c WHERE c.operation_id = project_io_operations.operation_id)`,
         ).bind(id, ...nowBindings),
       ]);

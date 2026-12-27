@@ -121,17 +121,25 @@ describe('pre-catalogue operation reconciliation', () => {
     const { SqlResourceReconciler } = await import('../src/resources/sqlReconciler');
     const reconciler = new SqlResourceReconciler(d1Like(db));
     const sourceKey = 'c'.repeat(64);
-    const futureMs = Date.now() + 600_000;
+    const now = Date.now();
+    const futureMs = now + 600_000;
+    const oneYearMs = now + 365 * 86_400_000;
+    const twentyMinAgo = now - 20 * 60_000;
     const insertOp = db.prepare(`INSERT INTO project_io_operations(operation_id,nonce,capability_hash,project_id,target_name,permission,source_key,source_generation,
       provider_generation,payload_digest,credential_key,original_proof,source_policy,credential_end_ms,state,created_at_ms)
-      VALUES(?,?,?,?,?,'code.release',?,1,'provider','payload','credential','{}',NULL,?,?,0)`);
-    insertOp.run('pre-expired-uncertain', 'n1', 'cap', id, 'palettes/@mosetta/editor', sourceKey, 1, 'uncertain');
-    insertOp.run('pre-expired-active', 'n2', 'cap', id, 'palettes/acme', sourceKey, 1, 'active');
-    insertOp.run('pre-live-uncertain', 'n3', 'cap', id, 'palettes/live', sourceKey, futureMs, 'uncertain');
+      VALUES(?,?,?,?,?,'code.release',?,1,'provider','payload','credential','{}',NULL,?,?,?)`);
+    insertOp.run('pre-expired-uncertain', 'n1', 'cap', id, 'palettes/@mosetta/editor', sourceKey, 1, 'uncertain', 0);
+    insertOp.run('pre-expired-active', 'n2', 'cap', id, 'palettes/acme', sourceKey, 1, 'active', 0);
+    insertOp.run('pre-live-uncertain', 'n3', 'cap', id, 'palettes/live', sourceKey, futureMs, 'uncertain', now);
+    insertOp.run('pre-recent-step-uncertain', 'n4', 'cap', id, 'palettes/recent-step', sourceKey, oneYearMs, 'uncertain', twentyMinAgo);
+    insertOp.run('pre-stale-ci-uncertain', 'n5', 'cap', id, 'palettes/stale-ci', sourceKey, oneYearMs, 'uncertain', twentyMinAgo);
     db.prepare('INSERT INTO project_io_steps VALUES(\'pre-expired-uncertain\',\'s1\',\'n1\',\'req\',\'uncertain\',0,NULL)').run();
+    db.prepare('INSERT INTO project_io_steps VALUES(\'pre-recent-step-uncertain\',\'s2\',\'n4\',\'req\',\'confirmed\',?,200)').run(now - 60_000);
+    db.prepare('INSERT INTO project_io_steps VALUES(\'pre-stale-ci-uncertain\',\'s3\',\'n5\',\'req\',\'confirmed\',?,200)').run(twentyMinAgo + 30_000);
 
-    // Live operation cannot be settled via targeted recovery
+    // Live or recently-active uncertain operations cannot be settled via targeted recovery
     expect(await recovery.settleExpiredPreCatalogueOperation('pre-live-uncertain')).toBe('active');
+    expect(await recovery.settleExpiredPreCatalogueOperation('pre-recent-step-uncertain')).toBe('active');
     expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('pre-live-uncertain')).toEqual({ state: 'uncertain' });
 
     // Targeted settlement closes expired pre-catalogue uncertain operation and its steps
@@ -140,10 +148,12 @@ describe('pre-catalogue operation reconciliation', () => {
     expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('pre-expired-uncertain')).toEqual({ state: 'completed' });
     expect(db.prepare('SELECT state FROM project_io_steps WHERE operation_id=?').get('pre-expired-uncertain')).toEqual({ state: 'confirmed' });
 
-    // Batch sweep settles expired pre-catalogue active row without touching live row or catalogue-phase 'legacy' row
-    expect(await reconciler.reconcileExpiredPreCatalogueOperations({ projectId: id })).toBe(1);
+    // Batch sweep settles expired active AND stale long-lived CI-token uncertain rows without touching live/recent/catalogue rows
+    expect(await reconciler.reconcileExpiredPreCatalogueOperations({ projectId: id })).toBe(2);
     expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('pre-expired-active')).toEqual({ state: 'completed' });
+    expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('pre-stale-ci-uncertain')).toEqual({ state: 'completed' });
     expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('pre-live-uncertain')).toEqual({ state: 'uncertain' });
+    expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('pre-recent-step-uncertain')).toEqual({ state: 'uncertain' });
     expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('legacy')).toEqual({ state: 'active' });
   });
 });
