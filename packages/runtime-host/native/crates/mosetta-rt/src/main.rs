@@ -9,8 +9,9 @@ use mosetta_engine_v8::{V8Engine, V8EngineConfig};
 use mosetta_host_api::{
     EngineError, ExecutionLimits, HostOps, HttpRequest, HttpResponseData, InvocationGrant,
     InvocationRequest, JsEngine, LogLevel, MockEngine, MockHostOps, ModuleEntry, ModuleGraph,
-    ResponseBody,
 };
+#[cfg(unix)]
+use mosetta_host_api::ResponseBody;
 use mosetta_host_ops::{RealHostOps, RealHostOpsConfig};
 use mosetta_ingress::{
     ClusterBusConfig, ControlEventLog, ControlPlaneContext, DynamicModuleResolver, EdgeCacheConfig,
