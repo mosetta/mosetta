@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Single canonical builder for standalone production platform bundles (`platform.mjs`, `api.mjs`,
  * `auth.mjs`, `bundles-manifest.json`, and compatibility `manifest.json`) used identically by
