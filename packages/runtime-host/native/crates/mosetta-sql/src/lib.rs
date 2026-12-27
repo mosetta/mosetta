@@ -14,6 +14,7 @@ pub mod splitter;
 pub mod types;
 pub mod wal;
 
+pub use mosetta_host_api::{AgingConfig, Priority};
 pub use db::{DbRole, NamespaceDb};
 pub use error::SqlError;
 pub use hrana::{

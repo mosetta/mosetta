@@ -1,3 +1,4 @@
+use crate::balancer::BalancerConfig;
 use crate::cluster::ClusterBusConfig;
 use crate::edge_cache::EdgeCacheConfig;
 use crate::rate_limit::RateLimitConfig;
@@ -47,8 +48,14 @@ pub struct IngressConfig {
     pub s3_gateway: Option<S3GatewayConfig>,
     /// Inter-node cluster invalidation bus configuration.
     pub cluster: ClusterBusConfig,
-    /// Node SQL role (`"primary"` or `"replica"`), surfaced in `/__mosetta_vps_health__`.
+    /// Node SQL role (`"primary"`, `"worker"`, `"replica"`, or `"edge"`), surfaced in `/__mosetta_vps_health__`.
     pub node_role: String,
+    /// Optional explicit raw concurrency capacity for cluster balancing (`None` = auto from CPU count).
+    pub local_node_cap: Option<u32>,
+    /// Soft headroom multiplier on `primary` nodes to reserve room for SQL writes/WAL (default `0.8`).
+    pub primary_headroom: f64,
+    /// Optional Mosetta-aware cluster load balancer configuration (enabled when peers are configured).
+    pub balancer: Option<BalancerConfig>,
 }
 
 impl Default for IngressConfig {
@@ -75,6 +82,9 @@ impl Default for IngressConfig {
             s3_gateway: None,
             cluster: ClusterBusConfig::default(),
             node_role: "primary".to_string(),
+            local_node_cap: None,
+            primary_headroom: 0.8,
+            balancer: None,
         }
     }
 }

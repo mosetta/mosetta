@@ -14,8 +14,10 @@ use mosetta_host_api::{
 use mosetta_host_api::ResponseBody;
 use mosetta_host_ops::{RealHostOps, RealHostOpsConfig};
 use mosetta_ingress::{
-    ClusterBusConfig, ControlEventLog, ControlPlaneContext, DynamicModuleResolver, EdgeCacheConfig,
-    IngressConfig, IngressServer, IngressState, RateLimitConfig, StaticModuleResolver, SystemRole,
+    AcmeConfig, AcmeManager, AcmeMode, BalancerConfig, CLOUDFLARE_API_BASE, ClusterBusConfig,
+    ControlEventLog, ControlPlaneContext, DynamicModuleResolver, EdgeCacheConfig, IngressConfig,
+    IngressServer, IngressState, LETS_ENCRYPT_PRODUCTION_DIRECTORY, NodeRole, PeerNodeConfig,
+    RateLimitConfig, StaticModuleResolver, SystemRole, bind_tls_listeners,
 };
 use mosetta_orchestrator::{
     FairAdmissionConfig, LruConfig, OrchestratedInvocation, Orchestrator, OrchestratorConfig,
@@ -102,11 +104,24 @@ async fn main() -> Result<()> {
                 .unwrap_or_else(|| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()));
             let is_primary = parse_flag_string(&args, "--role")
                 .or_else(|| env_nonempty("MOSETTA_ROLE"))
-                .map(|r| !r.eq_ignore_ascii_case("replica"))
+                .map(|r| !r.eq_ignore_ascii_case("replica") && !r.eq_ignore_ascii_case("worker"))
                 .unwrap_or(true);
+            let https_bind = parse_flag_string(&args, "--https")
+                .or_else(|| env_nonempty("MOSETTA_HTTPS_BIND"))
+                .map(|s| s.parse::<SocketAddr>().context("invalid --https address"))
+                .transpose()?;
+            let http_redirect_bind = parse_flag_string(&args, "--http-redirect")
+                .or_else(|| env_nonempty("MOSETTA_HTTP_REDIRECT_BIND"))
+                .map(|s| {
+                    s.parse::<SocketAddr>()
+                        .context("invalid --http-redirect address")
+                })
+                .transpose()?;
             run_serve(ServeOptions {
                 public_bind,
                 internal_bind,
+                https_bind,
+                http_redirect_bind,
                 data_dir,
                 sql_dir,
                 storage_dir,
@@ -208,6 +223,8 @@ fn env_nonempty(name: &str) -> Option<String> {
 struct ServeOptions {
     public_bind: SocketAddr,
     internal_bind: SocketAddr,
+    https_bind: Option<SocketAddr>,
+    http_redirect_bind: Option<SocketAddr>,
     data_dir: PathBuf,
     sql_dir: PathBuf,
     storage_dir: PathBuf,
@@ -272,6 +289,97 @@ fn cluster_bus_config_from_env(is_primary: bool) -> ClusterBusConfig {
             .collect();
     }
     cfg
+}
+
+fn balancer_config_from_env(is_primary: bool, local_node_id: &str) -> Option<BalancerConfig> {
+    let raw_peers = env_nonempty("MOSETTA_BALANCER_PEERS")?;
+    let mut peers = Vec::new();
+    for entry in raw_peers.split(',') {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Format: `<node_id>=<role>@<proxy_url>|<internal_url>[@cap]`
+        let (node_id, rest) = trimmed.split_once('=')?;
+        let (role_str, urls) = rest.split_once('@')?;
+        let (proxy_url, internal_part) = urls.split_once('|').unwrap_or((urls, urls));
+        let (internal_url, cap_hint) = match internal_part.rsplit_once('#') {
+            Some((u, c)) => (u, c.parse::<u32>().unwrap_or(16)),
+            None => (internal_part, 16),
+        };
+        peers.push(PeerNodeConfig {
+            node_id: node_id.trim().to_string(),
+            role: NodeRole::from_str_lossy(role_str),
+            proxy_url: proxy_url.trim().to_string(),
+            internal_url: internal_url.trim().to_string(),
+            effective_cap_hint: cap_hint,
+        });
+    }
+    if peers.is_empty() {
+        return None;
+    }
+    let local_raw_cap = env_nonempty("MOSETTA_NODE_CAP").and_then(|v| v.parse::<u32>().ok());
+    let primary_headroom = env_nonempty("MOSETTA_PRIMARY_HEADROOM")
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.8);
+    Some(BalancerConfig {
+        local_node_id: local_node_id.to_string(),
+        local_role: if is_primary {
+            NodeRole::Primary
+        } else {
+            NodeRole::Worker
+        },
+        local_raw_cap,
+        primary_headroom,
+        peers,
+        ..BalancerConfig::default()
+    })
+}
+
+fn acme_config_from_env(data_dir: &std::path::Path, projects_domain: &str) -> Result<AcmeConfig> {
+    let provider = env_nonempty("ACME_DNS_PROVIDER")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mode_raw = env_nonempty("ACME_MODE")
+        .unwrap_or_else(|| {
+            if provider == "cloudflare" {
+                "cloudflare".to_string()
+            } else {
+                "http01".to_string()
+            }
+        })
+        .to_ascii_lowercase();
+
+    let mode = match mode_raw.as_str() {
+        "local" | "local-ca" | "dev" => AcmeMode::LocalCa,
+        "cloudflare" | "dns01" | "dns-01" => {
+            let api_token = env_nonempty("CLOUDFLARE_DNS_API_TOKEN")
+                .ok_or_else(|| anyhow!("CLOUDFLARE_DNS_API_TOKEN is required for Cloudflare DNS-01 ACME mode"))?;
+            let api_base = env_nonempty("CLOUDFLARE_API_BASE")
+                .unwrap_or_else(|| CLOUDFLARE_API_BASE.to_string());
+            let wildcard_base = env_nonempty("ACME_WILDCARD_BASE_DOMAIN")
+                .or_else(|| (!projects_domain.is_empty()).then(|| projects_domain.to_string()));
+            AcmeMode::CloudflareDns01 {
+                api_token,
+                api_base,
+                wildcard_base_domain: wildcard_base,
+            }
+        }
+        _ => AcmeMode::Http01,
+    };
+
+    let certs_dir = env_nonempty("MOSETTA_CERTS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir.join("certs"));
+
+    Ok(AcmeConfig {
+        mode,
+        directory_url: env_nonempty("ACME_DIRECTORY_URL")
+            .unwrap_or_else(|| LETS_ENCRYPT_PRODUCTION_DIRECTORY.to_string()),
+        contact_email: env_nonempty("ACME_EMAIL"),
+        certs_dir: Some(certs_dir),
+        ..AcmeConfig::default()
+    })
 }
 
 async fn run_serve(opts: ServeOptions) -> Result<()> {
@@ -430,6 +538,14 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         backup_metrics: backup_metrics_fn,
     });
 
+    let cluster_cfg = cluster_bus_config_from_env(opts.is_primary);
+    let balancer_cfg = balancer_config_from_env(opts.is_primary, &cluster_cfg.node_id);
+    let local_node_cap = env_nonempty("MOSETTA_NODE_CAP").and_then(|v| v.parse::<u32>().ok());
+    let primary_headroom = env_nonempty("MOSETTA_PRIMARY_HEADROOM")
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.8);
+    let projects_domain_for_acme = opts.projects_domain.clone();
+
     let mut cfg = IngressConfig {
         platform_domain: opts.platform_domain,
         projects_domain: opts.projects_domain,
@@ -440,12 +556,15 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         projects_bucket: env_nonempty("S3_BUCKET_PROJECTS")
             .unwrap_or_else(|| "projects".to_string()),
         s3_gateway: s3_gateway_config_from_env(),
-        cluster: cluster_bus_config_from_env(opts.is_primary),
+        cluster: cluster_cfg,
         node_role: if opts.is_primary {
             "primary".to_string()
         } else {
             "replica".to_string()
         },
+        local_node_cap,
+        primary_headroom,
+        balancer: balancer_cfg,
         ..IngressConfig::default()
     };
     if opts.disable_rate_limit {
@@ -463,7 +582,17 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         resolver,
         Some(ctrl_ctx),
     );
-    let running = IngressServer::bind(opts.public_bind, opts.internal_bind, state).await?;
+    let running = IngressServer::bind(opts.public_bind, opts.internal_bind, state.clone()).await?;
+
+    let tls_running = if let Some(https_bind) = opts.https_bind {
+        let acme_cfg = acme_config_from_env(&opts.data_dir, &projects_domain_for_acme)?;
+        let acme_mgr = AcmeManager::new(acme_cfg, Some(sql.clone()))?;
+        acme_mgr.init_storage().await?;
+        state.set_acme_manager(acme_mgr.clone());
+        Some(bind_tls_listeners(https_bind, opts.http_redirect_bind, state.clone(), acme_mgr).await?)
+    } else {
+        None
+    };
 
     event_log.emit(
         "info",
@@ -521,6 +650,9 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     }
     if let Some(server) = repl_server {
         server.shutdown().await;
+    }
+    if let Some(tls) = tls_running {
+        tls.shutdown().await;
     }
     running.shutdown().await;
     orchestrator.shutdown().await;

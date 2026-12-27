@@ -1,5 +1,6 @@
 use bytes::Bytes;
 use http_body::{Body, Frame, SizeHint};
+use hyper::body::Incoming;
 use mosetta_host_api::BodyStream;
 use mosetta_storage::StreamingObject;
 use std::pin::Pin;
@@ -7,8 +8,9 @@ use std::task::{Context, Poll};
 use tokio::io::AsyncRead;
 
 /// Zero-buffer HTTP response body supporting empty, static bytes, streaming V8/SSE streams
-/// (with immediate cancellation on client disconnect), and streaming disk objects from
-/// `mosetta-storage`.
+/// (with immediate cancellation on client disconnect), streaming disk objects from
+/// `mosetta-storage`, and zero-buffer HTTP/2 cluster proxy streams (propagating `RST_STREAM`
+/// cancellation upstream when dropped).
 pub enum IngressBody {
     Empty,
     Full(Option<Bytes>),
@@ -21,6 +23,12 @@ pub enum IngressBody {
         content_length: u64,
         buf: Vec<u8>,
         done: bool,
+    },
+    ProxyStream {
+        incoming: Incoming,
+        done: bool,
+        /// Optional RAII guard (e.g. predicted-inflight / latency tracker) held until stream ends or cancels.
+        _guard: Option<Box<dyn Send + Sync>>,
     },
 }
 
@@ -55,6 +63,17 @@ impl IngressBody {
                 done: false,
             },
             None => Self::Empty,
+        }
+    }
+
+    pub fn from_proxy_stream(
+        incoming: Incoming,
+        guard: Option<Box<dyn Send + Sync>>,
+    ) -> Self {
+        Self::ProxyStream {
+            incoming,
+            done: false,
+            _guard: guard,
         }
     }
 }
@@ -122,6 +141,29 @@ impl Body for IngressBody {
                     }
                 }
             }
+            Self::ProxyStream {
+                incoming,
+                done,
+                _guard,
+            } => {
+                if *done {
+                    return Poll::Ready(None);
+                }
+                match Pin::new(incoming).poll_frame(cx) {
+                    Poll::Pending => Poll::Pending,
+                    Poll::Ready(Some(Ok(frame))) => Poll::Ready(Some(Ok(frame))),
+                    Poll::Ready(Some(Err(e))) => {
+                        *done = true;
+                        *_guard = None;
+                        Poll::Ready(Some(Err(std::io::Error::other(e.to_string()))))
+                    }
+                    Poll::Ready(None) => {
+                        *done = true;
+                        *_guard = None;
+                        Poll::Ready(None)
+                    }
+                }
+            }
         }
     }
 
@@ -129,7 +171,9 @@ impl Body for IngressBody {
         match self {
             Self::Empty => true,
             Self::Full(opt) => opt.is_none(),
-            Self::EngineStream { done, .. } | Self::StorageStream { done, .. } => *done,
+            Self::EngineStream { done, .. }
+            | Self::StorageStream { done, .. }
+            | Self::ProxyStream { done, .. } => *done,
         }
     }
 
@@ -140,6 +184,7 @@ impl Body for IngressBody {
             Self::Full(None) => SizeHint::with_exact(0),
             Self::EngineStream { .. } => SizeHint::default(),
             Self::StorageStream { content_length, .. } => SizeHint::with_exact(*content_length),
+            Self::ProxyStream { incoming, .. } => incoming.size_hint(),
         }
     }
 }

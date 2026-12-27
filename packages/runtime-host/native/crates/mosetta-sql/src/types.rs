@@ -1,3 +1,4 @@
+use mosetta_host_api::{AgingConfig, Priority};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 use std::path::PathBuf;
@@ -16,16 +17,38 @@ pub enum SyncMode {
     Normal,
 }
 
-/// Scheduling priority for concurrent SQL read queries.
+/// Scheduling priority for concurrent SQL reads and Group Commit writes (`P0 > P1 > P2`).
 ///
-/// High-priority reads (such as `registry` / auth lookups) execute on dedicated reader slots
-/// so heavy tenant analytics queries cannot starve authentication or routing.
+/// High/Critical queries (such as `registry` / auth lookups and cluster-forwarded SQL) execute
+/// ahead of `Normal` and `Background` work while anti-starvation aging guarantees `Background`
+/// work makes bounded progress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum QueryPriority {
     High,
     #[default]
     Normal,
+    Background,
+}
+
+impl From<Priority> for QueryPriority {
+    fn from(p: Priority) -> Self {
+        match p {
+            Priority::Critical => Self::High,
+            Priority::Normal => Self::Normal,
+            Priority::Background => Self::Background,
+        }
+    }
+}
+
+impl From<QueryPriority> for Priority {
+    fn from(p: QueryPriority) -> Self {
+        match p {
+            QueryPriority::High => Self::Critical,
+            QueryPriority::Normal => Self::Normal,
+            QueryPriority::Background => Self::Background,
+        }
+    }
 }
 
 /// Read consistency mode for replicated databases.
@@ -122,6 +145,8 @@ pub struct SqlEngineConfig {
     pub enable_wal_capture: bool,
     /// Number of recent committed WAL batches retained in memory for fast replica catch-up.
     pub wal_history_limit: usize,
+    /// Anti-starvation aging configuration for `P0 > P1 > P2` SQL reader and writer queues.
+    pub aging: AgingConfig,
 }
 
 impl SqlEngineConfig {
@@ -138,7 +163,13 @@ impl SqlEngineConfig {
             busy_timeout: Duration::from_secs(5),
             enable_wal_capture: false,
             wal_history_limit: 2048,
+            aging: AgingConfig::default(),
         }
+    }
+
+    pub fn with_aging(mut self, aging: AgingConfig) -> Self {
+        self.aging = aging;
+        self
     }
 
     pub fn with_sync_mode(mut self, mode: SyncMode) -> Self {

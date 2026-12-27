@@ -8,7 +8,7 @@ use crate::types::{
     NamespaceKind, PreparedSql, QueryPriority, QueryResult, ReadConsistency, SqlEngineConfig,
     SqlMetricsSnapshot,
 };
-use mosetta_host_api::{SqlMigration, SqlStatement};
+use mosetta_host_api::{Priority, SqlMigration, SqlStatement};
 use parking_lot::Mutex;
 use serde_json::Value as JsonValue;
 use std::collections::HashMap;
@@ -180,11 +180,13 @@ impl SqlEngine {
         namespace: &str,
         statements: &[SqlStatement],
     ) -> Result<Vec<QueryResult>, SqlError> {
+        let kind = NamespaceKind::classify(namespace)?;
         let mut prepared = Vec::with_capacity(statements.len());
         for s in statements {
             prepared.push(PreparedSql::from_json(&s.sql, &s.params)?);
         }
-        self.batch_prepared(namespace, prepared).await
+        self.batch_prepared_with_priority(namespace, prepared, kind.default_priority().into())
+            .await
     }
 
     pub async fn batch_prepared(
@@ -194,6 +196,16 @@ impl SqlEngine {
     ) -> Result<Vec<QueryResult>, SqlError> {
         let db = self.get_or_open(namespace)?;
         db.batch(statements).await
+    }
+
+    pub async fn batch_prepared_with_priority(
+        &self,
+        namespace: &str,
+        statements: Vec<PreparedSql>,
+        priority: Priority,
+    ) -> Result<Vec<QueryResult>, SqlError> {
+        let db = self.get_or_open(namespace)?;
+        db.batch_with_priority(statements, priority).await
     }
 
     /// Apply `_mosetta_migrations` idempotently.

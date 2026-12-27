@@ -740,3 +740,127 @@ async fn wal_frame_mtls_replication_strong_reads_and_managed_handoff() {
 
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn sql_priority_p0_beats_p1_p2_storm_without_starving_p2() {
+    let dir = TempDir::new().unwrap();
+    let engine = SqlEngine::open_primary(
+        SqlEngineConfig::new(dir.path())
+            .with_sync_mode(SyncMode::Normal)
+            .with_max_group_size(1)
+            .with_readers_per_db(1)
+            .with_aging(mosetta_sql::AgingConfig {
+                promote_normal_after: Duration::from_millis(60),
+                promote_background_after: Duration::from_millis(120),
+            }),
+    )
+    .unwrap();
+
+    engine
+        .query_prepared(
+            "app_prio",
+            PreparedSql::new(
+                "CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL)",
+                vec![],
+            ),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+
+    // Launch a storm of 24 P2 background writes + 12 P1 normal writes concurrently,
+    // and inject P0 critical writes mid-storm: P0 writes must complete with low latency,
+    // while every single P2 write still completes (no starvation).
+    let mut bg_handles = Vec::new();
+    for i in 0..24 {
+        let eng = engine.clone();
+        bg_handles.push(tokio::spawn(async move {
+            let started = std::time::Instant::now();
+            eng.query_prepared(
+                "app_prio",
+                PreparedSql::new(
+                    "INSERT INTO events(tag) VALUES (?)",
+                    vec![SqlValue::Text(format!("p2-{i}"))],
+                ),
+                QueryPriority::Background,
+            )
+            .await
+            .unwrap();
+            started.elapsed()
+        }));
+    }
+
+    let mut norm_handles = Vec::new();
+    for i in 0..12 {
+        let eng = engine.clone();
+        norm_handles.push(tokio::spawn(async move {
+            eng.query_prepared(
+                "app_prio",
+                PreparedSql::new(
+                    "INSERT INTO events(tag) VALUES (?)",
+                    vec![SqlValue::Text(format!("p1-{i}"))],
+                ),
+                QueryPriority::Normal,
+            )
+            .await
+            .unwrap();
+        }));
+    }
+
+    // Inject P0 critical writes and P0 reads under the P1/P2 storm
+    let mut crit_latencies = Vec::new();
+    for i in 0..6 {
+        let started = std::time::Instant::now();
+        engine
+            .query_prepared(
+                "app_prio",
+                PreparedSql::new(
+                    "INSERT INTO events(tag) VALUES (?)",
+                    vec![SqlValue::Text(format!("p0-{i}"))],
+                ),
+                QueryPriority::High,
+            )
+            .await
+            .unwrap();
+        let read_res = engine
+            .query_prepared(
+                "app_prio",
+                PreparedSql::new("SELECT COUNT(*) FROM events", vec![]),
+                QueryPriority::High,
+            )
+            .await
+            .unwrap();
+        assert!(!read_res.rows.is_empty());
+        crit_latencies.push(started.elapsed());
+    }
+
+    for h in norm_handles {
+        h.await.unwrap();
+    }
+    let mut bg_completed = 0usize;
+    for h in bg_handles {
+        let _ = h.await.unwrap();
+        bg_completed += 1;
+    }
+
+    assert_eq!(bg_completed, 24, "P2 background writes must never starve");
+    let max_p0_ms = crit_latencies
+        .iter()
+        .map(|d| d.as_millis())
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_p0_ms < 500,
+        "expected P0 SQL write+read latency < 500ms under P1/P2 storm, got {max_p0_ms}ms"
+    );
+
+    let total = engine
+        .query_prepared(
+            "app_prio",
+            PreparedSql::new("SELECT COUNT(*) FROM events", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    assert_eq!(total.rows[0][0], SqlValue::Integer(42));
+}

@@ -1,4 +1,4 @@
-use crate::{EngineError, ExecutionLimits, InvocationGrant, ModuleGraph};
+use crate::{EngineError, ExecutionLimits, InvocationGrant, ModuleGraph, Priority};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
@@ -191,6 +191,7 @@ pub struct InvocationRequest {
     pub grant: Arc<InvocationGrant>,
     pub limits: ExecutionLimits,
     pub cancel: CancellationToken,
+    pub priority: Priority,
 }
 
 impl InvocationRequest {
@@ -203,6 +204,7 @@ impl InvocationRequest {
             grant,
             limits,
             cancel: CancellationToken::new(),
+            priority: Priority::Normal,
         }
     }
 
@@ -218,6 +220,11 @@ impl InvocationRequest {
 
     pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
         self.cancel = cancel;
+        self
+    }
+
+    pub fn with_priority(mut self, priority: Priority) -> Self {
+        self.priority = priority;
         self
     }
 }

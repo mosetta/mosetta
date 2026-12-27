@@ -4,6 +4,7 @@ use crate::crypto::{
 };
 use crate::error::BackupError;
 use crate::manifest::{DatabaseEntry, WalSegmentEntry};
+use crate::priority::spawn_background_blocking;
 use crate::s3_client::{BackupStore, download_stream_to_file, upload_file_streaming};
 use mosetta_sql::wal::{
     WalFrameBatch, apply_wal_batch_to_replica_file, remove_sidecar_files, replace_file_atomic,
@@ -118,10 +119,10 @@ pub async fn backup_single_database(
     let snap_tmp_clone = snap_tmp.clone();
     let encoded_tmp_clone = encoded_tmp.clone();
 
-    // Run stepped SQLite Online Backup + streaming gzip/encryption off the Tokio executor.
-    // Because we open a separate READ_ONLY WAL connection and step page-by-page, Group Commit writers
-    // are NEVER blocked during snapshot creation!
-    let (stats, mutable_objects_count) = tokio::task::spawn_blocking(move || {
+    // Run stepped SQLite Online Backup + streaming gzip/encryption on a dedicated low-priority
+    // (`nice` / `QOS_CLASS_BACKGROUND`) OS thread so Group Commit writers and foreground SQL
+    // reader threads are never starved or degraded.
+    let (stats, mutable_objects_count) = spawn_background_blocking("mosetta-backup-db", move || {
         let res = (|| -> Result<_, BackupError> {
             run_online_sqlite_backup(&db_path_clone, &snap_tmp_clone, pages_per_step, step_pause)?;
             let mutable_count = inspect_mutable_objects_count(&snap_tmp_clone)?;
@@ -138,7 +139,7 @@ pub async fn backup_single_database(
         res
     })
     .await
-    .map_err(|e| BackupError::Io(std::io::Error::other(format!("db backup join: {e}"))))??;
+    .map_err(|e| BackupError::Io(std::io::Error::other(format!("db backup thread: {e}"))))??;
 
     let lsn_after = if let Some(engine) = live_sql {
         engine

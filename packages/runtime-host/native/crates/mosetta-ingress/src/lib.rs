@@ -1,10 +1,13 @@
-//! `mosetta-ingress` — unified HTTP/1.1 + HTTP/2 (`h2c`) ingress behind a minimal Caddy TLS
-//! terminator, direct static/S3 serving (zero V8), SQL mutable object routing, perimeter guard,
+//! `mosetta-ingress` — unified HTTP/1.1 + HTTP/2 (`h2` / `h2c`) ingress with built-in ACME
+//! On-Demand TLS (`HTTP-01`, `Cloudflare DNS-01` wildcard, `Local CA`), Mosetta-aware cluster
+//! load balancing, direct static/S3 serving (zero V8), SQL mutable object routing, perimeter guard,
 //! memory-bounded Edge HTML cache, sharded rate limiter, internal `/__mosetta_vps_tls_ask__` &
 //! `/__mosetta_vps_health__`, and HMAC-SHA256 replay-protected cluster invalidation bus.
 //!
 //! Strictly **zero** dependencies on `v8`.
 
+pub mod acme;
+pub mod balancer;
 pub mod body;
 pub mod cluster;
 pub mod config;
@@ -15,7 +18,18 @@ pub mod perimeter;
 pub mod rate_limit;
 pub mod registry;
 pub mod server;
+pub mod tls;
 
+pub use acme::{
+    AcmeCertResolver, AcmeConfig, AcmeError, AcmeManager, AcmeMetrics, AcmeMetricsSnapshot,
+    AcmeMode, CLOUDFLARE_API_BASE, Http01ChallengeStore, LETS_ENCRYPT_PRODUCTION_DIRECTORY,
+    StoredCert, compute_jwk_thumbprint, parse_certified_key,
+};
+pub use balancer::{
+    BalancerConfig, CLUSTER_STATE_PATH, ClusterBalancer, HEADER_ACTION_INTENT, HEADER_NODE_STATE,
+    HEADER_PROXY_HOP, LocalNodeTracker, LocalRequestGuard, NodeRole, NodeState,
+    PeerBalancerStatus, PeerNodeConfig, RequestIntent, RouteDecision, classify_request_intent,
+};
 pub use body::IngressBody;
 pub use cluster::{
     CLUSTER_EVENTS_PATH, ClusterAuthError, ClusterBusConfig, ClusterEvent, ClusterEventBus,
@@ -42,3 +56,4 @@ pub use server::{
     IngressServer, IngressState, ModuleResolver, ResolvedModule, RunningIngress,
     StaticModuleResolver,
 };
+pub use tls::{RunningTlsListeners, bind_tls_listeners, build_acme_server_config, handle_port80_request};
