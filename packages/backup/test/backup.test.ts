@@ -1,4 +1,5 @@
 import { SqlMutableObjects } from '@mosetta/sqlite-http/mutableObjects';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { REGISTRY_MIGRATIONS } from '../../tenancy/src/migrations';
@@ -367,9 +368,10 @@ describe('@mosetta/backup', () => {
 
   it('exports and imports a single site as a portable verified .tar.gz archive', async () => {
     const srcS3Store = new MockS3Store();
+    const heroPng = new Uint8Array(readFileSync(new URL('../../media/test/fixtures/signature.png', import.meta.url)));
     srcS3Store.put('mosetta-projects', 'projects/p-site/pages/home/page.json', ENCODER.encode('{"pattern":"/"}'));
     srcS3Store.put('mosetta-projects', 'projects/p-site/__mosetta_media__/staging/tmp', ENCODER.encode('skip-me'));
-    srcS3Store.put('mosetta-cdn', 'projects/p-site/media/hero.png', new Uint8Array([9, 8, 7]));
+    srcS3Store.put('mosetta-cdn', 'projects/p-site/media/hero.png', heroPng, 'image/png');
 
     const srcSqld = new MockSqldServer();
     srcSqld.projects = [{ id: 'p-site', subdomain: 'landing', namespace: 'landing', palettes: ['landing'] }];
@@ -422,7 +424,7 @@ describe('@mosetta/backup', () => {
         appDatabaseRestored: true,
       });
       expect(DECODER.decode(dstS3Store.get('mosetta-projects', 'projects/p-target/pages/home/page.json')!.bytes)).toBe('{"pattern":"/"}');
-      expect(dstS3Store.get('mosetta-cdn', 'projects/p-target/media/hero.png')?.bytes).toEqual(new Uint8Array([9, 8, 7]));
+      expect(dstS3Store.get('mosetta-cdn', 'projects/p-target/media/hero.png')?.bytes).toEqual(heroPng);
       expect(dstSqld.provisioned).toEqual(['app-p-target']);
       expect(dstSqld.restored.get('app-p-target')).toContain('CREATE TABLE leads');
 

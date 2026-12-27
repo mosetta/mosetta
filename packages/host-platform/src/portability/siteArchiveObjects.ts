@@ -1,7 +1,8 @@
 import { encodeKey, safeStoreKey } from '@mosetta/stores';
 import type { ISqlDatabase } from '@mosetta/tenancy';
-import { BackupIntegrityError } from './errors';
+import { BackupConfigError, BackupIntegrityError } from './errors';
 import type { ISitePortabilityConfig } from './siteArchive';
+import { sha256Hex } from './siteArchiveFormat';
 import { archiveObjectWaves, SiteArchiveWrites } from './siteArchiveWrites';
 import { SiteRegistryState } from './siteRegistryState';
 import type { IPortableMediaRow, IRestoredMedia, ISiteMediaSource } from './siteRegistryState';
@@ -195,15 +196,32 @@ export class SiteArchiveObjects {
     }
   }
 
-  async putFiles(files: readonly { path: string; bytes: Uint8Array; contentType?: string }[]): Promise<void> {
+  assertImportFiles(files: readonly { path: string; bytes: Uint8Array; contentType?: string }[]): void {
+    for (const { path, bytes, contentType } of files) {
+      if (!path.startsWith('media/')) continue;
+      const mapped = this.paths.get(path);
+      if (mapped?.media && mapped.public) continue;
+      if (this.layout.binding !== null) throw new BackupIntegrityError('Public media objects require published media metadata');
+      if (typeof contentType !== 'string' || !this.cfg.mediaBytesMatchType(bytes, contentType)) {
+        throw new BackupIntegrityError('Archived media bytes do not match their declared format');
+      }
+    }
+  }
+
+  private targetOf(path: string, mapped: TObjectDestination | undefined): { bucket: string; key: string } {
+    if (mapped) return mapped;
+    const content = path.startsWith('content/');
+    const plane = this.layout[content ? 'content' : 'media'];
+    return { bucket: plane.bucket, key: plane.prefix + path.slice(content ? 8 : 6) };
+  }
+
+  async putFiles(files: readonly { path: string; bytes: Uint8Array; contentType?: string }[], hasEditorState = false): Promise<void> {
     const privateWrites: ISiteArchiveObjectWrite[] = [];
     const mediaIndexes = new Map<number, string>();
+    let managedManifest: ISiteArchiveObjectWrite | null = null;
     for (const { path, bytes, contentType } of files) {
       const mapped = this.paths.get(path);
-      const content = path.startsWith('content/');
-      const plane = this.layout[content ? 'content' : 'media'];
-      const target = mapped ?? { bucket: plane.bucket, key: plane.prefix + path.slice(content ? 8 : 6) };
-      const file = { bucket: target.bucket, key: target.key, bytes, contentType };
+      const file = { ...this.targetOf(path, mapped), bytes, contentType };
       const media = mapped?.media;
       if (media && mapped.public) {
         const url = this.layout.binding!.public_base.replace(/\/*$/, '/') + encodeKey(media.finalKey);
@@ -213,14 +231,26 @@ export class SiteArchiveObjects {
         mediaIndexes.set(privateWrites.length, media.resourceId);
         privateWrites.push({ ...file, contentType: media.type, cacheControl: 'private, no-store' });
       } else if (path === 'content/manifest.json' && this.hasManagedManifest) {
-        await this.cfg.s3.putSiteFile({ ...file, cacheControl: 'no-cache' });
+        const manifestFile = { ...file, cacheControl: 'no-cache' };
+        if (hasEditorState) managedManifest = manifestFile;
+        else privateWrites.push(manifestFile);
       } else privateWrites.push(file);
     }
-    const versions = await this.writes.putMany(privateWrites);
+    const versions = await this.commitPrivateWrites(privateWrites, managedManifest);
     for (const [index, resourceId] of mediaIndexes) {
       if (!versions[index]) throw new BackupIntegrityError('Target storage returned no version for restored media');
       this.mediaRecord(resourceId).savedVersion = versions[index];
     }
+  }
+
+  private async commitPrivateWrites(privateWrites: readonly ISiteArchiveObjectWrite[], managedManifest: ISiteArchiveObjectWrite | null): Promise<string[]> {
+    const current = managedManifest ? await this.cfg.s3.getBytes(managedManifest.bucket, managedManifest.key) : null;
+    if (managedManifest && current && sha256Hex(current.bytes) !== sha256Hex(managedManifest.bytes)) {
+      throw new BackupConfigError('Site archive conflicts with an existing target object', { status: 409 });
+    }
+    const versions = await this.writes.putMany(privateWrites);
+    if (managedManifest && !current) await this.cfg.s3.putSiteFile(managedManifest);
+    return versions;
   }
 
   private mediaRecord(resourceId: string): IRestoredMedia {

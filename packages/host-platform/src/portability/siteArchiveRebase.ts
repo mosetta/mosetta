@@ -1,10 +1,10 @@
 import { contentBlobOf } from '@mosetta/content/manifest';
 import { formatPrefabRef, parsePrefabRef } from '@mosetta/core/naming';
 import { BackupIntegrityError } from './errors';
+import { parseArchiveJson } from './siteArchiveFormat';
 import { SiteRegistryState } from './siteRegistryState';
 import type { ISiteStateRecord, TSiteRow } from './siteRegistryState';
 
-const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 const JSON_PATH = 'content/manifest.json';
 
@@ -12,14 +12,38 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+function rewritePrefabRef(value: unknown, from: string, to: string): string | null {
+  const ref = typeof value === 'string' ? parsePrefabRef(value) : null;
+  return ref?.pkg === from ? formatPrefabRef(to, ref.name) : null;
+}
+
+function rewriteRootsEntry(raw: string, from: string, to: string): string {
+  const entry = asRecord(parseArchiveJson(raw, 'Malformed archived roots entry'));
+  if (!entry) throw new BackupIntegrityError('Malformed archived roots entry');
+  let changed = false;
+  const nextRoot = rewritePrefabRef(entry.root, from, to);
+  if (nextRoot) {
+    entry.root = nextRoot;
+    changed = true;
+  }
+  if (Array.isArray(entry.variantPrefabs)) {
+    entry.variantPrefabs = entry.variantPrefabs.map((item: unknown) => {
+      const next = rewritePrefabRef(item, from, to);
+      if (!next) return item;
+      changed = true;
+      return next;
+    });
+  }
+  return changed ? JSON.stringify(entry) : raw;
+}
+
 function rewriteDocument(value: unknown, from: string, to: string): boolean {
   const document = asRecord(value);
   let changed = false;
   function rewriteField(record: Record<string, unknown>, key: string): void {
-    const value = record[key];
-    const ref = typeof value === 'string' ? parsePrefabRef(value) : null;
-    if (ref?.pkg === from) {
-      record[key] = formatPrefabRef(to, ref.name);
+    const next = rewritePrefabRef(record[key], from, to);
+    if (next) {
+      record[key] = next;
       changed = true;
     }
   }
@@ -41,9 +65,11 @@ function rewriteDocument(value: unknown, from: string, to: string): boolean {
       if (!entry) continue;
       const action = asRecord(entry.action);
       if (action) rewriteField(action, 'reference');
-      const snapshot = asRecord(entry.before ?? entry.after);
-      visit(snapshot);
-      visit(snapshot?.root);
+      for (const side of [entry.before, entry.after]) {
+        const snapshot = asRecord(side);
+        visit(snapshot);
+        visit(snapshot?.root);
+      }
     }
   }
   return changed;
@@ -55,7 +81,7 @@ function rewriteManifest(
   const [files, blobs, from, to] = args;
   const body = files.get(JSON_PATH);
   if (!body) return;
-  const manifest = asRecord(JSON.parse(decoder.decode(body)));
+  const manifest = asRecord(parseArchiveJson(body, 'Malformed archived site manifest'));
   if (!manifest) throw new BackupIntegrityError('Malformed archived site manifest');
   const config = asRecord(manifest.config);
   if (config?.namespace !== from && [...blobs].every(([before, after]) => before === after)) return;
@@ -77,13 +103,16 @@ export function rebaseSiteArchive(
   if (from === to) return state;
   const blobs = new Map<string, string>();
   const records = state.records.map((record): ISiteStateRecord => {
-    const row = JSON.parse(record.value) as TSiteRow;
+    const row = parseArchiveJson(record.value, 'Malformed site registry row') as TSiteRow;
     if (record.section === 'project_content_heads') {
-      const config = asRecord(JSON.parse(String(row.config_json)));
+      const config = asRecord(parseArchiveJson(String(row.config_json), 'Malformed archived site config'));
       if (config?.namespace === from) {
         config.namespace = to;
         row.config_json = JSON.stringify(config);
       }
+    }
+    if (record.section === 'project_content_versions' && typeof row.roots_entry_json === 'string') {
+      row.roots_entry_json = rewriteRootsEntry(row.roots_entry_json, from, to);
     }
     if (typeof row.blob_key === 'string') {
       const originalKey = row.blob_key;
@@ -91,7 +120,7 @@ export function rebaseSiteArchive(
         const path = `content/${originalKey}`;
         const body = files.get(path);
         if (!body) throw new BackupIntegrityError('Missing archived blueprint');
-        const document: unknown = JSON.parse(decoder.decode(body));
+        const document = parseArchiveJson(body, 'Malformed archived blueprint');
         if (rewriteDocument(document, from, to)) {
           const updated = contentBlobOf(document);
           files.delete(path);

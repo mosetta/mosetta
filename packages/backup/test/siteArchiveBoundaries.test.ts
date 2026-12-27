@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { gzip, writeTar } from '@mosetta/tar';
 import { d1Like, migrated } from '../../tenancy/test/sqlite';
@@ -5,14 +6,28 @@ import { LEGACY_SITE_ARCHIVE_FORMAT, SITE_ARCHIVE_FORMAT, sha256Hex } from '../s
 import { SitePortabilityService } from '../src/siteArchive';
 import type { ISitePortabilityConfig } from '../src/siteArchive';
 
-async function archive(paths: string[], projectId = 'source', legacy = false) {
+const PNG_FIXTURE = new Uint8Array(readFileSync(new URL('../../media/test/fixtures/signature.png', import.meta.url)));
+
+async function archive(
+  paths: (string | { path: string; data: Uint8Array; contentType?: string })[],
+  projectId = 'source',
+  legacy = false,
+) {
   const encoder = new TextEncoder();
-  const entries = paths.map((name) => ({ name, data: encoder.encode('local fixture') }));
+  const entries = paths.map((entry) => typeof entry === 'string'
+    ? { name: entry, data: encoder.encode('local fixture'), contentType: undefined }
+    : { name: entry.path, data: entry.data, contentType: entry.contentType });
   const manifest = {
-    format: legacy ? LEGACY_SITE_ARCHIVE_FORMAT : SITE_ARCHIVE_FORMAT, ...(!legacy && { hasEditorState: false }), projectId, hasAppDatabase: paths.includes('db/app.sql'),
-    files: entries.map(({ name, data }) => ({ path: name, bytes: data.length, sha256: sha256Hex(data) })),
+    format: legacy ? LEGACY_SITE_ARCHIVE_FORMAT : SITE_ARCHIVE_FORMAT, ...(!legacy && { hasEditorState: false }), projectId,
+    hasAppDatabase: entries.some(({ name }) => name === 'db/app.sql'),
+    files: entries.map(({ name, data, contentType }) => ({
+      path: name, bytes: data.length, sha256: sha256Hex(data), ...(contentType ? { contentType } : {}),
+    })),
   };
-  return gzip(writeTar([...entries, { name: 'manifest.json', data: encoder.encode(JSON.stringify(manifest)) }]));
+  return gzip(writeTar([
+    ...entries.map(({ name, data }) => ({ name, data })),
+    { name: 'manifest.json', data: encoder.encode(JSON.stringify(manifest)) },
+  ]));
 }
 
 describe('site archive preflight', () => {
@@ -28,7 +43,7 @@ describe('site archive preflight', () => {
       for (const invalid of ['content//page.json', 'content/./page', 'media/__mosetta_media__/staging/file', 'content/good']) {
         await expect(importer.importSite(await archive(['db/app.sql', 'content/good', invalid]))).rejects.toThrow();
       }
-      const valid = await archive(['content/folder/notes%2Fpage', 'media/photo.png']);
+      const valid = await archive(['content/folder/notes%2Fpage', { path: 'media/photo.png', data: PNG_FIXTURE, contentType: 'image/png' }]);
       await expect(importer.importSite(valid, { targetProjectId: 'target/sub' })).rejects.toThrow();
       await expect(importer.importSite(await archive(['db/app.sql'], 'Source'))).rejects.toThrow();
       expect(restoreNamespace).not.toHaveBeenCalled();

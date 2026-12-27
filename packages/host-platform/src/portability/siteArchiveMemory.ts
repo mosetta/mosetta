@@ -2,6 +2,7 @@ import { PROJECT_MEMORY_MIGRATIONS } from '@mosetta/tenancy';
 import { databaseOf } from '@mosetta/server-action/server';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import { BackupIntegrityError } from './errors';
+import { parseArchiveJson } from './siteArchiveFormat';
 import { MEMORY_KINDS } from './siteRegistrySections';
 import type { SiteRegistryState } from './siteRegistryState';
 
@@ -18,7 +19,6 @@ interface IMemoryRow {
 const kinds: readonly string[] = MEMORY_KINDS;
 const listSql = `SELECT resource_id,incarnation,kind,rev,payload_json FROM root_project_memory_documents
   WHERE resource_id IN (SELECT value FROM json_each(?)) ORDER BY resource_id`;
-const decoder = new TextDecoder();
 
 function owners(state: SiteRegistryState) {
   return new Map((state.rows.get('resource_ownership') ?? [])
@@ -48,14 +48,14 @@ export class SiteArchiveMemory {
         || !Number.isSafeInteger(row.rev) || row.rev < 1 || typeof row.payload_json !== 'string') {
         throw new BackupIntegrityError('Invalid archived project memory');
       }
-      const payload: unknown = JSON.parse(row.payload_json);
+      const payload = parseArchiveJson(row.payload_json, 'Invalid archived project memory document');
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new BackupIntegrityError('Invalid archived project memory document');
       expected.delete(row.resource_id);
     }
   }
 
   async restore(project: string, state: SiteRegistryState, bytes: Uint8Array | undefined): Promise<void> {
-    const rows = bytes ? JSON.parse(decoder.decode(bytes)) as IMemoryRow[] : [];
+    const rows = bytes ? parseArchiveJson(bytes, 'Invalid archived project memory') as IMemoryRow[] : [];
     this.validate(rows, state);
     if (!rows.length) return;
     const rpc = this.open?.(project);

@@ -2,13 +2,12 @@ import { Errors } from '@mosetta/core';
 import { gunzip, parseTar } from '@mosetta/tar';
 import { safeStoreKey } from '@mosetta/stores';
 import { BackupIntegrityError } from './errors';
-import { LEGACY_SITE_ARCHIVE_FORMAT, SITE_ARCHIVE_FORMAT, sha256Hex } from './siteArchiveFormat';
+import { LEGACY_SITE_ARCHIVE_FORMAT, parseArchiveJson, SITE_ARCHIVE_FORMAT, sha256Hex } from './siteArchiveFormat';
 import type { ISiteArchiveManifest } from './siteArchiveFormat';
 import { SITE_MEMORY_PATH } from './siteArchiveMemory';
 import { SITE_REGISTRY_PATH, SiteRegistryState } from './siteRegistryState';
 import type { ISiteStateRecord } from './siteRegistryState';
 
-const DECODER = new TextDecoder();
 export function assertProjectId(id: string): void {
   // The SQL namespace allocator lowercases and replaces punctuation. Reject IDs that would change.
   if (typeof id !== 'string' || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(id)) {
@@ -36,7 +35,7 @@ function readManifest(byName: Map<string, Uint8Array>): ISiteArchiveManifest {
   if (!manifestRaw) {
     throw new BackupIntegrityError('Site archive is missing manifest.json');
   }
-  const manifest = JSON.parse(DECODER.decode(manifestRaw)) as ISiteArchiveManifest | null;
+  const manifest = parseArchiveJson(manifestRaw, 'Site archive manifest.json is not valid JSON') as ISiteArchiveManifest | null;
   if (!manifest || (manifest.format !== SITE_ARCHIVE_FORMAT && manifest.format !== LEGACY_SITE_ARCHIVE_FORMAT) || !Array.isArray(manifest.files)) {
     throw new BackupIntegrityError('Unsupported site archive manifest');
   }
@@ -70,7 +69,7 @@ function verifyDeclared(manifest: ISiteArchiveManifest, byName: Map<string, Uint
 
 function readRegistry(input: Uint8Array | undefined): SiteRegistryState | null {
   if (!input) return null;
-  const payload = JSON.parse(DECODER.decode(input)) as { version: number; records: ISiteStateRecord[] } | null;
+  const payload = parseArchiveJson(input, 'Site archive registry/site.json is not valid JSON') as { version: number; records: ISiteStateRecord[] } | null;
   if (payload?.version !== 1) throw new BackupIntegrityError('Unsupported site registry format');
   return new SiteRegistryState(payload.records);
 }
@@ -99,7 +98,7 @@ export async function verifySiteArchive(archiveBytes: Uint8Array, selected: stri
   assertProjectId(targetProjectId);
   verifyDeclared(manifest, byName);
   const state = readRegistry(byName.get(SITE_REGISTRY_PATH));
-  if (manifest.format === SITE_ARCHIVE_FORMAT && !state && [...byName.keys()].some((p) => p.startsWith('content/__mosetta_media__/'))) {
+  if (!state && [...byName.keys()].some((p) => p.startsWith('content/__mosetta_media__/'))) {
     throw new BackupIntegrityError('Managed media objects require editor metadata');
   }
   if (!state && byName.has(SITE_MEMORY_PATH)) throw new BackupIntegrityError('Project memory requires editor metadata');

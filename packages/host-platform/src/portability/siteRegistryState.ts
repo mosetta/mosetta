@@ -1,7 +1,7 @@
 import type { ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 import { safeStoreKey } from '@mosetta/stores';
 import { BackupIntegrityError } from './errors';
-import { sha256Hex } from './siteArchiveFormat';
+import { parseArchiveJson, sha256Hex } from './siteArchiveFormat';
 
 type TCell = string | number | null;
 export type TSiteRow = Record<string, TCell>;
@@ -32,7 +32,7 @@ export class SiteRegistryState {
     for (const record of records) {
       const def = sections.find((s) => s.table === record?.section);
       if (!def || typeof record.value !== 'string') throw new BackupIntegrityError('Unknown site registry section');
-      const row = JSON.parse(record.value) as TSiteRow;
+      const row = parseArchiveJson(record.value, 'Malformed site registry row') as TSiteRow;
       if (!row || Object.keys(row).length !== def.columns.length || !def.columns.every((k) => Object.hasOwn(row, k) && (row[k] === null || typeof row[k] === 'string' || Number.isSafeInteger(row[k])))) {
         invalid('Malformed site registry row');
       }
@@ -71,12 +71,14 @@ export class SiteRegistryState {
 
   private validateProjectOptions(): void {
     for (const role of this.rows.get('project_roles') ?? []) {
-      if (typeof role.id !== 'string' || role.id === 'owner' || !Array.isArray(JSON.parse(String(role.allowances)))
-        || !Array.isArray(JSON.parse(String(role.includes)))) invalid('Invalid archived project role');
+      if (typeof role.id !== 'string' || role.id === 'owner' || typeof role.allowances !== 'string' || typeof role.includes !== 'string'
+        || !Array.isArray(parseArchiveJson(role.allowances, 'Invalid archived project role'))
+        || !Array.isArray(parseArchiveJson(role.includes, 'Invalid archived project role'))) invalid('Invalid archived project role');
     }
     const disabled = this.rows.get('projects')?.[0]?.disabled_distributions;
     if (disabled !== undefined) {
-      const names = JSON.parse(String(disabled)) as unknown;
+      if (typeof disabled !== 'string') return invalid('Invalid archived palette preferences');
+      const names = parseArchiveJson(disabled, 'Invalid archived palette preferences');
       if (!Array.isArray(names) || names.some((name) => typeof name !== 'string')) invalid('Invalid archived palette preferences');
     }
   }
@@ -84,14 +86,7 @@ export class SiteRegistryState {
   assertManifestHead(bytes?: Uint8Array): void {
     const head = this.rows.get('project_content_heads')?.[0];
     if (!head) return;
-    let manifest: unknown;
-    if (bytes) {
-      try {
-        manifest = JSON.parse(new TextDecoder().decode(bytes));
-      } catch {
-        throw new BackupIntegrityError('Invalid published site manifest');
-      }
-    }
+    const manifest = bytes ? parseArchiveJson(bytes, 'Invalid published site manifest') : undefined;
     if (!manifest || typeof manifest !== 'object' || !('revision' in manifest) || !('generation' in manifest)
       || manifest.revision !== head.revision || manifest.generation !== head.generation) {
       invalid('Published site manifest disagrees with the captured editor head');
