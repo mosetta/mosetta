@@ -4,6 +4,8 @@ import type { ReactElement, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ClassNames } from '../cn';
 
+export type TModalSize = 'sm' | 'md' | 'lg';
+
 export interface IModalProps {
   readonly open: boolean;
   readonly title: string;
@@ -11,7 +13,7 @@ export interface IModalProps {
   readonly onClose: () => void;
   readonly children?: ReactNode;
   readonly footer?: ReactNode;
-  readonly size?: 'sm' | 'md';
+  readonly size?: TModalSize;
   readonly className?: string;
   readonly scopeClassName?: string;
   readonly role?: 'dialog' | 'alertdialog';
@@ -60,15 +62,16 @@ export function Modal(props: IModalProps): ReactElement | null {
   useEffect(() => {
     const targetDoc = portalHost ?? (typeof document !== 'undefined' ? document : null);
     if (!open || !targetDoc) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
+    const activeDoc = targetDoc;
+    function onKeyDown(event: KeyboardEvent): void {
       if (event.key !== 'Escape' || closeDisabled) return;
-      if (targetDoc.querySelector('[data-select-menu]')) return;
+      if (activeDoc.querySelector('[data-select-menu]')) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
-    };
-    targetDoc.addEventListener('keydown', onKeyDown, true);
-    return () => targetDoc.removeEventListener('keydown', onKeyDown, true);
+    }
+    activeDoc.addEventListener('keydown', onKeyDown, true);
+    return () => activeDoc.removeEventListener('keydown', onKeyDown, true);
   }, [open, closeDisabled, onClose, portalHost]);
 
   if (!open) return null;
@@ -91,10 +94,11 @@ export function Modal(props: IModalProps): ReactElement | null {
            }
            downOnBackdrop.current = false;
          }}>
-      <div className={ClassNames.join('nc-dialog', size === 'sm' && 'nc-dialog--sm', className)}
+      <div className={ClassNames.join('nc-dialog', `nc-dialog--${size}`, className)}
            role={role}
            aria-modal="true"
            aria-labelledby={titleId}
+           data-size={size}
            data-test-id={testId}
            onPointerDown={(event) => {
              downOnBackdrop.current = false;
@@ -142,6 +146,14 @@ export function ConfirmDialog(props: IConfirmDialogProps): ReactElement | null {
     portalHost,
   } = props;
 
+  const body = children || error ? (
+    <>
+      {children}
+      {error ? <p className="nc-dialog__error"
+                  role="alert">{error}</p> : null}
+    </>
+  ) : undefined;
+
   return (
     <Modal open={open}
            title={title}
@@ -170,9 +182,7 @@ export function ConfirmDialog(props: IConfirmDialogProps): ReactElement | null {
                        onClick={onConfirm}>{busy ? busyLabel : confirmLabel}</button>
              </>
            )}>
-      {children}
-      {error ? <p className="nc-dialog__error"
-                  role="alert">{error}</p> : null}
+      {body}
     </Modal>
   );
 }

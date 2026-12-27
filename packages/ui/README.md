@@ -29,3 +29,5 @@ Each console primitive ships its own `.dui-*` CSS slice driven by NovaContour th
 - **Status and data:** `Badge` and `StatusPill` (`./badge.css`), `Tabs`, `TabPanel`, and
   `SegmentedControl` (`./tabs.css`), `DataTable` (`./data-table.css`), `CopyButton`
   (`./copy-button.css`).
+- **Dialogs:** `Modal` (`size`: `'sm' | 'md' | 'lg'`, viewport-bounded flex layout with pinned
+  header/footer and scrollable body) and `ConfirmDialog` (`./dialog.css`).

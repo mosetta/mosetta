@@ -73,7 +73,7 @@ export {
   type ITraceIdChipProps,
 } from './components/errorNotice';
 export { Select, type IMultiSelectProps, type ISelectBaseProps, type ISelectOption, type ISelectProps, type TSelectProps } from './components/select';
-export { Modal, ConfirmDialog, type IModalProps, type IConfirmDialogProps } from './components/dialog';
+export { Modal, ConfirmDialog, type IModalProps, type IConfirmDialogProps, type TModalSize } from './components/dialog';
 export { HelpPopover, type IHelpPopoverProps } from './components/helpPopover';
 export {
   HelpPopoverModel,
