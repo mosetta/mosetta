@@ -7,9 +7,9 @@ use crate::limits::{
 use crate::modules::{dynamic_import_callback, format_tc_error, load_entrypoint};
 use crate::platform::ensure_v8_initialized;
 use mosetta_host_api::{
-    BodyStream, BoxFuture, EngineError, EngineStats, ExecutionLimits, HostOpResponse, HostOps,
-    HttpResponseHead, InvocationGrant, InvocationRequest, InvocationResponse, InvocationStats,
-    JsEngine, ResponseBody,
+    AgingConfig, AgingPriorityQueue, BodyStream, BoxFuture, EngineError, EngineStats,
+    ExecutionLimits, HostOpResponse, HostOps, HttpResponseHead, InvocationGrant, InvocationRequest,
+    InvocationResponse, InvocationStats, JsEngine, Priority, ResponseBody,
 };
 use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
@@ -367,6 +367,7 @@ enum AsyncEvent {
 struct LiveInvocation {
     inv_id: u64,
     project_id: String,
+    priority: Priority,
     limits: ExecutionLimits,
     grant: Arc<InvocationGrant>,
     host_ops: Arc<dyn HostOps>,
@@ -520,7 +521,10 @@ fn worker_thread_main(
     local.block_on(&rt, async move {
         let mut managed: Option<ManagedIsolate> = None;
         let mut active: HashMap<u64, LiveInvocation> = HashMap::new();
-        let mut pending: VecDeque<PendingInvoke> = VecDeque::new();
+        let mut pending: AgingPriorityQueue<PendingInvoke> =
+            AgingPriorityQueue::new(AgingConfig::default());
+        let mut event_queue: AgingPriorityQueue<AsyncEvent> =
+            AgingPriorityQueue::new(AgingConfig::default());
         let mut next_inv_id: u64 = 1;
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<LoopCommand>();
         let (evt_tx, mut evt_rx) = mpsc::unbounded_channel::<AsyncEvent>();
@@ -528,17 +532,15 @@ fn worker_thread_main(
         platform_pump.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
-            // 1. Drain any pending invocations that can now enter the isolate
-            while let Some(front) = pending.front() {
-                if !can_accept_now(&managed, &active, max_concurrent, &front.req) {
-                    break;
-                }
-                let item = pending.pop_front().unwrap();
+            // 1. Drain any pending invocations that can now enter the isolate in P0 > P1 > P2 order
+            while let Some(queued) = pending.pop_matching(Instant::now(), |item| {
+                can_accept_now(&managed, &active, max_concurrent, &item.req)
+            }) {
                 let inv_id = next_inv_id;
                 next_inv_id = next_inv_id.wrapping_add(1).max(1);
                 start_invocation(
                     inv_id,
-                    item,
+                    queued.item,
                     &mut managed,
                     &mut active,
                     &in_flight,
@@ -555,6 +557,7 @@ fn worker_thread_main(
 
             // 2. If completely idle, block on channel recv (zero idle wakeups)
             if active.is_empty() {
+                event_queue.drain_all();
                 let Some(msg) = rx.recv().await else {
                     break;
                 };
@@ -577,13 +580,36 @@ fn worker_thread_main(
                         }
                     }
                     WorkerMessage::Invoke(item) => {
-                        pending.push_back(item);
+                        let prio = item.req.priority;
+                        pending.push(prio, item);
                     }
                 }
                 continue;
             }
 
-            // 3. Active invocations present: multiplex I/O completions, new same-project
+            // 3. Drain all immediately ready `await` wakeups into the aging priority queue and
+            //    dispatch the highest-effective-priority wakeup first (`P0 > P1 > P2` with aging).
+            while let Ok(evt) = evt_rx.try_recv() {
+                let prio = async_event_priority(&evt, &active);
+                event_queue.push(prio, evt);
+            }
+            if let Some(queued_evt) = event_queue.pop() {
+                handle_async_event(
+                    queued_evt.item,
+                    &mut managed,
+                    &mut active,
+                    &in_flight,
+                    &active_project,
+                    &metrics,
+                    &platform,
+                    &watchdog,
+                    &mut cmd_rx,
+                    &evt_tx,
+                );
+                continue;
+            }
+
+            // 4. Active invocations present: multiplex I/O completions, new same-project
             //    invocations, wall-clock deadlines, and V8 platform tasks.
             let earliest_deadline = active
                 .values()
@@ -594,18 +620,26 @@ fn worker_thread_main(
             tokio::select! {
                 biased;
                 Some(evt) = evt_rx.recv() => {
-                    handle_async_event(
-                        evt,
-                        &mut managed,
-                        &mut active,
-                        &in_flight,
-                        &active_project,
-                        &metrics,
-                        &platform,
-                        &watchdog,
-                        &mut cmd_rx,
-                        &evt_tx,
-                    );
+                    let prio = async_event_priority(&evt, &active);
+                    event_queue.push(prio, evt);
+                    while let Ok(more) = evt_rx.try_recv() {
+                        let p = async_event_priority(&more, &active);
+                        event_queue.push(p, more);
+                    }
+                    if let Some(queued_evt) = event_queue.pop() {
+                        handle_async_event(
+                            queued_evt.item,
+                            &mut managed,
+                            &mut active,
+                            &in_flight,
+                            &active_project,
+                            &metrics,
+                            &platform,
+                            &watchdog,
+                            &mut cmd_rx,
+                            &evt_tx,
+                        );
+                    }
                 }
                 maybe_msg = rx.recv(), if pending.len() < 256 => {
                     match maybe_msg {
@@ -614,7 +648,8 @@ fn worker_thread_main(
                                 inv.finish_with_error(EngineError::EngineUnavailable("V8 worker shutting down".into()));
                                 in_flight.fetch_sub(1, Ordering::AcqRel);
                             }
-                            for item in pending.drain(..) {
+                            for queued in pending.drain_all() {
+                                let item = queued.item;
                                 item.req.grant.revoke("worker shutting down");
                                 let _ = item.reply.send(Err(EngineError::EngineUnavailable("V8 worker shutting down".into())));
                                 in_flight.fetch_sub(1, Ordering::AcqRel);
@@ -633,7 +668,9 @@ fn worker_thread_main(
                             }
                         }
                         Some(WorkerMessage::Invoke(item)) => {
-                            if can_accept_now(&managed, &active, max_concurrent, &item.req) && pending.is_empty() {
+                            if can_accept_now(&managed, &active, max_concurrent, &item.req)
+                                && (pending.is_empty() || item.req.priority == Priority::Critical)
+                            {
                                 let inv_id = next_inv_id;
                                 next_inv_id = next_inv_id.wrapping_add(1).max(1);
                                 start_invocation(
@@ -652,7 +689,8 @@ fn worker_thread_main(
                                     &evt_tx,
                                 );
                             } else {
-                                pending.push_back(item);
+                                let prio = item.req.priority;
+                                pending.push(prio, item);
                             }
                         }
                     }
@@ -700,6 +738,16 @@ fn worker_thread_main(
     });
 }
 
+fn async_event_priority(evt: &AsyncEvent, active: &HashMap<u64, LiveInvocation>) -> Priority {
+    match evt {
+        AsyncEvent::RequestCancelled(_) | AsyncEvent::StreamCancelled(_) => Priority::Critical,
+        AsyncEvent::FireTimer { inv_id, .. } | AsyncEvent::HostOpDone { inv_id, .. } => active
+            .get(inv_id)
+            .map(|inv| inv.priority)
+            .unwrap_or(Priority::Normal),
+    }
+}
+
 fn can_accept_now(
     managed: &Option<ManagedIsolate>,
     active: &HashMap<u64, LiveInvocation>,
@@ -744,6 +792,7 @@ fn start_invocation(
         reply,
     } = item;
     let wall_start = Instant::now();
+    let priority = req.priority;
     let limits = req.limits.clone();
     let grant = req.grant.clone();
     let cancel = req.cancel.clone();
@@ -891,6 +940,7 @@ fn start_invocation(
     let mut live = LiveInvocation {
         inv_id,
         project_id: project_id.clone(),
+        priority,
         limits: limits.clone(),
         grant,
         host_ops,

@@ -17,6 +17,7 @@ pub use grant::{ActiveInvocationGuard, GrantIssuer};
 pub use key::{PoolClass, TenantKey};
 pub use lru::{LruConfig, ModuleLease, ModuleLruTracker};
 pub use metrics::{OrchestratorMetrics, OrchestratorMetricsSnapshot};
+pub use mosetta_host_api::{AgingConfig, Priority};
 
 use mosetta_host_api::{
     BodyStream, EngineError, EngineStats, ExecutionLimits, GrantSpec, HostOps, HttpRequest,
@@ -55,14 +56,15 @@ pub struct OrchestratedInvocation {
     pub grant_spec: GrantSpec,
     pub limits: ExecutionLimits,
     pub cancel: CancellationToken,
+    pub priority: Priority,
 }
 
 impl OrchestratedInvocation {
     pub fn new(tenant: TenantKey, module: Arc<ModuleGraph>, request: HttpRequest) -> Self {
         let limits = ExecutionLimits::default();
-        let db_namespace = match tenant.pool {
-            PoolClass::System => "registry".to_string(),
-            PoolClass::Project => format!("app_{}", tenant.project_id),
+        let (db_namespace, priority) = match tenant.pool {
+            PoolClass::System => ("registry".to_string(), Priority::Critical),
+            PoolClass::Project => (format!("app_{}", tenant.project_id), Priority::Normal),
         };
         let grant_spec = GrantSpec {
             invocation_id: String::new(),
@@ -80,6 +82,7 @@ impl OrchestratedInvocation {
             grant_spec,
             limits,
             cancel: CancellationToken::new(),
+            priority,
         }
     }
 
@@ -95,6 +98,11 @@ impl OrchestratedInvocation {
 
     pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
         self.cancel = cancel;
+        self
+    }
+
+    pub fn with_priority(mut self, priority: Priority) -> Self {
+        self.priority = priority;
         self
     }
 }
@@ -200,6 +208,14 @@ impl Orchestrator {
         self.metrics.snapshot(self.lru.warm_count())
     }
 
+    pub fn warm_tenant_keys(&self, limit: usize) -> Vec<String> {
+        self.lru.warm_tenant_keys(limit)
+    }
+
+    pub fn admission_capacity(&self) -> (usize, usize) {
+        self.admission.active_capacity()
+    }
+
     pub fn evict_idle_now(&self) -> usize {
         self.lru.evict_idle(self.engine.as_ref())
     }
@@ -223,8 +239,11 @@ impl Orchestrator {
         &self,
         inv: OrchestratedInvocation,
     ) -> Result<OrchestratedResponse, OrchestratorError> {
-        // 1. Fair admission (System pool isolated from Project pool + per-project concurrency cap)
-        let permit = self.admission.acquire(&inv.tenant).await?;
+        // 1. Fair admission (System pool isolated from Project pool + per-project concurrency cap + P0 > P1 > P2)
+        let permit = self
+            .admission
+            .acquire_with_priority(&inv.tenant, inv.priority)
+            .await?;
 
         // 2. Synchronous warm-module lease + LRU tracking (approximate graph size in bytes)
         let approx_bytes: usize = inv
@@ -244,7 +263,8 @@ impl Orchestrator {
         let engine_req = InvocationRequest::new(inv.module, inv.request)
             .with_grant(grant.clone())
             .with_limits(inv.limits)
-            .with_cancel(inv.cancel);
+            .with_cancel(inv.cancel)
+            .with_priority(inv.priority);
 
         // 4. Invoke underlying engine
         let resp: InvocationResponse = match self.engine.invoke(engine_req, self.host_ops.clone()).await {

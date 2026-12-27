@@ -156,6 +156,7 @@ async fn fair_admission_isolates_noisy_tenant_from_system_and_neighbor() {
                 max_system_queue: 8,
                 queue_wait_timeout: Duration::from_millis(80),
                 retry_after_secs: 1,
+                ..FairAdmissionConfig::default()
             },
             lru: LruConfig::default(),
             lru_sweep_interval: None,
@@ -375,6 +376,123 @@ async fn deterministic_grant_held_during_stream_and_revoked_on_cancel() {
     tokio::time::sleep(Duration::from_millis(15)).await;
     assert_eq!(orch.metrics().active_grants, 0);
     assert_eq!(orch.metrics().prj_inflight, 0);
+
+    orch.shutdown().await;
+}
+
+#[tokio::test]
+async fn priority_p0_preempts_p1_p2_storm_and_p2_ages_without_starvation() {
+    use mosetta_orchestrator::{AgingConfig, Priority};
+
+    let mock = MockEngine::with_handler(Arc::new(
+        |req: &InvocationRequest, _host: &Arc<dyn HostOps>| {
+            let url = req.request.url.clone();
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(12)).await;
+                Ok(HttpResponseData {
+                    status: 200,
+                    headers: vec![],
+                    body: url.into_bytes(),
+                })
+            })
+        },
+    ));
+
+    let orch = Orchestrator::new(
+        Arc::new(mock),
+        MockHostOps::new(),
+        OrchestratorConfig {
+            admission: FairAdmissionConfig {
+                max_system_inflight: 4,
+                max_project_inflight: 1,
+                max_inflight_per_project: 1,
+                max_queue_per_project: 32,
+                max_system_queue: 16,
+                queue_wait_timeout: Duration::from_secs(3),
+                retry_after_secs: 1,
+                aging: AgingConfig {
+                    promote_normal_after: Duration::from_millis(40),
+                    promote_background_after: Duration::from_millis(80),
+                },
+            },
+            lru_sweep_interval: None,
+            ..OrchestratorConfig::default()
+        },
+    );
+
+    let prj_graph = Arc::new(ModuleGraph::single_esm("prj:busy:main", 1, "index.mjs", "export default {}"));
+    let sys_graph = Arc::new(ModuleGraph::single_esm("sys:auth", 1, "index.mjs", "export default {}"));
+    let order = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+
+    // 1. Saturate the single project slot with a holder + queued P2 background tasks
+    let mut handles = Vec::new();
+    for idx in 0..4 {
+        let o = orch.clone();
+        let g = prj_graph.clone();
+        let ord = order.clone();
+        handles.push(tokio::spawn(async move {
+            let inv = OrchestratedInvocation::new(
+                TenantKey::project("busy", "main", 1),
+                g,
+                HttpRequest::get(format!("https://busy.local/bg/{idx}")),
+            )
+            .with_priority(Priority::Background);
+            let (head, _, _) = o.invoke(inv).await.unwrap().into_buffered().await.unwrap();
+            assert_eq!(head.status, 200);
+            ord.lock().push(format!("p2-{idx}"));
+        }));
+    }
+
+    tokio::time::sleep(Duration::from_millis(4)).await;
+
+    // 2. Enqueue a P0 Critical project task AND a P0 sys:auth task during the P2 storm
+    let p0_prj_start = Instant::now();
+    let o_p0 = orch.clone();
+    let g_p0 = prj_graph.clone();
+    let ord_p0 = order.clone();
+    let p0_prj_handle = tokio::spawn(async move {
+        let inv = OrchestratedInvocation::new(
+            TenantKey::project("busy", "main", 1),
+            g_p0,
+            HttpRequest::get("https://busy.local/critical"),
+        )
+        .with_priority(Priority::Critical);
+        let (head, _, _) = o_p0.invoke(inv).await.unwrap().into_buffered().await.unwrap();
+        assert_eq!(head.status, 200);
+        ord_p0.lock().push("p0-prj".to_string());
+        p0_prj_start.elapsed()
+    });
+
+    let sys_start = Instant::now();
+    let sys_inv = OrchestratedInvocation::new(
+        TenantKey::system("auth", 1),
+        sys_graph,
+        HttpRequest::get("https://auth.local/verify"),
+    );
+    let (sys_head, _, _) = orch.invoke(sys_inv).await.unwrap().into_buffered().await.unwrap();
+    assert_eq!(sys_head.status, 200);
+    let sys_elapsed = sys_start.elapsed();
+
+    let p0_prj_elapsed = p0_prj_handle.await.unwrap();
+    for h in handles {
+        h.await.unwrap();
+    }
+
+    let finished = order.lock().clone();
+    assert_eq!(finished.len(), 5, "all P0 and P2 tasks must complete without starvation");
+    let p0_pos = finished.iter().position(|s| s == "p0-prj").unwrap();
+    assert!(
+        p0_pos <= 2,
+        "P0 critical task should jump ahead of queued P2 tasks, order={finished:?}"
+    );
+    assert!(
+        sys_elapsed < Duration::from_millis(120),
+        "sys:auth P0 latency too high under P2 storm: {sys_elapsed:?}"
+    );
+    assert!(
+        p0_prj_elapsed < Duration::from_millis(150),
+        "project P0 latency too high under P2 storm: {p0_prj_elapsed:?}"
+    );
 
     orch.shutdown().await;
 }

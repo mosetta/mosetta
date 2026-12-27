@@ -1,3 +1,8 @@
+use crate::acme::AcmeManager;
+use crate::balancer::{
+    CLUSTER_STATE_PATH, ClusterBalancer, HEADER_NODE_STATE, HEADER_PROXY_HOP, LocalNodeTracker,
+    NodeRole, NodeState, classify_request_intent,
+};
 use crate::body::IngressBody;
 use crate::cluster::{CLUSTER_EVENTS_PATH, ClusterAuthError, ClusterEvent, ClusterEventBus};
 use crate::config::{IngressConfig, normalize_host};
@@ -19,7 +24,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
 use mosetta_host_api::{
-    ExecutionLimits, GrantSpec, HttpRequest, ModuleGraph, ResponseBody,
+    ExecutionLimits, GrantSpec, HttpRequest, ModuleGraph, Priority, ResponseBody,
 };
 use mosetta_orchestrator::{OrchestratedInvocation, Orchestrator, PoolClass, TenantKey};
 use mosetta_sql::SqlEngine;
@@ -158,7 +163,7 @@ impl ModuleResolver for StaticModuleResolver {
     }
 }
 
-/// Core shared state backing both public (HTTP/1.1+2) and internal listeners.
+/// Core shared state backing public (`HTTP/1.1+2` / `HTTPS`), redirect (`:80`), and internal listeners.
 pub struct IngressState {
     pub config: IngressConfig,
     pub sql: Arc<SqlEngine>,
@@ -167,11 +172,14 @@ pub struct IngressState {
     pub s3_gateway: Option<S3Gateway>,
     pub orchestrator: Arc<Orchestrator>,
     pub resolver: Arc<dyn ModuleResolver>,
-    pub registry: HostRegistry,
+    pub registry: Arc<HostRegistry>,
     pub edge_cache: EdgeHtmlCache,
     pub rate_limiter: IngressRateLimiter,
     pub cluster: ClusterEventBus,
     pub control_plane: Option<Arc<ControlPlaneContext>>,
+    pub local_node: Arc<LocalNodeTracker>,
+    pub balancer: Option<Arc<ClusterBalancer>>,
+    pub acme: RwLock<Option<Arc<AcmeManager>>>,
 }
 
 impl IngressState {
@@ -198,10 +206,29 @@ impl IngressState {
             .s3_gateway
             .clone()
             .map(|cfg| S3Gateway::new(storage.clone(), cfg));
-        let registry = HostRegistry::new(sql.clone(), config.clone());
+        let registry = Arc::new(HostRegistry::new(sql.clone(), config.clone()));
         let edge_cache = EdgeHtmlCache::new(config.edge_cache.clone());
         let rate_limiter = IngressRateLimiter::new(config.rate_limit.clone());
         let cluster = ClusterEventBus::new(config.cluster.clone());
+
+        let (local_node, balancer) = if let Some(ref bcfg) = config.balancer {
+            let tracker = LocalNodeTracker::new(
+                bcfg.local_node_id.clone(),
+                bcfg.local_role,
+                bcfg.local_raw_cap.or(config.local_node_cap),
+                bcfg.primary_headroom,
+            );
+            let bal = ClusterBalancer::new(bcfg.clone(), tracker.clone());
+            (tracker, Some(bal))
+        } else {
+            let tracker = LocalNodeTracker::new(
+                config.cluster.node_id.clone(),
+                NodeRole::from_str_lossy(&config.node_role),
+                config.local_node_cap,
+                config.primary_headroom,
+            );
+            (tracker, None)
+        };
 
         Arc::new(Self {
             config,
@@ -216,7 +243,20 @@ impl IngressState {
             rate_limiter,
             cluster,
             control_plane,
+            local_node,
+            balancer,
+            acme: RwLock::new(None),
         })
+    }
+
+    pub fn set_acme_manager(&self, manager: Arc<AcmeManager>) {
+        *self.acme.write() = Some(manager);
+    }
+
+    /// Snapshot this node's live [`NodeState`] (capacity, inflight, EWMA p95, warm tenants, WAL lag).
+    pub fn local_node_state(&self) -> NodeState {
+        let warm = self.orchestrator.warm_tenant_keys(256);
+        self.local_node.snapshot(warm)
     }
 
     /// Apply a cluster invalidation event locally (and optionally called directly by the origin node).
@@ -262,6 +302,7 @@ pub struct RunningIngress {
     shutdown: CancellationToken,
     public_task: tokio::task::JoinHandle<()>,
     internal_task: tokio::task::JoinHandle<()>,
+    heartbeat_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl RunningIngress {
@@ -269,6 +310,9 @@ impl RunningIngress {
         self.shutdown.cancel();
         let _ = self.public_task.await;
         let _ = self.internal_task.await;
+        if let Some(hb) = self.heartbeat_task {
+            let _ = hb.await;
+        }
     }
 
     pub fn shutdown_token(&self) -> CancellationToken {
@@ -276,12 +320,12 @@ impl RunningIngress {
     }
 }
 
-/// Unified HTTP/1.1 + HTTP/2 (`h2c`) ingress server sitting behind a minimal Caddy TLS terminator.
+/// Unified HTTP/1.1 + HTTP/2 (`h2` / `h2c`) ingress server.
 pub struct IngressServer;
 
 impl IngressServer {
     /// Bind and launch both the single unified public listener (`HTTP/1.1 + HTTP/2`) and the
-    /// dedicated loopback/private internal listener (`health`, `tls_ask`, `cluster/events`).
+    /// dedicated loopback/private internal listener (`health`, `tls_ask`, `cluster/events`, `cluster/state`).
     pub async fn bind(
         public_bind: SocketAddr,
         internal_bind: SocketAddr,
@@ -308,6 +352,12 @@ impl IngressServer {
             accept_loop(internal_listener, int_state, int_shutdown, true).await;
         });
 
+        let heartbeat_task = state
+            .balancer
+            .as_ref()
+            .filter(|b| !b.config().peers.is_empty())
+            .map(|b| b.spawn_heartbeat_loop(shutdown.clone()));
+
         Ok(RunningIngress {
             public_addr,
             internal_addr,
@@ -315,6 +365,7 @@ impl IngressServer {
             shutdown,
             public_task,
             internal_task,
+            heartbeat_task,
         })
     }
 }
@@ -381,6 +432,14 @@ async fn accept_loop(
 // Public HTTP/1.1 + HTTP/2 handler
 // ---------------------------------------------------------------------------
 
+pub(crate) async fn handle_public_request(
+    state: Arc<IngressState>,
+    req: Request<Incoming>,
+    peer_addr: SocketAddr,
+) -> Response<IngressBody> {
+    handle_public(state, req, peer_addr).await
+}
+
 async fn handle_public(
     state: Arc<IngressState>,
     req: Request<Incoming>,
@@ -440,13 +499,21 @@ async fn handle_public(
             let Some(resolved) = state.resolver.resolve_system(role) else {
                 return plain_response(StatusCode::NOT_FOUND, "System role not configured", true);
             };
-            handle_dynamic_host(&state, req, &host, None, resolved).await
+            handle_dynamic_host(&state, req, &host, &client_ip, None, resolved).await
         }
         HostRoute::Project(project) => {
             let Some(resolved) = state.resolver.resolve_project(&project) else {
                 return plain_response(StatusCode::NOT_FOUND, "Project bundle not found", true);
             };
-            handle_dynamic_host(&state, req, &host, Some(project.id.clone()), resolved).await
+            handle_dynamic_host(
+                &state,
+                req,
+                &host,
+                &client_ip,
+                Some(project.id.clone()),
+                resolved,
+            )
+            .await
         }
         HostRoute::Unknown => plain_response(StatusCode::NOT_FOUND, "Unknown host", true),
     }
@@ -861,11 +928,12 @@ async fn handle_s3_mutable(
     }
 }
 
-/// Dynamic site / system host handler: Edge HTML cache -> Orchestrator -> zero-buffer streaming.
+/// Dynamic site / system host handler: Edge HTML cache -> Cluster Balancer -> Orchestrator -> zero-buffer streaming.
 async fn handle_dynamic_host(
     state: &IngressState,
     req: Request<Incoming>,
     host: &str,
+    client_ip: &str,
     project_id: Option<String>,
     resolved: ResolvedModule,
 ) -> Response<IngressBody> {
@@ -877,6 +945,7 @@ async fn handle_dynamic_host(
         .path_and_query()
         .map(|pq| pq.as_str().to_string())
         .unwrap_or_else(|| "/".to_string());
+    let is_proxied_hop = req.headers().contains_key(HEADER_PROXY_HOP);
 
     let request_cacheable =
         resolved.tenant.pool == PoolClass::Project && state.edge_cache.is_request_cacheable(&method, req.headers());
@@ -886,7 +955,7 @@ async fn handle_dynamic_host(
         None
     };
 
-    // 1. Edge HTML cache lookup (HIT serves directly without invoking Orchestrator / V8)
+    // 1. Edge HTML cache lookup (HIT serves directly without invoking Orchestrator / V8 / cluster proxy)
     if let Some(ref key) = cache_key {
         let if_none_match = header_str(req.headers(), http::header::IF_NONE_MATCH);
         if let Some(hit) = state.edge_cache.lookup(key, if_none_match.as_deref()) {
@@ -922,10 +991,10 @@ async fn handle_dynamic_host(
         }
     }
 
-    // 2. Build serializable HttpRequest and invoke Orchestrator
-    let mut headers_vec = headers_to_pairs(req.headers());
-    let trace_id = req
-        .headers()
+    // 2. Prepare headers, trace ID, and request body
+    let req_headers_map = req.headers().clone();
+    let mut headers_vec = headers_to_pairs(&req_headers_map);
+    let trace_id = req_headers_map
         .get("x-mosetta-trace-id")
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
@@ -947,6 +1016,49 @@ async fn handle_dynamic_host(
         }
     };
 
+    // 3. Mosetta-aware cluster balancer (only on entry node, never bounces an already-proxied hop)
+    if !is_proxied_hop
+        && let Some(ref balancer) = state.balancer
+    {
+        let intent = classify_request_intent(&method, &path, &req_headers_map);
+        let local_state = state.local_node_state();
+        let tenant_key = resolved.tenant.canonical_key();
+        if let Some(proxied_resp) = balancer
+            .try_route_to_peer(
+                intent,
+                &tenant_key,
+                project_id.as_deref(),
+                &local_state,
+                &method,
+                host,
+                &path_and_query,
+                &req_headers_map,
+                client_ip,
+                &trace_id,
+                Bytes::from(req_body.clone()),
+            )
+            .await
+        {
+            return proxied_resp;
+        }
+    }
+
+    // 4. Execute locally through Orchestrator with local load tracking + P0/P1/P2 priority
+    let _local_req_guard = state.local_node.begin_request();
+    let priority = match req_headers_map
+        .get("x-mosetta-priority")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("critical") | Some("p0") => Priority::Critical,
+        Some("background") | Some("p2") => Priority::Background,
+        _ => match resolved.tenant.pool {
+            PoolClass::System => Priority::Critical,
+            PoolClass::Project => Priority::Normal,
+        },
+    };
+
     let http_req = HttpRequest {
         method: method.as_str().to_string(),
         url: format!("https://{host}{path_and_query}"),
@@ -956,7 +1068,8 @@ async fn handle_dynamic_host(
 
     let invocation = OrchestratedInvocation::new(resolved.tenant, resolved.module, http_req)
         .with_grant_spec(resolved.grant_spec)
-        .with_limits(resolved.limits);
+        .with_limits(resolved.limits)
+        .with_priority(priority);
 
     let orchestrated = match state.orchestrator.invoke(invocation).await {
         Ok(r) => r,
@@ -966,6 +1079,11 @@ async fn handle_dynamic_host(
             if let Some(retry) = err.retry_after_secs() {
                 insert_header(resp.headers_mut(), "retry-after", &retry.to_string());
             }
+            if is_proxied_hop
+                && let Some(encoded) = state.local_node_state().encode_header()
+            {
+                insert_header(resp.headers_mut(), HEADER_NODE_STATE, &encoded);
+            }
             return resp;
         }
     };
@@ -973,7 +1091,7 @@ async fn handle_dynamic_host(
     let status = StatusCode::from_u16(orchestrated.head.status).unwrap_or(StatusCode::OK);
     let resp_headers = orchestrated.head.headers;
 
-    match orchestrated.body {
+    let mut resp = match orchestrated.body {
         // Zero-buffer streaming response (SSE / ReadableStream)
         ResponseBody::Stream(stream) => {
             state.edge_cache.record_bypass();
@@ -1056,7 +1174,15 @@ async fn handle_dynamic_host(
             apply_security_headers(headers);
             builder.body(IngressBody::empty()).unwrap()
         }
+    };
+
+    // Piggyback passive NodeState telemetry onto proxied cluster responses
+    if is_proxied_hop
+        && let Some(encoded) = state.local_node_state().encode_header()
+    {
+        insert_header(resp.headers_mut(), HEADER_NODE_STATE, &encoded);
     }
+    resp
 }
 
 // ---------------------------------------------------------------------------
@@ -1078,6 +1204,13 @@ async fn handle_internal(
             let engine_stats = state.orchestrator.engine_stats();
             let cache_stats = state.edge_cache.stats();
 
+            let node_state = state.local_node_state();
+            let balancer_peers = state
+                .balancer
+                .as_ref()
+                .map(|b| b.peer_statuses());
+            let acme_metrics = state.acme.read().as_ref().map(|a| a.metrics());
+
             let role = state.config.node_role.as_str();
             let payload = json!({
                 "ok": true,
@@ -1089,7 +1222,7 @@ async fn handle_internal(
                 "embeddedSql": {
                     "role": role,
                     "local": true,
-                    "primary": true,
+                    "primary": role == "primary",
                 },
                 "sql": {
                     "open_dbs": sql_metrics.open_dbs,
@@ -1104,6 +1237,9 @@ async fn handle_internal(
                 "orchestrator": orch_metrics,
                 "engine": engine_stats,
                 "edge_cache": cache_stats,
+                "nodeState": node_state,
+                "balancer": balancer_peers,
+                "acme": acme_metrics,
                 "cluster": {
                     "node_id": state.cluster.node_id(),
                     "configured": state.cluster.is_configured(),
@@ -1145,6 +1281,17 @@ async fn handle_internal(
                 Ok(false) => internal_text(StatusCode::FORBIDDEN, "Forbidden"),
                 Err(_) => internal_text(StatusCode::SERVICE_UNAVAILABLE, "Registry unavailable"),
             }
+        }
+        (&Method::GET, CLUSTER_STATE_PATH) => {
+            let node_state = state.local_node_state();
+            let bytes = serde_json::to_vec(&node_state).unwrap_or_default();
+            let mut resp = Response::builder()
+                .status(StatusCode::OK)
+                .body(IngressBody::from_bytes(bytes))
+                .unwrap();
+            insert_header(resp.headers_mut(), "content-type", "application/json");
+            insert_header(resp.headers_mut(), "cache-control", "no-store");
+            resp
         }
         (&Method::POST, CLUSTER_EVENTS_PATH) => {
             let headers = req.headers().clone();

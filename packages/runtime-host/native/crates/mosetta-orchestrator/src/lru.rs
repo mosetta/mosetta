@@ -105,6 +105,18 @@ impl ModuleLruTracker {
         self.inner.lock().total_bytes
     }
 
+    /// Return up to `limit` most-recently-used warm canonical [`TenantKey`] digests for cluster telemetry.
+    pub fn warm_tenant_keys(&self, limit: usize) -> Vec<String> {
+        let inner = self.inner.lock();
+        inner
+            .order
+            .iter()
+            .rev()
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
     /// Synchronously reserve a module lease (before `await`), updating LRU order and choosing
     /// either the module's warm affinity lane or the least-loaded spill lane.
     pub fn reserve(

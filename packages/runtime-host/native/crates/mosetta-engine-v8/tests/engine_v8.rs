@@ -788,3 +788,104 @@ await esbuild.build({
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[tokio::test]
+async fn v8_priority_orders_p0_ahead_of_p2_without_starving_p2() {
+    use mosetta_host_api::Priority;
+
+    // Single worker thread with cooperative multiplexing (max_concurrent = 4)
+    let engine = Arc::new(
+        V8Engine::new(V8EngineConfig {
+            worker_threads: 1,
+            max_cached_contexts_per_thread: 8,
+            max_concurrent_per_thread: 4,
+        })
+        .expect("v8 engine"),
+    );
+    let host = MockHostOps::new();
+
+    let graph = Arc::new(ModuleGraph::single_esm(
+        "prio-worker",
+        1,
+        "index.mjs",
+        r#"
+export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    const delay = Number(url.searchParams.get('delay') || '0');
+    if (delay > 0) {
+      await new Promise((r) => setTimeout(r, delay));
+    }
+    return new Response(url.pathname);
+  },
+};
+"#,
+    ));
+
+    // Warm module first
+    let _ = engine
+        .invoke(
+            InvocationRequest::new(graph.clone(), HttpRequest::get("https://p.invalid/warm")),
+            host.clone(),
+        )
+        .await
+        .unwrap()
+        .into_buffered()
+        .await
+        .unwrap();
+
+    // Launch P2 background requests and a P0 critical request concurrently on the single V8 lane
+    let mut p2_handles = Vec::new();
+    for i in 0..8 {
+        let eng = engine.clone();
+        let g = graph.clone();
+        let h = host.clone();
+        p2_handles.push(tokio::spawn(async move {
+            let (head, body, _) = eng
+                .invoke(
+                    InvocationRequest::new(
+                        g,
+                        HttpRequest::get(format!("https://p.invalid/p2-{i}?delay=15")),
+                    )
+                    .with_priority(Priority::Background),
+                    h,
+                )
+                .await
+                .unwrap()
+                .into_buffered()
+                .await
+                .unwrap();
+            assert_eq!(head.status, 200);
+            String::from_utf8(body).unwrap()
+        }));
+    }
+
+    let p0_start = std::time::Instant::now();
+    let (p0_head, p0_body, _) = engine
+        .invoke(
+            InvocationRequest::new(
+                graph.clone(),
+                HttpRequest::get("https://p.invalid/p0-fast?delay=5"),
+            )
+            .with_priority(Priority::Critical),
+            host.clone(),
+        )
+        .await
+        .unwrap()
+        .into_buffered()
+        .await
+        .unwrap();
+    let p0_elapsed = p0_start.elapsed();
+    assert_eq!(p0_head.status, 200);
+    assert_eq!(p0_body, b"/p0-fast");
+    assert!(
+        p0_elapsed < std::time::Duration::from_millis(250),
+        "P0 invocation took too long under P2 load: {p0_elapsed:?}"
+    );
+
+    for (i, h) in p2_handles.into_iter().enumerate() {
+        assert_eq!(h.await.unwrap(), format!("/p2-{i}"));
+    }
+
+    engine.shutdown().await;
+}

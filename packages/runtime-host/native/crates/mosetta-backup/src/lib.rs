@@ -17,6 +17,7 @@ pub mod crypto;
 pub mod db_backup;
 pub mod error;
 pub mod manifest;
+pub mod priority;
 pub mod s3_client;
 pub mod scheduler;
 pub mod service;

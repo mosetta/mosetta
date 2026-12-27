@@ -10,7 +10,7 @@ use crate::wal::{
     WalFrameBatch, WalTailReader, apply_snapshot_to_replica_file, apply_wal_batch_to_replica_file,
     snapshot_connection_bytes,
 };
-use mosetta_host_api::SqlMigration;
+use mosetta_host_api::{AgingConfig, AgingPriorityQueue, Priority, PrioritySemaphore, SqlMigration};
 use parking_lot::{Condvar, Mutex, RwLock};
 use rusqlite::{Connection, OpenFlags, params_from_iter};
 use std::collections::VecDeque;
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tokio::sync::{Semaphore, broadcast, oneshot, watch};
+use tokio::sync::{broadcast, oneshot, watch};
 
 /// Shared atomic counters updated by each [`NamespaceDb`] and aggregated by [`crate::SqlEngine`].
 #[derive(Debug, Default)]
@@ -101,11 +101,7 @@ enum WritePayload {
 
 pub type SnapshotResult = (u64, u64, Vec<u8>);
 
-enum WriterCommand {
-    Write {
-        enqueued_at: Instant,
-        payload: WritePayload,
-    },
+enum ControlCommand {
     TakeSnapshot {
         reply: oneshot::Sender<Result<SnapshotResult, SqlError>>,
     },
@@ -123,34 +119,56 @@ enum WriterCommand {
     },
 }
 
+struct WriterQueueInner {
+    writes: AgingPriorityQueue<WritePayload>,
+    controls: VecDeque<(u64, ControlCommand)>,
+}
+
+impl WriterQueueInner {
+    fn is_empty(&self) -> bool {
+        self.writes.is_empty() && self.controls.is_empty()
+    }
+}
+
 struct WriterQueue {
-    items: Mutex<VecDeque<WriterCommand>>,
+    items: Mutex<WriterQueueInner>,
     ready: Condvar,
 }
 
 impl WriterQueue {
-    fn new() -> Self {
+    fn new(aging: AgingConfig) -> Self {
         Self {
-            items: Mutex::new(VecDeque::new()),
+            items: Mutex::new(WriterQueueInner {
+                writes: AgingPriorityQueue::new(aging),
+                controls: VecDeque::new(),
+            }),
             ready: Condvar::new(),
         }
     }
 
-    fn push(&self, cmd: WriterCommand) {
+    fn push_write(&self, priority: Priority, payload: WritePayload) {
         let mut q = self.items.lock();
-        q.push_back(cmd);
+        q.writes.push(priority, payload);
+        self.ready.notify_one();
+    }
+
+    fn push_control(&self, cmd: ControlCommand) {
+        let mut q = self.items.lock();
+        let barrier_seq = q.writes.current_seq();
+        q.controls.push_back((barrier_seq, cmd));
         self.ready.notify_one();
     }
 }
 
-/// Pooled `READ_ONLY` SQLite connections with prepared statement caching and priority separation.
+/// Pooled `READ_ONLY` SQLite connections with prepared statement caching and `P0 > P1 > P2`
+/// priority-aging scheduling.
 struct ReaderPool {
     path: PathBuf,
     busy_timeout: Duration,
     stmt_cache_capacity: usize,
-    high_sem: Arc<Semaphore>,
+    high_sem: Arc<PrioritySemaphore>,
     high_conns: Arc<Mutex<Vec<Connection>>>,
-    normal_sem: Arc<Semaphore>,
+    normal_sem: Arc<PrioritySemaphore>,
     normal_conns: Arc<Mutex<Vec<Connection>>>,
     /// Shared lock taken by readers in replica mode; applier takes exclusive write lock while
     /// writing WAL pages to disk.
@@ -164,6 +182,7 @@ impl ReaderPool {
         high_count: usize,
         busy_timeout: Duration,
         stmt_cache_capacity: usize,
+        aging: AgingConfig,
         replica_apply_lock: Arc<RwLock<()>>,
     ) -> Result<Self, SqlError> {
         let mut normal_conns = Vec::with_capacity(normal_count);
@@ -178,9 +197,9 @@ impl ReaderPool {
             path,
             busy_timeout,
             stmt_cache_capacity,
-            high_sem: Arc::new(Semaphore::new(high_count.max(1))),
+            high_sem: PrioritySemaphore::new(high_count.max(1), aging),
             high_conns: Arc::new(Mutex::new(high_conns)),
-            normal_sem: Arc::new(Semaphore::new(normal_count.max(1))),
+            normal_sem: PrioritySemaphore::new(normal_count.max(1), aging),
             normal_conns: Arc::new(Mutex::new(normal_conns)),
             replica_apply_lock,
         })
@@ -230,11 +249,30 @@ impl ReaderPool {
         priority: QueryPriority,
     ) -> Result<Option<QueryResult>, SqlError> {
         let t_enq = Instant::now();
-        let (sem, pool) = match priority {
-            QueryPriority::High => (self.high_sem.clone(), self.high_conns.clone()),
-            QueryPriority::Normal => (self.normal_sem.clone(), self.normal_conns.clone()),
+        let p: Priority = priority.into();
+        let (_permit, pool) = if p == Priority::Critical {
+            if let Some(permit) = self.high_sem.try_acquire(Priority::Critical) {
+                (permit, self.high_conns.clone())
+            } else {
+                tokio::select! {
+                    biased;
+                    res = self.high_sem.clone().acquire(Priority::Critical) => {
+                        (res.map_err(|_| SqlError::Closed)?, self.high_conns.clone())
+                    }
+                    res = self.normal_sem.clone().acquire(Priority::Critical) => {
+                        (res.map_err(|_| SqlError::Closed)?, self.normal_conns.clone())
+                    }
+                }
+            }
+        } else {
+            let permit = self
+                .normal_sem
+                .clone()
+                .acquire(p)
+                .await
+                .map_err(|_| SqlError::Closed)?;
+            (permit, self.normal_conns.clone())
         };
-        let _permit = sem.acquire_owned().await.map_err(|_| SqlError::Closed)?;
         let queue_wait_us = t_enq.elapsed().as_micros() as u64;
 
         let path = self.path.clone();
@@ -318,6 +356,7 @@ impl NamespaceDb {
             config.high_priority_readers_per_db,
             config.busy_timeout,
             config.stmt_cache_capacity,
+            config.aging,
             replica_apply_lock.clone(),
         )?);
 
@@ -329,7 +368,7 @@ impl NamespaceDb {
             history: VecDeque::new(),
         }));
         let frozen = Arc::new(AtomicBool::new(false));
-        let queue = Arc::new(WriterQueue::new());
+        let queue = Arc::new(WriterQueue::new(config.aging));
 
         let handle = spawn_writer_thread(
             namespace.clone(),
@@ -387,6 +426,7 @@ impl NamespaceDb {
             config.high_priority_readers_per_db,
             config.busy_timeout,
             config.stmt_cache_capacity,
+            config.aging,
             replica_apply_lock.clone(),
         )?);
 
@@ -557,22 +597,25 @@ impl NamespaceDb {
 
         let queue = self.active_writer_queue()?;
         let (tx, rx) = oneshot::channel();
-        queue.push(WriterCommand::Write {
-            enqueued_at: Instant::now(),
-            payload: WritePayload::Query(stmt, tx),
-        });
+        queue.push_write(priority.into(), WritePayload::Query(stmt, tx));
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
-    /// Execute an atomic batch of statements inside the Group Commit writer.
+    /// Execute an atomic batch of statements inside the Group Commit writer (`Priority::Normal`).
     pub async fn batch(&self, statements: Vec<PreparedSql>) -> Result<Vec<QueryResult>, SqlError> {
+        self.batch_with_priority(statements, Priority::Normal).await
+    }
+
+    /// Execute an atomic batch of statements with explicit `P0 > P1 > P2` priority.
+    pub async fn batch_with_priority(
+        &self,
+        statements: Vec<PreparedSql>,
+        priority: Priority,
+    ) -> Result<Vec<QueryResult>, SqlError> {
         self.touch();
         let queue = self.active_writer_queue()?;
         let (tx, rx) = oneshot::channel();
-        queue.push(WriterCommand::Write {
-            enqueued_at: Instant::now(),
-            payload: WritePayload::Batch(statements, tx),
-        });
+        queue.push_write(priority, WritePayload::Batch(statements, tx));
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
@@ -581,10 +624,7 @@ impl NamespaceDb {
         self.touch();
         let queue = self.active_writer_queue()?;
         let (tx, rx) = oneshot::channel();
-        queue.push(WriterCommand::Write {
-            enqueued_at: Instant::now(),
-            payload: WritePayload::Migrate(migrations, tx),
-        });
+        queue.push_write(Priority::Critical, WritePayload::Migrate(migrations, tx));
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
@@ -593,13 +633,20 @@ impl NamespaceDb {
         &self,
         batch: HranaBatch,
     ) -> Result<HranaBatchResult, SqlError> {
+        self.execute_hrana_conditional_batch_with_priority(batch, Priority::Normal)
+            .await
+    }
+
+    /// Execute a Hrana conditional batch on the writer with explicit `P0 > P1 > P2` priority.
+    pub async fn execute_hrana_conditional_batch_with_priority(
+        &self,
+        batch: HranaBatch,
+        priority: Priority,
+    ) -> Result<HranaBatchResult, SqlError> {
         self.touch();
         let queue = self.active_writer_queue()?;
         let (tx, rx) = oneshot::channel();
-        queue.push(WriterCommand::Write {
-            enqueued_at: Instant::now(),
-            payload: WritePayload::HranaConditionalBatch(batch, tx),
-        });
+        queue.push_write(priority, WritePayload::HranaConditionalBatch(batch, tx));
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
@@ -608,7 +655,7 @@ impl NamespaceDb {
         self.touch();
         let queue = self.writer_queue.lock().clone().ok_or(SqlError::ReadOnlyOrFrozen)?;
         let (tx, rx) = oneshot::channel();
-        queue.push(WriterCommand::TakeSnapshot { reply: tx });
+        queue.push_control(ControlCommand::TakeSnapshot { reply: tx });
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
@@ -616,7 +663,7 @@ impl NamespaceDb {
     pub async fn freeze_for_handoff(&self) -> Result<(u64, u64), SqlError> {
         let queue = self.writer_queue.lock().clone().ok_or(SqlError::ReadOnlyOrFrozen)?;
         let (tx, rx) = oneshot::channel();
-        queue.push(WriterCommand::Freeze { reply: tx });
+        queue.push_control(ControlCommand::Freeze { reply: tx });
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
@@ -624,7 +671,7 @@ impl NamespaceDb {
     pub async fn unfreeze(&self) -> Result<(), SqlError> {
         let queue = self.writer_queue.lock().clone().ok_or(SqlError::ReadOnlyOrFrozen)?;
         let (tx, rx) = oneshot::channel();
-        queue.push(WriterCommand::Unfreeze { reply: tx });
+        queue.push_control(ControlCommand::Unfreeze { reply: tx });
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
@@ -716,7 +763,7 @@ impl NamespaceDb {
         self.readers.reopen_all()?;
 
         self.frozen.store(false, Ordering::Release);
-        let queue = Arc::new(WriterQueue::new());
+        let queue = Arc::new(WriterQueue::new(self.config.aging));
         let handle = spawn_writer_thread(
             self.namespace.clone(),
             self.path.clone(),
@@ -743,7 +790,7 @@ impl NamespaceDb {
             None => return Ok(()),
         };
         let (tx, rx) = oneshot::channel();
-        queue.push(WriterCommand::CheckpointTruncate { reply: tx });
+        queue.push_control(ControlCommand::CheckpointTruncate { reply: tx });
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
@@ -756,7 +803,7 @@ impl NamespaceDb {
         self.readers.clear();
         if let Some(queue) = self.writer_queue.lock().take() {
             let (tx, _rx) = oneshot::channel();
-            queue.push(WriterCommand::Shutdown { reply: tx });
+            queue.push_control(ControlCommand::Shutdown { reply: tx });
         }
         if let Some(handle) = self.writer_thread.lock().take() {
             let _ = handle.join();
@@ -882,23 +929,29 @@ fn writer_loop(
     let max_group = config.max_group_size.max(1);
     let linger = Duration::from_micros(config.group_linger_us);
     let mut batch_buf: Vec<(Instant, WritePayload)> = Vec::with_capacity(max_group);
-    let mut control_buf: Vec<WriterCommand> = Vec::with_capacity(4);
+    let mut control_buf: Vec<ControlCommand> = Vec::with_capacity(4);
 
     loop {
         batch_buf.clear();
         control_buf.clear();
 
-        // Wait for at least one command, then drain up to `max_group` ready write commands
-        {
+        // Wait for at least one command, then drain up to `max_group` ready write commands in P0 > P1 > P2 order
+        let has_waiting_control = {
             let mut guard = queue.items.lock();
             while guard.is_empty() {
                 queue.ready.wait(&mut guard);
             }
             drain_commands(&mut guard, &mut batch_buf, &mut control_buf, max_group);
-        }
+            !guard.controls.is_empty()
+        };
 
         // Optional microsecond linger to coalesce bursts when configured (>0)
-        if !linger.is_zero() && !batch_buf.is_empty() && batch_buf.len() < max_group && control_buf.is_empty() {
+        if !linger.is_zero()
+            && !batch_buf.is_empty()
+            && batch_buf.len() < max_group
+            && control_buf.is_empty()
+            && !has_waiting_control
+        {
             std::thread::sleep(linger);
             let mut guard = queue.items.lock();
             drain_commands(&mut guard, &mut batch_buf, &mut control_buf, max_group);
@@ -922,7 +975,7 @@ fn writer_loop(
         let mut should_exit = false;
         for cmd in control_buf.drain(..) {
             match cmd {
-                WriterCommand::TakeSnapshot { reply } => {
+                ControlCommand::TakeSnapshot { reply } => {
                     let scratch = db_path.with_extension("sqlite.backup.tmp");
                     let (generation, lsn) = {
                         let s = repl_state.read();
@@ -932,7 +985,7 @@ fn writer_loop(
                         .map(|bytes| (generation, lsn, bytes));
                     let _ = reply.send(res);
                 }
-                WriterCommand::Freeze { reply } => {
+                ControlCommand::Freeze { reply } => {
                     frozen.store(true, Ordering::Release);
                     let (generation, lsn) = {
                         let s = repl_state.read();
@@ -940,11 +993,11 @@ fn writer_loop(
                     };
                     let _ = reply.send(Ok((generation, lsn)));
                 }
-                WriterCommand::Unfreeze { reply } => {
+                ControlCommand::Unfreeze { reply } => {
                     frozen.store(false, Ordering::Release);
                     let _ = reply.send(Ok(()));
                 }
-                WriterCommand::CheckpointTruncate { reply } => {
+                ControlCommand::CheckpointTruncate { reply } => {
                     let res = conn
                         .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
                         .map_err(SqlError::Sqlite);
@@ -953,12 +1006,11 @@ fn writer_loop(
                     }
                     let _ = reply.send(res);
                 }
-                WriterCommand::Shutdown { reply } => {
+                ControlCommand::Shutdown { reply } => {
                     let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                     let _ = reply.send(());
                     should_exit = true;
                 }
-                WriterCommand::Write { .. } => {}
             }
         }
         if should_exit {
@@ -968,33 +1020,27 @@ fn writer_loop(
 }
 
 fn drain_commands(
-    guard: &mut VecDeque<WriterCommand>,
+    guard: &mut WriterQueueInner,
     batch_buf: &mut Vec<(Instant, WritePayload)>,
-    control_buf: &mut Vec<WriterCommand>,
+    control_buf: &mut Vec<ControlCommand>,
     max_group: usize,
 ) {
-    while let Some(front) = guard.front() {
-        match front {
-            WriterCommand::Write { .. } => {
-                if batch_buf.len() >= max_group || !control_buf.is_empty() {
-                    break;
-                }
-                if let Some(WriterCommand::Write {
-                    enqueued_at,
-                    payload,
-                }) = guard.pop_front()
-                {
-                    batch_buf.push((enqueued_at, payload));
-                }
-            }
-            _ => {
-                // Stop batching writes before control command (Freeze/Snapshot/Shutdown) so order is exact
-                if let Some(ctrl) = guard.pop_front() {
-                    control_buf.push(ctrl);
-                }
-                break;
-            }
+    let now = Instant::now();
+    let barrier_seq = guard.controls.front().map(|(seq, _)| *seq);
+    while batch_buf.len() < max_group && control_buf.is_empty() {
+        let next = match barrier_seq {
+            Some(bseq) => guard.writes.pop_before_seq(bseq, now),
+            None => guard.writes.pop_at(now),
+        };
+        match next {
+            Some(q) => batch_buf.push((q.enqueued_at, q.item)),
+            None => break,
         }
+    }
+    if batch_buf.is_empty()
+        && let Some((_, ctrl)) = guard.controls.pop_front()
+    {
+        control_buf.push(ctrl);
     }
 }
 
