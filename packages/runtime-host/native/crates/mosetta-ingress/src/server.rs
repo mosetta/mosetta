@@ -5,9 +5,13 @@ use crate::balancer::{
 };
 use crate::body::IngressBody;
 use crate::cluster::{CLUSTER_EVENTS_PATH, ClusterAuthError, ClusterEvent, ClusterEventBus};
+use crate::compression::{
+    ContentEncoding, ResponseCompressor, cache_control_is_immutable, encoded_etag,
+    headers_have_no_transform, immutable_cache_key, merge_vary_accept_encoding, negotiate_encoding,
+};
 use crate::config::{IngressConfig, normalize_host};
 use crate::control::{CONTROL_API_PREFIX, ControlPlaneContext, handle_control_request};
-use crate::edge_cache::{EdgeHtmlCache, weak_etag_matches};
+use crate::edge_cache::{EdgeHtmlCache, compute_weak_etag, weak_etag_matches};
 use crate::mutable_keys::is_sql_mutable_object;
 use crate::perimeter::{
     CorsProfile, PerimeterDecision, apply_cors_headers, apply_security_headers,
@@ -41,7 +45,7 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::SystemTime;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
@@ -175,6 +179,7 @@ pub struct IngressState {
     pub resolver: Arc<dyn ModuleResolver>,
     pub registry: Arc<HostRegistry>,
     pub edge_cache: EdgeHtmlCache,
+    pub compressor: ResponseCompressor,
     pub rate_limiter: IngressRateLimiter,
     pub cluster: ClusterEventBus,
     pub control_plane: Option<Arc<ControlPlaneContext>>,
@@ -209,6 +214,7 @@ impl IngressState {
             .map(|cfg| S3Gateway::new(storage.clone(), cfg));
         let registry = Arc::new(HostRegistry::new(sql.clone(), config.clone()));
         let edge_cache = EdgeHtmlCache::new(config.edge_cache.clone());
+        let compressor = ResponseCompressor::new(config.compression.clone());
         let rate_limiter = IngressRateLimiter::new(config.rate_limit.clone());
         let cluster = ClusterEventBus::new(config.cluster.clone());
 
@@ -241,6 +247,7 @@ impl IngressState {
             resolver,
             registry,
             edge_cache,
+            compressor,
             rate_limiter,
             cluster,
             control_plane,
@@ -500,13 +507,24 @@ async fn handle_public(
         }
         HostRoute::S3Api => handle_s3_host(&state, req, &raw_host).await,
         HostRoute::Upstream { target } => {
-            proxy_to_upstream(
+            let accept_encoding = negotiate_encoding(req.headers());
+            let method = req.method().clone();
+            let has_range = req.headers().contains_key(http::header::RANGE);
+            let resp = proxy_to_upstream(
                 &target,
                 req,
                 &raw_host,
                 &client_ip,
                 is_tls,
                 state.config.trust_proxy_headers,
+            )
+            .await;
+            maybe_compress_upstream_response(
+                &state.compressor,
+                resp,
+                &method,
+                accept_encoding,
+                has_range,
             )
             .await
         }
@@ -574,6 +592,8 @@ async fn handle_static_host(
     let if_none_match = header_str(req.headers(), http::header::IF_NONE_MATCH);
     let if_match = header_str(req.headers(), http::header::IF_MATCH);
     let range = header_str(req.headers(), http::header::RANGE);
+    let accept_encoding = negotiate_encoding(req.headers());
+    let has_range = range.is_some();
 
     // Mutable JSON pointers & release bindings live in primary SQL (`vps_mutable_objects`)
     if is_sql_mutable_object(bucket, &key, &state.config) {
@@ -583,15 +603,17 @@ async fn handle_static_host(
             &key,
             head_only,
             if_none_match.as_deref(),
+            accept_encoding,
+            has_range,
             cors_profile,
         )
         .await;
     }
 
-    // Immutable artifacts & media stream directly from `mosetta-storage`
-    match state
-        .storage
-        .get_stream(
+    // Range requests ALWAYS bypass compression to preserve exact byte offsets (`206` / `416`).
+    if has_range {
+        return serve_static_range_or_stream(
+            state,
             bucket,
             &key,
             ReadOptions {
@@ -600,9 +622,299 @@ async fn handle_static_host(
                 range,
                 head_only,
             },
+            cors_profile,
+            false,
+        )
+        .await;
+    }
+
+    // Fast metadata-only lookup before opening the file on disk: enables zero-disk-I/O `304`
+    // and zero-CPU/zero-disk hits from the immutable compressed LRU cache.
+    let meta = match state
+        .storage
+        .head(
+            bucket,
+            &key,
+            ReadOptions {
+                if_match: if_match.clone(),
+                if_none_match: None,
+                range: None,
+                head_only: true,
+            },
         )
         .await
     {
+        Ok(m) => m,
+        Err(err) => return static_storage_error_response(err, cors_profile),
+    };
+
+    let existing_ce = meta
+        .metadata
+        .get("content-encoding")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty());
+    let cache_control = static_cache_control(&meta.cache_control, cors_profile, &key);
+    let last_modified = httpdate::fmt_http_date(meta.last_modified);
+
+    let eligible = state.compressor.is_eligible(
+        StatusCode::OK,
+        Some(&meta.content_type),
+        Some(cache_control),
+        existing_ce.is_some(),
+        false,
+        meta.size,
+    );
+
+    if eligible && accept_encoding != ContentEncoding::Identity {
+        let variant_etag = encoded_etag(&meta.etag, accept_encoding);
+        if if_none_match
+            .as_deref()
+            .is_some_and(|inm| weak_etag_matches(inm, &variant_etag))
+        {
+            return static_not_modified_response(
+                &variant_etag,
+                cache_control,
+                Some(&last_modified),
+                true,
+                cors_profile,
+            );
+        }
+
+        let is_immutable = cache_control_is_immutable(cache_control);
+        let cache_key = immutable_cache_key(bucket, &key, &meta.etag);
+
+        // Zero-CPU / zero-disk hit for immutable static assets (`code.*` / `cdn.*`)
+        if is_immutable
+            && let Some(compressed) = state.compressor.get_cached(&cache_key, accept_encoding)
+        {
+            state
+                .compressor
+                .record_compressed(accept_encoding, meta.size, compressed.len() as u64);
+            return build_static_compressed_response(
+                &meta.content_type,
+                &variant_etag,
+                cache_control,
+                &last_modified,
+                accept_encoding,
+                compressed,
+                head_only,
+                cors_profile,
+            );
+        }
+
+        // Cache miss (or non-immutable static file): read raw bytes once and compress
+        let raw_bytes = match read_storage_object_bytes(state, bucket, &key).await {
+            Ok(b) => b,
+            Err(err) => return static_storage_error_response(err, cors_profile),
+        };
+        let raw_len = raw_bytes.len();
+        if let Ok(compressed) = state
+            .compressor
+            .compress_async(raw_bytes.clone(), accept_encoding)
+            .await
+            && compressed.len() < raw_len
+        {
+            if is_immutable {
+                state
+                    .compressor
+                    .put_cached(cache_key, accept_encoding, compressed.clone());
+            }
+            state
+                .compressor
+                .record_compressed(accept_encoding, raw_len as u64, compressed.len() as u64);
+            return build_static_compressed_response(
+                &meta.content_type,
+                &variant_etag,
+                cache_control,
+                &last_modified,
+                accept_encoding,
+                compressed,
+                head_only,
+                cors_profile,
+            );
+        }
+
+        // Incompressible fallback: serve identity with `Vary: Accept-Encoding`
+        if if_none_match
+            .as_deref()
+            .is_some_and(|inm| weak_etag_matches(inm, &meta.etag))
+        {
+            return static_not_modified_response(
+                &meta.etag,
+                cache_control,
+                Some(&last_modified),
+                true,
+                cors_profile,
+            );
+        }
+        let mut builder = Response::builder().status(StatusCode::OK);
+        let headers = builder.headers_mut().unwrap();
+        insert_header(headers, "etag", &meta.etag);
+        insert_header(headers, "content-type", &meta.content_type);
+        insert_header(headers, "content-length", &raw_len.to_string());
+        insert_header(headers, "accept-ranges", "bytes");
+        insert_header(headers, "last-modified", &last_modified);
+        insert_header(headers, "cache-control", cache_control);
+        merge_vary_accept_encoding(headers);
+        apply_cors_headers(headers, cors_profile, false);
+        apply_security_headers(headers);
+        let body = if head_only {
+            IngressBody::empty()
+        } else {
+            IngressBody::from_bytes(raw_bytes)
+        };
+        return builder.body(body).unwrap();
+    }
+
+    // Uncompressed path (client requested identity, non-compressible MIME, < 512 B,
+    // pre-compressed `Content-Encoding`, or `no-transform`).
+    if if_none_match
+        .as_deref()
+        .is_some_and(|inm| weak_etag_matches(inm, &meta.etag))
+    {
+        return static_not_modified_response(
+            &meta.etag,
+            cache_control,
+            Some(&last_modified),
+            eligible,
+            cors_profile,
+        );
+    }
+
+    if head_only {
+        let mut builder = Response::builder().status(StatusCode::OK);
+        let headers = builder.headers_mut().unwrap();
+        insert_header(headers, "etag", &meta.etag);
+        insert_header(headers, "content-type", &meta.content_type);
+        insert_header(headers, "content-length", &meta.size.to_string());
+        insert_header(headers, "accept-ranges", "bytes");
+        insert_header(headers, "last-modified", &last_modified);
+        insert_header(headers, "cache-control", cache_control);
+        if let Some(ce) = existing_ce {
+            insert_header(headers, "content-encoding", ce);
+        }
+        if eligible {
+            merge_vary_accept_encoding(headers);
+        }
+        apply_cors_headers(headers, cors_profile, false);
+        apply_security_headers(headers);
+        return builder.body(IngressBody::empty()).unwrap();
+    }
+
+    serve_static_range_or_stream(
+        state,
+        bucket,
+        &key,
+        ReadOptions {
+            if_match: None,
+            if_none_match: None,
+            range: None,
+            head_only: false,
+        },
+        cors_profile,
+        eligible,
+    )
+    .await
+}
+
+fn static_cache_control<'a>(
+    meta_cache_control: &'a str,
+    cors_profile: CorsProfile,
+    key: &str,
+) -> &'a str {
+    if !meta_cache_control.is_empty() {
+        meta_cache_control
+    } else if cors_profile == CorsProfile::Code && key.ends_with(".json") {
+        "no-cache"
+    } else {
+        "public, max-age=31536000, immutable"
+    }
+}
+
+fn static_not_modified_response(
+    etag: &str,
+    cache_control: &str,
+    last_modified: Option<&str>,
+    add_vary_accept_encoding: bool,
+    cors_profile: CorsProfile,
+) -> Response<IngressBody> {
+    let mut resp = Response::builder()
+        .status(StatusCode::NOT_MODIFIED)
+        .body(IngressBody::empty())
+        .unwrap();
+    insert_header(resp.headers_mut(), "etag", etag);
+    insert_header(resp.headers_mut(), "cache-control", cache_control);
+    if let Some(lm) = last_modified {
+        insert_header(resp.headers_mut(), "last-modified", lm);
+    }
+    if add_vary_accept_encoding {
+        merge_vary_accept_encoding(resp.headers_mut());
+    }
+    apply_cors_headers(resp.headers_mut(), cors_profile, false);
+    apply_security_headers(resp.headers_mut());
+    resp
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_static_compressed_response(
+    content_type: &str,
+    variant_etag: &str,
+    cache_control: &str,
+    last_modified: &str,
+    encoding: ContentEncoding,
+    compressed: Bytes,
+    head_only: bool,
+    cors_profile: CorsProfile,
+) -> Response<IngressBody> {
+    let mut builder = Response::builder().status(StatusCode::OK);
+    let headers = builder.headers_mut().unwrap();
+    insert_header(headers, "etag", variant_etag);
+    insert_header(headers, "content-type", content_type);
+    if let Some(ce) = encoding.header_value() {
+        insert_header(headers, "content-encoding", ce);
+    }
+    insert_header(headers, "content-length", &compressed.len().to_string());
+    insert_header(headers, "last-modified", last_modified);
+    insert_header(headers, "cache-control", cache_control);
+    merge_vary_accept_encoding(headers);
+    apply_cors_headers(headers, cors_profile, false);
+    apply_security_headers(headers);
+    let body = if head_only {
+        IngressBody::empty()
+    } else {
+        IngressBody::from_bytes(compressed)
+    };
+    builder.body(body).unwrap()
+}
+
+async fn read_storage_object_bytes(
+    state: &IngressState,
+    bucket: &str,
+    key: &str,
+) -> Result<Bytes, StorageError> {
+    let stream = state
+        .storage
+        .get_stream(bucket, key, ReadOptions::default())
+        .await?;
+    let expected = stream.content_length as usize;
+    let Some(mut reader) = stream.into_reader() else {
+        return Ok(Bytes::new());
+    };
+    let mut buf = Vec::with_capacity(expected);
+    reader.read_to_end(&mut buf).await?;
+    Ok(Bytes::from(buf))
+}
+
+async fn serve_static_range_or_stream(
+    state: &IngressState,
+    bucket: &str,
+    key: &str,
+    options: ReadOptions,
+    cors_profile: CorsProfile,
+    add_vary_accept_encoding: bool,
+) -> Response<IngressBody> {
+    let head_only = options.head_only;
+    match state.storage.get_stream(bucket, key, options).await {
         Ok(stream) => {
             let status = StatusCode::from_u16(stream.status).unwrap_or(StatusCode::OK);
             let mut builder = Response::builder().status(status);
@@ -617,6 +929,15 @@ async fn handle_static_host(
                 "last-modified",
                 &httpdate::fmt_http_date(stream.meta.last_modified),
             );
+            if let Some(ce) = stream
+                .meta
+                .metadata
+                .get("content-encoding")
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                insert_header(headers, "content-encoding", ce);
+            }
             if let Some(r) = stream.range {
                 insert_header(
                     headers,
@@ -625,14 +946,11 @@ async fn handle_static_host(
                 );
             }
 
-            let cache_control = if !stream.meta.cache_control.is_empty() {
-                stream.meta.cache_control.as_str()
-            } else if cors_profile == CorsProfile::Code && key.ends_with(".json") {
-                "no-cache"
-            } else {
-                "public, max-age=31536000, immutable"
-            };
+            let cache_control = static_cache_control(&stream.meta.cache_control, cors_profile, key);
             insert_header(headers, "cache-control", cache_control);
+            if add_vary_accept_encoding {
+                merge_vary_accept_encoding(headers);
+            }
             apply_cors_headers(headers, cors_profile, false);
             apply_security_headers(headers);
 
@@ -643,7 +961,16 @@ async fn handle_static_host(
             };
             builder.body(body).unwrap()
         }
-        Err(StorageError::NotModified { etag }) => {
+        Err(err) => static_storage_error_response(err, cors_profile),
+    }
+}
+
+fn static_storage_error_response(
+    err: StorageError,
+    cors_profile: CorsProfile,
+) -> Response<IngressBody> {
+    match err {
+        StorageError::NotModified { etag } => {
             let mut resp = Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
                 .body(IngressBody::empty())
@@ -653,7 +980,7 @@ async fn handle_static_host(
             apply_security_headers(resp.headers_mut());
             resp
         }
-        Err(StorageError::RangeNotSatisfiable { size }) => {
+        StorageError::RangeNotSatisfiable { size } => {
             let mut resp = Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .body(IngressBody::empty())
@@ -663,8 +990,9 @@ async fn handle_static_host(
             apply_security_headers(resp.headers_mut());
             resp
         }
-        Err(err) => {
-            let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        other => {
+            let status =
+                StatusCode::from_u16(other.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             let mut resp = plain_response(status, status.canonical_reason().unwrap_or("Error"), true);
             apply_cors_headers(resp.headers_mut(), cors_profile, false);
             resp
@@ -672,12 +1000,15 @@ async fn handle_static_host(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn serve_sql_mutable(
     state: &IngressState,
     bucket: &str,
     key: &str,
     head_only: bool,
     if_none_match: Option<&str>,
+    accept_encoding: ContentEncoding,
+    has_range: bool,
     cors_profile: CorsProfile,
 ) -> Response<IngressBody> {
     let record = match state.mutable_objects.read(bucket, key).await {
@@ -701,22 +1032,73 @@ async fn serve_sql_mutable(
         return resp;
     };
 
+    let content_type = record
+        .content_type
+        .as_deref()
+        .unwrap_or("application/json; charset=utf-8");
+    let cache_control = record.cache_control.as_deref().unwrap_or("no-cache");
+    let allow_compress = cors_profile != CorsProfile::S3;
+    let eligible = allow_compress
+        && state.compressor.is_eligible(
+            StatusCode::OK,
+            Some(content_type),
+            Some(cache_control),
+            false,
+            has_range,
+            body_bytes.len() as u64,
+        );
+
+    if eligible && accept_encoding != ContentEncoding::Identity {
+        let variant_etag = record
+            .etag
+            .as_deref()
+            .map(|e| encoded_etag(e, accept_encoding));
+        if let (Some(inm), Some(vetag)) = (if_none_match, variant_etag.as_deref())
+            && weak_etag_matches(inm, vetag)
+        {
+            return static_not_modified_response(vetag, cache_control, None, true, cors_profile);
+        }
+
+        let raw_len = body_bytes.len();
+        let raw = Bytes::from(body_bytes.clone());
+        if let Ok(compressed) = state.compressor.compress_async(raw, accept_encoding).await
+            && compressed.len() < raw_len
+        {
+            state
+                .compressor
+                .record_compressed(accept_encoding, raw_len as u64, compressed.len() as u64);
+            let mut resp = Response::builder()
+                .status(StatusCode::OK)
+                .body(if head_only {
+                    IngressBody::empty()
+                } else {
+                    IngressBody::from_bytes(compressed.clone())
+                })
+                .unwrap();
+            if let Some(ref vetag) = variant_etag {
+                insert_header(resp.headers_mut(), "etag", vetag);
+            }
+            insert_header(resp.headers_mut(), "content-type", content_type);
+            if let Some(ce) = accept_encoding.header_value() {
+                insert_header(resp.headers_mut(), "content-encoding", ce);
+            }
+            insert_header(resp.headers_mut(), "cache-control", cache_control);
+            insert_header(
+                resp.headers_mut(),
+                "content-length",
+                &compressed.len().to_string(),
+            );
+            merge_vary_accept_encoding(resp.headers_mut());
+            apply_cors_headers(resp.headers_mut(), cors_profile, false);
+            apply_security_headers(resp.headers_mut());
+            return resp;
+        }
+    }
+
     if let (Some(inm), Some(etag)) = (if_none_match, record.etag.as_deref())
         && weak_etag_matches(inm, etag)
     {
-        let mut resp = Response::builder()
-            .status(StatusCode::NOT_MODIFIED)
-            .body(IngressBody::empty())
-            .unwrap();
-        insert_header(resp.headers_mut(), "etag", etag);
-        insert_header(
-            resp.headers_mut(),
-            "cache-control",
-            record.cache_control.as_deref().unwrap_or("no-cache"),
-        );
-        apply_cors_headers(resp.headers_mut(), cors_profile, false);
-        apply_security_headers(resp.headers_mut());
-        return resp;
+        return static_not_modified_response(etag, cache_control, None, eligible, cors_profile);
     }
 
     let mut resp = Response::builder()
@@ -730,24 +1112,16 @@ async fn serve_sql_mutable(
     if let Some(ref etag) = record.etag {
         insert_header(resp.headers_mut(), "etag", etag);
     }
-    insert_header(
-        resp.headers_mut(),
-        "content-type",
-        record
-            .content_type
-            .as_deref()
-            .unwrap_or("application/json; charset=utf-8"),
-    );
-    insert_header(
-        resp.headers_mut(),
-        "cache-control",
-        record.cache_control.as_deref().unwrap_or("no-cache"),
-    );
+    insert_header(resp.headers_mut(), "content-type", content_type);
+    insert_header(resp.headers_mut(), "cache-control", cache_control);
     insert_header(
         resp.headers_mut(),
         "content-length",
         &body_bytes.len().to_string(),
     );
+    if eligible {
+        merge_vary_accept_encoding(resp.headers_mut());
+    }
     apply_cors_headers(resp.headers_mut(), cors_profile, false);
     apply_security_headers(resp.headers_mut());
     resp
@@ -861,6 +1235,8 @@ async fn handle_s3_mutable(
                 key,
                 method == Method::HEAD,
                 if_none_match.as_deref(),
+                ContentEncoding::Identity,
+                false,
                 CorsProfile::S3,
             )
             .await
@@ -961,6 +1337,9 @@ async fn handle_dynamic_host(
         .map(|pq| pq.as_str().to_string())
         .unwrap_or_else(|| "/".to_string());
     let is_proxied_hop = req.headers().contains_key(HEADER_PROXY_HOP);
+    let accept_encoding = negotiate_encoding(req.headers());
+    let has_range = req.headers().contains_key(http::header::RANGE);
+    let if_none_match = header_str(req.headers(), http::header::IF_NONE_MATCH);
 
     let request_cacheable =
         resolved.tenant.pool == PoolClass::Project && state.edge_cache.is_request_cacheable(&method, req.headers());
@@ -971,39 +1350,125 @@ async fn handle_dynamic_host(
     };
 
     // 1. Edge HTML cache lookup (HIT serves directly without invoking Orchestrator / V8 / cluster proxy)
-    if let Some(ref key) = cache_key {
-        let if_none_match = header_str(req.headers(), http::header::IF_NONE_MATCH);
-        if let Some(hit) = state.edge_cache.lookup(key, if_none_match.as_deref()) {
-            let status = if hit.not_modified {
-                StatusCode::NOT_MODIFIED
-            } else {
-                StatusCode::from_u16(hit.entry.status).unwrap_or(StatusCode::OK)
-            };
-            let mut builder = Response::builder().status(status);
-            let headers = builder.headers_mut().unwrap();
-            for (k, v) in &hit.entry.headers {
-                if !k.eq_ignore_ascii_case("content-length")
-                    && !k.eq_ignore_ascii_case("age")
-                    && !k.eq_ignore_ascii_case("x-mosetta-edge-cache")
-                {
-                    append_header(headers, k, v);
-                }
+    if let Some(ref key) = cache_key
+        && let Some(hit) = state.edge_cache.lookup(key, None)
+    {
+        let base_status = StatusCode::from_u16(hit.entry.status).unwrap_or(StatusCode::OK);
+        let mut headers = HeaderMap::new();
+        for (k, v) in &hit.entry.headers {
+            if !k.eq_ignore_ascii_case("content-length")
+                && !k.eq_ignore_ascii_case("age")
+                && !k.eq_ignore_ascii_case("x-mosetta-edge-cache")
+            {
+                append_header(&mut headers, k, v);
             }
-            if let Some(ref etag) = hit.entry.etag {
-                insert_header(headers, "etag", etag);
-            }
-            insert_header(headers, "age", &hit.age_secs.to_string());
-            insert_header(headers, "x-mosetta-edge-cache", "HIT");
-            apply_security_headers(headers);
+        }
+        let ct = header_str(&headers, http::header::CONTENT_TYPE);
+        let cc = header_str(&headers, http::header::CACHE_CONTROL);
+        let eligible = state.compressor.is_eligible(
+            base_status,
+            ct.as_deref(),
+            cc.as_deref(),
+            headers.contains_key(http::header::CONTENT_ENCODING),
+            has_range,
+            hit.entry.body.len() as u64,
+        );
+        if eligible {
+            merge_vary_accept_encoding(&mut headers);
+        }
 
-            let body = if hit.not_modified || method == Method::HEAD {
+        if eligible && accept_encoding != ContentEncoding::Identity {
+            let variant_etag = hit
+                .entry
+                .etag
+                .as_deref()
+                .map(|e| encoded_etag(e, accept_encoding));
+            if let (Some(inm), Some(vetag)) = (if_none_match.as_deref(), variant_etag.as_deref())
+                && weak_etag_matches(inm, vetag)
+            {
+                let mut resp = Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .body(IngressBody::empty())
+                    .unwrap();
+                *resp.headers_mut() = headers;
+                insert_header(resp.headers_mut(), "etag", vetag);
+                insert_header(resp.headers_mut(), "age", &hit.age_secs.to_string());
+                insert_header(resp.headers_mut(), "x-mosetta-edge-cache", "HIT");
+                apply_security_headers(resp.headers_mut());
+                return resp;
+            }
+
+            let raw_len = hit.entry.body.len();
+            if let Ok(compressed) = state
+                .compressor
+                .compress_async(hit.entry.body.clone(), accept_encoding)
+                .await
+                && compressed.len() < raw_len
+            {
+                state.compressor.record_compressed(
+                    accept_encoding,
+                    raw_len as u64,
+                    compressed.len() as u64,
+                );
+                let mut resp = Response::builder()
+                    .status(base_status)
+                    .body(if method == Method::HEAD {
+                        IngressBody::empty()
+                    } else {
+                        IngressBody::from_bytes(compressed.clone())
+                    })
+                    .unwrap();
+                *resp.headers_mut() = headers;
+                if let Some(ref vetag) = variant_etag {
+                    insert_header(resp.headers_mut(), "etag", vetag);
+                }
+                if let Some(ce) = accept_encoding.header_value() {
+                    insert_header(resp.headers_mut(), "content-encoding", ce);
+                }
+                insert_header(
+                    resp.headers_mut(),
+                    "content-length",
+                    &compressed.len().to_string(),
+                );
+                insert_header(resp.headers_mut(), "age", &hit.age_secs.to_string());
+                insert_header(resp.headers_mut(), "x-mosetta-edge-cache", "HIT");
+                apply_security_headers(resp.headers_mut());
+                return resp;
+            }
+        }
+
+        let not_modified = match (if_none_match.as_deref(), hit.entry.etag.as_deref()) {
+            (Some(inm), Some(etag)) => weak_etag_matches(inm, etag),
+            _ => false,
+        };
+        let status = if not_modified {
+            StatusCode::NOT_MODIFIED
+        } else {
+            base_status
+        };
+        let mut resp = Response::builder()
+            .status(status)
+            .body(if not_modified || method == Method::HEAD {
                 IngressBody::empty()
             } else {
-                insert_header(headers, "content-length", &hit.entry.body.len().to_string());
-                IngressBody::from_bytes(hit.entry.body)
-            };
-            return builder.body(body).unwrap();
+                IngressBody::from_bytes(hit.entry.body.clone())
+            })
+            .unwrap();
+        *resp.headers_mut() = headers;
+        if let Some(ref etag) = hit.entry.etag {
+            insert_header(resp.headers_mut(), "etag", etag);
         }
+        if !not_modified {
+            insert_header(
+                resp.headers_mut(),
+                "content-length",
+                &hit.entry.body.len().to_string(),
+            );
+        }
+        insert_header(resp.headers_mut(), "age", &hit.age_secs.to_string());
+        insert_header(resp.headers_mut(), "x-mosetta-edge-cache", "HIT");
+        apply_security_headers(resp.headers_mut());
+        return resp;
     }
 
     // 2. Prepare headers, trace ID, and request body
@@ -1125,6 +1590,7 @@ async fn handle_dynamic_host(
             builder.body(IngressBody::from_engine_stream(stream)).unwrap()
         }
         ResponseBody::Bytes(bytes) => {
+            let mut stored_in_edge_cache = false;
             let cache_status = if let Some(key) = cache_key {
                 if let Some(ttl) =
                     state
@@ -1136,12 +1602,13 @@ async fn handle_dynamic_host(
                         key,
                         project_id,
                         host.to_string(),
-                        path,
+                        path.clone(),
                         status.as_u16(),
                         resp_headers.clone(),
                         Bytes::from(bytes.clone()),
                         ttl,
                     );
+                    stored_in_edge_cache = true;
                     "MISS"
                 } else {
                     state.edge_cache.record_bypass();
@@ -1152,25 +1619,138 @@ async fn handle_dynamic_host(
                 "BYPASS"
             };
 
-            let mut builder = Response::builder().status(status);
-            let headers = builder.headers_mut().unwrap();
+            let mut headers = HeaderMap::new();
             for (k, v) in &resp_headers {
                 if !k.eq_ignore_ascii_case("content-length")
                     && !k.eq_ignore_ascii_case("transfer-encoding")
                 {
-                    append_header(headers, k, v);
+                    append_header(&mut headers, k, v);
                 }
             }
-            insert_header(headers, "x-mosetta-edge-cache", cache_status);
-            if !headers.contains_key("x-mosetta-trace-id") {
-                insert_header(headers, "x-mosetta-trace-id", &trace_id);
+            if stored_in_edge_cache && !headers.contains_key(http::header::ETAG) {
+                insert_header(&mut headers, "etag", &compute_weak_etag(&bytes));
             }
-            apply_security_headers(headers);
-            if method == Method::HEAD {
-                builder.body(IngressBody::empty()).unwrap()
+            insert_header(&mut headers, "x-mosetta-edge-cache", cache_status);
+            if !headers.contains_key("x-mosetta-trace-id") {
+                insert_header(&mut headers, "x-mosetta-trace-id", &trace_id);
+            }
+            apply_security_headers(&mut headers);
+
+            let ct = header_str(&headers, http::header::CONTENT_TYPE);
+            let cc = header_str(&headers, http::header::CACHE_CONTROL);
+            let eligible = state.compressor.is_eligible(
+                status,
+                ct.as_deref(),
+                cc.as_deref(),
+                headers.contains_key(http::header::CONTENT_ENCODING),
+                has_range,
+                bytes.len() as u64,
+            );
+            if eligible {
+                merge_vary_accept_encoding(&mut headers);
+            }
+
+            if eligible && accept_encoding != ContentEncoding::Identity {
+                let existing_etag = header_str(&headers, http::header::ETAG);
+                let variant_etag = existing_etag
+                    .as_deref()
+                    .map(|e| encoded_etag(e, accept_encoding));
+                if (method == Method::GET || method == Method::HEAD)
+                    && status == StatusCode::OK
+                    && let (Some(inm), Some(vetag)) =
+                        (if_none_match.as_deref(), variant_etag.as_deref())
+                    && weak_etag_matches(inm, vetag)
+                {
+                    let mut resp = Response::builder()
+                        .status(StatusCode::NOT_MODIFIED)
+                        .body(IngressBody::empty())
+                        .unwrap();
+                    *resp.headers_mut() = headers;
+                    insert_header(resp.headers_mut(), "etag", vetag);
+                    resp
+                } else {
+                    let raw_len = bytes.len();
+                    let is_immutable = cc.as_deref().is_some_and(cache_control_is_immutable);
+                    let dyn_cache_key = if is_immutable {
+                        existing_etag
+                            .as_deref()
+                            .map(|e| immutable_cache_key("dyn", &format!("{host}{path}"), e))
+                    } else {
+                        None
+                    };
+
+                    let compressed_opt = if let Some(ref ckey) = dyn_cache_key
+                        && let Some(hit) = state.compressor.get_cached(ckey, accept_encoding)
+                    {
+                        Some(hit)
+                    } else {
+                        let raw = Bytes::from(bytes.clone());
+                        match state.compressor.compress_async(raw, accept_encoding).await {
+                            Ok(c) if c.len() < raw_len => {
+                                if let Some(ckey) = dyn_cache_key {
+                                    state
+                                        .compressor
+                                        .put_cached(ckey, accept_encoding, c.clone());
+                                }
+                                Some(c)
+                            }
+                            _ => None,
+                        }
+                    };
+
+                    if let Some(compressed) = compressed_opt {
+                        state.compressor.record_compressed(
+                            accept_encoding,
+                            raw_len as u64,
+                            compressed.len() as u64,
+                        );
+                        if let Some(ref vetag) = variant_etag {
+                            insert_header(&mut headers, "etag", vetag);
+                        }
+                        if let Some(ce) = accept_encoding.header_value() {
+                            insert_header(&mut headers, "content-encoding", ce);
+                        }
+                        insert_header(
+                            &mut headers,
+                            "content-length",
+                            &compressed.len().to_string(),
+                        );
+                        let mut resp = Response::builder()
+                            .status(status)
+                            .body(if method == Method::HEAD {
+                                IngressBody::empty()
+                            } else {
+                                IngressBody::from_bytes(compressed)
+                            })
+                            .unwrap();
+                        *resp.headers_mut() = headers;
+                        resp
+                    } else {
+                        insert_header(&mut headers, "content-length", &raw_len.to_string());
+                        let mut resp = Response::builder()
+                            .status(status)
+                            .body(if method == Method::HEAD {
+                                IngressBody::empty()
+                            } else {
+                                IngressBody::from_bytes(bytes)
+                            })
+                            .unwrap();
+                        *resp.headers_mut() = headers;
+                        resp
+                    }
+                }
             } else {
-                insert_header(headers, "content-length", &bytes.len().to_string());
-                builder.body(IngressBody::from_bytes(bytes)).unwrap()
+                insert_header(&mut headers, "content-length", &bytes.len().to_string());
+                let mut resp = Response::builder()
+                    .status(status)
+                    .body(if method == Method::HEAD {
+                        IngressBody::empty()
+                    } else {
+                        IngressBody::from_bytes(bytes)
+                    })
+                    .unwrap();
+                *resp.headers_mut() = headers;
+                resp
             }
         }
         ResponseBody::Empty => {
@@ -1218,6 +1798,7 @@ async fn handle_internal(
             let orch_metrics = state.orchestrator.metrics();
             let engine_stats = state.orchestrator.engine_stats();
             let cache_stats = state.edge_cache.stats();
+            let compression_stats = state.compressor.stats();
 
             let node_state = state.local_node_state();
             let balancer_peers = state
@@ -1252,6 +1833,7 @@ async fn handle_internal(
                 "orchestrator": orch_metrics,
                 "engine": engine_stats,
                 "edge_cache": cache_stats,
+                "compression": compression_stats,
                 "nodeState": node_state,
                 "balancer": balancer_peers,
                 "acme": acme_metrics,
@@ -1401,6 +1983,93 @@ async fn read_limited_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u
         }
     }
     Ok(out)
+}
+
+async fn maybe_compress_upstream_response(
+    compressor: &ResponseCompressor,
+    mut resp: Response<IngressBody>,
+    method: &Method,
+    accept_encoding: ContentEncoding,
+    has_range: bool,
+) -> Response<IngressBody> {
+    if !compressor.is_enabled() || has_range {
+        return resp;
+    }
+    let status = resp.status();
+    if status.is_redirection() || resp.headers().contains_key(http::header::CONTENT_ENCODING) {
+        return resp;
+    }
+    if headers_have_no_transform(resp.headers()) {
+        return resp;
+    }
+    // Only compress upstream responses with a known bounded `Content-Length`; unknown-length
+    // chunked streams (including SSE and live streaming APIs) pass through zero-buffer.
+    let Some(content_len) = resp
+        .headers()
+        .get(http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+    else {
+        return resp;
+    };
+    let ct = header_str(resp.headers(), http::header::CONTENT_TYPE);
+    let cc = header_str(resp.headers(), http::header::CACHE_CONTROL);
+    if !compressor.is_eligible(status, ct.as_deref(), cc.as_deref(), false, false, content_len) {
+        return resp;
+    }
+
+    merge_vary_accept_encoding(resp.headers_mut());
+
+    if accept_encoding == ContentEncoding::Identity || *method == Method::HEAD {
+        return resp;
+    }
+
+    let (mut parts, mut body) = resp.into_parts();
+    let max_bytes = compressor.config().max_compress_bytes;
+    let mut raw = Vec::with_capacity((content_len as usize).min(max_bytes));
+    while let Some(frame_res) = body.frame().await {
+        match frame_res {
+            Ok(frame) => {
+                if let Ok(data) = frame.into_data() {
+                    if raw.len().saturating_add(data.len()) > max_bytes {
+                        // Safety fallback if upstream lied about Content-Length
+                        return Response::from_parts(parts, IngressBody::from_bytes(raw));
+                    }
+                    raw.extend_from_slice(&data);
+                }
+            }
+            Err(_) => {
+                return Response::from_parts(parts, IngressBody::from_bytes(raw));
+            }
+        }
+    }
+
+    let raw_len = raw.len();
+    let raw_bytes = Bytes::from(raw);
+    if raw_len >= compressor.config().min_bytes
+        && let Ok(compressed) = compressor
+            .compress_async(raw_bytes.clone(), accept_encoding)
+            .await
+        && compressed.len() < raw_len
+    {
+        compressor.record_compressed(accept_encoding, raw_len as u64, compressed.len() as u64);
+        if let Some(ce) = accept_encoding.header_value() {
+            insert_header(&mut parts.headers, "content-encoding", ce);
+        }
+        insert_header(
+            &mut parts.headers,
+            "content-length",
+            &compressed.len().to_string(),
+        );
+        if let Some(existing_etag) = header_str(&parts.headers, http::header::ETAG) {
+            let vetag = encoded_etag(&existing_etag, accept_encoding);
+            insert_header(&mut parts.headers, "etag", &vetag);
+        }
+        return Response::from_parts(parts, IngressBody::from_bytes(compressed));
+    }
+
+    insert_header(&mut parts.headers, "content-length", &raw_len.to_string());
+    Response::from_parts(parts, IngressBody::from_bytes(raw_bytes))
 }
 
 fn plain_response(status: StatusCode, body: &str, with_security: bool) -> Response<IngressBody> {

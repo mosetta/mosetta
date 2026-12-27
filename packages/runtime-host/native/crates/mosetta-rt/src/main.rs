@@ -650,6 +650,16 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     if opts.disable_edge_cache {
         cfg.edge_cache.enabled = false;
     }
+    if env_nonempty("MOSETTA_DISABLE_COMPRESSION")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    {
+        cfg.compression.enabled = false;
+    }
+    if let Some(mb) =
+        env_nonempty("MOSETTA_COMPRESSION_CACHE_MB").and_then(|v| v.parse::<usize>().ok())
+    {
+        cfg.compression.cache_max_bytes = mb.saturating_mul(1024 * 1024);
+    }
 
     let state = IngressState::new_with_control_plane(
         cfg,

@@ -1,5 +1,6 @@
 use crate::balancer::BalancerConfig;
 use crate::cluster::ClusterBusConfig;
+use crate::compression::CompressionConfig;
 use crate::edge_cache::EdgeCacheConfig;
 use crate::rate_limit::RateLimitConfig;
 use mosetta_storage::S3GatewayConfig;
@@ -43,6 +44,8 @@ pub struct IngressConfig {
     pub max_request_body_bytes: usize,
     /// Edge HTML cache configuration.
     pub edge_cache: EdgeCacheConfig,
+    /// HTTP response compression (`zstd`/`br`/`gzip`) and immutable asset cache configuration.
+    pub compression: CompressionConfig,
     /// Built-in rate limiter configuration.
     pub rate_limit: RateLimitConfig,
     /// S3 gateway SigV4 configuration (required for `s3.<platform_domain>`).
@@ -83,6 +86,7 @@ impl Default for IngressConfig {
             trust_proxy_headers: true,
             max_request_body_bytes: 16 * 1024 * 1024,
             edge_cache: EdgeCacheConfig::default(),
+            compression: CompressionConfig::default(),
             rate_limit: RateLimitConfig::default(),
             s3_gateway: None,
             cluster: ClusterBusConfig::default(),

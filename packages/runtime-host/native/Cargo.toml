@@ -71,6 +71,8 @@ encoding_rs = "0.8"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 flate2 = "1"
+brotli = "9"
+zstd = { version = "0.13", default-features = false }
 ring = "0.17"
 aes = "0.8"
 aes-gcm = "0.10"
