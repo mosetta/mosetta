@@ -1345,6 +1345,7 @@ dependencies = [
 name = "mosetta-host-ops"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "dashmap",
  "mosetta-host-api",
  "mosetta-sql",

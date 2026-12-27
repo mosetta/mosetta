@@ -178,6 +178,9 @@ export interface IRuntimeHostOptions {
   readonly internalPort?: number;
   readonly host?: string;
   readonly dataDir?: string;
+  readonly sqlDir?: string;
+  readonly storageDir?: string;
+  readonly syncMode?: 'fullfsync' | 'full' | 'normal';
   readonly platformDomain?: string;
   readonly projectsDomain?: string;
   readonly workers?: number;

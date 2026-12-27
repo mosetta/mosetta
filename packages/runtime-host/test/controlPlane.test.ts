@@ -535,7 +535,7 @@ describe('Platform system role workers & adapters (in-process unit coverage)', (
     const mock = createMockRuntimeHandle();
     const platform = await startNativePlatform({ runtimeHandle: mock.handle, bundles });
     expect(mock.migrations.length).toBeGreaterThanOrEqual(REGISTRY_MIGRATIONS.length);
-    expect(mock.deployed.map((d) => d.tenantKey).sort()).toEqual(['sys:api', 'sys:auth', 'sys:idp', 'sys:platform']);
+    expect(mock.deployed.map((d) => d.tenantKey).sort()).toEqual(['prj:*:main', 'sys:api', 'sys:auth', 'sys:idp', 'sys:platform']);
     const projDeploy = await platform.deployProject({ projectId: 'demo', modules: { 'index.mjs': 'export default {}' } });
     expect(projDeploy.tenantKey).toBe('prj:demo:main');
     await platform.close();

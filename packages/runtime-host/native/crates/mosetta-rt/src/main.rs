@@ -13,14 +13,19 @@ use mosetta_host_api::{
 };
 use mosetta_host_ops::{RealHostOps, RealHostOpsConfig};
 use mosetta_ingress::{
-    ControlEventLog, ControlPlaneContext, DynamicModuleResolver, EdgeCacheConfig, IngressConfig,
-    IngressServer, IngressState, RateLimitConfig, StaticModuleResolver, SystemRole,
+    ClusterBusConfig, ControlEventLog, ControlPlaneContext, DynamicModuleResolver, EdgeCacheConfig,
+    IngressConfig, IngressServer, IngressState, RateLimitConfig, StaticModuleResolver, SystemRole,
 };
 use mosetta_orchestrator::{
     FairAdmissionConfig, LruConfig, OrchestratedInvocation, Orchestrator, OrchestratorConfig,
 };
-use mosetta_sql::{PreparedSql, QueryPriority, SqlEngine, SqlEngineConfig, SqlValue, SyncMode};
-use mosetta_storage::{ObjectStore, ObjectStoreConfig, PutOptions, StorageLayout};
+use mosetta_sql::{
+    MtlsPemBundle, PreparedSql, QueryPriority, ReplicaFollower, ReplicationServer, SqlEngine,
+    SqlEngineConfig, SqlValue, SyncMode,
+};
+use mosetta_storage::{
+    ObjectStore, ObjectStoreConfig, PutOptions, S3Credentials, S3GatewayConfig, StorageLayout,
+};
 use serde_json::{Value as JsonValue, json};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -59,30 +64,50 @@ async fn main() -> Result<()> {
             let data_dir = parse_flag_string(&args, "--data-dir")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| std::env::temp_dir().join("mosetta-rt-data"));
+            let sql_dir = parse_flag_string(&args, "--sql-dir")
+                .or_else(|| env_nonempty("MOSETTA_SQL_DATA"))
+                .map(PathBuf::from)
+                .unwrap_or_else(|| data_dir.join("sql"));
+            let storage_dir = parse_flag_string(&args, "--storage-dir")
+                .or_else(|| env_nonempty("MOSETTA_STORAGE_PATH"))
+                .map(PathBuf::from)
+                .unwrap_or_else(|| data_dir.join("storage"));
             let platform_domain = parse_flag_string(&args, "--platform-domain")
+                .or_else(|| env_nonempty("PLATFORM_DOMAIN"))
                 .unwrap_or_else(|| "mosetta.local".to_string());
             let projects_domain = parse_flag_string(&args, "--projects-domain")
+                .or_else(|| env_nonempty("PROJECTS_DOMAIN"))
                 .unwrap_or_else(|| format!("sites.{platform_domain}"));
-            let workers = parse_flag_usize(&args, "--workers").unwrap_or(4);
+            let workers = parse_flag_usize(&args, "--workers")
+                .or_else(|| env_nonempty("MOSETTA_RT_WORKERS").and_then(|v| v.parse().ok()))
+                .unwrap_or(4);
             let force_mock = args.iter().any(|a| a == "--mock");
             let announce_json = args.iter().any(|a| a == "--announce-json");
             let disable_rate_limit = args.iter().any(|a| a == "--disable-rate-limit");
             let disable_edge_cache = args.iter().any(|a| a == "--disable-edge-cache");
+            let sync_mode = match parse_flag_string(&args, "--sync-mode")
+                .or_else(|| env_nonempty("MOSETTA_SQL_SYNC_MODE"))
+                .unwrap_or_else(|| "full".to_string())
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "fullfsync" | "full_fsync" => SyncMode::FullFsync,
+                "normal" => SyncMode::Normal,
+                _ => SyncMode::Full,
+            };
             let control_token = parse_flag_string(&args, "--control-token")
-                .or_else(|| {
-                    std::env::var("MOSETTA_RT_CONTROL_TOKEN")
-                        .ok()
-                        .filter(|v| !v.trim().is_empty())
-                })
+                .or_else(|| env_nonempty("MOSETTA_RT_CONTROL_TOKEN"))
                 .unwrap_or_else(|| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()));
             let is_primary = parse_flag_string(&args, "--role")
-                .or_else(|| std::env::var("MOSETTA_ROLE").ok())
+                .or_else(|| env_nonempty("MOSETTA_ROLE"))
                 .map(|r| !r.eq_ignore_ascii_case("replica"))
                 .unwrap_or(true);
             run_serve(ServeOptions {
                 public_bind,
                 internal_bind,
                 data_dir,
+                sql_dir,
+                storage_dir,
                 platform_domain,
                 projects_domain,
                 workers,
@@ -90,6 +115,7 @@ async fn main() -> Result<()> {
                 announce_json,
                 disable_rate_limit,
                 disable_edge_cache,
+                sync_mode,
                 control_token,
                 is_primary,
             })
@@ -170,10 +196,19 @@ fn parse_flag_usize(args: &[String], name: &str) -> Option<usize> {
     parse_flag_string(args, name).and_then(|v| v.parse::<usize>().ok())
 }
 
+fn env_nonempty(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
 struct ServeOptions {
     public_bind: SocketAddr,
     internal_bind: SocketAddr,
     data_dir: PathBuf,
+    sql_dir: PathBuf,
+    storage_dir: PathBuf,
     platform_domain: String,
     projects_domain: String,
     workers: usize,
@@ -181,8 +216,60 @@ struct ServeOptions {
     announce_json: bool,
     disable_rate_limit: bool,
     disable_edge_cache: bool,
+    sync_mode: SyncMode,
     control_token: String,
     is_primary: bool,
+}
+
+fn load_optional_mtls_from_env() -> Result<Option<MtlsPemBundle>> {
+    let Some(ca_path) = env_nonempty("MOSETTA_SQL_TLS_CA") else {
+        return Ok(None);
+    };
+    let cert_path = env_nonempty("MOSETTA_SQL_TLS_CERT")
+        .ok_or_else(|| anyhow!("MOSETTA_SQL_TLS_CERT is required when MOSETTA_SQL_TLS_CA is set"))?;
+    let key_path = env_nonempty("MOSETTA_SQL_TLS_KEY")
+        .ok_or_else(|| anyhow!("MOSETTA_SQL_TLS_KEY is required when MOSETTA_SQL_TLS_CA is set"))?;
+    Ok(Some(MtlsPemBundle {
+        ca_cert_pem: std::fs::read(&ca_path).with_context(|| format!("read CA cert {ca_path}"))?,
+        cert_chain_pem: std::fs::read(&cert_path).with_context(|| format!("read cert {cert_path}"))?,
+        private_key_pem: std::fs::read(&key_path).with_context(|| format!("read key {key_path}"))?,
+    }))
+}
+
+fn s3_gateway_config_from_env() -> Option<S3GatewayConfig> {
+    let access_key_id = env_nonempty("S3_ACCESS_KEY_ID")?;
+    let secret_access_key = env_nonempty("S3_SECRET_ACCESS_KEY")?;
+    let region = env_nonempty("S3_REGION").unwrap_or_else(|| "auto".to_string());
+    Some(S3GatewayConfig {
+        credentials: S3Credentials {
+            access_key_id,
+            secret_access_key,
+        },
+        read_only_credentials: None,
+        region,
+    })
+}
+
+fn cluster_bus_config_from_env(is_primary: bool) -> ClusterBusConfig {
+    let mut cfg = ClusterBusConfig::default();
+    if let Some(node_id) = env_nonempty("MOSETTA_NODE_ID") {
+        cfg.node_id = node_id;
+    } else {
+        cfg.node_id = if is_primary {
+            "primary".to_string()
+        } else {
+            "replica".to_string()
+        };
+    }
+    cfg.shared_secret = env_nonempty("MOSETTA_CLUSTER_TOKEN");
+    if let Some(raw_peers) = env_nonempty("MOSETTA_CLUSTER_PEERS") {
+        cfg.peers = raw_peers
+            .split(',')
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+    }
+    cfg
 }
 
 async fn run_serve(opts: ServeOptions) -> Result<()> {
@@ -190,12 +277,48 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     use tokio_util::sync::CancellationToken;
 
     std::fs::create_dir_all(&opts.data_dir)?;
-    let sql = SqlEngine::open_primary(SqlEngineConfig::new(opts.data_dir.join("sql")))?;
+    std::fs::create_dir_all(&opts.sql_dir)?;
+    std::fs::create_dir_all(&opts.storage_dir)?;
+    let sql_cfg = SqlEngineConfig::new(&opts.sql_dir).with_sync_mode(opts.sync_mode);
+    let sql = if opts.is_primary {
+        SqlEngine::open_primary(sql_cfg)?
+    } else {
+        SqlEngine::open_replica(sql_cfg)?
+    };
     let storage = ObjectStore::open(
-        ObjectStoreConfig::new(opts.data_dir.join("storage")).with_layout(StorageLayout::Digest),
+        ObjectStoreConfig::new(&opts.storage_dir).with_layout(StorageLayout::Digest),
     )?;
     let real_host_ops = RealHostOps::new(sql.clone(), storage.clone(), RealHostOpsConfig::default())?;
     let host_ops: Arc<dyn HostOps> = real_host_ops.clone();
+
+    // Optional mTLS WAL replication (primary listener or replica follower for `registry`)
+    let mtls_bundle = load_optional_mtls_from_env()?;
+    let mut repl_server: Option<ReplicationServer> = None;
+    let mut repl_follower: Option<ReplicaFollower> = None;
+    if opts.is_primary {
+        if let Some(repl_addr_raw) = env_nonempty("MOSETTA_SQL_REPL_LISTEN") {
+            let mtls = mtls_bundle.as_ref().ok_or_else(|| {
+                anyhow!("MOSETTA_SQL_TLS_CA/CERT/KEY required for MOSETTA_SQL_REPL_LISTEN")
+            })?;
+            let repl_addr: SocketAddr = repl_addr_raw
+                .parse()
+                .context("invalid MOSETTA_SQL_REPL_LISTEN address")?;
+            repl_server = Some(ReplicationServer::bind(repl_addr, sql.clone(), mtls).await?);
+        }
+    } else if let Some(primary_raw) = env_nonempty("MOSETTA_SQL_REPL_PRIMARY") {
+        let mtls = mtls_bundle.ok_or_else(|| {
+            anyhow!("MOSETTA_SQL_TLS_CA/CERT/KEY required for MOSETTA_SQL_REPL_PRIMARY")
+        })?;
+        let primary_addr: SocketAddr = primary_raw
+            .parse()
+            .context("invalid MOSETTA_SQL_REPL_PRIMARY address")?;
+        let server_name =
+            env_nonempty("MOSETTA_SQL_REPL_SERVER_NAME").unwrap_or_else(|| "sqld".to_string());
+        repl_follower = Some(
+            ReplicaFollower::start(primary_addr, server_name, "registry", sql.clone(), mtls)
+                .await?,
+        );
+    }
 
     let engine: Arc<dyn JsEngine> = if !opts.force_mock && V8Engine::is_v8_enabled() {
         Arc::new(V8Engine::new(V8EngineConfig {
@@ -308,6 +431,19 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     let mut cfg = IngressConfig {
         platform_domain: opts.platform_domain,
         projects_domain: opts.projects_domain,
+        code_bucket: env_nonempty("S3_BUCKET_CODE").unwrap_or_else(|| "code".to_string()),
+        code_private_bucket: env_nonempty("S3_BUCKET_CODE_PRIVATE")
+            .unwrap_or_else(|| "code-private".to_string()),
+        cdn_bucket: env_nonempty("S3_BUCKET_CDN").unwrap_or_else(|| "cdn".to_string()),
+        projects_bucket: env_nonempty("S3_BUCKET_PROJECTS")
+            .unwrap_or_else(|| "projects".to_string()),
+        s3_gateway: s3_gateway_config_from_env(),
+        cluster: cluster_bus_config_from_env(opts.is_primary),
+        node_role: if opts.is_primary {
+            "primary".to_string()
+        } else {
+            "replica".to_string()
+        },
         ..IngressConfig::default()
     };
     if opts.disable_rate_limit {
@@ -377,6 +513,12 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     }
     if let Some(sched) = backup_scheduler {
         sched.shutdown().await;
+    }
+    if let Some(mut follower) = repl_follower {
+        follower.stop().await;
+    }
+    if let Some(server) = repl_server {
+        server.shutdown().await;
     }
     running.shutdown().await;
     orchestrator.shutdown().await;

@@ -47,6 +47,8 @@ pub struct IngressConfig {
     pub s3_gateway: Option<S3GatewayConfig>,
     /// Inter-node cluster invalidation bus configuration.
     pub cluster: ClusterBusConfig,
+    /// Node SQL role (`"primary"` or `"replica"`), surfaced in `/__mosetta_vps_health__`.
+    pub node_role: String,
 }
 
 impl Default for IngressConfig {
@@ -72,6 +74,7 @@ impl Default for IngressConfig {
             rate_limit: RateLimitConfig::default(),
             s3_gateway: None,
             cluster: ClusterBusConfig::default(),
+            node_role: "primary".to_string(),
         }
     }
 }

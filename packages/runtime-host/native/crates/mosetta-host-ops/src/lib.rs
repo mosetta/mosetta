@@ -7,6 +7,8 @@
 //!
 //! Strictly zero dependencies on `v8`.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use dashmap::DashMap;
 use mosetta_host_api::{
     BoxFuture, EngineError, HostOpRequest, HostOpResponse, HostOps, HttpRequest, HttpResponseData,
@@ -290,6 +292,7 @@ impl HostOps for RealHostOps {
                             Ok(HostOpResponse::Json(json!({
                                 "found": true,
                                 "body": String::from_utf8_lossy(&bytes),
+                                "bodyBase64": BASE64_STD.encode(&bytes),
                                 "contentType": content_type,
                                 "etag": etag,
                                 "size": size,

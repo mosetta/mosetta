@@ -1,0 +1,139 @@
+name: Build and verify mosetta-rt native binaries
+
+on:
+  pull_request:
+    paths:
+      - 'packages/runtime-host/native/**'
+      - '.github/workflows/build-runtime-host.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+
+concurrency:
+  group: build-runtime-host-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native-linux:
+    name: Build mosetta-rt (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libclang-dev build-essential
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            packages/runtime-host/native/target/
+          key: mosetta-rt-v1-${{ matrix.platform }}-${{ hashFiles('packages/runtime-host/native/Cargo.lock') }}
+          restore-keys: |
+            mosetta-rt-v1-${{ matrix.platform }}-
+
+      - name: Verify V8 isolation (no-default-features tests and dependency tree)
+        working-directory: packages/runtime-host/native
+        run: |
+          cargo test --workspace --no-default-features
+          if cargo tree --workspace --no-default-features | grep -E '(^| )v8 v'; then
+            echo '::error::Unexpected v8 dependency found outside mosetta-engine-v8'
+            exit 1
+          fi
+
+      - name: Run Clippy and workspace tests
+        working-directory: packages/runtime-host/native
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+          cargo test --workspace
+
+      - name: Build release mosetta-rt binary
+        working-directory: packages/runtime-host/native
+        run: |
+          cargo build --release --bin mosetta-rt
+          strip target/release/mosetta-rt || true
+          mkdir -p "$RUNNER_TEMP/rt-dist/${{ matrix.arch }}"
+          cp target/release/mosetta-rt "$RUNNER_TEMP/rt-dist/${{ matrix.arch }}/mosetta-rt"
+          chmod 0755 "$RUNNER_TEMP/rt-dist/${{ matrix.arch }}/mosetta-rt"
+          (
+            cd "$RUNNER_TEMP/rt-dist/${{ matrix.arch }}"
+            sha256sum mosetta-rt > mosetta-rt.sha256
+            cat mosetta-rt.sha256
+            ./mosetta-rt version
+            ./mosetta-rt selftest
+            ./mosetta-rt selftest --mock
+          )
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mosetta-rt-${{ matrix.platform }}
+          path: ${{ runner.temp }}/rt-dist/
+          retention-days: 14
+          if-no-files-found: error
+
+  native-darwin:
+    name: Build mosetta-rt (darwin-arm64)
+    if: github.workflow == 'Build and verify mosetta-rt native binaries' && github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and verify darwin-arm64 release binary
+        working-directory: packages/runtime-host/native
+        run: |
+          cargo build --release --bin mosetta-rt
+          mkdir -p "$RUNNER_TEMP/rt-dist/darwin-arm64"
+          cp target/release/mosetta-rt "$RUNNER_TEMP/rt-dist/darwin-arm64/mosetta-rt"
+          chmod 0755 "$RUNNER_TEMP/rt-dist/darwin-arm64/mosetta-rt"
+          (
+            cd "$RUNNER_TEMP/rt-dist/darwin-arm64"
+            shasum -a 256 mosetta-rt > mosetta-rt.sha256
+            ./mosetta-rt version
+            ./mosetta-rt selftest
+          )
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mosetta-rt-darwin-arm64
+          path: ${{ runner.temp }}/rt-dist/
+          retention-days: 14
+          if-no-files-found: error

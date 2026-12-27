@@ -1,0 +1,12 @@
+{
+	on_demand_tls {
+		ask {$MOSETTA_RT_TLS_ASK_URL:http://127.0.0.1:9001/__mosetta_vps_tls_ask__}
+	}
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy {$MOSETTA_RT_UPSTREAM:mosetta-rt:9000}
+}

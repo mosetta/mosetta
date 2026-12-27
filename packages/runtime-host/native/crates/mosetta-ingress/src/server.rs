@@ -923,7 +923,21 @@ async fn handle_dynamic_host(
     }
 
     // 2. Build serializable HttpRequest and invoke Orchestrator
-    let headers_vec = headers_to_pairs(req.headers());
+    let mut headers_vec = headers_to_pairs(req.headers());
+    let trace_id = req
+        .headers()
+        .get("x-mosetta-trace-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("tr-{}", uuid::Uuid::new_v4()));
+    if !headers_vec
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("x-mosetta-trace-id"))
+    {
+        headers_vec.push(("x-mosetta-trace-id".to_string(), trace_id.clone()));
+    }
     let req_body = if method == Method::GET || method == Method::HEAD {
         Vec::new()
     } else {
@@ -971,6 +985,9 @@ async fn handle_dynamic_host(
                 }
             }
             insert_header(headers, "x-mosetta-edge-cache", "BYPASS");
+            if !headers.contains_key("x-mosetta-trace-id") {
+                insert_header(headers, "x-mosetta-trace-id", &trace_id);
+            }
             apply_security_headers(headers);
             builder.body(IngressBody::from_engine_stream(stream)).unwrap()
         }
@@ -1012,6 +1029,9 @@ async fn handle_dynamic_host(
                 }
             }
             insert_header(headers, "x-mosetta-edge-cache", cache_status);
+            if !headers.contains_key("x-mosetta-trace-id") {
+                insert_header(headers, "x-mosetta-trace-id", &trace_id);
+            }
             apply_security_headers(headers);
             if method == Method::HEAD {
                 builder.body(IngressBody::empty()).unwrap()
@@ -1030,6 +1050,9 @@ async fn handle_dynamic_host(
                 }
             }
             insert_header(headers, "x-mosetta-edge-cache", "BYPASS");
+            if !headers.contains_key("x-mosetta-trace-id") {
+                insert_header(headers, "x-mosetta-trace-id", &trace_id);
+            }
             apply_security_headers(headers);
             builder.body(IngressBody::empty()).unwrap()
         }
@@ -1055,8 +1078,19 @@ async fn handle_internal(
             let engine_stats = state.orchestrator.engine_stats();
             let cache_stats = state.edge_cache.stats();
 
+            let role = state.config.node_role.as_str();
             let payload = json!({
                 "ok": true,
+                "runtime": "mosetta-rt",
+                "version": env!("CARGO_PKG_VERSION"),
+                "nodeId": state.cluster.node_id(),
+                "role": role,
+                "codeStoreRevision": if state.config.mutable_objects_sql { 2 } else { 1 },
+                "embeddedSql": {
+                    "role": role,
+                    "local": true,
+                    "primary": true,
+                },
                 "sql": {
                     "open_dbs": sql_metrics.open_dbs,
                     "total_writes": sql_metrics.total_writes,
@@ -1074,6 +1108,8 @@ async fn handle_internal(
                     "node_id": state.cluster.node_id(),
                     "configured": state.cluster.is_configured(),
                     "peers": state.cluster.peers().len(),
+                    "directConnected": state.cluster.is_configured(),
+                    "natsConfigured": false,
                 },
             });
             let bytes = serde_json::to_vec(&payload).unwrap_or_default();

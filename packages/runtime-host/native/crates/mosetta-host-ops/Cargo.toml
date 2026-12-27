@@ -11,6 +11,7 @@ description = "Production HostOps implementation combining mosetta-sql, mosetta-
 mosetta-host-api = { workspace = true }
 mosetta-sql = { workspace = true }
 mosetta-storage = { workspace = true }
+base64 = { workspace = true }
 dashmap = { workspace = true }
 parking_lot = { workspace = true }
 reqwest = { workspace = true }
