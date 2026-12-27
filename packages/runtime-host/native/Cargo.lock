@@ -1362,6 +1362,7 @@ dependencies = [
 name = "mosetta-ingress"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "dashmap",
  "futures",
@@ -1434,6 +1435,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

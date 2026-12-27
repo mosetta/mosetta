@@ -27,6 +27,9 @@ use std::time::Duration;
 pub type InvokeWorkerCallback =
     Arc<dyn Fn(&str, u64, &HttpRequest) -> BoxFuture<'static, Result<HttpResponseData, EngineError>> + Send + Sync>;
 
+/// Optional structured log sink callback (wired by `mosetta-rt` control plane).
+pub type LogSinkCallback = Arc<dyn Fn(&str, LogLevel, &str) + Send + Sync>;
+
 /// Optional custom DNS resolver hook (primarily for deterministic SSRF DNS-rebinding tests).
 pub type DnsLookupFn = Arc<dyn Fn(&str) -> Result<Vec<IpAddr>, std::io::Error> + Send + Sync>;
 
@@ -94,6 +97,7 @@ pub struct RealHostOps {
     http_client: reqwest::Client,
     max_fetch_response_bytes: usize,
     invoke_handler: Mutex<Option<InvokeWorkerCallback>>,
+    log_sink: Mutex<Option<LogSinkCallback>>,
 }
 
 impl RealHostOps {
@@ -120,6 +124,7 @@ impl RealHostOps {
             http_client,
             max_fetch_response_bytes: config.max_fetch_response_bytes,
             invoke_handler: Mutex::new(None),
+            log_sink: Mutex::new(None),
         }))
     }
 
@@ -143,6 +148,10 @@ impl RealHostOps {
 
     pub fn set_invoke_handler(&self, handler: InvokeWorkerCallback) {
         *self.invoke_handler.lock() = Some(handler);
+    }
+
+    pub fn set_log_sink(&self, sink: LogSinkCallback) {
+        *self.log_sink.lock() = Some(sink);
     }
 
     async fn execute_fetch(&self, req: HttpRequest) -> Result<HttpResponseData, EngineError> {
@@ -424,6 +433,9 @@ impl HostOps for RealHostOps {
 
     fn log(&self, grant: &InvocationGrant, level: LogLevel, message: String) {
         let project = &grant.spec().project_id;
+        if let Some(sink) = self.log_sink.lock().clone() {
+            sink(project, level, &message);
+        }
         match level {
             LogLevel::Debug => tracing::debug!(project = %project, "{message}"),
             LogLevel::Log | LogLevel::Info => tracing::info!(project = %project, "{message}"),

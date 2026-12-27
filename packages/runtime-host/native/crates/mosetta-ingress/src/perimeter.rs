@@ -21,6 +21,7 @@ pub fn check_public_perimeter(path: &str) -> PerimeterDecision {
     if matches_segment_prefix(p, "/__mosetta_vps_tls_ask__")
         || matches_segment_prefix(p, "/__mosetta_vps_cap__")
         || matches_segment_prefix(p, "/__mosetta_vps_cluster__")
+        || matches_segment_prefix(p, "/__mosetta_rt_control__")
         || matches_segment_prefix(p, "/internal")
         || matches_segment_prefix(p, "/bootstrap/owner")
     {

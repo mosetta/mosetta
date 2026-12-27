@@ -761,6 +761,31 @@ importers:
         specifier: workspace:*
         version: link:../telemetry-core
 
+  packages/runtime-host:
+    dependencies:
+      '@mosetta/auth-service':
+        specifier: workspace:*
+        version: link:../auth-service
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mosetta/host-platform':
+        specifier: workspace:*
+        version: link:../host-platform
+      '@mosetta/identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@mosetta/server':
+        specifier: workspace:*
+        version: link:../server
+      '@mosetta/tenancy':
+        specifier: workspace:*
+        version: link:../tenancy
+    devDependencies:
+      esbuild:
+        specifier: 0.24.2
+        version: 0.24.2
+
   packages/s3-media:
     dependencies:
       '@mosetta/content':

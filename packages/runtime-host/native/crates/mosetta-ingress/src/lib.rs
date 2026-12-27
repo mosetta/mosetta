@@ -8,6 +8,7 @@
 pub mod body;
 pub mod cluster;
 pub mod config;
+pub mod control;
 pub mod edge_cache;
 pub mod mutable_keys;
 pub mod perimeter;
@@ -21,6 +22,11 @@ pub use cluster::{
     HEADER_CLUSTER_NODE, HEADER_CLUSTER_NONCE, HEADER_CLUSTER_SIG, HEADER_CLUSTER_TS,
 };
 pub use config::{IngressConfig, normalize_host};
+pub use control::{
+    BackupMetricsFn, CONTROL_API_PREFIX, ControlEventLog, ControlLogEvent, ControlPlaneContext,
+    DeployLimitsInput, DeployModuleEntryInput, DeployModuleRequest, DeployedModuleSummary,
+    DynamicModuleResolver, SecretSetterFn, parse_system_role,
+};
 pub use edge_cache::{CachedHtmlEntry, EdgeCacheConfig, EdgeCacheHit, EdgeCacheStats, EdgeHtmlCache};
 pub use mutable_keys::{
     is_code_pointer, is_content_pointer, is_private_code_pointer, is_release_binding,
@@ -31,7 +37,7 @@ pub use perimeter::{
     check_public_perimeter,
 };
 pub use rate_limit::{IngressRateLimiter, RateLimitConfig, RateLimitDecision, RouteRateLimit};
-pub use registry::{HostRegistry, HostRoute, ProjectRecord, SystemRole};
+pub use registry::{HostRegistry, HostRoute, ProjectRecord, RegisteredRouteInfo, SystemRole};
 pub use server::{
     IngressServer, IngressState, ModuleResolver, ResolvedModule, RunningIngress,
     StaticModuleResolver,

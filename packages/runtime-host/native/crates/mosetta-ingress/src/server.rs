@@ -1,6 +1,7 @@
 use crate::body::IngressBody;
 use crate::cluster::{CLUSTER_EVENTS_PATH, ClusterAuthError, ClusterEvent, ClusterEventBus};
 use crate::config::{IngressConfig, normalize_host};
+use crate::control::{CONTROL_API_PREFIX, ControlPlaneContext, handle_control_request};
 use crate::edge_cache::{EdgeHtmlCache, weak_etag_matches};
 use crate::mutable_keys::is_sql_mutable_object;
 use crate::perimeter::{
@@ -170,6 +171,7 @@ pub struct IngressState {
     pub edge_cache: EdgeHtmlCache,
     pub rate_limiter: IngressRateLimiter,
     pub cluster: ClusterEventBus,
+    pub control_plane: Option<Arc<ControlPlaneContext>>,
 }
 
 impl IngressState {
@@ -179,6 +181,17 @@ impl IngressState {
         storage: Arc<ObjectStore>,
         orchestrator: Arc<Orchestrator>,
         resolver: Arc<dyn ModuleResolver>,
+    ) -> Arc<Self> {
+        Self::new_with_control_plane(config, sql, storage, orchestrator, resolver, None)
+    }
+
+    pub fn new_with_control_plane(
+        config: IngressConfig,
+        sql: Arc<SqlEngine>,
+        storage: Arc<ObjectStore>,
+        orchestrator: Arc<Orchestrator>,
+        resolver: Arc<dyn ModuleResolver>,
+        control_plane: Option<Arc<ControlPlaneContext>>,
     ) -> Arc<Self> {
         let mutable_objects = SqlMutableObjects::new(sql.clone(), &config.registry_namespace);
         let s3_gateway = config
@@ -202,6 +215,7 @@ impl IngressState {
             edge_cache,
             rate_limiter,
             cluster,
+            control_plane,
         })
     }
 
@@ -277,6 +291,9 @@ impl IngressServer {
         let internal_listener = TcpListener::bind(internal_bind).await?;
         let public_addr = public_listener.local_addr()?;
         let internal_addr = internal_listener.local_addr()?;
+        if let Some(ref ctrl) = state.control_plane {
+            ctrl.set_bound_addrs(public_addr, internal_addr);
+        }
         let shutdown = CancellationToken::new();
 
         let pub_state = state.clone();
@@ -1028,6 +1045,9 @@ async fn handle_internal(
     req: Request<Incoming>,
 ) -> Response<IngressBody> {
     let path = req.uri().path();
+    if path.starts_with(CONTROL_API_PREFIX) {
+        return handle_control_request(state, req).await;
+    }
     match (req.method(), path) {
         (&Method::GET, "/__mosetta_vps_health__") => {
             let sql_metrics = state.sql.metrics_snapshot();
