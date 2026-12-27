@@ -498,7 +498,11 @@ impl BackupStore for FsBackupStore {
             }
             file.sync_data().await?;
             drop(file);
-            tokio::fs::rename(&tmp_path, &final_path).await?;
+            tokio::task::spawn_blocking(move || {
+                mosetta_sql::wal::replace_file_atomic(&tmp_path, &final_path)
+            })
+            .await
+            .map_err(|e| BackupError::Io(std::io::Error::other(format!("rename join: {e}"))))??;
             Ok(())
         })
     }

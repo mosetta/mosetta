@@ -37,7 +37,7 @@ function makeTempDir(prefix: string): string {
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -182,37 +182,71 @@ function createMockRuntimeHandle(overrides: Partial<IRuntimeHostHandle> = {}): {
 
 describe('RuntimeBinaryResolver', () => {
   it('follows strict precedence: explicit > env > local-release > local-debug > optional-package', () => {
-    const existing = new Set<string>([
-      '/explicit/mosetta-rt',
-      '/env/mosetta-rt',
-      '/pkg/native/target/release/mosetta-rt',
-      '/pkg/native/target/debug/mosetta-rt',
-      '/opt/mosetta-rt',
-    ]);
+    const explicitPath = path.resolve('/explicit/mosetta-rt');
+    const envPath = path.resolve('/env/mosetta-rt');
+    const pkgRoot = path.resolve('/pkg');
+    const releaseBin = path.join(pkgRoot, 'native', 'target', 'release', 'mosetta-rt');
+    const debugBin = path.join(pkgRoot, 'native', 'target', 'debug', 'mosetta-rt');
+    const optBin = path.resolve('/opt/mosetta-rt');
+    const existing = new Set<string>([explicitPath, envPath, releaseBin, debugBin, optBin]);
     const existsSync = (p: string): boolean => existing.has(p);
 
-    expect(resolveRuntimeBinary({ binaryPath: '/explicit/mosetta-rt', existsSync }))
-      .toEqual({ path: '/explicit/mosetta-rt', source: 'explicit' });
+    expect(resolveRuntimeBinary({ binaryPath: explicitPath, existsSync }))
+      .toEqual({ path: explicitPath, source: 'explicit' });
 
-    expect(resolveRuntimeBinary({ env: { MOSETTA_RT_BIN: '/env/mosetta-rt' }, existsSync }))
-      .toEqual({ path: '/env/mosetta-rt', source: 'env' });
+    expect(resolveRuntimeBinary({ env: { MOSETTA_RT_BIN: envPath }, existsSync }))
+      .toEqual({ path: envPath, source: 'env' });
 
-    expect(RuntimeBinaryResolver.resolve({ env: {}, packageRoot: '/pkg', existsSync }))
-      .toEqual({ path: '/pkg/native/target/release/mosetta-rt', source: 'local-release' });
+    expect(RuntimeBinaryResolver.resolve({ env: {}, packageRoot: pkgRoot, platform: 'linux', arch: 'x64', existsSync }))
+      .toEqual({ path: releaseBin, source: 'local-release' });
 
-    existing.delete('/pkg/native/target/release/mosetta-rt');
-    expect(RuntimeBinaryResolver.resolve({ env: {}, packageRoot: '/pkg', existsSync }))
-      .toEqual({ path: '/pkg/native/target/debug/mosetta-rt', source: 'local-debug' });
+    existing.delete(releaseBin);
+    expect(RuntimeBinaryResolver.resolve({ env: {}, packageRoot: pkgRoot, platform: 'linux', arch: 'x64', existsSync }))
+      .toEqual({ path: debugBin, source: 'local-debug' });
 
-    existing.delete('/pkg/native/target/debug/mosetta-rt');
+    existing.delete(debugBin);
     expect(RuntimeBinaryResolver.resolve({
       env: {},
-      packageRoot: '/pkg',
+      packageRoot: pkgRoot,
       platform: 'linux',
       arch: 'x64',
       existsSync,
-      resolvePackage: (name) => (name === '@mosetta/runtime-host-linux-x64' ? '/opt/mosetta-rt' : null),
-    })).toEqual({ path: '/opt/mosetta-rt', source: 'optional-package' });
+      resolvePackage: (name) => (name === '@mosetta/runtime-host-linux-x64' ? optBin : null),
+    })).toEqual({ path: optBin, source: 'optional-package' });
+  });
+
+  it('resolves win32-x64 mosetta-rt.exe across explicit, env, local builds, and @mosetta/runtime-host-win32-x64', () => {
+    const winRoot = path.resolve('/win-pkg');
+    const winExplicit = path.resolve('/win-bin/mosetta-rt.exe');
+    const winEnv = path.resolve('/win-env/mosetta-rt.exe');
+    const winRelease = path.join(winRoot, 'native', 'target', 'release', 'mosetta-rt.exe');
+    const winDebug = path.join(winRoot, 'native', 'target', 'debug', 'mosetta-rt.exe');
+    const winPkgBin = path.join(winRoot, 'node_modules', '@mosetta', 'runtime-host-win32-x64', 'bin', 'mosetta-rt.exe');
+    const existing = new Set<string>([winExplicit, winEnv, winRelease, winDebug, winPkgBin]);
+    const existsSync = (p: string): boolean => existing.has(p);
+
+    expect(resolveRuntimeBinary({ binaryPath: winExplicit, platform: 'win32', arch: 'x64', existsSync }))
+      .toEqual({ path: winExplicit, source: 'explicit' });
+
+    expect(resolveRuntimeBinary({ env: { MOSETTA_RT_BIN: winEnv }, platform: 'win32', arch: 'x64', existsSync }))
+      .toEqual({ path: winEnv, source: 'env' });
+
+    expect(RuntimeBinaryResolver.resolve({ env: {}, packageRoot: winRoot, platform: 'win32', arch: 'x64', existsSync }))
+      .toEqual({ path: winRelease, source: 'local-release' });
+
+    existing.delete(winRelease);
+    expect(RuntimeBinaryResolver.resolve({ env: {}, packageRoot: winRoot, platform: 'win32', arch: 'x64', existsSync }))
+      .toEqual({ path: winDebug, source: 'local-debug' });
+
+    existing.delete(winDebug);
+    expect(RuntimeBinaryResolver.resolve({
+      env: {},
+      packageRoot: winRoot,
+      platform: 'win32',
+      arch: 'x64',
+      existsSync,
+      resolvePackage: (name) => (name === '@mosetta/runtime-host-win32-x64' ? winPkgBin : null),
+    })).toEqual({ path: winPkgBin, source: 'optional-package' });
   });
 
   it('throws typed RuntimeHostError when binary cannot be found', () => {
@@ -229,6 +263,14 @@ describe('RuntimeBinaryResolver', () => {
       existsSync: never,
       resolvePackage: () => null,
     })).toThrowError(/Could not locate mosetta-rt/);
+    expect(() => resolveRuntimeBinary({
+      env: {},
+      packageRoot: '/nope',
+      platform: 'win32',
+      arch: 'x64',
+      existsSync: never,
+      resolvePackage: () => null,
+    })).toThrowError(/win32-x64/);
   });
 });
 
@@ -326,7 +368,7 @@ describe('RuntimeControlClient', () => {
 });
 
 describe('createRuntime process lifecycle (Node stub)', () => {
-  it('spawns binary with MOSETTA_RT_CONTROL_TOKEN in env only, handles ready announcement, and closes cleanly', async () => {
+  it.skipIf(process.platform === 'win32')('spawns binary with MOSETTA_RT_CONTROL_TOKEN in env only, handles ready announcement, and closes cleanly', async () => {
     const dir = makeTempDir('mosetta-rt-stub-');
     const stubBin = path.join(dir, 'fake-mosetta-rt.mjs');
     const argvDump = path.join(dir, 'argv.json');
@@ -381,10 +423,18 @@ describe('createRuntime process lifecycle (Node stub)', () => {
   });
 
   it('rejects with PROCESS_EXITED if child crashes before ready announcement', async () => {
+    const stderr: string[] = [];
+    if (process.platform === 'win32') {
+      await expect(createRuntime({
+        binaryPath: process.execPath,
+        onStderr: (line) => stderr.push(line),
+      })).rejects.toThrowError(/exited before becoming ready/);
+      expect(stderr.length).toBeGreaterThan(0);
+      return;
+    }
     const dir = makeTempDir('mosetta-rt-crash-');
     const crashBin = path.join(dir, 'crash-rt.mjs');
     fs.writeFileSync(crashBin, '#!/usr/bin/env node\nconsole.error("fatal boom");\nprocess.exit(2);\n', { mode: 0o755 });
-    const stderr: string[] = [];
     await expect(createRuntime({
       binaryPath: crashBin,
       onStderr: (line) => stderr.push(line),
@@ -542,10 +592,11 @@ describe('Platform system role workers & adapters (in-process unit coverage)', (
 
     const devMock = createMockRuntimeHandle();
     const dev = await startNativeDevRuntime({ runtimeHandle: devMock.handle, projectId: 'local' });
-    const s1 = await dev.syncBuild({ 'app.js': 'console.log(1);', 'style.css': 'body{}' });
+    const s1 = await dev.syncBuild({ 'app.js': 'console.log(1);', 'tiles\\hello\\style.css': 'body{}' });
     expect(s1.uploaded).toBe(2);
     expect(s1.unchanged).toBe(0);
-    const s2 = await dev.syncBuild(new Map([['app.js', 'console.log(1);'], ['style.css', 'body{color:red}']]));
+    expect(devMock.objects.has('code/dev/local/tiles/hello/style.css')).toBe(true);
+    const s2 = await dev.syncBuild(new Map([['app.js', 'console.log(1);'], ['tiles/hello/style.css', 'body{color:red}']]));
     expect(s2.uploaded).toBe(1);
     expect(s2.unchanged).toBe(1);
     await dev.reportStatus({ ok: false, buildError: 'syntax error' });

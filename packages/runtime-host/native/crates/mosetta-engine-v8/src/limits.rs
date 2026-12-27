@@ -212,6 +212,8 @@ pub struct ThreadCpuHandle {
     mach_thread: u32,
     #[cfg(target_os = "linux")]
     pthread: libc::pthread_t,
+    #[cfg(target_os = "windows")]
+    thread_id: u32,
 }
 
 // SAFETY: OS thread handles are numeric identifiers safe to pass to the watchdog thread
@@ -275,6 +277,64 @@ mod macos_cpu {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod windows_cpu {
+    use core::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low_date_time: u32,
+        high_date_time: u32,
+    }
+
+    const THREAD_QUERY_LIMITED_INFORMATION: u32 = 0x0800;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+        fn OpenThread(desired_access: u32, inherit_handle: i32, thread_id: u32) -> *mut c_void;
+        fn GetThreadTimes(
+            thread: *mut c_void,
+            creation_time: *mut FileTime,
+            exit_time: *mut FileTime,
+            kernel_time: *mut FileTime,
+            user_time: *mut FileTime,
+        ) -> i32;
+        fn CloseHandle(object: *mut c_void) -> i32;
+    }
+
+    pub fn current_thread_id() -> u32 {
+        // SAFETY: `GetCurrentThreadId` has no preconditions and always succeeds.
+        unsafe { GetCurrentThreadId() }
+    }
+
+    pub fn thread_cpu_micros(thread_id: u32) -> Option<u64> {
+        // SAFETY: standard Win32 handle lifecycle (open -> query -> close).
+        let handle = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, thread_id) };
+        if handle.is_null() {
+            return None;
+        }
+        let mut creation = FileTime::default();
+        let mut exit = FileTime::default();
+        let mut kernel = FileTime::default();
+        let mut user = FileTime::default();
+        let ok = unsafe {
+            GetThreadTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
+        };
+        unsafe {
+            CloseHandle(handle);
+        }
+        if ok == 0 {
+            return None;
+        }
+        // Win32 FILETIME measures 100-nanosecond intervals; divide by 10 for microseconds.
+        let kernel_100ns = (u64::from(kernel.high_date_time) << 32) | u64::from(kernel.low_date_time);
+        let user_100ns = (u64::from(user.high_date_time) << 32) | u64::from(user.low_date_time);
+        Some(kernel_100ns.saturating_add(user_100ns) / 10)
+    }
+}
+
 impl ThreadCpuHandle {
     pub fn current() -> Self {
         #[cfg(target_os = "macos")]
@@ -290,7 +350,13 @@ impl ThreadCpuHandle {
                 pthread: unsafe { libc::pthread_self() },
             }
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(target_os = "windows")]
+        {
+            Self {
+                thread_id: windows_cpu::current_thread_id(),
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         {
             Self {}
         }
@@ -321,7 +387,11 @@ impl ThreadCpuHandle {
                     .saturating_add((ts.tv_nsec.max(0) as u64) / 1_000),
             )
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(target_os = "windows")]
+        {
+            windows_cpu::thread_cpu_micros(self.thread_id)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         {
             None
         }

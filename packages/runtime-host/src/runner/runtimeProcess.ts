@@ -30,6 +30,24 @@ import type { IReadyAnnouncement } from './processSpawn';
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
+const FS_CLEANUP_RETRY_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as const;
+
+function terminateChild(child: ChildProcess, force: boolean): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') {
+    child.kill();
+    return;
+  }
+  child.kill(force ? 'SIGKILL' : 'SIGTERM');
+}
+
+function cleanupTempDir(dir: string): void {
+  try {
+    fs.rmSync(dir, FS_CLEANUP_RETRY_OPTIONS);
+  } catch {
+    // safe: best-effort cleanup of ephemeral temp data directory
+  }
+}
 
 /** Manages the lifecycle of a single `mosetta-rt` child process via its loopback Control Plane. */
 export class RuntimeHostHandle implements IRuntimeHostHandle {
@@ -126,23 +144,20 @@ export class RuntimeHostHandle implements IRuntimeHostHandle {
       try {
         await this.client.shutdown();
       } catch {
-        // fallback: control channel already closed, signal child directly
-        this.child.kill('SIGTERM');
+        // fallback: control channel already closed, terminate child directly
+        terminateChild(this.child, false);
       }
       const exited = await waitForChildExit(this.child, this.shutdownTimeoutMs);
       if (!exited) {
-        this.child.kill('SIGTERM');
+        terminateChild(this.child, process.platform === 'win32');
         const afterTerm = await waitForChildExit(this.child, 1_500);
-        if (!afterTerm) this.child.kill('SIGKILL');
+        if (!afterTerm) {
+          terminateChild(this.child, true);
+          await waitForChildExit(this.child, 1_500);
+        }
       }
     }
-    if (this.ownsDataDir) {
-      try {
-        fs.rmSync(this.dataDir, { recursive: true, force: true });
-      } catch {
-        // safe: best-effort cleanup of ephemeral temp data directory
-      }
-    }
+    if (this.ownsDataDir) cleanupTempDir(this.dataDir);
   }
 }
 
@@ -173,7 +188,8 @@ export async function createRuntime(options: IRuntimeHostOptions = {}): Promise<
 
   const stderrLines: string[] = [];
   child.stderr?.on('data', (chunk: Buffer) => {
-    for (const line of chunk.toString('utf8').split('\n')) {
+    for (const rawLine of chunk.toString('utf8').split('\n')) {
+      const line = rawLine.replace(/\r$/, '');
       if (!line.trim()) continue;
       stderrLines.push(line);
       if (stderrLines.length > 40) stderrLines.shift();
@@ -201,14 +217,9 @@ export async function createRuntime(options: IRuntimeHostOptions = {}): Promise<
       shutdownTimeoutMs: options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS,
     });
   } catch (caught) {
-    child.kill('SIGKILL');
-    if (ownsDataDir) {
-      try {
-        fs.rmSync(dataDir, { recursive: true, force: true });
-      } catch {
-        // safe: best-effort cleanup after failed startup
-      }
-    }
+    terminateChild(child, true);
+    await waitForChildExit(child, 1_000);
+    if (ownsDataDir) cleanupTempDir(dataDir);
     const err = Errors.toError(caught);
     if (err instanceof RuntimeHostError) throw err;
     throw new RuntimeHostError('STARTUP_FAILED', err.message, { parentError: err });

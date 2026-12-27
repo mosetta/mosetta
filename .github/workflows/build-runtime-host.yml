@@ -3,7 +3,7 @@ name: Build and verify mosetta-rt native binaries
 on:
   pull_request:
     paths:
-      - 'packages/runtime-host/native/**'
+      - 'packages/runtime-host/**'
       - '.github/workflows/build-runtime-host.yml'
   workflow_dispatch:
   workflow_call:
@@ -106,6 +106,84 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: mosetta-rt-${{ matrix.platform }}
+          path: ${{ runner.temp }}/rt-dist/
+          retention-days: 14
+          if-no-files-found: error
+
+  native-windows:
+    name: Build mosetta-rt (win32-x64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-tests
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            packages/runtime-host/native/target/
+          key: mosetta-rt-v1-win32-x64-${{ hashFiles('packages/runtime-host/native/Cargo.lock') }}
+          restore-keys: |
+            mosetta-rt-v1-win32-x64-
+
+      - name: Verify V8 isolation (no-default-features tests and dependency tree)
+        shell: bash
+        working-directory: packages/runtime-host/native
+        run: |
+          cargo test --workspace --no-default-features
+          if cargo tree --workspace --no-default-features | grep -E '(^| )v8 v'; then
+            echo '::error::Unexpected v8 dependency found outside mosetta-engine-v8'
+            exit 1
+          fi
+
+      - name: Run Clippy and workspace tests (x86_64-pc-windows-msvc)
+        shell: bash
+        working-directory: packages/runtime-host/native
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+          cargo test --workspace
+
+      - name: Build release mosetta-rt.exe binary
+        shell: bash
+        working-directory: packages/runtime-host/native
+        run: |
+          cargo build --release --bin mosetta-rt
+          mkdir -p "$RUNNER_TEMP/rt-dist/win32-x64"
+          cp target/release/mosetta-rt.exe "$RUNNER_TEMP/rt-dist/win32-x64/mosetta-rt.exe"
+          (
+            cd "$RUNNER_TEMP/rt-dist/win32-x64"
+            ls -lh mosetta-rt.exe
+            sha256sum mosetta-rt.exe > mosetta-rt.exe.sha256
+            cat mosetta-rt.exe.sha256
+            ./mosetta-rt.exe version
+            ./mosetta-rt.exe selftest
+            ./mosetta-rt.exe selftest --mock
+          )
+
+      - name: Verify live native E2E, mosetta dev --runtime native, and 18/18 adapter-parity on Windows
+        shell: bash
+        env:
+          MOSETTA_RT_BIN: ${{ github.workspace }}/packages/runtime-host/native/target/release/mosetta-rt.exe
+        run: |
+          pnpm exec vitest run packages/runtime-host/test/controlPlane.test.ts packages/runtime-host/test/nativePlatformE2E.test.ts
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mosetta-rt-win32-x64
           path: ${{ runner.temp }}/rt-dist/
           retention-days: 14
           if-no-files-found: error

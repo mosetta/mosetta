@@ -9,18 +9,22 @@ const SUPPORTED_PLATFORM_PACKAGES: Readonly<Record<string, string>> = {
   'darwin-arm64': '@mosetta/runtime-host-darwin-arm64',
   'linux-x64': '@mosetta/runtime-host-linux-x64',
   'linux-arm64': '@mosetta/runtime-host-linux-arm64',
+  'win32-x64': '@mosetta/runtime-host-win32-x64',
 };
 
 function defaultPackageRoot(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 }
 
-function defaultResolvePackage(specifier: string): string | null {
+function binaryNameForPlatform(platform: NodeJS.Platform): string {
+  return platform === 'win32' ? 'mosetta-rt.exe' : 'mosetta-rt';
+}
+
+function defaultResolvePackage(specifier: string, binName: string): string | null {
   try {
     const req = createRequire(import.meta.url);
     const pkgJsonPath = req.resolve(`${specifier}/package.json`);
     const pkgDir = path.dirname(pkgJsonPath);
-    const binName = process.platform === 'win32' ? 'mosetta-rt.exe' : 'mosetta-rt';
     const direct = path.join(pkgDir, 'bin', binName);
     if (fs.existsSync(direct)) return direct;
     const flat = path.join(pkgDir, binName);
@@ -55,7 +59,7 @@ function resolveOverride(
  * 1. Explicit `binaryPath` option
  * 2. `MOSETTA_RT_BIN` environment variable
  * 3. Local Cargo release / debug build under `packages/runtime-host/native/target/`
- * 4. Platform optionalDependencies package (`@mosetta/runtime-host-{darwin-arm64,linux-x64,linux-arm64}`)
+ * 4. Platform optionalDependencies package (`@mosetta/runtime-host-{darwin-arm64,linux-x64,linux-arm64,win32-x64}`)
  */
 export class RuntimeBinaryResolver {
   static resolve(options: IRuntimeBinaryResolveOptions = {}): IResolvedRuntimeBinary {
@@ -67,8 +71,8 @@ export class RuntimeBinaryResolver {
     const platform = options.platform ?? process.platform;
     const arch = options.arch ?? process.arch;
     const pkgRoot = options.packageRoot ?? defaultPackageRoot();
-    const resolvePkg = options.resolvePackage ?? defaultResolvePackage;
-    const binName = platform === 'win32' ? 'mosetta-rt.exe' : 'mosetta-rt';
+    const binName = binaryNameForPlatform(platform);
+    const resolvePkg = options.resolvePackage ?? ((spec: string) => defaultResolvePackage(spec, binName));
 
     const releaseBin = path.join(pkgRoot, 'native', 'target', 'release', binName);
     if (exists(releaseBin)) return { path: releaseBin, source: 'local-release' };

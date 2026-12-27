@@ -33,6 +33,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+#[cfg(unix)]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -1961,6 +1962,7 @@ async fn run_lab_bridge(_memory_mb: usize, _cpu_ms: u64, _wall_ms: u64) -> Resul
     Err(anyhow!("lab-bridge requires a Unix platform with fd 3"))
 }
 
+#[cfg(unix)]
 fn looks_like_esm(src: &str) -> bool {
     let trimmed = src.trim_start();
     trimmed.starts_with("export ")
@@ -1969,6 +1971,7 @@ fn looks_like_esm(src: &str) -> bool {
         || src.contains("\nexport {")
 }
 
+#[cfg(unix)]
 async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<Vec<u8>> {
     let mut len_buf = [0u8; 4];
     r.read_exact(&mut len_buf).await?;
@@ -1981,6 +1984,7 @@ async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
+#[cfg(unix)]
 async fn write_tagged_frame<W: AsyncWriteExt + Unpin>(
     w: &mut W,
     tag: u8,

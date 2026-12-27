@@ -244,7 +244,7 @@ impl ObjectIndex {
         let pending_path = self.root.join(staged);
         let final_path = self.object_path(&row.bucket, &row.key, true)?;
         if pending_path.exists() {
-            fs::rename(&pending_path, &final_path)?;
+            mosetta_sql::wal::replace_file_atomic(&pending_path, &final_path)?;
         }
         if !final_path.exists() {
             return Err(StorageError::UnsafePath("missing staged object".into()));

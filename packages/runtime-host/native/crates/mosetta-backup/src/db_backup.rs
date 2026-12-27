@@ -6,7 +6,7 @@ use crate::error::BackupError;
 use crate::manifest::{DatabaseEntry, WalSegmentEntry};
 use crate::s3_client::{BackupStore, download_stream_to_file, upload_file_streaming};
 use mosetta_sql::wal::{
-    WalFrameBatch, apply_wal_batch_to_replica_file, remove_sidecar_files,
+    WalFrameBatch, apply_wal_batch_to_replica_file, remove_sidecar_files, replace_file_atomic,
 };
 use mosetta_sql::{SqlEngine, validate_namespace};
 use rusqlite::{Connection, OpenFlags};
@@ -646,7 +646,7 @@ pub async fn restore_single_database(
 
     let restored_size = fs::metadata(&part_path)?.len();
     remove_sidecar_files(&final_path);
-    fs::rename(&part_path, &final_path)?;
+    replace_file_atomic(&part_path, &final_path)?;
     sync_dir_best_effort(target_sql_dir);
 
     Ok((applied_segments, applied_batches, restored_size))

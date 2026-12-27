@@ -63,7 +63,7 @@ function normalizeEntries(files: TDevFileMap): readonly [string, Uint8Array][] {
     ? [...(files as ReadonlyMap<string, string | Uint8Array>).entries()]
     : Object.entries(files as Readonly<Record<string, string | Uint8Array>>);
   return entries.map(([rawKey, val]) => {
-    const key = rawKey.replace(/^\/+/, '');
+    const key = rawKey.replaceAll('\\', '/').replace(/^\/+/, '');
     const bytes = typeof val === 'string' ? encoder.encode(val) : val;
     return [key, bytes];
   });
