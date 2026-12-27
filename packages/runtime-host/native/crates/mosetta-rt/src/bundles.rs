@@ -1,0 +1,450 @@
+//! Startup platform bundle auto-loading, environment secret seeding, and dynamic
+//! `FactoryGate` (`IWorkerLoader`) isolate execution for standalone `mosetta-rt serve`.
+//!
+//! Strictly zero direct `v8` imports (operates exclusively through `Orchestrator` and `HostOps`).
+
+use anyhow::{Context, Result, anyhow};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
+use dashmap::DashMap;
+use mosetta_host_api::{
+    DynamicModuleInput, EngineError, ExecutionLimits, GrantSpec, HostOpResponse, HttpResponseData,
+    ModuleEntry, ModuleGraph,
+};
+use mosetta_host_ops::{EvalDynamicCall, RealHostOps};
+use mosetta_ingress::{DeployModuleEntryInput, DeployModuleRequest, DynamicModuleResolver};
+use mosetta_orchestrator::{OrchestratedInvocation, Orchestrator, TenantKey};
+use mosetta_storage::{ObjectStore, ReadOptions};
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+const MAX_DYNAMIC_GRAPH_CACHE: usize = 512;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BundleManifest {
+    workers: Vec<BundleManifestEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BundleManifestEntry {
+    tenant_key: String,
+    entry: String,
+    modules: BTreeMap<String, String>,
+    #[serde(default)]
+    bindings: Option<Vec<String>>,
+    #[serde(default)]
+    db_namespace: Option<String>,
+    #[serde(default)]
+    default_bucket: Option<String>,
+}
+
+fn default_bindings_for_tenant(tenant_key: &str) -> Vec<String> {
+    if tenant_key == "sys:platform" || tenant_key == "sys:api" || tenant_key == "prj:*:main" {
+        vec![
+            "DATABASE".into(),
+            "STORE".into(),
+            "SECRETS".into(),
+            "INVOKE".into(),
+            "LOADER".into(),
+        ]
+    } else {
+        vec![
+            "DATABASE".into(),
+            "STORE".into(),
+            "SECRETS".into(),
+            "INVOKE".into(),
+        ]
+    }
+}
+
+/// Load platform bundles from `bundles_dir` (either `manifest.json` or convention files
+/// `{platform,api,auth,idp,site}.mjs`) and optionally from the `code` bucket into
+/// `DynamicModuleResolver` before listeners start accepting traffic.
+pub async fn load_startup_bundles(
+    bundles_dir: Option<&Path>,
+    resolver: &DynamicModuleResolver,
+    storage: &ObjectStore,
+    code_bucket: &str,
+    load_from_code: bool,
+    dev_idp_enabled: bool,
+) -> Result<usize> {
+    let mut loaded = 0usize;
+
+    if let Some(dir) = bundles_dir
+        && dir.is_dir()
+    {
+        let manifest_path = dir.join("manifest.json");
+        if manifest_path.is_file() {
+            let raw = std::fs::read_to_string(&manifest_path)
+                .with_context(|| format!("read bundle manifest {}", manifest_path.display()))?;
+            let manifest: BundleManifest = serde_json::from_str(&raw)
+                .with_context(|| format!("parse bundle manifest {}", manifest_path.display()))?;
+            for entry in manifest.workers {
+                if entry.tenant_key == "sys:idp" && !dev_idp_enabled {
+                    continue;
+                }
+                let mut modules = BTreeMap::new();
+                for (spec, rel_path) in entry.modules {
+                    let full_path = dir.join(&rel_path);
+                    let src = std::fs::read_to_string(&full_path).with_context(|| {
+                        format!(
+                            "read bundle module '{}' ({}) for {}",
+                            spec,
+                            full_path.display(),
+                            entry.tenant_key
+                        )
+                    })?;
+                    modules.insert(spec, DeployModuleEntryInput::Source(src));
+                }
+                let bindings = entry
+                    .bindings
+                    .or_else(|| Some(default_bindings_for_tenant(&entry.tenant_key)));
+                resolver
+                    .deploy(DeployModuleRequest {
+                        tenant_key: entry.tenant_key.clone(),
+                        entry: entry.entry,
+                        version: Some(1),
+                        modules,
+                        bindings,
+                        db_namespace: entry.db_namespace,
+                        default_bucket: entry.default_bucket,
+                        limits: None,
+                    })
+                    .map_err(|e| anyhow!("failed deploying startup bundle {}: {e}", entry.tenant_key))?;
+                loaded += 1;
+            }
+        } else {
+            let conventions: &[(&str, &str, &str)] = &[
+                ("platform.mjs", "sys:platform", "platform.mjs"),
+                ("api.mjs", "sys:api", "api.mjs"),
+                ("auth.mjs", "sys:auth", "auth.mjs"),
+                ("idp.mjs", "sys:idp", "idp.mjs"),
+                ("site.mjs", "prj:*:main", "site.mjs"),
+            ];
+            for (file_name, tenant_key, entry_spec) in conventions {
+                if *tenant_key == "sys:idp" && !dev_idp_enabled {
+                    continue;
+                }
+                let full_path = dir.join(file_name);
+                if !full_path.is_file() {
+                    continue;
+                }
+                let src = std::fs::read_to_string(&full_path)
+                    .with_context(|| format!("read startup bundle {}", full_path.display()))?;
+                let mut modules = BTreeMap::new();
+                modules.insert((*entry_spec).to_string(), DeployModuleEntryInput::Source(src));
+                resolver
+                    .deploy(DeployModuleRequest {
+                        tenant_key: (*tenant_key).to_string(),
+                        entry: (*entry_spec).to_string(),
+                        version: Some(1),
+                        modules,
+                        bindings: Some(default_bindings_for_tenant(tenant_key)),
+                        db_namespace: None,
+                        default_bucket: None,
+                        limits: None,
+                    })
+                    .map_err(|e| anyhow!("failed deploying startup bundle {tenant_key}: {e}"))?;
+                loaded += 1;
+            }
+        }
+    }
+
+    if load_from_code {
+        let code_roles: &[(&str, &str, &str)] = &[
+            ("projects/platform/rt-bundles/platform.mjs", "sys:platform", "platform.mjs"),
+            ("projects/platform/rt-bundles/api.mjs", "sys:api", "api.mjs"),
+            ("projects/platform/rt-bundles/auth.mjs", "sys:auth", "auth.mjs"),
+            ("projects/platform/rt-bundles/site.mjs", "prj:*:main", "site.mjs"),
+        ];
+        for (key, tenant_key, entry_spec) in code_roles {
+            if resolver.resolve_by_worker_name(tenant_key).is_some() {
+                continue;
+            }
+            if let Ok(stream) = storage
+                .get_stream(code_bucket, key, ReadOptions::default())
+                .await
+                && let Ok(bytes) = stream.collect_bytes().await
+                && let Ok(src) = String::from_utf8(bytes)
+            {
+                let mut modules = BTreeMap::new();
+                modules.insert((*entry_spec).to_string(), DeployModuleEntryInput::Source(src));
+                resolver
+                    .deploy(DeployModuleRequest {
+                        tenant_key: (*tenant_key).to_string(),
+                        entry: (*entry_spec).to_string(),
+                        version: Some(1),
+                        modules,
+                        bindings: Some(default_bindings_for_tenant(tenant_key)),
+                        db_namespace: None,
+                        default_bucket: None,
+                        limits: None,
+                    })
+                    .map_err(|e| anyhow!("failed deploying code-bucket bundle {tenant_key}: {e}"))?;
+                loaded += 1;
+            }
+        }
+    }
+
+    Ok(loaded)
+}
+
+fn env_var(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Seed system role secrets (`sys:platform`, `sys:auth`, `sys:api`, `sys:idp`) from process
+/// environment variables so standalone `mosetta-rt serve` runs real production bundles with
+/// zero external bootstrap process. Never logs secret values.
+#[allow(clippy::too_many_arguments)]
+pub fn seed_system_secrets_from_env(
+    host_ops: &RealHostOps,
+    platform_domain: &str,
+    projects_domain: &str,
+    code_bucket: &str,
+    code_private_bucket: &str,
+    cdn_bucket: &str,
+    projects_bucket: &str,
+) {
+    let scheme = env_var("PUBLIC_SCHEME")
+        .filter(|s| s == "http" || s == "https")
+        .unwrap_or_else(|| "https".to_string());
+    let auth_origin = env_var("IDENTITY_ISSUER")
+        .or_else(|| env_var("AUTH_ORIGIN"))
+        .unwrap_or_else(|| format!("{scheme}://auth.{platform_domain}"));
+    let api_origin = env_var("API_ORIGIN")
+        .unwrap_or_else(|| format!("{scheme}://api.{platform_domain}"));
+    let cabinet_origin = env_var("CABINET_ORIGIN")
+        .or_else(|| env_var("PLATFORM_ORIGIN"))
+        .unwrap_or_else(|| format!("{scheme}://platform.{platform_domain}"));
+    let code_origin = env_var("CODE_PUBLIC_ORIGIN")
+        .or_else(|| env_var("CODE_ORIGIN"))
+        .unwrap_or_else(|| format!("{scheme}://code.{platform_domain}"));
+    let cdn_origin = env_var("CDN_PUBLIC_ORIGIN")
+        .unwrap_or_else(|| format!("{scheme}://cdn.{platform_domain}"));
+    let s3_origin = env_var("S3_PUBLIC_ENDPOINT")
+        .or_else(|| env_var("S3_PUBLIC_ORIGIN"))
+        .unwrap_or_else(|| format!("{scheme}://s3.{platform_domain}"));
+    let internal_secret = env_var("IDENTITY_INTERNAL_SECRET")
+        .or_else(|| env_var("PLATFORM_INTERNAL_SECRET"));
+    let secrets_key = env_var("SECRETS_KEY").or_else(|| env_var("SECRETS_KEK"));
+
+    let roles = ["sys:platform", "sys:auth", "sys:api", "sys:idp"];
+    let set_all = |name: &str, value: &str| {
+        for role in roles {
+            host_ops.set_secret(role, name, value);
+        }
+    };
+
+    set_all("PUBLIC_SCHEME", &scheme);
+    set_all("PLATFORM_DOMAIN", platform_domain);
+    set_all("PROJECTS_DOMAIN", projects_domain);
+    set_all("IDENTITY_ISSUER", &auth_origin);
+    set_all("AUTH_ORIGIN", &auth_origin);
+    set_all("API_ORIGIN", &api_origin);
+    set_all("PLATFORM_ORIGIN", &cabinet_origin);
+    set_all("CABINET_ORIGIN", &cabinet_origin);
+    set_all("CODE_ORIGIN", &code_origin);
+    set_all("CODE_PUBLIC_ORIGIN", &code_origin);
+    set_all("CDN_PUBLIC_ORIGIN", &cdn_origin);
+    set_all("S3_PUBLIC_ORIGIN", &s3_origin);
+    set_all("S3_PUBLIC_ENDPOINT", &s3_origin);
+    set_all("S3_BUCKET_CODE", code_bucket);
+    set_all("S3_BUCKET_CODE_PRIVATE", code_private_bucket);
+    set_all("S3_BUCKET_CDN", cdn_bucket);
+    set_all("S3_BUCKET_PROJECTS", projects_bucket);
+
+    if let Some(ref v) = internal_secret {
+        set_all("IDENTITY_INTERNAL_SECRET", v);
+        set_all("PLATFORM_INTERNAL_SECRET", v);
+    }
+    if let Some(ref v) = secrets_key {
+        set_all("SECRETS_KEY", v);
+        set_all("SECRETS_KEK", v);
+    }
+
+    let passthrough_vars = [
+        "IDENTITY_AUDIENCE",
+        "IDENTITY_SIGNING_KEYS",
+        "IDENTITY_ACTIVE_KID",
+        "AUTHORIZATION_TTL_MS",
+        "INVITATION_TTL_SECONDS",
+        "OIDC_ISSUER",
+        "OIDC_CLIENT_ID",
+        "OIDC_CLIENT_SECRET",
+        "OIDC_CLIENT_AUTH",
+        "OIDC_IDENTITY_ADAPTER",
+        "OIDC_SIGN_IN_ALLOWLIST",
+        "WORKOS_API_KEY",
+        "LONG_SESSION_SUBJECTS",
+        "E2E_SIGN_IN_SECRET",
+        "E2E_SIGN_IN_ALLOWLIST",
+        "DEV_IDP_ENABLED",
+        "DEV_IDP_ORIGIN",
+        "DEV_IDP_PRIVATE_JWK",
+        "ALLOW_INSECURE_ENDPOINTS",
+        "ALLOWED_IPS",
+        "CABINET_PROJECT",
+        "CABINET_SITE",
+        "LANDING_SITE",
+        "EDIT_PAGES",
+        "PREVIEW_SIGNING_KEY",
+        "COOKIE_SIGNING_KEY",
+        "NEWCOMER_PROJECT_LIMIT",
+        "ROOT_SOURCE_MODE",
+        "ROOT_PROJECT_TEMPLATE",
+        "DEFAULT_SERVICES",
+        "PLATFORM_PROVIDERS",
+        "API_PROVIDERS",
+        "PUBLISH_TARGETS",
+        "S3_INTERNAL_ENDPOINT",
+        "S3_ACCESS_KEY_ID",
+        "S3_SECRET_ACCESS_KEY",
+        "S3_REGION",
+        "MOSETTA_OPERATOR_TOKEN",
+        "OPERATOR_PERMISSION",
+        "BUILDER_URL",
+        "MOSETTA_BUILDER_TOKEN",
+        "BUILDER_VERSION",
+        "NPM_REGISTRY",
+        "PALETTE_FRAMEWORK_VERSION",
+        "SOURCE_MAP_TOKEN",
+        "TELEMETRY_TOKEN_SECRET",
+        "TELEMETRY_INGEST_URL",
+        "TELEMETRY_INGEST_SECRET",
+        "GITHUB_APP_ID",
+        "GITHUB_APP_PRIVATE_KEY",
+        "SCREENSHOT_SERVICE_URL",
+        "SCREENSHOT_SERVICE_TOKEN",
+        "MOSETTA_NODE_ID",
+        "VPS_NODE_ID",
+    ];
+    for var_name in passthrough_vars {
+        if let Some(val) = env_var(var_name) {
+            set_all(var_name, &val);
+        }
+    }
+}
+
+/// Wire the native dynamic sub-isolate executor (`FactoryGate` `IWorkerLoader`) into `RealHostOps`,
+/// backed by a bounded content-addressed `ModuleGraph` cache and the shared `Orchestrator`.
+pub fn wire_eval_dynamic_handler(host_ops: &RealHostOps, orchestrator: Arc<Orchestrator>) {
+    let graph_cache: Arc<DashMap<String, Arc<ModuleGraph>>> = Arc::new(DashMap::new());
+    host_ops.set_eval_dynamic_handler(Arc::new(move |call: EvalDynamicCall| {
+        let orch = orchestrator.clone();
+        let cache = graph_cache.clone();
+        Box::pin(async move {
+            let worker_name = call.worker_name.trim().to_string();
+            if worker_name.is_empty() {
+                return Err(EngineError::HostOpError(
+                    "EvalDynamic requires non-empty workerName".into(),
+                ));
+            }
+
+            let graph = if let Some(raw_modules) = call.modules {
+                let mut modules = BTreeMap::new();
+                for (spec, input) in raw_modules {
+                    let entry = match input {
+                        DynamicModuleInput::Esm { source } => ModuleEntry::esm(source),
+                        DynamicModuleInput::Wasm { bytes_base64 } => {
+                            let bytes = BASE64_STD.decode(bytes_base64.as_bytes()).map_err(|e| {
+                                EngineError::HostOpError(format!(
+                                    "invalid base64 wasm module '{spec}': {e}"
+                                ))
+                            })?;
+                            ModuleEntry::wasm(bytes)
+                        }
+                    };
+                    modules.insert(spec, entry);
+                }
+                if modules.is_empty() {
+                    return Err(EngineError::HostOpError(
+                        "EvalDynamic modules map must not be empty".into(),
+                    ));
+                }
+                let mut g = ModuleGraph::multi_esm(worker_name.clone(), 1, call.entry, modules);
+                g.bindings = vec!["DATABASE".into(), "INVOKE".into()];
+                let arc = Arc::new(g);
+                if cache.len() >= MAX_DYNAMIC_GRAPH_CACHE
+                    && let Some(first_key) = cache.iter().next().map(|e| e.key().clone())
+                {
+                    cache.remove(&first_key);
+                }
+                cache.insert(worker_name.clone(), arc.clone());
+                arc
+            } else if let Some(cached) = cache.get(&worker_name) {
+                cached.value().clone()
+            } else {
+                return Ok(HostOpResponse::Json(json!({ "cacheMiss": true })));
+            };
+
+            let project_id = call
+                .project_id
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| derive_project_id_from_worker_name(&worker_name));
+            // Always route dynamic FactoryGate sub-isolates onto guest V8 worker lanes
+            // (non-`sys:` project_id) so nested `sys:platform` -> `EvalDynamic` calls can never
+            // contend for the parent system lane and deadlock.
+            let lane_project_id = if project_id.starts_with("sys:") {
+                format!("dyn:{}", project_id.trim_start_matches("sys:"))
+            } else {
+                project_id.clone()
+            };
+            let db_namespace = call
+                .db_namespace
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| format!("app_{project_id}"));
+
+            let tenant = TenantKey::project(lane_project_id.clone(), worker_name.clone(), graph.version);
+
+            let limits = ExecutionLimits::default();
+            let grant_spec = GrantSpec {
+                invocation_id: String::new(),
+                project_id: lane_project_id,
+                db_namespace,
+                default_bucket: "code".to_string(),
+                max_subrequests: limits.max_subrequests,
+                allow_outbound_fetch: call.allow_outbound_fetch,
+                allowed_bindings: graph.bindings.clone(),
+            };
+
+            let inv = OrchestratedInvocation::new(tenant, graph, call.request)
+                .with_grant_spec(grant_spec)
+                .with_limits(limits)
+                .with_static_env_json(call.static_env_json)
+                .with_props_json(call.props_json);
+
+            let out = orch
+                .invoke(inv)
+                .await
+                .map_err(|e| EngineError::HostOpError(e.to_string()))?;
+            let (head, body, _stats) = out.into_buffered().await?;
+            Ok(HostOpResponse::Http(HttpResponseData {
+                status: head.status,
+                headers: head.headers,
+                body,
+            }))
+        })
+    }));
+}
+
+fn derive_project_id_from_worker_name(worker_name: &str) -> String {
+    if let Some(rest) = worker_name.strip_prefix("prj:")
+        && let Some(pid) = rest.split(':').next()
+        && !pid.is_empty()
+    {
+        return pid.to_string();
+    }
+    if worker_name.starts_with("sys:") {
+        return "sys:action".to_string();
+    }
+    "dynamic".to_string()
+}

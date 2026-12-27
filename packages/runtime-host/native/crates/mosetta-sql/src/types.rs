@@ -69,7 +69,9 @@ pub enum NamespaceKind {
     Registry,
     /// Isolated per-project database (`app_<projectId>.sqlite`).
     App(String),
-    /// Per-palette database under ADR-0095 (`pal_<hash>.sqlite`).
+    /// Isolated per-project internal service/outbox database (`internal_<projectId>.sqlite`).
+    Internal(String),
+    /// Per-palette database under ADR-0095 (`pal_<hash>.sqlite` or `app_palette-<hash>.sqlite`).
     Palette(String),
     /// Generic validated namespace (`<name>.sqlite`).
     Custom(String),
@@ -77,15 +79,19 @@ pub enum NamespaceKind {
 
 impl NamespaceKind {
     pub fn classify(namespace: &str) -> Result<Self, crate::SqlError> {
-        validate_namespace(namespace)?;
-        if namespace == "registry" {
+        let canonical = normalize_namespace(namespace)?;
+        if canonical == "registry" {
             Ok(Self::Registry)
-        } else if let Some(project) = namespace.strip_prefix("app_") {
+        } else if let Some(hash) = canonical.strip_prefix("app_palette-") {
+            Ok(Self::Palette(hash.to_string()))
+        } else if let Some(project) = canonical.strip_prefix("app_") {
             Ok(Self::App(project.to_string()))
-        } else if let Some(hash) = namespace.strip_prefix("pal_") {
+        } else if let Some(project) = canonical.strip_prefix("internal_") {
+            Ok(Self::Internal(project.to_string()))
+        } else if let Some(hash) = canonical.strip_prefix("pal_") {
             Ok(Self::Palette(hash.to_string()))
         } else {
-            Ok(Self::Custom(namespace.to_string()))
+            Ok(Self::Custom(canonical))
         }
     }
 
@@ -99,6 +105,40 @@ impl NamespaceKind {
             _ => QueryPriority::Normal,
         }
     }
+}
+
+/// Normalize legacy `sqld` namespace names into `mosetta-sql`'s canonical flat `.sqlite` stem:
+/// - `default` -> `registry`
+/// - `app-<id>` (including `app-palette-<hash>`) -> `app_<id>`
+/// - `internal-<id>` -> `internal_<id>`
+/// - `pal-<hash>` -> `pal_<hash>`
+///
+/// Guarantees a single deterministic file and cache key across legacy `sqld` layouts and native
+/// `mosetta-rt` callers without altering interior hyphens (e.g. UUIDs).
+pub fn normalize_namespace(namespace: &str) -> Result<String, crate::SqlError> {
+    validate_namespace(namespace)?;
+    if namespace == "default" || namespace == "registry" {
+        return Ok("registry".to_string());
+    }
+    if let Some(rest) = namespace.strip_prefix("app-") {
+        if rest.is_empty() {
+            return Err(crate::SqlError::InvalidNamespace(namespace.to_string()));
+        }
+        return Ok(format!("app_{rest}"));
+    }
+    if let Some(rest) = namespace.strip_prefix("internal-") {
+        if rest.is_empty() {
+            return Err(crate::SqlError::InvalidNamespace(namespace.to_string()));
+        }
+        return Ok(format!("internal_{rest}"));
+    }
+    if let Some(rest) = namespace.strip_prefix("pal-") {
+        if rest.is_empty() {
+            return Err(crate::SqlError::InvalidNamespace(namespace.to_string()));
+        }
+        return Ok(format!("pal_{rest}"));
+    }
+    Ok(namespace.to_string())
 }
 
 /// Strict validation of database namespace identifiers to prevent path traversal.
@@ -145,6 +185,9 @@ pub struct SqlEngineConfig {
     pub enable_wal_capture: bool,
     /// Number of recent committed WAL batches retained in memory for fast replica catch-up.
     pub wal_history_limit: usize,
+    /// Safe post-capture `PRAGMA wal_checkpoint(PASSIVE)` threshold (bytes) when WAL capture is
+    /// enabled (`0` disables automatic passive checkpointing). Prevents unbounded `-wal` growth.
+    pub wal_checkpoint_threshold_bytes: u64,
     /// Anti-starvation aging configuration for `P0 > P1 > P2` SQL reader and writer queues.
     pub aging: AgingConfig,
 }
@@ -163,6 +206,7 @@ impl SqlEngineConfig {
             busy_timeout: Duration::from_secs(5),
             enable_wal_capture: false,
             wal_history_limit: 2048,
+            wal_checkpoint_threshold_bytes: 16 * 1024 * 1024,
             aging: AgingConfig::default(),
         }
     }
@@ -189,6 +233,11 @@ impl SqlEngineConfig {
 
     pub fn with_wal_capture(mut self, enabled: bool) -> Self {
         self.enable_wal_capture = enabled;
+        self
+    }
+
+    pub fn with_wal_checkpoint_threshold_bytes(mut self, threshold_bytes: u64) -> Self {
+        self.wal_checkpoint_threshold_bytes = threshold_bytes;
         self
     }
 

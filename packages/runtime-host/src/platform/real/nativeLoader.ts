@@ -1,0 +1,155 @@
+import type { IWorkerCode, IWorkerLoader, IWorkerStub } from '@mosetta/server/types';
+import { encodeBase64Bytes } from '../sqlAdapter';
+import type { INativeDynamicModuleInput, INativeLoaderBinding } from './nativeTypes';
+
+export interface ICapDescriptor {
+  readonly __mosettaCap: 'database' | 'store' | 'secrets' | 'fetcher' | 'telemetry';
+  readonly target?: string;
+  readonly project?: string;
+  readonly grant?: unknown;
+  readonly props?: unknown;
+  readonly service?: string;
+}
+
+const CAP_DESCRIPTORS = new WeakMap<object, ICapDescriptor>();
+
+/** Associates a serializable cross-isolate capability descriptor with an in-host capability object. */
+export function registerCapDescriptor<T extends object>(target: T, descriptor: ICapDescriptor): T {
+  CAP_DESCRIPTORS.set(target, descriptor);
+  return target;
+}
+
+/** Reads the cross-isolate capability descriptor for an object, if registered. */
+export function getCapDescriptor(value: unknown): ICapDescriptor | null {
+  if (!value || typeof value !== 'object') return null;
+  return CAP_DESCRIPTORS.get(value) ?? null;
+}
+
+interface ISerializedProps {
+  readonly propsJson: string | null;
+  readonly projectId: string | null;
+  readonly dbNamespace: string | null;
+}
+
+function serializeBindings(rawBindings: unknown): {
+  readonly serialized: Record<string, unknown>;
+  readonly projectId: string | null;
+  readonly dbNamespace: string | null;
+} {
+  const serialized: Record<string, unknown> = {};
+  let projectId: string | null = null;
+  let dbNamespace: string | null = null;
+  if (!rawBindings || typeof rawBindings !== 'object' || Array.isArray(rawBindings)) {
+    return { serialized, projectId, dbNamespace };
+  }
+  for (const [key, value] of Object.entries(rawBindings as Record<string, unknown>)) {
+    if (value === undefined) continue;
+    const cap = getCapDescriptor(value);
+    if (cap) {
+      if (cap.__mosettaCap === 'database' && cap.project) {
+        projectId = cap.project;
+        dbNamespace = `app_${cap.project}`;
+      }
+      serialized[key] = cap;
+    } else if (typeof value !== 'function') {
+      serialized[key] = value;
+    }
+  }
+  return { serialized, projectId, dbNamespace };
+}
+
+function serializeProps(props: Record<string, unknown> | undefined): ISerializedProps {
+  if (!props || typeof props !== 'object') {
+    return { propsJson: null, projectId: null, dbNamespace: null };
+  }
+  const { serialized, projectId, dbNamespace } = serializeBindings(props.bindings);
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(props)) {
+    if (key === 'bindings' || typeof value === 'function' || value === undefined) continue;
+    out[key] = value;
+  }
+  out.bindings = serialized;
+  return { propsJson: JSON.stringify(out), projectId, dbNamespace };
+}
+
+function serializeModules(code: IWorkerCode): Record<string, INativeDynamicModuleInput> {
+  const out: Record<string, INativeDynamicModuleInput> = {};
+  for (const [name, mod] of Object.entries(code.modules)) {
+    if (typeof mod === 'string') {
+      out[name] = { kind: 'esm', source: mod };
+    } else {
+      out[name] = { kind: 'wasm', bytes_base64: encodeBase64Bytes(new Uint8Array(mod.wasm)) };
+    }
+  }
+  return out;
+}
+
+/**
+ * Portable `IWorkerLoader` backed by `mosetta-rt`'s native `env.LOADER.eval(...)` host op.
+ * Uses a warm cache-hit fast path (`modules: null`) and materializes modules only on cache miss.
+ */
+export class NativeWorkerLoader implements IWorkerLoader {
+  private readonly loader: INativeLoaderBinding;
+
+  private readonly knownStaticMeta = new Map<string, {
+    readonly entry: string;
+    readonly staticEnvJson: string;
+    readonly allowOutboundFetch: boolean;
+  }>();
+
+  constructor(loader: INativeLoaderBinding) {
+    this.loader = loader;
+  }
+
+  get(name: string, factory: () => IWorkerCode | Promise<IWorkerCode>): IWorkerStub {
+    return {
+      getEntrypoint: (_entrypoint?: string, options?: { readonly props: Record<string, unknown> }) => ({
+        fetch: async (request: Request): Promise<Response> => {
+          const { propsJson, projectId, dbNamespace } = serializeProps(options?.props);
+          const cached = this.knownStaticMeta.get(name);
+          const hasBody = request.method !== 'GET' && request.method !== 'HEAD' && request.body !== null;
+          const backupReq = cached && hasBody ? request.clone() : null;
+
+          if (cached) {
+            const warmResult = await this.loader.eval(
+              {
+                workerName: name,
+                entry: cached.entry,
+                modules: null,
+                staticEnvJson: cached.staticEnvJson,
+                propsJson,
+                projectId,
+                dbNamespace,
+                allowOutboundFetch: cached.allowOutboundFetch,
+              },
+              request,
+            );
+            if (warmResult instanceof Response) return warmResult;
+          }
+
+          const code = await factory();
+          const entry = code.mainModule || 'index.js';
+          const staticEnvJson = JSON.stringify(code.env ?? {});
+          const allowOutboundFetch = Boolean(code.globalOutbound);
+          this.knownStaticMeta.set(name, { entry, staticEnvJson, allowOutboundFetch });
+
+          const coldResult = await this.loader.eval(
+            {
+              workerName: name,
+              entry,
+              modules: serializeModules(code),
+              staticEnvJson,
+              propsJson,
+              projectId,
+              dbNamespace,
+              allowOutboundFetch,
+            },
+            backupReq ?? request,
+          );
+          if (coldResult instanceof Response) return coldResult;
+          return new Response('Native dynamic isolate loader returned unexpected cache miss', { status: 502 });
+        },
+      }),
+    };
+  }
+}

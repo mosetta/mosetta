@@ -24,7 +24,13 @@
     "@mosetta/core": "workspace:*",
     "@mosetta/host-platform": "workspace:*",
     "@mosetta/identity": "workspace:*",
+    "@mosetta/mcp": "workspace:*",
+    "@mosetta/media": "workspace:*",
+    "@mosetta/router": "workspace:*",
+    "@mosetta/s3-media": "workspace:*",
     "@mosetta/server": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
+    "@mosetta/services": "workspace:*",
     "@mosetta/stores": "workspace:*",
     "@mosetta/telemetry-core": "workspace:*",
     "@mosetta/tenancy": "workspace:*"

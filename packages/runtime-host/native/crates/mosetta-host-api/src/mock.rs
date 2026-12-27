@@ -86,16 +86,24 @@ impl HostOps for MockHostOps {
         Box::pin(async move {
             grant.check_active()?;
             match op {
-                HostOpRequest::DbQuery { sql, params } => {
+                HostOpRequest::DbQuery {
+                    sql,
+                    params,
+                    namespace,
+                } => {
                     grant.check_binding("DATABASE")?;
+                    let db_ns = namespace
+                        .as_deref()
+                        .filter(|_| grant.spec().project_id.starts_with("sys:"))
+                        .unwrap_or(&grant.spec().db_namespace);
                     self.sql_queries.lock().push((
-                        grant.spec().db_namespace.clone(),
+                        db_ns.to_string(),
                         sql.clone(),
                         params.clone(),
                     ));
                     let handler = self.sql_handler.lock().clone();
                     if let Some(h) = handler {
-                        let value = h(&grant.spec().db_namespace, &sql, &params)?;
+                        let value = h(db_ns, &sql, &params)?;
                         Ok(HostOpResponse::Json(value))
                     } else {
                         Ok(HostOpResponse::Json(json!({
@@ -108,18 +116,25 @@ impl HostOps for MockHostOps {
                         })))
                     }
                 }
-                HostOpRequest::DbBatch { statements } => {
+                HostOpRequest::DbBatch {
+                    statements,
+                    namespace,
+                } => {
                     grant.check_binding("DATABASE")?;
+                    let db_ns = namespace
+                        .as_deref()
+                        .filter(|_| grant.spec().project_id.starts_with("sys:"))
+                        .unwrap_or(&grant.spec().db_namespace);
                     let handler = self.sql_handler.lock().clone();
                     let mut results = Vec::with_capacity(statements.len());
                     for stmt in statements {
                         self.sql_queries.lock().push((
-                            grant.spec().db_namespace.clone(),
+                            db_ns.to_string(),
                             stmt.sql.clone(),
                             stmt.params.clone(),
                         ));
                         let value = if let Some(h) = &handler {
-                            h(&grant.spec().db_namespace, &stmt.sql, &stmt.params)?
+                            h(db_ns, &stmt.sql, &stmt.params)?
                         } else {
                             json!({
                                 "columns": [],
@@ -134,7 +149,7 @@ impl HostOps for MockHostOps {
                     }
                     Ok(HostOpResponse::Json(JsonValue::Array(results)))
                 }
-                HostOpRequest::DbMigrate { migrations } => {
+                HostOpRequest::DbMigrate { migrations, .. } => {
                     grant.check_binding("DATABASE")?;
                     let applied: Vec<JsonValue> = migrations
                         .into_iter()
@@ -240,6 +255,12 @@ impl HostOps for MockHostOps {
                             "no invoke handler registered for {target_worker}@{target_version}"
                         ))),
                     }
+                }
+                HostOpRequest::EvalDynamic { .. } => {
+                    grant.check_binding("LOADER")?;
+                    Err(EngineError::HostOpError(
+                        "EvalDynamic not supported on MockHostOps".into(),
+                    ))
                 }
                 HostOpRequest::Fetch { request, .. } => {
                     grant.consume_subrequest()?;

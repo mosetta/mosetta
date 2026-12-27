@@ -15,6 +15,7 @@ use crate::perimeter::{
 };
 use crate::rate_limit::{IngressRateLimiter, RateLimitDecision};
 use crate::registry::{HostRegistry, HostRoute, ProjectRecord, SystemRole};
+use crate::upstream::proxy_to_upstream;
 use bytes::Bytes;
 use http::header::{HeaderName, HeaderValue};
 use http::{HeaderMap, Method, Request, Response, StatusCode};
@@ -405,7 +406,7 @@ async fn accept_loop(
                     let resp = if is_internal {
                         handle_internal(st, req).await
                     } else {
-                        handle_public(st, req, peer_addr).await
+                        handle_public(st, req, peer_addr, false).await
                     };
                     Ok::<Response<IngressBody>, Infallible>(resp)
                 }
@@ -436,14 +437,16 @@ pub(crate) async fn handle_public_request(
     state: Arc<IngressState>,
     req: Request<Incoming>,
     peer_addr: SocketAddr,
+    is_tls: bool,
 ) -> Response<IngressBody> {
-    handle_public(state, req, peer_addr).await
+    handle_public(state, req, peer_addr, is_tls).await
 }
 
 async fn handle_public(
     state: Arc<IngressState>,
     req: Request<Incoming>,
     peer_addr: SocketAddr,
+    is_tls: bool,
 ) -> Response<IngressBody> {
     let path = req.uri().path().to_string();
 
@@ -472,6 +475,7 @@ async fn handle_public(
     let rate_bucket = match &route {
         HostRoute::CodeStatic | HostRoute::CdnStatic => "static",
         HostRoute::S3Api => "s3",
+        HostRoute::Upstream { .. } => "upstream",
         HostRoute::System(role) => role.as_str(),
         HostRoute::Project(_) => "site",
         HostRoute::Unknown => "unknown",
@@ -495,6 +499,17 @@ async fn handle_public(
             handle_static_host(&state, req, &state.config.cdn_bucket, CorsProfile::Cdn).await
         }
         HostRoute::S3Api => handle_s3_host(&state, req, &raw_host).await,
+        HostRoute::Upstream { target } => {
+            proxy_to_upstream(
+                &target,
+                req,
+                &raw_host,
+                &client_ip,
+                is_tls,
+                state.config.trust_proxy_headers,
+            )
+            .await
+        }
         HostRoute::System(role) => {
             let Some(resolved) = state.resolver.resolve_system(role) else {
                 return plain_response(StatusCode::NOT_FOUND, "System role not configured", true);

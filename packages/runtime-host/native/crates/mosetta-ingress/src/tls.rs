@@ -213,7 +213,7 @@ async fn tls_accept_loop(
             let service = service_fn(move |req: Request<Incoming>| {
                 let st = conn_state.clone();
                 async move {
-                    let resp = handle_public_request(st, req, peer_addr).await;
+                    let resp = handle_public_request(st, req, peer_addr, true).await;
                     Ok::<Response<IngressBody>, Infallible>(resp)
                 }
             });

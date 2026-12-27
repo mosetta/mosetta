@@ -192,6 +192,10 @@ pub struct InvocationRequest {
     pub limits: ExecutionLimits,
     pub cancel: CancellationToken,
     pub priority: Priority,
+    /// Optional JSON-serialized static `env` properties merged into `env` on dispatch.
+    pub static_env_json: Option<String>,
+    /// Optional JSON-serialized `ctx.props` object injected per invocation.
+    pub props_json: Option<String>,
 }
 
 impl InvocationRequest {
@@ -205,6 +209,8 @@ impl InvocationRequest {
             limits,
             cancel: CancellationToken::new(),
             priority: Priority::Normal,
+            static_env_json: None,
+            props_json: None,
         }
     }
 
@@ -225,6 +231,16 @@ impl InvocationRequest {
 
     pub fn with_priority(mut self, priority: Priority) -> Self {
         self.priority = priority;
+        self
+    }
+
+    pub fn with_static_env_json(mut self, json: Option<String>) -> Self {
+        self.static_env_json = json;
+        self
+    }
+
+    pub fn with_props_json(mut self, json: Option<String>) -> Self {
+        self.props_json = json;
         self
     }
 }

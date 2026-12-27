@@ -24,7 +24,7 @@ pub use priority::{
     PrioritySemaphoreClosed, QueuedItem,
 };
 pub use ssrf::{ValidatedUrl, is_blocked_host, is_blocked_ip, validate_outbound_url, validate_resolved_ips};
-pub use traits::{BoxFuture, EngineStats, HostOpRequest, HostOpResponse, HostOps, JsEngine};
+pub use traits::{BoxFuture, DynamicModuleInput, EngineStats, HostOpRequest, HostOpResponse, HostOps, JsEngine};
 pub use types::{
     BodyStream, HeaderPair, HttpRequest, HttpResponse, HttpResponseData, HttpResponseHead,
     InvocationRequest, InvocationResponse, InvocationStats, LogLevel, ResponseBody, ResponseFrame,

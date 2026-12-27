@@ -21,7 +21,7 @@ const JS_CRYPTO_RUNTIME: &str = include_str!("js/03_crypto_runtime.js");
 pub enum LoopCommand {
     ScheduleTimer { inv_id: u64, id: u64, delay_ms: u64, repeat: bool },
     CancelTimer { inv_id: u64, id: u64 },
-    StartHostOp { inv_id: u64, id: u64, op: HostOpRequest },
+    StartHostOp { inv_id: u64, id: u64, op: Box<HostOpRequest> },
     StreamHead { inv_id: u64, head: HttpResponseHead, is_stream: bool },
     StreamChunk { inv_id: u64, bytes: Vec<u8> },
     StreamEnd { inv_id: u64 },
@@ -478,6 +478,9 @@ fn cb_host_op_start(
         HostOpRequest::InvokeWorker { request, .. } => {
             request.body = body_bytes;
         }
+        HostOpRequest::EvalDynamic { request, .. } => {
+            request.body = body_bytes;
+        }
         HostOpRequest::StorePut { body, .. } => {
             *body = body_bytes;
         }
@@ -490,7 +493,7 @@ fn cb_host_op_start(
     {
         let _ = active
             .cmd_tx
-            .send(LoopCommand::StartHostOp { inv_id, id, op });
+            .send(LoopCommand::StartHostOp { inv_id, id, op: Box::new(op) });
     }
 }
 

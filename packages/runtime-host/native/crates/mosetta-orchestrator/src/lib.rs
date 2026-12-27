@@ -57,6 +57,8 @@ pub struct OrchestratedInvocation {
     pub limits: ExecutionLimits,
     pub cancel: CancellationToken,
     pub priority: Priority,
+    pub static_env_json: Option<String>,
+    pub props_json: Option<String>,
 }
 
 impl OrchestratedInvocation {
@@ -83,6 +85,8 @@ impl OrchestratedInvocation {
             limits,
             cancel: CancellationToken::new(),
             priority,
+            static_env_json: None,
+            props_json: None,
         }
     }
 
@@ -103,6 +107,16 @@ impl OrchestratedInvocation {
 
     pub fn with_priority(mut self, priority: Priority) -> Self {
         self.priority = priority;
+        self
+    }
+
+    pub fn with_static_env_json(mut self, json: Option<String>) -> Self {
+        self.static_env_json = json;
+        self
+    }
+
+    pub fn with_props_json(mut self, json: Option<String>) -> Self {
+        self.props_json = json;
         self
     }
 }
@@ -264,7 +278,9 @@ impl Orchestrator {
             .with_grant(grant.clone())
             .with_limits(inv.limits)
             .with_cancel(inv.cancel)
-            .with_priority(inv.priority);
+            .with_priority(inv.priority)
+            .with_static_env_json(inv.static_env_json)
+            .with_props_json(inv.props_json);
 
         // 4. Invoke underlying engine
         let resp: InvocationResponse = match self.engine.invoke(engine_req, self.host_ops.clone()).await {

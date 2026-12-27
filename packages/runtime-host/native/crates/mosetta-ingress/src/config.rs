@@ -3,6 +3,7 @@ use crate::cluster::ClusterBusConfig;
 use crate::edge_cache::EdgeCacheConfig;
 use crate::rate_limit::RateLimitConfig;
 use mosetta_storage::S3GatewayConfig;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// Full domain, bucket, security, caching, and cluster configuration for [`crate::IngressServer`].
@@ -56,6 +57,10 @@ pub struct IngressConfig {
     pub primary_headroom: f64,
     /// Optional Mosetta-aware cluster load balancer configuration (enabled when peers are configured).
     pub balancer: Option<BalancerConfig>,
+    /// Declarative external HTTP reverse-proxy upstream routes (`normalized_host -> base_url`),
+    /// e.g. `idp.mosetta.link -> http://pocket-id:1411`. Every configured host is automatically
+    /// allowlisted in `HostRegistry` / ACME TLS without needing Caddy.
+    pub upstream_routes: BTreeMap<String, String>,
 }
 
 impl Default for IngressConfig {
@@ -85,6 +90,7 @@ impl Default for IngressConfig {
             local_node_cap: None,
             primary_headroom: 0.8,
             balancer: None,
+            upstream_routes: BTreeMap::new(),
         }
     }
 }
@@ -158,10 +164,50 @@ impl IngressConfig {
             out.push(format!("cdn.{base}"));
             out.push(format!("sites.{base}"));
         }
+        for host in self.upstream_routes.keys() {
+            let norm = normalize_host(host);
+            if !norm.is_empty() {
+                out.push(norm);
+            }
+        }
         out.sort();
         out.dedup();
         out
     }
+}
+
+/// Parse comma-separated `host=http(s)://upstream` pairs (from `MOSETTA_UPSTREAM_ROUTES`).
+pub fn parse_upstream_routes(raw: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut routes = BTreeMap::new();
+    for entry in raw.split(',') {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((raw_host, raw_target)) = trimmed.split_once('=') else {
+            return Err(format!(
+                "invalid upstream route '{trimmed}': expected '<host>=<http(s)://target>'"
+            ));
+        };
+        let host = normalize_host(raw_host);
+        if host.is_empty() || host.contains('/') || host.contains(char::is_whitespace) {
+            return Err(format!("invalid upstream route host '{raw_host}'"));
+        }
+        let target = raw_target.trim().trim_end_matches('/');
+        let parsed = url::Url::parse(target)
+            .map_err(|e| format!("invalid upstream target URL '{target}' for host '{host}': {e}"))?;
+        if parsed.scheme() != "http" && parsed.scheme() != "https" {
+            return Err(format!(
+                "unsupported upstream target scheme '{}' for host '{host}' (expected http or https)",
+                parsed.scheme()
+            ));
+        }
+        if parsed.host_str().is_none() {
+            return Err(format!("upstream target URL '{target}' for host '{host}' has no host"));
+        }
+        routes.insert(host, target.to_string());
+    }
+    Ok(routes)
 }
 
 /// Normalize a Host header or domain name: strip port, trailing dot, whitespace, and lowercase.

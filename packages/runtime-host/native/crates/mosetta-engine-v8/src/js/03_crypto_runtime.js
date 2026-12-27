@@ -384,6 +384,7 @@
   // ---------------------------------------------------------------------------
   let _nextHostOpId = 1;
   const _pendingHostOps = new Map();
+  const INV_ID_CTX_KEY = Symbol('mosetta.invId');
 
   globalThis.__mosettaResolveHostOp = function (id, ok, payloadJson, payloadBytes) {
     const entry = _pendingHostOps.get(id);
@@ -406,13 +407,20 @@
     const id = _nextHostOpId++;
     const deferred = Promise.withResolvers();
     const cur = __nativeGetAsyncCtx();
+    const ctxInvId = cur instanceof Map ? cur.get(INV_ID_CTX_KEY) : undefined;
+    const effectiveInvId =
+      invId && _activeInvocations.has(invId)
+        ? invId
+        : typeof ctxInvId === 'number' && _activeInvocations.has(ctxInvId)
+          ? ctxInvId
+          : invId;
     _pendingHostOps.set(id, {
       resolve: deferred.resolve,
       reject: deferred.reject,
       ctx: cur instanceof Map ? new Map(cur) : undefined,
     });
     const bytes = bodyBytes ? toUint8View(bodyBytes) : new Uint8Array(0);
-    __nativeHostOpStart(invId, id, JSON.stringify(opObj), bytes);
+    __nativeHostOpStart(effectiveInvId, id, JSON.stringify(opObj), bytes);
     return deferred.promise;
   }
 
@@ -482,29 +490,34 @@
     const bindings = {};
 
     if (allowed.has('DATABASE')) {
-      bindings.DATABASE = {
+      const makeDbHandle = (ns) => ({
         async query(sql, params) {
           const { meta } = await callHostOp({
             op: 'db_query',
-            payload: { sql: String(sql), params: Array.isArray(params) ? params : [] },
+            payload: { sql: String(sql), params: Array.isArray(params) ? params : [], ...(ns ? { namespace: ns } : {}) },
           }, null, invId);
           return meta;
         },
         async batch(statements) {
           const { meta } = await callHostOp({
             op: 'db_batch',
-            payload: { statements: Array.isArray(statements) ? statements : [] },
+            payload: { statements: Array.isArray(statements) ? statements : [], ...(ns ? { namespace: ns } : {}) },
           }, null, invId);
           return meta;
         },
         async migrate(migrations) {
           const { meta } = await callHostOp({
             op: 'db_migrate',
-            payload: { migrations: Array.isArray(migrations) ? migrations : [] },
+            payload: { migrations: Array.isArray(migrations) ? migrations : [], ...(ns ? { namespace: ns } : {}) },
           }, null, invId);
           return meta;
         },
-      };
+      });
+      bindings.DATABASE = Object.assign(makeDbHandle(null), {
+        open(namespace) {
+          return makeDbHandle(String(namespace));
+        },
+      });
     }
 
     if (allowed.has('STORE')) {
@@ -607,7 +620,162 @@
       };
     }
 
+    if (allowed.has('LOADER')) {
+      bindings.LOADER = {
+        async eval(opts, input, init) {
+          const req = input instanceof Request && init === undefined ? input : new Request(input, init);
+          const body = req.method === 'GET' || req.method === 'HEAD' ? new Uint8Array(0) : await req.bytes();
+          const { meta, bytes } = await callHostOp(
+            {
+              op: 'eval_dynamic',
+              payload: {
+                worker_name: String(opts.workerName || ''),
+                entry: String(opts.entry || 'index.js'),
+                modules: opts.modules ?? null,
+                static_env_json: opts.staticEnvJson ?? null,
+                props_json: opts.propsJson ?? null,
+                project_id: opts.projectId ?? null,
+                db_namespace: opts.dbNamespace ?? null,
+                allow_outbound_fetch: Boolean(opts.allowOutboundFetch),
+                request: {
+                  method: req.method,
+                  url: req.url,
+                  headers: req.headers._toPairs(),
+                  body: [],
+                },
+              },
+            },
+            body,
+            invId,
+          );
+          if (meta && meta.cacheMiss === true) {
+            return { cacheMiss: true };
+          }
+          const bodyVal =
+            meta.status === 204 || meta.status === 205 || meta.status === 304 || req.method === 'HEAD'
+              ? null
+              : bytes && bytes.byteLength > 0
+                ? bytes
+                : '';
+          return new Response(bodyVal, { status: meta.status, headers: meta.headers });
+        },
+      };
+    }
+
     return bindings;
+  }
+
+  function hydrateCapabilityDescriptor(val, bindings) {
+    if (!val || typeof val !== 'object' || Array.isArray(val) || !val.__mosettaCap) {
+      return val;
+    }
+    const kind = val.__mosettaCap;
+    if (kind === 'database') {
+      const db = bindings.DATABASE;
+      const adaptQuery = (r) => ({
+        columns: Array.isArray(r?.columns) ? r.columns : [],
+        rows: Array.isArray(r?.rows) ? r.rows : [],
+        changes: Number(r?.changes ?? 0),
+        lastRowId: Number(r?.lastRowId ?? 0),
+        rowsRead: Array.isArray(r?.rows) ? r.rows.length : 0,
+        rowsWritten: Number(r?.changes ?? 0),
+      });
+      return {
+        async query(sql, params) {
+          return adaptQuery(await db.query(sql, params ?? []));
+        },
+        async batch(statements) {
+          const list = await db.batch(statements ?? []);
+          return (Array.isArray(list) ? list : []).map(adaptQuery);
+        },
+        async migrate(migrations) {
+          return db.migrate(migrations ?? []);
+        },
+      };
+    }
+    const targetWorker = val.target || 'sys:platform';
+    const invokeCap = async (subpath, payload) => {
+      if (!bindings.INVOKE) throw new Error('INVOKE binding unavailable for capability bridge');
+      const res = await bindings.INVOKE.fetch(`https://cap.internal/__mosetta_rt_cap__/${subpath}`, {
+        method: 'POST',
+        headers: {
+          'x-mosetta-target-worker': targetWorker,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        let msg = text;
+        try { msg = JSON.parse(text)?.error || msg; } catch {}
+        throw new Error(msg || `Capability ${subpath} failed (${res.status})`);
+      }
+      return text ? JSON.parse(text) : null;
+    };
+    if (kind === 'secrets') {
+      return {
+        async get(name) {
+          const out = await invokeCap('secrets', { props: val.props, name: String(name) });
+          return out ? out.value ?? null : null;
+        },
+      };
+    }
+    if (kind === 'telemetry') {
+      return {
+        async emit(event) {
+          await invokeCap('telemetry', { props: val.props, event });
+        },
+      };
+    }
+    if (kind === 'store') {
+      const callStoreHttp = (method, key, extraHeaders, body) => {
+        if (!bindings.INVOKE) throw new Error('INVOKE binding unavailable for store capability');
+        const headers = new Headers(extraHeaders || {});
+        headers.set('x-mosetta-target-worker', targetWorker);
+        headers.set('x-mosetta-cap-method', method);
+        headers.set('x-mosetta-cap-key', String(key));
+        headers.set('x-mosetta-cap-grant', JSON.stringify(val.grant ?? null));
+        const init = { method: 'POST', headers };
+        if (body !== undefined && body !== null) init.body = body;
+        return bindings.INVOKE.fetch('https://cap.internal/__mosetta_rt_cap__/store', init);
+      };
+      return {
+        get: (key) => callStoreHttp('get', key),
+        conditionalGet: (key, etag) =>
+          callStoreHttp('conditionalGet', key, etag ? { 'x-mosetta-cap-etag': String(etag) } : {}),
+        list: async (prefix) => {
+          const res = await callStoreHttp('list', prefix ?? '');
+          const text = await res.text();
+          if (!res.ok) throw new Error(text || `Store list failed (${res.status})`);
+          return text ? JSON.parse(text) : [];
+        },
+        put: (key, value, meta) => {
+          const extra = {};
+          if (meta && typeof meta === 'object') extra['x-mosetta-cap-meta'] = JSON.stringify(meta);
+          const body = typeof value === 'string' ? value : toUint8View(value);
+          return callStoreHttp('put', key, extra, body);
+        },
+        delete: (key) => callStoreHttp('delete', key),
+      };
+    }
+    if (kind === 'fetcher') {
+      return {
+        async fetch(input, init) {
+          if (!bindings.INVOKE) throw new Error('INVOKE binding unavailable for fetcher capability');
+          const req = input instanceof Request && init === undefined ? input : new Request(input, init);
+          const body = req.method === 'GET' || req.method === 'HEAD' ? new Uint8Array(0) : await req.bytes();
+          const headers = new Headers(req.headers);
+          headers.set('x-mosetta-target-worker', targetWorker);
+          headers.set('x-mosetta-cap-kind', String(val.service || 'fetcher'));
+          headers.set('x-mosetta-cap-props', JSON.stringify(val.props ?? null));
+          headers.set('x-mosetta-cap-orig-url', req.url);
+          const forwardInit = { method: req.method, headers };
+          if (body.byteLength > 0) forwardInit.body = body;
+          return bindings.INVOKE.fetch('https://cap.internal/__mosetta_rt_cap__/fetcher', forwardInit);
+        },
+      };
+    }
+    return val;
   }
 
   // ---------------------------------------------------------------------------
@@ -630,13 +798,17 @@
     }
   };
 
-  globalThis.__mosettaDispatch = async function (invId, reqMetaJson, bodyBytes, bindingNamesJson) {
+  globalThis.__mosettaDispatch = async function (invId, reqMetaJson, bodyBytes, bindingNamesJson, staticEnvJson, propsJson) {
     const reqMeta = JSON.parse(reqMetaJson);
     const bindingNames = JSON.parse(bindingNamesJson);
     const waitUntilPromises = [];
     const reqAbort = new AbortController();
     const invState = { reqAbort, streamReader: null };
     _activeInvocations.set(invId, invState);
+    const prevAsyncCtx = __nativeGetAsyncCtx();
+    const dispatchAsyncCtx = prevAsyncCtx instanceof Map ? new Map(prevAsyncCtx) : new Map();
+    dispatchAsyncCtx.set(INV_ID_CTX_KEY, invId);
+    __nativeSetAsyncCtx(dispatchAsyncCtx);
 
     const reqInit = {
       method: reqMeta.method,
@@ -653,9 +825,23 @@
     }
     const request = new Request(reqMeta.url, reqInit);
     const bindings = buildMosettaBindings(bindingNames, invId);
-    const env = Object.assign({}, bindings);
+    const staticEnv = staticEnvJson ? JSON.parse(staticEnvJson) : null;
+    const env = Object.assign({}, staticEnv && typeof staticEnv === 'object' ? staticEnv : null, bindings);
+    let props = { bindings };
+    if (propsJson) {
+      const parsedProps = JSON.parse(propsJson);
+      if (parsedProps && typeof parsedProps === 'object') {
+        const hydratedBindings = {};
+        if (parsedProps.bindings && typeof parsedProps.bindings === 'object') {
+          for (const [k, v] of Object.entries(parsedProps.bindings)) {
+            hydratedBindings[k] = hydrateCapabilityDescriptor(v, bindings);
+          }
+        }
+        props = Object.assign({}, parsedProps, { bindings: hydratedBindings });
+      }
+    }
     const ctx = {
-      props: { bindings },
+      props,
       waitUntil(promise) {
         waitUntilPromises.push(Promise.resolve(promise).catch(() => {}));
       },
@@ -782,6 +968,7 @@
       const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       __nativeInvocationDone(invId, false, msg);
     } finally {
+      __nativeSetAsyncCtx(prevAsyncCtx);
       _activeInvocations.delete(invId);
     }
   };

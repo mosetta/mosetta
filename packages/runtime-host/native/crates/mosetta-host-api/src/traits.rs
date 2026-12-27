@@ -3,9 +3,19 @@ use crate::{
     InvocationResponse, LogLevel, SqlMigration, SqlStatement,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+
+/// Dynamic module payload passed via [`HostOpRequest::EvalDynamic`] from a trusted system host
+/// (such as `FactoryGate` inside `sys:platform`) into the native isolate loader.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DynamicModuleInput {
+    Esm { source: String },
+    Wasm { bytes_base64: String },
+}
 
 /// Boxed `Send` future alias used across engine and host traits.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -21,12 +31,21 @@ pub enum HostOpRequest {
         sql: String,
         #[serde(default)]
         params: Vec<serde_json::Value>,
+        /// Optional explicit namespace override (strictly restricted to trusted `sys:*` grants).
+        #[serde(default)]
+        namespace: Option<String>,
     },
     DbBatch {
         statements: Vec<SqlStatement>,
+        /// Optional explicit namespace override (strictly restricted to trusted `sys:*` grants).
+        #[serde(default)]
+        namespace: Option<String>,
     },
     DbMigrate {
         migrations: Vec<SqlMigration>,
+        /// Optional explicit namespace override (strictly restricted to trusted `sys:*` grants).
+        #[serde(default)]
+        namespace: Option<String>,
     },
     StoreGet {
         bucket: Option<String>,
@@ -57,6 +76,26 @@ pub enum HostOpRequest {
     InvokeWorker {
         target_worker: String,
         target_version: u64,
+        request: HttpRequest,
+    },
+    /// Execute a dynamically composed multi-module isolate (used by `FactoryGate` `IWorkerLoader`).
+    /// Strictly restricted to trusted `sys:*` roles holding the `"LOADER"` binding.
+    EvalDynamic {
+        worker_name: String,
+        entry: String,
+        /// When `None`, executes from the host's warm dynamic module cache or returns `{ "cacheMiss": true }`.
+        #[serde(default)]
+        modules: Option<BTreeMap<String, DynamicModuleInput>>,
+        #[serde(default)]
+        static_env_json: Option<String>,
+        #[serde(default)]
+        props_json: Option<String>,
+        #[serde(default)]
+        project_id: Option<String>,
+        #[serde(default)]
+        db_namespace: Option<String>,
+        #[serde(default)]
+        allow_outbound_fetch: bool,
         request: HttpRequest,
     },
     Fetch {
