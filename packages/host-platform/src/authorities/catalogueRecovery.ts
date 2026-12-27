@@ -12,6 +12,7 @@ type TSide = 'public' | 'private';
 type TPlan = Readonly<Record<TSide, { readonly before: string | null; readonly body: string }>> & { readonly buildHash?: string };
 const SIDES = ['public', 'private'] as const;
 const hash = (value: string): Promise<string> => ProjectCataloguePolicy.hash(value);
+const normalizeEtag = (etag: string | null): string | null => (etag ? etag.replace(/^W\//, '') : null);
 
 function decode(text: string): TPlan {
   const plan = JSON.parse(text) as TPlan;
@@ -31,7 +32,7 @@ async function changedBrands(provider: IStoreConnector, side: TPlan[TSide], send
   const intended = parseStoreIndex(JSON.parse(side.body))!;
   const response = await store(provider, send).get(STORE_INDEX_KEY);
   if (response.status === 404 && side.before === null) return Object.keys(intended.palettes);
-  if (!response.ok || response.headers.get('etag') !== side.before) return null;
+  if (!response.ok || normalizeEtag(response.headers.get('etag')) !== normalizeEtag(side.before)) return null;
   const previous = parseStoreIndex(await response.json());
   if (!previous) return null;
   return [...new Set([...Object.keys(previous.palettes), ...Object.keys(intended.palettes)])]
@@ -60,7 +61,7 @@ async function observe(target: StoreCapabilityCore, desiredHash: string, previou
   if (res.status !== 200) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await res.arrayBuffer()));
   if (Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('') === desiredHash) return 'complete';
-  return previous !== null && res.headers.get('etag') === previous ? 'pending' : 'conflict';
+  return previous !== null && normalizeEtag(res.headers.get('etag')) === normalizeEtag(previous) ? 'pending' : 'conflict';
 }
 
 type TConfig = Pick<IRootCodeIoConfig, 'database' | 'target'>;
@@ -70,7 +71,9 @@ const complete = (row: TJournalRow): boolean => row.state === 'completed' && row
 const canSettleLedger = (row: TJournalRow): boolean => row.state === 'completed' || !row.digest;
 
 function catalogueResponse(id: string, state: string, status: number): Response {
-  const result = state === 'confirmed_index_pair' ? { state: 'completed', evidence: state } : { state };
+  const result = state === 'confirmed_index_pair' || state === 'expired_pre_catalogue'
+    ? { state: 'completed', evidence: state }
+    : { state };
   return Response.json({ catalogueOperationId: id, ...result }, { status, headers: { 'cache-control': 'private, no-store' } });
 }
 
@@ -122,8 +125,9 @@ async function repairIndexPair(stores: TStores, plan: TPlan, options: {
     if (observed[index] === 'complete') continue;
     await options.check();
     const item = plan[side];
+    const matchEtag = normalizeEtag(item.before);
     const result = await stores[side].put(STORE_INDEX_KEY, item.body, {
-      contentType: 'application/json', cacheControl: 'no-cache', ...(item.before === null ? { ifNoneMatch: '*' } : { ifMatch: item.before }),
+      contentType: 'application/json', cacheControl: 'no-cache', ...(matchEtag === null ? { ifNoneMatch: '*' } : { ifMatch: matchEtag }),
     });
     if (!result.ok && result.status !== 412) throw new IdentityError('IDENTITY_UNAVAILABLE');
   }
@@ -148,6 +152,21 @@ async function repairTraces(stores: TStores, outstanding: { trace_key: string; b
   return true;
 }
 
+async function reconcilePreCatalogueOperation(
+  id: string,
+  journal: SqlCatalogueRecovery,
+  authorize: () => Promise<void>,
+): Promise<Response> {
+  const pre = await journal.readPreCatalogueOperation(id);
+  if (!pre) return catalogueResponse(id, 'not_found', 404);
+  if (pre.state === 'completed') return catalogueResponse(id, 'completed', 200);
+  await authorize();
+  const outcome = await journal.settleExpiredPreCatalogueOperation(id);
+  if (outcome === 'completed') return catalogueResponse(id, 'expired_pre_catalogue', 200);
+  if (outcome === 'active') return catalogueResponse(id, 'operation_active', 409);
+  return catalogueResponse(id, 'not_found', 404);
+}
+
 /** Repeatable forward recovery: only a missing planned CAS is sent, and both store bodies are checked before SQL is unlocked. */
 export async function reconcileCatalogue(config: TConfig, id: string,
   options: { authorize: () => Promise<void>; send?: typeof fetch; verify?: (stores: TStores, buildHash?: string) => Promise<boolean> }): Promise<Response> {
@@ -157,7 +176,7 @@ export async function reconcileCatalogue(config: TConfig, id: string,
   const journal = new SqlCatalogueRecovery(config.database);
   await authorize();
   const row = await journal.read(id);
-  if (!row) return json('not_found', 404);
+  if (!row) return reconcilePreCatalogueOperation(id, journal, authorize);
   if (complete(row)) return json('completed', 200);
   if (canSettleLedger(row) && await journal.finishWithoutWrites(id)) return json('completed', 200);
   if (!row.digest) return closeConfirmedIndexPair(config, row, { id, journal, authorize, send });

@@ -37,6 +37,8 @@ import {
   portableProjectMemoryForPlatformInitialization,
 } from '../src/authorities/projectMemory/projectMemoryRuntime';
 import type { IPortableProjectMemoryRuntime } from '../src/authorities/projectMemory/projectMemoryRuntime';
+import { createPlatformInternalHttp } from '../src/wiring/platformWiringInternal';
+import { INTERNAL_SECRET_HEADER } from '../src/internal/internalAuth';
 import type { IProjectMemory } from '@mosetta/content';
 
 const PROJECT_ID = 'proj-mem-1';
@@ -1070,5 +1072,126 @@ describe('RootProjectMemoryController and runtime guards', () => {
       slot: 'platform',
       seal: { deploymentId: 'd1', revision: 1, pinId: HEX64_C },
     } as Parameters<typeof portableProjectMemoryForPlatformInitialization>[3])).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('rejects linkResource URLs that expand past 2048 chars after percent-encoding without poisoning listResources/readHomeMemory', async () => {
+    const authority = await bindAuthority();
+    const backend = makeFakeBackend();
+    const memory = new RootProjectMemory({
+      database: makeFakeSqlDbForPrimary(backend),
+      repository: backend.repository,
+      authority,
+      actor: { id: PERSON_ID, via: 'github', login: 'alice' },
+      repositories: () => Promise.resolve([]),
+    });
+
+    // 400 Cyrillic chars = 420 raw chars (passes raw max(2048)), expands to 2420 chars after new URL() percent-encoding.
+    const rawUrl = `https://example.com/${'я'.repeat(400)}`;
+    expect(rawUrl.length).toBeLessThan(2048);
+    expect(new URL(rawUrl).href.length).toBeGreaterThan(2048);
+
+    const res = await memory.linkResource({ scopeId: SCOPE_A, link: { kind: 'web', url: rawUrl } });
+    expect(res).toEqual(memoryInvalidResult());
+    expect(backend.docs.size).toBe(0);
+    await expect(memory.listResources()).resolves.toEqual({ resources: [] });
+    await expect(memory.readHomeMemory({})).resolves.toEqual({ notes: null, resources: [], entries: [] });
+  });
+
+  it('returns structured JSON bodies on 400/401/405/413 so runInternalJsonCommand preserves status instead of mapping to 503', async () => {
+    const stub = makeStubMemory();
+    const ctrl = new RootProjectMemoryController(PROJECT_ID, () => Promise.resolve(stub));
+
+    for (const [req, expectedStatus] of [
+      [new Request('https://x.test/mem', { method: 'GET' }), 405],
+      [new Request('https://x.test/mem?a=1', { method: 'POST', headers: authHeader }), 400],
+      [new Request('https://x.test/mem', { method: 'POST' }), 401],
+      [new Request('https://x.test/mem', { method: 'POST', headers: authHeader, body: 'x'.repeat(65 * 1024) }), 413],
+      [new Request('https://x.test/mem', { method: 'POST', headers: authHeader, body: '{bad' }), 400],
+      [new Request('https://x.test/mem', { method: 'POST', headers: authHeader, body: JSON.stringify({ action: 'unknown' }) }), 400],
+    ] as const) {
+      const res = await ctrl.fetch(req);
+      expect(res.status).toBe(expectedStatus);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(await res.json()).toMatchObject({ error: { code: expect.any(String) } });
+    }
+
+    // Verify end-to-end through createPlatformInternalHttp -> runInternalJsonCommand (which calls await res.json()).
+    const internalSecret = 'secret-test-value';
+    const internalHttp = createPlatformInternalHttp({
+      internalSecret,
+      contentSourcePolicy: () => undefined,
+      contentFor: () => ({ handle: () => Promise.resolve(new Response('{}')) }),
+      siteIconFor: () => ({ handle: () => Promise.resolve(new Response('{}')) }),
+      projectMemoryFor: () => ctrl,
+      personalPlatformRuntime: () => null,
+      personalMemoryFetch: () => Promise.resolve(new Response('{}')),
+      controlAuthority: () => undefined,
+      resourceReadConfig: () => ({} as never),
+      previewConfig: () => ({} as never),
+      previewReadConfig: () => ({} as never),
+      contentFetch: () => fetch,
+      bindMedia: () => Promise.resolve({} as never),
+      serveMedia: () => Promise.resolve(new Response('{}')),
+    });
+    const source = { slot: 'content', seal: { deploymentId: 'd1', revision: 1, pinId: HEX64_C } };
+    const unauth = await internalHttp.handle(new Request('https://platform.internal/internal/platform/project-memory/command', {
+      method: 'POST',
+      headers: { [INTERNAL_SECRET_HEADER]: internalSecret, 'content-type': 'application/json' },
+      body: JSON.stringify({ projectId: PROJECT_ID, originalPass: null, body: JSON.stringify({ action: 'readNotes', input: {} }), source }),
+    }));
+    expect(unauth?.status).toBe(200);
+    expect(await unauth?.json()).toMatchObject({ status: 401, body: { error: { code: 'UNAUTHORIZED' } } });
+
+    const badJson = await internalHttp.handle(new Request('https://platform.internal/internal/platform/project-memory/command', {
+      method: 'POST',
+      headers: { [INTERNAL_SECRET_HEADER]: internalSecret, 'content-type': 'application/json' },
+      body: JSON.stringify({ projectId: PROJECT_ID, originalPass: validJwt, body: '{bad-json', source }),
+    }));
+    expect(badJson?.status).toBe(200);
+    expect(await badJson?.json()).toMatchObject({ status: 400, body: { error: { code: 'INVALID_REQUEST' } } });
+  });
+
+  it('maps concurrent CAS races during saveNotes/editNotes repository.apply() to CONFLICT instead of 503', async () => {
+    const authority = await bindAuthority();
+    const backend = makeFakeBackend();
+    const ownership = makeOwnership();
+    const docKey = `${ownership.resourceId}:${ownership.incarnation}:notes`;
+    backend.ownerships.set(ownership.resourceId, ownership);
+    backend.docs.set(docKey, { rev: 1, payload: { text: 'initial', at: '2026-01-01T00:00:00.000Z', by: 'alice' } });
+
+    // Simulate a concurrent writer incrementing rev 1 -> 2 between repository.read() and repository.apply().
+    let raceActive = true;
+    const racingRepo = {
+      read: (...args: Parameters<SqlProjectMemoryRepository['read']>) => backend.repository.read(...args),
+      apply: async (input: IProjectMemoryWrite, guard: TProjectMemoryIoGuard) => {
+        if (raceActive) {
+          raceActive = false;
+          backend.docs.set(docKey, { rev: 2, payload: { text: 'concurrent', at: '2026-01-01T00:00:01.000Z', by: 'bob' } });
+          throw new Error('NOT NULL constraint failed: root_project_memory_assert.required');
+        }
+        return backend.repository.apply(input, guard);
+      },
+    } as unknown as SqlProjectMemoryRepository;
+
+    const services: IMemoryMutationServices = { authority, primary: backend.primary, repository: racingRepo };
+    const result = await saveMemoryEntry(services, {
+      kind: 'notes',
+      target: projectMemoryTargetOf(ownership),
+      command: { text: 'v2', rev: 1 },
+      payload: () => ({ text: 'v2', at: '2026-01-01T00:00:02.000Z', by: 'alice' }),
+    });
+    expect(result).toEqual(memoryConflictResult());
+
+    // Genuine non-CAS DB failure (rev unchanged) still propagates 503 IDENTITY_UNAVAILABLE.
+    const brokenRepo = {
+      read: (...args: Parameters<SqlProjectMemoryRepository['read']>) => backend.repository.read(...args),
+      apply: () => Promise.reject(new Error('SQLITE_BUSY: database is locked')),
+    } as unknown as SqlProjectMemoryRepository;
+    await expect(saveMemoryEntry({ authority, primary: backend.primary, repository: brokenRepo }, {
+      kind: 'notes',
+      target: projectMemoryTargetOf(ownership),
+      command: { text: 'v3', rev: 2 },
+      payload: () => ({ text: 'v3', at: '2026-01-01T00:00:03.000Z', by: 'alice' }),
+    })).rejects.toMatchObject({ status: 503, code: 'IDENTITY_UNAVAILABLE' });
   });
 });

@@ -269,4 +269,66 @@ describe('PM-0089 host headers, O(1) server-versions summary, and API routes', (
     expect((await registry.byId(created.project.id))?.retiredPaletteVersions).toEqual([]);
     expect(invalidated).toEqual(['acme', 'acme']);
   });
+
+  it('returns an identical 403 FORBIDDEN response for nonexistent, retired, and foreign projectIds on all server-version routes (no 403 vs 404 oracle)', async () => {
+    const registry = new MemoryRegistry();
+    const ownerA = await registry.signIn({ issuer: 'test', subject: 'owner-a', login: 'ownerA' });
+    const ownerB = await registry.signIn({ issuer: 'test', subject: 'owner-b', login: 'ownerB' });
+    await registry.setProjectLimit(ownerA, 2);
+    await registry.setProjectLimit(ownerB, 1);
+    const projA = await registry.create({ subdomain: 'alpha', owner: ownerA, status: 'active' });
+    const projB = await registry.create({ subdomain: 'beta', owner: ownerB, status: 'active' });
+    const projRetired = await registry.create({ subdomain: 'gamma', owner: ownerA, status: 'deleted' });
+    if (!projA.ok || !projB.ok || !projRetired.ok) throw new Error('fixture create failed');
+
+    const host: IApiHost = {
+      identity: {
+        person: () => Promise.resolve({ id: ownerA.id, via: 'test', login: 'ownerA' }),
+        caller: (projectId) => Promise.resolve({
+          person: { id: ownerA.id, via: 'test', login: 'ownerA' },
+          kind: 'program',
+          sessionId: 's-a',
+          tokenId: 't-a',
+          through: [],
+          // Token scoped strictly to projA — zero grants for projB or any other project.
+          current: {
+            projectId,
+            scopeIds: ['common'],
+            may: projectId === projA.project.id ? [{ projectId: projA.project.id, permission: '*', scopeId: '*' }] : [],
+          },
+        }),
+        sites: () => Promise.resolve([]),
+        forward: (_req, fn) => fn(_req),
+      },
+      registry,
+      cabinetProjectId: null,
+      targets: new Map(),
+      fullIdOf: () => Promise.resolve(null),
+      captureTarget: () => Promise.resolve(),
+      run: () => Promise.resolve(new Response(null, { status: 404 })),
+      projectServerVersions: () => ({
+        read: () => Promise.resolve(null),
+        retired: () => [],
+        setRetired: () => Promise.resolve(false),
+      }),
+    };
+
+    const probes = [
+      { method: 'GET', path: (id: string) => `/v1/projects/${id}/palettes/${encodeURIComponent(PKG)}/server-versions` },
+      { method: 'POST', path: (id: string) => `/v1/projects/${id}/palettes/${encodeURIComponent(PKG)}/retired-versions`, body: JSON.stringify({ version: '0.0.1' }) },
+      { method: 'DELETE', path: (id: string) => `/v1/projects/${id}/palettes/${encodeURIComponent(PKG)}/retired-versions/0.0.1` },
+    ];
+    const missingId = '00000000-0000-0000-0000-000000000000';
+    for (const probe of probes) {
+      const foreign = await serveApi(new Request(`https://api.test${probe.path(projB.project.id)}`, { method: probe.method, body: probe.body }), host);
+      const missing = await serveApi(new Request(`https://api.test${probe.path(missingId)}`, { method: probe.method, body: probe.body }), host);
+      const retired = await serveApi(new Request(`https://api.test${probe.path(projRetired.project.id)}`, { method: probe.method, body: probe.body }), host);
+      expect(foreign.status).toBe(403);
+      expect(missing.status).toBe(403);
+      expect(retired.status).toBe(403);
+      const foreignText = await foreign.text();
+      expect(await missing.text()).toBe(foreignText);
+      expect(await retired.text()).toBe(foreignText);
+    }
+  });
 });

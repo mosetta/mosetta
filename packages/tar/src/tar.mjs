@@ -22,20 +22,66 @@ function str(bytes, off, len) {
   return td.decode(bytes.subarray(off, end));
 }
 
-function octal(bytes, off, len) {
+function octal(bytes, off, len, required = false) {
   const s = str(bytes, off, len).trim();
-  return s ? parseInt(s, 8) : 0;
+  if (!s) {
+    if (required) throw new Error('invalid tar header: missing octal field');
+    return 0;
+  }
+  if (!/^[0-7]+$/.test(s)) throw new Error(`invalid tar header: malformed octal value "${s}"`);
+  const value = parseInt(s, 8);
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error('invalid tar header: octal overflow');
+  return value;
+}
+
+function verifyChecksum(block) {
+  const expected = octal(block, 148, 8, true);
+  let unsignedSum = 0;
+  let signedSum = 0;
+  for (let i = 0; i < BLOCK; i++) {
+    const byte = i >= 148 && i < 156 ? 0x20 : block[i];
+    unsignedSum += byte;
+    signedSum += byte > 127 ? byte - 256 : byte;
+  }
+  if (expected !== unsignedSum && expected !== signedSum) {
+    throw new Error('invalid tar header: checksum mismatch');
+  }
+}
+
+function validatePositiveLimit(value, name) {
+  if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+    throw new Error(`invalid ${name} limit`);
+  }
 }
 
 /** File entries of the archive: [{ name, data: Uint8Array }]. */
-export function parseTar(bytes) {
+export function parseTar(bytes, options) {
+  const maxEntries = options?.maxEntries;
+  const maxTotalBytes = options?.maxTotalBytes;
+  validatePositiveLimit(maxEntries, 'maxEntries');
+  validatePositiveLimit(maxTotalBytes, 'maxTotalBytes');
+  const maxHeaders = maxEntries === undefined ? undefined : maxEntries * 2 + 16;
   const entries = [];
   let pos = 0;
+  let totalBytes = 0;
+  let headerCount = 0;
   let longName = null; // name from a pax/'L' entry — applies to the NEXT entry
   while (pos + BLOCK <= bytes.length) {
     const block = bytes.subarray(pos, pos + BLOCK);
     if (block.every((b) => b === 0)) break;
+    headerCount += 1;
+    if (maxHeaders !== undefined && headerCount > maxHeaders) {
+      throw new Error(`tar archive exceeds maximum entry count of ${maxEntries}`);
+    }
+    verifyChecksum(block);
     const size = octal(bytes, pos + 124, 12);
+    if (size > bytes.length - (pos + BLOCK)) {
+      throw new Error('invalid tar archive: entry exceeds archive bounds');
+    }
+    totalBytes += size;
+    if (maxTotalBytes !== undefined && totalBytes > maxTotalBytes) {
+      throw new Error(`tar archive exceeds maximum size of ${maxTotalBytes} bytes`);
+    }
     const type = String.fromCharCode(bytes[pos + 156] || 0x30);
     let name = str(bytes, pos, 100);
     const prefix = str(bytes, pos + 345, 155);
@@ -55,7 +101,12 @@ export function parseTar(bytes) {
       name = longName;
       longName = null;
     }
-    if (type === '0') entries.push({ name, data });
+    if (type === '0') {
+      if (maxEntries !== undefined && entries.length >= maxEntries) {
+        throw new Error(`tar archive exceeds maximum entry count of ${maxEntries}`);
+      }
+      entries.push({ name, data });
+    }
   }
   return entries;
 }
@@ -113,15 +164,42 @@ export function writeTar(entries) {
   return out;
 }
 
-async function pipe(bytes, stream) {
-  const res = new Response(new Blob([bytes]).stream().pipeThrough(stream));
-  return new Uint8Array(await res.arrayBuffer());
+async function readStreamBounded(stream, maxBytes) {
+  validatePositiveLimit(maxBytes, 'maxBytes');
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      const chunk = next.value;
+      total += chunk.byteLength;
+      if (maxBytes !== undefined && total > maxBytes) {
+        await reader.cancel();
+        throw new Error(`gunzip output exceeds maximum size of ${maxBytes} bytes`);
+      }
+      chunks.push(chunk);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
-export function gunzip(bytes) {
-  return pipe(bytes, new DecompressionStream('gzip'));
+async function pipe(bytes, stream, maxBytes) {
+  const piped = new Blob([bytes]).stream().pipeThrough(stream);
+  return readStreamBounded(piped, maxBytes);
+}
+
+export function gunzip(bytes, options) {
+  return pipe(bytes, new DecompressionStream('gzip'), options?.maxBytes);
 }
 
 export function gzip(bytes) {
-  return pipe(bytes, new CompressionStream('gzip'));
+  return pipe(bytes, new CompressionStream('gzip'), undefined);
 }

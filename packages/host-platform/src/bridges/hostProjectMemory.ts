@@ -28,7 +28,8 @@ export function hostProjectMemoryThrough(
       if (reader) for (let next = await reader.read(); !next.done; next = await reader.read()) {
         length += next.value.byteLength;
         if (length > 64 * 1024) {
-          await reader.cancel(); return new Response(null, { status: 413 });
+          await reader.cancel();
+          return Response.json({ error: { code: 'PAYLOAD_TOO_LARGE' } }, { status: 413, headers: { 'cache-control': 'no-store' } });
         }
         parts.push(next.value);
       }

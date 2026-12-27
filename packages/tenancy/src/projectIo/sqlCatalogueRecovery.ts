@@ -7,6 +7,14 @@ export interface IRecoverableCatalogue {
   state: string; operation_state: string; digest: string | null; public_hash: string | null; private_hash: string | null;
 }
 
+export interface IPreCatalogueOperation {
+  readonly operation_id: string;
+  readonly project_id: string;
+  readonly target_name: string;
+  readonly state: string;
+  readonly credential_end_ms: number;
+}
+
 type TIndexHashes = { public: string; private: string };
 
 const AFFECTED_PROJECTS_CURRENT = `AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a LEFT JOIN project_resource_catalogues r USING(project_id)
@@ -67,6 +75,31 @@ export class SqlCatalogueRecovery {
  c.state,o.state AS operation_state,p.digest,p.public_hash,p.private_hash
  FROM project_io_catalogues c JOIN project_io_operations o USING(operation_id)
  LEFT JOIN project_io_catalogue_plans p USING(operation_id) WHERE c.operation_id=?`).bind(id).first<IRecoverableCatalogue>();
+  }
+
+  /** Reads a non-service operation that never entered `project_io_catalogues`. */
+  readPreCatalogueOperation(id: string): Promise<IPreCatalogueOperation | null> {
+    return this.db.prepare(`SELECT o.operation_id,o.project_id,o.target_name,o.state,o.credential_end_ms
+ FROM project_io_operations o WHERE o.operation_id=? AND o.target_name<>'services'
+ AND NOT EXISTS(SELECT 1 FROM project_io_catalogues c WHERE c.operation_id=o.operation_id)`)
+      .bind(id).first<IPreCatalogueOperation>();
+  }
+
+  /** Settles one expired pre-catalogue operation after its credential deadline has elapsed. */
+  async settleExpiredPreCatalogueOperation(id: string): Promise<'completed' | 'active' | 'missing'> {
+    const updated = await this.db.batch([
+      this.db.prepare(`UPDATE project_io_steps SET state='confirmed' WHERE operation_id=? AND state IN ('claimed','uncertain')
+ AND EXISTS(SELECT 1 FROM project_io_operations o WHERE o.operation_id=project_io_steps.operation_id
+   AND o.target_name<>'services' AND o.state IN ('uncertain','active') AND o.credential_end_ms<=${RESOURCE_SQL_NOW}
+   AND NOT EXISTS(SELECT 1 FROM project_io_catalogues c WHERE c.operation_id=o.operation_id))`).bind(id),
+      this.db.prepare(`UPDATE project_io_operations SET state='completed' WHERE operation_id=? AND target_name<>'services'
+ AND state IN ('uncertain','active') AND credential_end_ms<=${RESOURCE_SQL_NOW}
+ AND NOT EXISTS(SELECT 1 FROM project_io_catalogues c WHERE c.operation_id=project_io_operations.operation_id)`).bind(id),
+    ]);
+    if (updated[1].meta.changes === 1) return 'completed';
+    const current = await this.readPreCatalogueOperation(id);
+    if (!current) return 'missing';
+    return current.state === 'completed' ? 'completed' : 'active';
   }
 
   async traces(id: string): Promise<{ trace_key: string; body_hash: string }[]> {

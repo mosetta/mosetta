@@ -317,4 +317,83 @@ describe('CodeIo release push invocation reuse and live revocation safety', () =
     expect(harness.objects.has('/code/public/index.json')).toBe(false);
     expect(harness.objects.has('/code/private/index.json')).toBe(false);
   });
+
+  it('never shares in-flight Promises or request-bound I/O stubs across concurrent rootCodeIoRuntime invocations and clears permission snapshots on fresh=true', async () => {
+    const f = await projectIoFixture(10_000, 'program', 'code.release');
+    const pair: [IStoreConnector, IStoreConnector] = [
+      {
+        name: 'palettes/@mosetta/iso:public-code',
+        store: 'public-code',
+        intent: 'read-write',
+        connector: { transport: 's3', endpoint: 'https://s3.test/', bucket: 'code', prefix: 'public/', credentials: { accessKeyId: 'fixture', secretAccessKey: 'synthetic' } },
+      },
+      {
+        name: 'palettes/@mosetta/iso:private-code',
+        store: 'private-code',
+        intent: 'read-write',
+        connector: { transport: 's3', endpoint: 'https://s3.test/', bucket: 'code', prefix: 'private/', credentials: { accessKeyId: 'fixture', secretAccessKey: 'synthetic' } },
+      },
+    ];
+    const providerGeneration = await codeProviderGeneration(pair);
+    const operation = {
+      ...f.operation,
+      target: { ...f.operation.target, name: 'palettes/@mosetta/iso', providerGeneration },
+    };
+    await f.engine.open(operation);
+    const propsA: TCodeIoProps = {
+      mode: 'root-route',
+      credential: f.tokens.accessToken,
+      expiresAtMs: f.initial.proof.expiresAt * 1000,
+      operation,
+      codeOperation: 'release.push',
+    };
+    const propsB = JSON.parse(JSON.stringify(propsA)) as TCodeIoProps;
+
+    let releaseVerifyA!: () => void;
+    const gateA = new Promise<void>((resolve) => {
+      releaseVerifyA = resolve;
+    });
+    const calls = { verifierA: 0, verifierB: 0, permA: 0, permB: 0 };
+    const makeCfg = (which: 'A' | 'B'): IRootCodeIoConfig => ({
+      database: f.sql,
+      ttlMs: 10_000,
+      verifier: {
+        verify: async (token: string) => {
+          if (which === 'A') {
+            calls.verifierA++;
+            await gateA;
+          } else {
+            calls.verifierB++;
+          }
+          return f.verifier.verify(token);
+        },
+      } as typeof f.verifier,
+      providers: () => f.providers,
+      permissions: new ProjectPermissionCatalogues(() => {
+        if (which === 'A') calls.permA++;
+        else calls.permB++;
+        return Promise.resolve(Response.json({ version: 1, palettes: {} }));
+      }, Date.now, 10_000),
+      cabinetProjectId: f.projectId,
+      operatorPermission: '@mosetta/cabinet.operate',
+      sources: { bind: () => Promise.resolve(null), check: () => Promise.resolve({} as never) },
+      target: () => ({ public: pair[0], private: pair[1] }),
+    });
+
+    // Request A starts and pauses inside verifierA; concurrent Request B MUST run its own verifierB without awaiting Request A's Promise.
+    const reqA = rootCodeIoRuntime(makeCfg('A'), propsA);
+    const reqB = await rootCodeIoRuntime(makeCfg('B'), propsB);
+    expect(reqB.operation).toBe('release.push');
+    expect(calls.verifierA).toBe(1);
+    expect(calls.verifierB).toBe(1);
+    releaseVerifyA();
+    await reqA;
+
+    // Trigger permission snapshot via executor.confirm(), then verify fresh=true clears cached permissionSnapshots.
+    await reqB.physical.executor.confirm(operation);
+    const permBeforeFresh = calls.permB;
+    const reqFresh = await rootCodeIoRuntime(makeCfg('B'), JSON.parse(JSON.stringify(propsA)) as TCodeIoProps, { fresh: true });
+    await reqFresh.physical.executor.confirm(operation);
+    expect(calls.permB).toBeGreaterThan(permBeforeFresh);
+  });
 });

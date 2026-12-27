@@ -8,6 +8,9 @@ import { SITE_MEMORY_PATH } from './siteArchiveMemory';
 import { SITE_REGISTRY_PATH, SiteRegistryState } from './siteRegistryState';
 import type { ISiteStateRecord } from './siteRegistryState';
 
+export const SITE_ARCHIVE_MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024;
+export const SITE_ARCHIVE_MAX_ENTRIES = 10_000;
+
 export function assertProjectId(id: string): void {
   // The SQL namespace allocator lowercases and replaces punctuation. Reject IDs that would change.
   if (typeof id !== 'string' || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(id)) {
@@ -79,11 +82,15 @@ export async function verifySiteArchive(archiveBytes: Uint8Array, selected: stri
 }> {
   let entries: ReturnType<typeof parseTar>;
   try {
-    const tarBytes = await gunzip(archiveBytes);
-    entries = parseTar(tarBytes);
+    const tarBytes = await gunzip(archiveBytes, { maxBytes: SITE_ARCHIVE_MAX_UNCOMPRESSED_BYTES });
+    entries = parseTar(tarBytes, { maxEntries: SITE_ARCHIVE_MAX_ENTRIES, maxTotalBytes: SITE_ARCHIVE_MAX_UNCOMPRESSED_BYTES });
   } catch (caught) {
-    // fallback: malformed gzip or tar streams are archive integrity errors (422), not 500 server failures.
-    throw new BackupIntegrityError('Site archive is not a valid .tar.gz archive', { parentError: Errors.toError(caught) });
+    // fallback: malformed gzip/tar streams or archive-limit violations are integrity errors (422), not 500 server failures.
+    const err = Errors.toError(caught);
+    const message = err.message.includes('exceeds maximum')
+      ? `Site archive exceeds allowed limits: ${err.message}`
+      : 'Site archive is not a valid .tar.gz archive';
+    throw new BackupIntegrityError(message, { parentError: err });
   }
   const byName = new Map<string, Uint8Array>();
   for (const { name, data } of entries) {

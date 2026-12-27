@@ -389,6 +389,44 @@ describe('apiSources handleSourcesRoute', () => {
     expect(releaseOk.status).toBe(200);
     expect(await releaseOk.json()).toMatchObject({ ok: true, paletteId: 'pal-1', snapshot: 2 });
   });
+
+  it('validates POST /sources body before opening sources.write and always abandons mutable sessions on failure', async () => {
+    const mem = createInMemorySourceStore();
+    const sourcesOf = vi.fn().mockResolvedValue(mem.store);
+    const host = makeHost(mem, { sourcesOf });
+
+    // Missing base / non-integer base / invalid JSON must return 400 without opening sourcesOf (no leaked BUSY lock).
+    for (const rawBody of [JSON.stringify({ write: { 'a.ts': 'x' } }), JSON.stringify({ base: 'bad' }), '{broken']) {
+      const res = await handleSourcesRoute({
+        request: new Request('https://api.test/v1/palettes/acme/sources', { method: 'POST', body: rawBody }),
+        host,
+        brand: 'acme',
+        what: 'sources',
+        sharedForgeCache: undefined,
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(sourcesOf).not.toHaveBeenCalled();
+
+    // If an exception occurs after opening sources.write (e.g. templateOf throws), abandon() is guaranteed in finally.
+    const failingHost = makeHost(mem, {
+      sourcesOf,
+      templateOf: () => Promise.reject(new Error('template storage unavailable')),
+    });
+    await expect(handleSourcesRoute({
+      request: new Request('https://api.test/v1/palettes/acme/sources', {
+        method: 'POST',
+        body: JSON.stringify({ base: null, write: { 'src/index.ts': 'export const x = 1;' } }),
+      }),
+      host: failingHost,
+      brand: 'acme',
+      what: 'sources',
+      sharedForgeCache: undefined,
+    })).rejects.toThrow('template storage unavailable');
+    expect(sourcesOf).toHaveBeenCalledWith(expect.objectContaining({ palette: 'acme' }), 'sources.write');
+    expect(mem.abandon).toHaveBeenCalledOnce();
+    expect(mem.finish).not.toHaveBeenCalled();
+  });
 });
 
 describe('platformWiringControl and projectWiring', () => {

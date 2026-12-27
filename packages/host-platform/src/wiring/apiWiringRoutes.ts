@@ -189,15 +189,14 @@ async function operatorReconcile(request: Request, rawDb: ISqlDatabase,
   const projectId = await readOptionalProjectId(request);
   const reconciler = new SqlResourceReconciler(rawDb);
   const scope = projectId ? { projectId } : {};
-  const [abandonedCreations, settledServices] = await Promise.all([
+  const [abandonedCreations, settledServices, settledPreCatalogueOperations] = await Promise.all([
     reconciler.abandonStaleCreations(scope),
     reconciler.reconcileExpiredServiceAttempts(scope),
+    reconciler.reconcileExpiredPreCatalogueOperations(scope),
   ]);
   return Response.json({
-    ok: true,
-    abandonedCreations,
-    settledServiceAttempts: settledServices.technicalAttempts,
-    settledServiceOperations: settledServices.serviceOperations,
+    ok: true, abandonedCreations, settledPreCatalogueOperations,
+    settledServiceAttempts: settledServices.technicalAttempts, settledServiceOperations: settledServices.serviceOperations,
   }, PRIVATE_NO_STORE);
 }
 

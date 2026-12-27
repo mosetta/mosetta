@@ -1,6 +1,6 @@
 import { isReleaseArtifactBindingKey, releaseArtifactBindingKey, releaseManifestOfBinding } from '@mosetta/build/release-artifacts';
 import { RELEASE_STORE_CONTRACT_BODY, RELEASE_STORE_CONTRACT_KEY, RELEASE_STORE_STALE_ETAG } from '@mosetta/build/release-store-contract';
-import { isPaletteAllowedKey, parseReleaseManifestKey } from '@mosetta/core/catalog';
+import { DEPS_INDEX_KEY, isPaletteAllowedKey, parseReleaseManifestKey, STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import { IdentityError } from '@mosetta/identity';
 import type { IPutMeta } from '@mosetta/stores';
 import type { ICodeIoKeyOptions, TCodeIoOperation } from './codeIo';
@@ -12,10 +12,20 @@ interface IKeyCheckInput {
   readonly options?: ICodeIoKeyOptions;
 }
 
+function hasCasCondition(options?: ICodeIoKeyOptions): boolean {
+  const hasMatch = typeof options?.ifMatch === 'string' && options.ifMatch.length > 0;
+  const hasNoneMatch = options?.ifNoneMatch === '*';
+  return hasMatch !== hasNoneMatch;
+}
+
 function allowedReleasePut(key: string, options?: ICodeIoKeyOptions): boolean {
   const palette = options?.palette;
   if (palette && !isPaletteAllowedKey(palette, key, 'release')) return false;
-  return releaseArtifactBindingKey(options?.side ?? 'public', key) === null || options?.ifNoneMatch === '*';
+  const side = options?.side ?? 'public';
+  if (key === STORE_INDEX_KEY) return hasCasCondition(options);
+  if (key === DEPS_INDEX_KEY) return side === 'public' && hasCasCondition(options);
+  if (key.startsWith('prefabs/')) return side === 'public';
+  return releaseArtifactBindingKey(side, key) !== null && options?.ifNoneMatch === '*' && !options?.ifMatch;
 }
 
 function allowedBinding(input: IKeyCheckInput): boolean {
