@@ -252,7 +252,7 @@ pub fn apply_snapshot_to_replica_file(db_path: &Path, snapshot_bytes: &[u8]) -> 
 
     // Remove any stale sidecar files before replacing the main DB file
     remove_sidecar_files(db_path);
-    std::fs::rename(&tmp_path, db_path)?;
+    replace_file_atomic(&tmp_path, db_path)?;
     sync_parent_dir(db_path);
     Ok(())
 }
@@ -342,12 +342,57 @@ pub fn remove_sidecar_files(db_path: &Path) {
     }
 }
 
+/// Atomically move `src` into `dst`, replacing `dst` if it already exists.
+///
+/// On Unix this delegates directly to `rename(2)`. On Windows NTFS it handles transient
+/// sharing violations (`ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION`) and existing-target
+/// replacement (`AlreadyExists`) cleanly with bounded retries.
+pub fn replace_file_atomic(src: &Path, dst: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::rename(src, dst)
+    }
+    #[cfg(windows)]
+    {
+        const MAX_ATTEMPTS: u32 = 8;
+        for attempt in 0..MAX_ATTEMPTS {
+            match std::fs::rename(src, dst) {
+                Ok(()) => return Ok(()),
+                Err(err) => {
+                    let kind = err.kind();
+                    let raw = err.raw_os_error();
+                    let retryable = matches!(
+                        kind,
+                        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::AlreadyExists
+                    ) || matches!(raw, Some(5 | 32 | 183));
+                    if !retryable || attempt + 1 == MAX_ATTEMPTS {
+                        return Err(err);
+                    }
+                    if kind == std::io::ErrorKind::AlreadyExists || raw == Some(183) {
+                        let _ = std::fs::remove_file(dst);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5u64 << attempt.min(5)));
+                }
+            }
+        }
+        Err(std::io::Error::other("atomic file replace failed"))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        std::fs::rename(src, dst)
+    }
+}
+
 fn sync_parent_dir(path: &Path) {
     #[cfg(unix)]
     if let Some(parent) = path.parent()
         && let Ok(dir) = File::open(parent)
     {
         let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
     }
 }
 
