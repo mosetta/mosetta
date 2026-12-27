@@ -10,7 +10,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use parking_lot::{Mutex, RwLock};
 use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -55,6 +55,10 @@ impl NodeRole {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Passive telemetry state exchanged between cluster nodes via heartbeat and `X-Mosetta-Node-State`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,6 +72,10 @@ pub struct NodeState {
     pub ewma_p95_ms: f64,
     pub warm_tenants: Vec<String>,
     pub wal_lag_ms: u64,
+    #[serde(default = "default_true")]
+    pub replication_synced: bool,
+    #[serde(default)]
+    pub db_lsns: BTreeMap<String, u64>,
     pub backup_active: bool,
     pub timestamp_ms: u64,
 }
@@ -133,6 +141,10 @@ impl LatencyWindow {
     }
 }
 
+/// Live replication state provider returning `(replication_synced, wal_lag_ms, db_lsns)`.
+pub type ReplicationStateProvider =
+    Arc<dyn Fn() -> (bool, u64, BTreeMap<String, u64>) + Send + Sync>;
+
 /// Live local telemetry tracker embedded in `IngressState`.
 pub struct LocalNodeTracker {
     node_id: String,
@@ -142,6 +154,9 @@ pub struct LocalNodeTracker {
     latency: Mutex<LatencyWindow>,
     queue_wait_ms: Mutex<f64>,
     wal_lag_ms: AtomicU64,
+    replication_synced: AtomicBool,
+    db_lsns: RwLock<BTreeMap<String, u64>>,
+    replication_provider: RwLock<Option<ReplicationStateProvider>>,
     backup_active: AtomicBool,
 }
 
@@ -180,6 +195,9 @@ impl LocalNodeTracker {
             latency: Mutex::new(LatencyWindow::new(64)),
             queue_wait_ms: Mutex::new(0.0),
             wal_lag_ms: AtomicU64::new(0),
+            replication_synced: AtomicBool::new(true),
+            db_lsns: RwLock::new(BTreeMap::new()),
+            replication_provider: RwLock::new(None),
             backup_active: AtomicBool::new(false),
         })
     }
@@ -216,6 +234,20 @@ impl LocalNodeTracker {
         self.wal_lag_ms.store(lag_ms, Ordering::Relaxed);
     }
 
+    pub fn set_replication_synced(&self, synced: bool) {
+        self.replication_synced.store(synced, Ordering::Relaxed);
+    }
+
+    pub fn set_db_lsns(&self, lsns: BTreeMap<String, u64>) {
+        *self.db_lsns.write() = lsns;
+    }
+
+    /// Install a live provider returning `(replication_synced, wal_lag_ms, db_lsns)` on every
+    /// `snapshot()` call so heartbeats and `X-Mosetta-Node-State` always carry real journal lag.
+    pub fn set_replication_provider(&self, provider: ReplicationStateProvider) {
+        *self.replication_provider.write() = Some(provider);
+    }
+
     pub fn set_backup_active(&self, active: bool) {
         self.backup_active.store(active, Ordering::Relaxed);
     }
@@ -224,6 +256,16 @@ impl LocalNodeTracker {
         let inflight = self.inflight.load(Ordering::Acquire);
         let cap = self.effective_cap.max(1);
         let free_ratio = ((cap.saturating_sub(inflight)) as f64) / (cap as f64);
+        let (replication_synced, wal_lag_ms, db_lsns) =
+            if let Some(provider) = self.replication_provider.read().clone() {
+                provider()
+            } else {
+                (
+                    self.replication_synced.load(Ordering::Relaxed),
+                    self.wal_lag_ms.load(Ordering::Relaxed),
+                    self.db_lsns.read().clone(),
+                )
+            };
         NodeState {
             node_id: self.node_id.clone(),
             role: self.role,
@@ -233,7 +275,9 @@ impl LocalNodeTracker {
             queue_wait_ms: *self.queue_wait_ms.lock(),
             ewma_p95_ms: self.latency.lock().ewma_p95_ms(),
             warm_tenants,
-            wal_lag_ms: self.wal_lag_ms.load(Ordering::Relaxed),
+            wal_lag_ms,
+            replication_synced,
+            db_lsns,
             backup_active: self.backup_active.load(Ordering::Relaxed),
             timestamp_ms: epoch_millis(),
         }
@@ -347,6 +391,36 @@ pub fn classify_request_intent(method: &Method, path: &str, headers: &HeaderMap)
     }
 }
 
+/// Classify whether a failed/indeterminate proxied request may be safely retried on another
+/// connection or peer.
+///
+/// Only RFC 9110 safe methods (`GET`, `HEAD`, `OPTIONS`) or requests carrying a non-empty
+/// idempotency key (`Idempotency-Key` / `X-Idempotency-Key`) may be retried after an
+/// indeterminate outcome.
+pub fn is_retry_safe_request(method: &Method, headers: &HeaderMap) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return true;
+    }
+    for key_hdr in ["idempotency-key", "x-idempotency-key"] {
+        if let Some(val) = headers.get(key_hdr).and_then(|v| v.to_str().ok())
+            && !val.trim().is_empty()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Outcome of attempting to send an HTTP/2 request to a peer.
+enum SendH2Error {
+    /// Failed before transmitting the request (connect/handshake/already-closed connection).
+    /// Safe to retry or fail over regardless of HTTP method.
+    BeforeSend(String),
+    /// Request was transmitted onto the wire and failed/timed out before response headers arrived.
+    /// Retrying is ONLY permitted for safe methods or requests carrying an idempotency key.
+    Indeterminate { timed_out: bool, message: String },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CircuitState {
     Closed,
@@ -364,6 +438,7 @@ struct PeerHealth {
 struct PeerEntry {
     config: PeerNodeConfig,
     state: RwLock<NodeState>,
+    state_observed: AtomicBool,
     predicted_inflight: AtomicU32,
     health: Mutex<PeerHealth>,
     h2_conn: tokio::sync::Mutex<Option<http2::SendRequest<Full<Bytes>>>>,
@@ -383,13 +458,20 @@ impl PeerEntry {
             queue_wait_ms: 0.0,
             ewma_p95_ms: 1.0,
             warm_tenants: Vec::new(),
-            wal_lag_ms: 0,
+            wal_lag_ms: if config.role == NodeRole::Primary {
+                0
+            } else {
+                u64::MAX
+            },
+            replication_synced: config.role == NodeRole::Primary,
+            db_lsns: BTreeMap::new(),
             backup_active: false,
             timestamp_ms: epoch_millis(),
         };
         Self {
             config,
             state: RwLock::new(initial),
+            state_observed: AtomicBool::new(false),
             predicted_inflight: AtomicU32::new(0),
             health: Mutex::new(PeerHealth {
                 circuit: CircuitState::Closed,
@@ -456,10 +538,35 @@ impl PeerEntry {
 
     fn update_state(&self, next: NodeState) {
         *self.state.write() = next;
+        self.state_observed.store(true, Ordering::Release);
+    }
+
+    fn is_state_observed(&self) -> bool {
+        self.state_observed.load(Ordering::Acquire)
     }
 
     async fn drop_connection(&self) {
         *self.h2_conn.lock().await = None;
+    }
+
+    /// Acquire a cloned ready HTTP/2 `SendRequest` (or establish a fresh connection) under the
+    /// mutex, releasing the lock BEFORE any response headers are awaited so slow responses never
+    /// head-of-line block parallel multiplexed streams.
+    async fn acquire_h2_sender(
+        &self,
+        mtls: Option<&Arc<rustls::ClientConfig>>,
+        timeout: Duration,
+    ) -> Result<(http2::SendRequest<Full<Bytes>>, bool), String> {
+        let mut guard = self.h2_conn.lock().await;
+        if let Some(ref sender) = *guard
+            && sender.is_ready()
+        {
+            return Ok((sender.clone(), true));
+        }
+        *guard = None;
+        let sender = connect_h2_peer(&self.config.proxy_url, mtls, timeout).await?;
+        *guard = Some(sender.clone());
+        Ok((sender, false))
     }
 
     async fn send_h2(
@@ -467,24 +574,86 @@ impl PeerEntry {
         req: Request<Full<Bytes>>,
         mtls: Option<&Arc<rustls::ClientConfig>>,
         timeout: Duration,
-    ) -> Result<Response<hyper::body::Incoming>, String> {
-        let mut guard = self.h2_conn.lock().await;
-        if let Some(ref mut sender) = *guard
-            && sender.is_ready()
-            && let Ok(Ok(resp)) = tokio::time::timeout(timeout, sender.send_request(req.clone())).await
-        {
-            return Ok(resp);
+        retry_safe: bool,
+    ) -> Result<Response<hyper::body::Incoming>, SendH2Error> {
+        let (mut sender, was_cached) = self
+            .acquire_h2_sender(mtls, timeout)
+            .await
+            .map_err(SendH2Error::BeforeSend)?;
+
+        // Wait for stream readiness and enqueue the request strictly OUTSIDE `self.h2_conn` lock!
+        if let Err(err) = sender.ready().await {
+            self.drop_connection().await;
+            if was_cached {
+                let (mut fresh, _) = self
+                    .acquire_h2_sender(mtls, timeout)
+                    .await
+                    .map_err(SendH2Error::BeforeSend)?;
+                fresh
+                    .ready()
+                    .await
+                    .map_err(|e| SendH2Error::BeforeSend(format!("upstream HTTP/2 not ready: {e}")))?;
+                let resp_fut = fresh.send_request(req);
+                return await_h2_headers(resp_fut, timeout).await;
+            }
+            return Err(SendH2Error::BeforeSend(format!(
+                "upstream HTTP/2 not ready: {err}"
+            )));
         }
 
-        // Open a fresh persistent HTTP/2 connection (`h2c` or mTLS `h2`)
-        *guard = None;
-        let mut sender = connect_h2_peer(&self.config.proxy_url, mtls, timeout).await?;
-        let resp = tokio::time::timeout(timeout, sender.send_request(req))
-            .await
-            .map_err(|_| "upstream proxy request timed out".to_string())?
-            .map_err(|e| format!("upstream HTTP/2 send failed: {e}"))?;
-        *guard = Some(sender);
-        Ok(resp)
+        let req_retry_copy = if was_cached { Some(req.clone()) } else { None };
+        let resp_fut = sender.send_request(req);
+
+        match await_h2_headers(resp_fut, timeout).await {
+            Ok(resp) => Ok(resp),
+            Err(err) => {
+                let can_retry_cached = was_cached
+                    && match &err {
+                        SendH2Error::BeforeSend(_) => true,
+                        SendH2Error::Indeterminate { .. } => retry_safe,
+                    };
+                if can_retry_cached
+                    && let Some(retry_req) = req_retry_copy
+                {
+                    self.drop_connection().await;
+                    let (mut fresh, _) = self
+                        .acquire_h2_sender(mtls, timeout)
+                        .await
+                        .map_err(SendH2Error::BeforeSend)?;
+                    fresh.ready().await.map_err(|e| {
+                        SendH2Error::BeforeSend(format!("upstream HTTP/2 not ready: {e}"))
+                    })?;
+                    let retry_fut = fresh.send_request(retry_req);
+                    return await_h2_headers(retry_fut, timeout).await;
+                }
+                Err(err)
+            }
+        }
+    }
+}
+
+async fn await_h2_headers(
+    resp_fut: impl std::future::Future<Output = hyper::Result<Response<hyper::body::Incoming>>>,
+    timeout: Duration,
+) -> Result<Response<hyper::body::Incoming>, SendH2Error> {
+    match tokio::time::timeout(timeout, resp_fut).await {
+        Ok(Ok(resp)) => Ok(resp),
+        Ok(Err(e)) => {
+            if e.is_canceled() {
+                Err(SendH2Error::BeforeSend(format!(
+                    "upstream HTTP/2 canceled before send: {e}"
+                )))
+            } else {
+                Err(SendH2Error::Indeterminate {
+                    timed_out: false,
+                    message: format!("upstream HTTP/2 send failed: {e}"),
+                })
+            }
+        }
+        Err(_) => Err(SendH2Error::Indeterminate {
+            timed_out: true,
+            message: "upstream proxy request timed out".to_string(),
+        }),
     }
 }
 
@@ -716,8 +885,8 @@ impl ClusterBalancer {
             return RouteDecision::Local;
         }
 
-        // Collect all healthy candidates: `(is_local, node_id, role, state, predicted_inflight, slow_start)`
-        let mut candidates: Vec<(bool, String, NodeRole, NodeState, u32, f64)> = Vec::new();
+        // Collect all healthy candidates: `(is_local, node_id, role, state, predicted_inflight, slow_start, observed)`
+        let mut candidates: Vec<(bool, String, NodeRole, NodeState, u32, f64, bool)> = Vec::new();
         if self.config.local_role != NodeRole::Edge {
             candidates.push((
                 true,
@@ -726,6 +895,7 @@ impl ClusterBalancer {
                 local_state.clone(),
                 local_state.inflight,
                 1.0,
+                true,
             ));
         }
 
@@ -739,7 +909,15 @@ impl ClusterBalancer {
             let st = peer.state.read().clone();
             let pred = peer.predicted_inflight.load(Ordering::Acquire);
             let ss = peer.slow_start_weight(now, self.config.slow_start_duration);
-            candidates.push((false, peer.config.node_id.clone(), peer.config.role, st, pred, ss));
+            candidates.push((
+                false,
+                peer.config.node_id.clone(),
+                peer.config.role,
+                st,
+                pred,
+                ss,
+                peer.is_state_observed(),
+            ));
         }
 
         if candidates.is_empty() {
@@ -750,7 +928,7 @@ impl ClusterBalancer {
         if intent == RequestIntent::Write {
             let mut primary_candidates: Vec<_> = candidates
                 .iter()
-                .filter(|(_, _, role, _, _, _)| *role == NodeRole::Primary)
+                .filter(|(_, _, role, _, _, _, _)| *role == NodeRole::Primary)
                 .collect();
             if !primary_candidates.is_empty() {
                 primary_candidates.sort_by(|a, b| {
@@ -767,16 +945,37 @@ impl ClusterBalancer {
             }
         }
 
+        // 1b. Fail-safe replica freshness guard: when a Primary candidate exists, NEVER route reads
+        //     to a Worker/Replica whose replication state is unknown, unsynced, lagging above
+        //     `max_wal_lag_ms`, or missing the required DB journal position!
+        let has_primary = candidates
+            .iter()
+            .any(|(_, _, role, _, _, _, _)| *role == NodeRole::Primary);
+        if has_primary {
+            let eligible: Vec<_> = candidates
+                .iter()
+                .filter(|(is_local, _, role, st, _, _, observed)| {
+                    *is_local
+                        || *role == NodeRole::Primary
+                        || self.is_replica_fresh_for_read(*observed, st, local_state, project_id)
+                })
+                .cloned()
+                .collect();
+            if !eligible.is_empty() {
+                candidates = eligible;
+            }
+        }
+
         // Compute best baseline p95 across healthy candidates
         let best_p95 = candidates
             .iter()
-            .map(|(_, _, _, st, _, _)| st.ewma_p95_ms.max(0.5))
+            .map(|(_, _, _, st, _, _, _)| st.ewma_p95_ms.max(0.5))
             .fold(f64::INFINITY, f64::min)
             .max(1.0);
 
         // 2. Warm-isolate sticky affinity for Reads/SSR (if load < 75%, healthy WAL lag, and not write-stalled)
         let mut best_warm: Option<(bool, String, f64)> = None;
-        for (is_local, node_id, _, st, pred, ss) in &candidates {
+        for (is_local, node_id, _, st, pred, ss, _) in &candidates {
             if !st.has_warm_tenant(tenant_key, project_id) {
                 continue;
             }
@@ -786,6 +985,7 @@ impl ClusterBalancer {
                 <= best_p95 * self.config.warm_affinity_max_p95_ratio + 5.0;
             if load_ratio < self.config.warm_affinity_max_load
                 && st.wal_lag_ms <= self.config.max_wal_lag_ms
+                && st.replication_synced
                 && !st.backup_active
                 && st.queue_wait_ms <= self.config.warm_affinity_max_queue_wait_ms
                 && p95_ok
@@ -810,7 +1010,7 @@ impl ClusterBalancer {
 
         // 3. Adaptive Weighted Least-Loaded across all healthy candidates
         let mut best: Option<(bool, String, f64)> = None;
-        for (is_local, node_id, _, st, pred, ss) in &candidates {
+        for (is_local, node_id, _, st, pred, ss, _) in &candidates {
             let sc = self.score_candidate(st, *pred, *ss);
             let replace = match &best {
                 None => true,
@@ -824,6 +1024,46 @@ impl ClusterBalancer {
             Some((true, _, _)) | None => RouteDecision::Local,
             Some((false, node_id, _)) => RouteDecision::Peer(node_id),
         }
+    }
+
+    fn is_replica_fresh_for_read(
+        &self,
+        observed: bool,
+        peer_state: &NodeState,
+        local_state: &NodeState,
+        project_id: Option<&str>,
+    ) -> bool {
+        if !observed || !peer_state.replication_synced || peer_state.wal_lag_ms > self.config.max_wal_lag_ms {
+            return false;
+        }
+        if local_state.role == NodeRole::Primary && !local_state.db_lsns.is_empty() {
+            // Check `registry` journal position first
+            if let Some(&primary_reg_lsn) = local_state.db_lsns.get("registry")
+                && primary_reg_lsn > 0
+            {
+                let Some(&replica_reg_lsn) = peer_state.db_lsns.get("registry") else {
+                    return false;
+                };
+                if replica_reg_lsn == 0 {
+                    return false;
+                }
+            }
+            // If this read targets a specific project, verify the replica has synced its app DB!
+            if let Some(pid) = project_id {
+                let app_ns = format!("app_{pid}");
+                if let Some(&primary_app_lsn) = local_state.db_lsns.get(&app_ns)
+                    && primary_app_lsn > 0
+                {
+                    let Some(&replica_app_lsn) = peer_state.db_lsns.get(&app_ns) else {
+                        return false;
+                    };
+                    if replica_app_lsn == 0 {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     fn score_candidate(&self, state: &NodeState, predicted_inflight: u32, slow_start: f64) -> f64 {
@@ -870,6 +1110,7 @@ impl ClusterBalancer {
     ) -> Option<Response<IngressBody>> {
         let mut excluded: Vec<String> = Vec::new();
         let max_attempts = self.peers.len().saturating_add(1);
+        let retry_safe = is_retry_safe_request(method, headers);
 
         for attempt in 0..max_attempts {
             let decision =
@@ -917,6 +1158,7 @@ impl ClusterBalancer {
                     req,
                     self.config.mtls_client_config.as_ref(),
                     self.config.proxy_timeout,
+                    retry_safe,
                 )
                 .await
             {
@@ -943,11 +1185,19 @@ impl ClusterBalancer {
                 }
                 Err(err) => {
                     let now = Instant::now();
+                    let (allow_failover, timed_out, err_msg) = match err {
+                        SendH2Error::BeforeSend(msg) => (true, false, msg),
+                        SendH2Error::Indeterminate { timed_out, message } => {
+                            (retry_safe, timed_out, message)
+                        }
+                    };
                     tracing::warn!(
                         peer = %peer.config.node_id,
                         attempt,
-                        error = %err,
-                        "cluster proxy failed; triggering automatic failover"
+                        retry_safe,
+                        allow_failover,
+                        error = %err_msg,
+                        "cluster proxy failed"
                     );
                     drop(guard);
                     peer.drop_connection().await;
@@ -956,6 +1206,14 @@ impl ClusterBalancer {
                         self.config.cb_failure_threshold,
                         self.config.cb_open_duration,
                     );
+                    if !allow_failover {
+                        // Never silently retry a non-idempotent mutation after indeterminate outcome!
+                        return Some(if timed_out {
+                            gateway_timeout_response()
+                        } else {
+                            bad_gateway_response()
+                        });
+                    }
                     self.failover_count.fetch_add(1, Ordering::Relaxed);
                     excluded.push(peer_id);
                 }
@@ -1014,11 +1272,20 @@ fn build_proxy_request(
     builder.body(Full::new(body))
 }
 
-/// Build an internal `502 Bad Gateway` response if an `Edge`-only node has zero healthy backends.
+/// Build an internal `502 Bad Gateway` response if an `Edge`-only node has zero healthy backends
+/// or a non-idempotent proxied request fails with an indeterminate outcome.
 pub fn bad_gateway_response() -> Response<IngressBody> {
     Response::builder()
         .status(StatusCode::BAD_GATEWAY)
         .body(IngressBody::from_bytes("Bad Gateway"))
+        .unwrap()
+}
+
+/// Build an internal `504 Gateway Timeout` response for a timed-out non-idempotent proxied request.
+pub fn gateway_timeout_response() -> Response<IngressBody> {
+    Response::builder()
+        .status(StatusCode::GATEWAY_TIMEOUT)
+        .body(IngressBody::from_bytes("Gateway Timeout"))
         .unwrap()
 }
 

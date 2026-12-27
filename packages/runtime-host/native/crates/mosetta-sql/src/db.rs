@@ -7,8 +7,8 @@ use crate::types::{
     SqlPhaseTimings, SqlValue, SyncMode,
 };
 use crate::wal::{
-    WalFrameBatch, WalTailReader, apply_snapshot_to_replica_file, apply_wal_batch_to_replica_file,
-    snapshot_connection_bytes,
+    WalFrameBatch, WalTailReader, apply_snapshot_file_to_replica, apply_snapshot_to_replica_file,
+    apply_wal_batch_to_replica_file, snapshot_connection_bytes, snapshot_connection_to_file,
 };
 use mosetta_host_api::{AgingConfig, AgingPriorityQueue, Priority, PrioritySemaphore, SqlMigration};
 use parking_lot::{Condvar, Mutex, RwLock};
@@ -16,7 +16,7 @@ use rusqlite::{Connection, OpenFlags, params_from_iter};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, oneshot, watch};
 
@@ -84,12 +84,91 @@ pub enum DbRole {
     Replica,
 }
 
+type WalEvictHook = Arc<dyn Fn(usize) + Send + Sync>;
+
+/// Global byte budget shared across all open [`NamespaceDb`] instances in a [`crate::SqlEngine`]
+/// to bound in-memory WAL frame history.
+pub struct WalHistoryBudget {
+    max_bytes: usize,
+    used_bytes: AtomicUsize,
+    incremental_backup_enabled: AtomicBool,
+    evict_hook: Mutex<Option<WalEvictHook>>,
+}
+
+impl WalHistoryBudget {
+    pub fn new(max_bytes: usize) -> Arc<Self> {
+        Arc::new(Self {
+            max_bytes,
+            used_bytes: AtomicUsize::new(0),
+            incremental_backup_enabled: AtomicBool::new(false),
+            evict_hook: Mutex::new(None),
+        })
+    }
+
+    pub fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
+    pub fn used_bytes(&self) -> usize {
+        self.used_bytes.load(Ordering::Acquire)
+    }
+
+    pub fn set_incremental_backup_enabled(&self, enabled: bool) {
+        self.incremental_backup_enabled
+            .store(enabled, Ordering::Release);
+    }
+
+    pub fn incremental_backup_enabled(&self) -> bool {
+        self.incremental_backup_enabled.load(Ordering::Acquire)
+    }
+
+    pub fn set_evict_hook(&self, hook: Arc<dyn Fn(usize) + Send + Sync>) {
+        *self.evict_hook.lock() = Some(hook);
+    }
+
+    fn add_bytes(&self, bytes: usize) -> usize {
+        self.used_bytes
+            .fetch_add(bytes, Ordering::AcqRel)
+            .saturating_add(bytes)
+    }
+
+    fn sub_bytes(&self, bytes: usize) {
+        if bytes == 0 {
+            return;
+        }
+        let mut cur = self.used_bytes.load(Ordering::Acquire);
+        loop {
+            let next = cur.saturating_sub(bytes);
+            match self.used_bytes.compare_exchange_weak(
+                cur,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    fn enforce_global_limit(&self) {
+        let cur = self.used_bytes.load(Ordering::Acquire);
+        if cur > self.max_bytes {
+            let hook = self.evict_hook.lock().clone();
+            if let Some(evict) = hook {
+                evict(cur - self.max_bytes);
+            }
+        }
+    }
+}
+
 /// Snapshot of replication state for a namespace.
 #[derive(Debug, Clone)]
 pub struct ReplicationState {
     pub generation: u64,
     pub lsn: u64,
     pub history: VecDeque<WalFrameBatch>,
+    pub history_bytes: usize,
 }
 
 enum WritePayload {
@@ -104,6 +183,10 @@ pub type SnapshotResult = (u64, u64, Vec<u8>);
 enum ControlCommand {
     TakeSnapshot {
         reply: oneshot::Sender<Result<SnapshotResult, SqlError>>,
+    },
+    TakeSnapshotToFile {
+        dst_path: PathBuf,
+        reply: oneshot::Sender<Result<(u64, u64, u64), SqlError>>,
     },
     Freeze {
         reply: oneshot::Sender<Result<(u64, u64), SqlError>>,
@@ -328,6 +411,8 @@ pub struct NamespaceDb {
     writer_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     replica_apply_lock: Arc<RwLock<()>>,
     repl_state: Arc<RwLock<ReplicationState>>,
+    wal_budget: Arc<WalHistoryBudget>,
+    wal_history_retained: Arc<AtomicBool>,
     wal_tx: broadcast::Sender<WalFrameBatch>,
     lsn_tx: watch::Sender<u64>,
     lsn_rx: watch::Receiver<u64>,
@@ -335,11 +420,13 @@ pub struct NamespaceDb {
 }
 
 impl NamespaceDb {
+    #[allow(clippy::too_many_arguments)]
     pub fn open_primary(
         namespace: String,
         path: PathBuf,
         config: SqlEngineConfig,
         metrics: Arc<SharedSqlMetrics>,
+        wal_budget: Arc<WalHistoryBudget>,
         generation: u64,
         initial_lsn: u64,
     ) -> Result<Self, SqlError> {
@@ -366,7 +453,9 @@ impl NamespaceDb {
             generation,
             lsn: initial_lsn,
             history: VecDeque::new(),
+            history_bytes: 0,
         }));
+        let wal_history_retained = Arc::new(AtomicBool::new(false));
         let frozen = Arc::new(AtomicBool::new(false));
         let queue = Arc::new(WriterQueue::new(config.aging));
 
@@ -379,6 +468,8 @@ impl NamespaceDb {
             queue.clone(),
             frozen.clone(),
             repl_state.clone(),
+            wal_budget.clone(),
+            wal_history_retained.clone(),
             wal_tx.clone(),
             lsn_tx.clone(),
         )?;
@@ -396,6 +487,8 @@ impl NamespaceDb {
             writer_thread: Mutex::new(Some(handle)),
             replica_apply_lock,
             repl_state,
+            wal_budget,
+            wal_history_retained,
             wal_tx,
             lsn_tx,
             lsn_rx,
@@ -408,6 +501,7 @@ impl NamespaceDb {
         path: PathBuf,
         config: SqlEngineConfig,
         metrics: Arc<SharedSqlMetrics>,
+        wal_budget: Arc<WalHistoryBudget>,
     ) -> Result<Self, SqlError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -436,6 +530,7 @@ impl NamespaceDb {
             generation: 0,
             lsn: 0,
             history: VecDeque::new(),
+            history_bytes: 0,
         }));
 
         Ok(Self {
@@ -451,6 +546,8 @@ impl NamespaceDb {
             writer_thread: Mutex::new(None),
             replica_apply_lock,
             repl_state,
+            wal_budget,
+            wal_history_retained: Arc::new(AtomicBool::new(false)),
             wal_tx,
             lsn_tx,
             lsn_rx,
@@ -480,6 +577,55 @@ impl NamespaceDb {
 
     pub fn subscribe_wal(&self) -> broadcast::Receiver<WalFrameBatch> {
         self.wal_tx.subscribe()
+    }
+
+    /// Enable or disable per-database WAL history retention (e.g. for incremental WAL backups).
+    pub fn set_wal_history_retained(&self, retained: bool) {
+        self.wal_history_retained.store(retained, Ordering::Release);
+        if !retained
+            && self.wal_tx.receiver_count() == 0
+            && !self.wal_budget.incremental_backup_enabled()
+        {
+            self.clear_wal_history();
+        }
+    }
+
+    /// Current bytes held in this database's in-memory WAL history.
+    pub fn wal_history_bytes(&self) -> usize {
+        self.repl_state.read().history_bytes
+    }
+
+    /// Evict oldest WAL batches from this DB's in-memory history until at least `target_bytes`
+    /// have been reclaimed (or history is empty). Returns the actual number of bytes freed.
+    pub fn evict_oldest_wal_bytes(&self, target_bytes: usize) -> usize {
+        if target_bytes == 0 {
+            return 0;
+        }
+        let mut freed = 0usize;
+        {
+            let mut state = self.repl_state.write();
+            while freed < target_bytes {
+                let Some(old) = state.history.pop_front() else {
+                    break;
+                };
+                let b = old.estimated_bytes();
+                state.history_bytes = state.history_bytes.saturating_sub(b);
+                freed = freed.saturating_add(b);
+            }
+        }
+        self.wal_budget.sub_bytes(freed);
+        freed
+    }
+
+    fn clear_wal_history(&self) {
+        let freed = {
+            let mut state = self.repl_state.write();
+            state.history.clear();
+            let prev = state.history_bytes;
+            state.history_bytes = 0;
+            prev
+        };
+        self.wal_budget.sub_bytes(freed);
     }
 
     /// Return buffered WAL batches with `lsn > from_lsn` if history covers `from_lsn + 1`.
@@ -659,6 +805,19 @@ impl NamespaceDb {
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
+    /// Capture an LSN-consistent binary SQLite snapshot directly to `dst_path` on disk (O(1) RAM).
+    /// Returns `(generation, lsn, total_bytes)`.
+    pub async fn take_snapshot_to_file(&self, dst_path: PathBuf) -> Result<(u64, u64, u64), SqlError> {
+        self.touch();
+        let queue = self.writer_queue.lock().clone().ok_or(SqlError::ReadOnlyOrFrozen)?;
+        let (tx, rx) = oneshot::channel();
+        queue.push_control(ControlCommand::TakeSnapshotToFile {
+            dst_path,
+            reply: tx,
+        });
+        rx.await.map_err(|_| SqlError::Closed)?
+    }
+
     /// Freeze writes on this primary for managed handoff; returns `(generation, final_lsn)`.
     pub async fn freeze_for_handoff(&self) -> Result<(u64, u64), SqlError> {
         let queue = self.writer_queue.lock().clone().ok_or(SqlError::ReadOnlyOrFrozen)?;
@@ -691,12 +850,46 @@ impl NamespaceDb {
         self.readers.clear();
         apply_snapshot_to_replica_file(&self.path, snapshot_bytes)?;
         self.readers.reopen_all()?;
-        {
+        let freed = {
             let mut state = self.repl_state.write();
             state.generation = generation;
             state.lsn = lsn;
             state.history.clear();
+            let prev = state.history_bytes;
+            state.history_bytes = 0;
+            prev
+        };
+        self.wal_budget.sub_bytes(freed);
+        let _ = self.lsn_tx.send(lsn);
+        Ok(())
+    }
+
+    /// Apply a streamed snapshot file on disk atomically onto a replica DB (O(1) RAM).
+    pub fn apply_replica_snapshot_file(
+        &self,
+        generation: u64,
+        lsn: u64,
+        staged_path: &Path,
+    ) -> Result<(), SqlError> {
+        if self.role() != DbRole::Replica {
+            return Err(SqlError::Replication(
+                "cannot apply replica snapshot to a primary database".into(),
+            ));
         }
+        let _write_guard = self.replica_apply_lock.write();
+        self.readers.clear();
+        apply_snapshot_file_to_replica(&self.path, staged_path)?;
+        self.readers.reopen_all()?;
+        let freed = {
+            let mut state = self.repl_state.write();
+            state.generation = generation;
+            state.lsn = lsn;
+            state.history.clear();
+            let prev = state.history_bytes;
+            state.history_bytes = 0;
+            prev
+        };
+        self.wal_budget.sub_bytes(freed);
         let _ = self.lsn_tx.send(lsn);
         Ok(())
     }
@@ -752,12 +945,15 @@ impl NamespaceDb {
         let _write_guard = self.replica_apply_lock.write();
         self.readers.clear();
 
-        let (new_gen, cur_lsn) = {
+        let (new_gen, cur_lsn, freed) = {
             let mut state = self.repl_state.write();
             state.generation += 1;
             state.history.clear();
-            (state.generation, state.lsn)
+            let prev = state.history_bytes;
+            state.history_bytes = 0;
+            (state.generation, state.lsn, prev)
         };
+        self.wal_budget.sub_bytes(freed);
 
         let writer_conn = open_writer_conn(&self.path, &self.config)?;
         self.readers.reopen_all()?;
@@ -773,6 +969,8 @@ impl NamespaceDb {
             queue.clone(),
             self.frozen.clone(),
             self.repl_state.clone(),
+            self.wal_budget.clone(),
+            self.wal_history_retained.clone(),
             self.wal_tx.clone(),
             self.lsn_tx.clone(),
         )?;
@@ -808,6 +1006,7 @@ impl NamespaceDb {
         if let Some(handle) = self.writer_thread.lock().take() {
             let _ = handle.join();
         }
+        self.clear_wal_history();
     }
 
     fn active_writer_queue(&self) -> Result<Arc<WriterQueue>, SqlError> {
@@ -890,6 +1089,8 @@ fn spawn_writer_thread(
     queue: Arc<WriterQueue>,
     frozen: Arc<AtomicBool>,
     repl_state: Arc<RwLock<ReplicationState>>,
+    wal_budget: Arc<WalHistoryBudget>,
+    wal_history_retained: Arc<AtomicBool>,
     wal_tx: broadcast::Sender<WalFrameBatch>,
     lsn_tx: watch::Sender<u64>,
 ) -> Result<std::thread::JoinHandle<()>, SqlError> {
@@ -905,6 +1106,8 @@ fn spawn_writer_thread(
                 queue,
                 frozen,
                 repl_state,
+                wal_budget,
+                wal_history_retained,
                 wal_tx,
                 lsn_tx,
             );
@@ -922,6 +1125,8 @@ fn writer_loop(
     queue: Arc<WriterQueue>,
     frozen: Arc<AtomicBool>,
     repl_state: Arc<RwLock<ReplicationState>>,
+    wal_budget: Arc<WalHistoryBudget>,
+    wal_history_retained: Arc<AtomicBool>,
     wal_tx: broadcast::Sender<WalFrameBatch>,
     lsn_tx: watch::Sender<u64>,
 ) {
@@ -973,6 +1178,8 @@ fn writer_loop(
                 &frozen,
                 &mut wal_reader,
                 &repl_state,
+                &wal_budget,
+                &wal_history_retained,
                 &wal_tx,
                 &lsn_tx,
                 &mut batch_buf,
@@ -990,6 +1197,15 @@ fn writer_loop(
                     };
                     let res = snapshot_connection_bytes(&conn, &scratch)
                         .map(|bytes| (generation, lsn, bytes));
+                    let _ = reply.send(res);
+                }
+                ControlCommand::TakeSnapshotToFile { dst_path, reply } => {
+                    let (generation, lsn) = {
+                        let s = repl_state.read();
+                        (s.generation, s.lsn)
+                    };
+                    let res = snapshot_connection_to_file(&conn, &dst_path)
+                        .map(|len| (generation, lsn, len));
                     let _ = reply.send(res);
                 }
                 ControlCommand::Freeze { reply } => {
@@ -1158,6 +1374,8 @@ fn execute_group_commit(
     frozen: &AtomicBool,
     wal_reader: &mut Option<WalTailReader>,
     repl_state: &RwLock<ReplicationState>,
+    wal_budget: &WalHistoryBudget,
+    wal_history_retained: &AtomicBool,
     wal_tx: &broadcast::Sender<WalFrameBatch>,
     lsn_tx: &watch::Sender<u64>,
     batch_buf: &mut Vec<(Instant, WritePayload)>,
@@ -1338,11 +1556,37 @@ fn execute_group_commit(
     {
         match reader.read_committed_groups() {
             Ok(groups) => {
+                let mut need_global_evict = false;
                 for group in groups {
+                    let has_subscribers = wal_tx.receiver_count() > 0;
+                    let retain_history = has_subscribers
+                        || wal_history_retained.load(Ordering::Acquire)
+                        || wal_budget.incremental_backup_enabled();
+
+                    if !retain_history {
+                        // Zero subscribers and no incremental backup retention: advance LSN
+                        // without copying page payloads into RAM, and drop any stale history.
+                        let (lsn, freed) = {
+                            let mut state = repl_state.write();
+                            state.lsn += 1;
+                            let prev_bytes = state.history_bytes;
+                            if prev_bytes > 0 {
+                                state.history.clear();
+                                state.history_bytes = 0;
+                            }
+                            (state.lsn, prev_bytes)
+                        };
+                        if freed > 0 {
+                            wal_budget.sub_bytes(freed);
+                        }
+                        let _ = lsn_tx.send(lsn);
+                        continue;
+                    }
+
                     let page_size = group.page_size;
                     let db_page_count = group.db_page_count;
                     let pages = group.pages;
-                    let batch = {
+                    let (batch, freed_local, added_local) = {
                         let mut state = repl_state.write();
                         state.lsn += 1;
                         let lsn = state.lsn;
@@ -1363,14 +1607,49 @@ fn execute_group_commit(
                             pages,
                             crc32c,
                         };
-                        state.history.push_back(batch.clone());
-                        while state.history.len() > config.wal_history_limit {
-                            state.history.pop_front();
+                        let batch_bytes = batch.estimated_bytes();
+                        let max_budget = wal_budget.max_bytes();
+                        let mut freed = 0usize;
+                        let mut added = 0usize;
+                        if max_budget > 0 && batch_bytes <= max_budget {
+                            state.history.push_back(batch.clone());
+                            state.history_bytes = state.history_bytes.saturating_add(batch_bytes);
+                            added = batch_bytes;
+                            while state.history.len() > config.wal_history_limit
+                                || state.history_bytes > max_budget
+                            {
+                                let Some(old) = state.history.pop_front() else {
+                                    break;
+                                };
+                                let ob = old.estimated_bytes();
+                                state.history_bytes = state.history_bytes.saturating_sub(ob);
+                                freed = freed.saturating_add(ob);
+                            }
+                        } else if state.history_bytes > 0 {
+                            // Batch alone exceeds global budget -> drop stale history so
+                            // catch-up falls back cleanly to chunked binary Snapshot.
+                            freed = state.history_bytes;
+                            state.history.clear();
+                            state.history_bytes = 0;
                         }
-                        batch
+                        (batch, freed, added)
                     };
+                    if freed_local > 0 {
+                        wal_budget.sub_bytes(freed_local);
+                    }
+                    if added_local > 0 {
+                        let total_after = wal_budget.add_bytes(added_local);
+                        if total_after > wal_budget.max_bytes() {
+                            need_global_evict = true;
+                        }
+                    }
                     let _ = lsn_tx.send(batch.lsn);
-                    let _ = wal_tx.send(batch);
+                    if has_subscribers {
+                        let _ = wal_tx.send(batch);
+                    }
+                }
+                if need_global_evict {
+                    wal_budget.enforce_global_limit();
                 }
                 // Safe post-capture passive checkpoint prevents unbounded `-wal` growth when
                 // `wal_autocheckpoint = 0` is active for WAL replication. Runs strictly AFTER

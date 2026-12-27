@@ -51,6 +51,10 @@ impl Default for OrchestratorConfig {
 /// Complete orchestrated dispatch specification.
 pub struct OrchestratedInvocation {
     pub tenant: TenantKey,
+    /// Optional separate quota tenant used ONLY for fair admission accounting (e.g. a guest site
+    /// handled by `sys:platform` fallback is charged against its `PoolClass::Project` quota rather
+    /// than consuming a `PoolClass::System` slot needed by nested `sys:auth` / `sys:api` calls).
+    pub admission_tenant: Option<TenantKey>,
     pub module: Arc<ModuleGraph>,
     pub request: HttpRequest,
     pub grant_spec: GrantSpec,
@@ -79,6 +83,7 @@ impl OrchestratedInvocation {
         };
         Self {
             tenant,
+            admission_tenant: None,
             module,
             request,
             grant_spec,
@@ -88,6 +93,11 @@ impl OrchestratedInvocation {
             static_env_json: None,
             props_json: None,
         }
+    }
+
+    pub fn with_admission_tenant(mut self, admission_tenant: TenantKey) -> Self {
+        self.admission_tenant = Some(admission_tenant);
+        self
     }
 
     pub fn with_grant_spec(mut self, grant_spec: GrantSpec) -> Self {
@@ -133,6 +143,7 @@ pub struct OrchestratedResponse {
 }
 
 impl OrchestratedResponse {
+    /// Collect the full response body AND wait for background `waitUntil` completion (`InvocationStats`).
     pub async fn into_buffered(
         self,
     ) -> Result<(HttpResponseHead, Vec<u8>, InvocationStats), EngineError> {
@@ -143,6 +154,16 @@ impl OrchestratedResponse {
             Err(_) => InvocationStats::default(),
         };
         Ok((self.head, bytes, stats))
+    }
+
+    /// Collect the full response body and return IMMEDIATELY without waiting for background
+    /// `ctx.waitUntil(...)` tasks. Used by internal `INVOKE` / `EvalDynamic` bridges so HTTP
+    /// responses are never delayed by background telemetry or async post-response work.
+    pub async fn into_buffered_response(
+        self,
+    ) -> Result<(HttpResponseHead, Vec<u8>), EngineError> {
+        let bytes = self.body.collect_bytes().await?;
+        Ok((self.head, bytes))
     }
 }
 
@@ -253,10 +274,13 @@ impl Orchestrator {
         &self,
         inv: OrchestratedInvocation,
     ) -> Result<OrchestratedResponse, OrchestratorError> {
-        // 1. Fair admission (System pool isolated from Project pool + per-project concurrency cap + P0 > P1 > P2)
+        // 1. Fair admission (System pool isolated from Project pool + per-project concurrency cap + P0 > P1 > P2).
+        //    When `admission_tenant` is set (e.g. guest site executed via `sys:platform`), charge
+        //    admission against the incoming guest site's quota instead of `PoolClass::System`.
+        let quota_tenant = inv.admission_tenant.as_ref().unwrap_or(&inv.tenant);
         let permit = self
             .admission
-            .acquire_with_priority(&inv.tenant, inv.priority)
+            .acquire_with_priority(quota_tenant, inv.priority)
             .await?;
 
         // 2. Synchronous warm-module lease + LRU tracking (approximate graph size in bytes)
@@ -336,6 +360,9 @@ impl Orchestrator {
                         }
                     }
                     drop(chunk_tx);
+                    // Release the foreground admission slot as soon as the HTTP response stream
+                    // ends so background `waitUntil` tasks cannot starve incoming requests.
+                    guard_stream.release_admission_permit();
                     let res = match raw_completion.await {
                         Ok(r) => r,
                         Err(_) => Ok(InvocationStats::default()),
@@ -347,6 +374,9 @@ impl Orchestrator {
                 ResponseBody::Stream(BodyStream::new(chunk_rx, client_cancel))
             }
             other => {
+                // Full response body is already materialized: release the foreground admission
+                // permit immediately while keeping the grant & module lease alive until `waitUntil` finishes.
+                guard.release_admission_permit();
                 let guard_comp = guard.clone();
                 tokio::spawn(async move {
                     let res = match raw_completion.await {

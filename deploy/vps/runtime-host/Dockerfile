@@ -3,8 +3,8 @@
 #   rt-native/<TARGETARCH>/mosetta-rt
 #   rt-native/<TARGETARCH>/mosetta-rt.sha256
 # Builds standalone production platform bundles (`platform.mjs`, `api.mjs`, `auth.mjs`,
-# `manifest.json`) into `/opt/mosetta/bundles` so `mosetta-rt serve` runs directly without
-# an external bootstrap process.
+# `bundles-manifest.json` with SHA-256 digests) into `/opt/mosetta/bundles` so `mosetta-rt serve`
+# runs directly without an external bootstrap process.
 FROM node:22-bookworm-slim AS bundles
 
 WORKDIR /src
@@ -12,7 +12,11 @@ RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages ./packages
 RUN pnpm install --frozen-lockfile --ignore-scripts \
-  && node packages/runtime-host/scripts/buildPlatformBundles.mjs --out /opt/mosetta/bundles --minify
+  && node packages/runtime-host/scripts/buildPlatformBundles.mjs --out /opt/mosetta/bundles --minify \
+  && test -f /opt/mosetta/bundles/bundles-manifest.json \
+  && test -f /opt/mosetta/bundles/platform.mjs \
+  && test -f /opt/mosetta/bundles/api.mjs \
+  && test -f /opt/mosetta/bundles/auth.mjs
 
 FROM debian:bookworm-slim
 

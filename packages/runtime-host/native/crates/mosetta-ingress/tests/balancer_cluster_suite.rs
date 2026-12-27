@@ -779,3 +779,395 @@ async fn cluster_balancer_warm_affinity_and_wal_lag_guard() {
     primary.shutdown().await;
     worker.shutdown().await;
 }
+
+#[tokio::test]
+async fn h2_pool_does_not_hold_mutex_across_slow_response_headers() {
+    let tmp = TempDir::new().unwrap();
+
+    // Worker: `/slow` sleeps 750ms before returning headers; `/fast` responds immediately.
+    let w_dir = tmp.path().join("h2-worker");
+    let w_sql = SqlEngine::open_primary(SqlEngineConfig::new(w_dir.join("sql"))).unwrap();
+    seed_registry(&w_sql).await;
+    let w_storage = ObjectStore::open(ObjectStoreConfig::new(w_dir.join("storage"))).unwrap();
+    let w_engine = MockEngine::with_handler(Arc::new(
+        |req: &InvocationRequest, _host: &Arc<dyn HostOps>| {
+            let url = req.request.url.clone();
+            Box::pin(async move {
+                if url.contains("/slow") {
+                    tokio::time::sleep(Duration::from_millis(750)).await;
+                }
+                Ok(HttpResponseData {
+                    status: 200,
+                    headers: vec![
+                        ("content-type".into(), "text/plain".into()),
+                        ("cache-control".into(), "no-store".into()),
+                        ("x-handled-by".into(), "worker-h2".into()),
+                    ],
+                    body: format!("ok:{url}").into_bytes(),
+                })
+            })
+        },
+    ));
+    let w_orch = Orchestrator::new(
+        Arc::new(w_engine),
+        MockHostOps::new(),
+        OrchestratorConfig {
+            lru_sweep_interval: None,
+            ..OrchestratorConfig::default()
+        },
+    );
+    let w_res = StaticModuleResolver::new();
+    w_res.set_default_project_module(Arc::new(ModuleGraph::single_esm(
+        "prj:h2",
+        1,
+        "index.mjs",
+        "export default {}",
+    )));
+    let mut w_cfg = IngressConfig {
+        platform_domain: "mosetta.link".to_string(),
+        projects_domain: "sites.mosetta.link".to_string(),
+        node_role: "worker".to_string(),
+        local_node_cap: Some(32),
+        ..IngressConfig::default()
+    };
+    w_cfg.cluster.node_id = "worker-h2".to_string();
+    w_cfg.rate_limit.enabled = false;
+    let worker = IngressServer::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        "127.0.0.1:0".parse().unwrap(),
+        IngressState::new(w_cfg, w_sql, w_storage, w_orch, w_res),
+    )
+    .await
+    .unwrap();
+
+    let bal_cfg = BalancerConfig {
+        local_node_id: "edge-h2".to_string(),
+        local_role: NodeRole::Edge,
+        local_raw_cap: Some(4),
+        peers: vec![PeerNodeConfig {
+            node_id: "worker-h2".to_string(),
+            role: NodeRole::Worker,
+            proxy_url: format!("http://{}", worker.public_addr),
+            internal_url: format!("http://{}", worker.internal_addr),
+            effective_cap_hint: 32,
+        }],
+        ..BalancerConfig::default()
+    };
+    let edge = start_node(
+        &tmp,
+        "h2-edge",
+        "edge-h2",
+        NodeRole::Edge,
+        4,
+        0,
+        Some(bal_cfg),
+        NodeCounters::new(),
+        None,
+        None,
+    )
+    .await;
+    edge.state.balancer.as_ref().unwrap().poll_heartbeats_once().await;
+
+    let client = reqwest::Client::new();
+    let warm = client
+        .get(format!("http://{}/fast-warm", edge.public_addr))
+        .header("host", "shop.sites.mosetta.link")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(warm.status(), reqwest::StatusCode::OK);
+
+    let slow_client = client.clone();
+    let edge_addr = edge.public_addr;
+    let slow_handle = tokio::spawn(async move {
+        let r = slow_client
+            .get(format!("http://{edge_addr}/slow"))
+            .header("host", "shop.sites.mosetta.link")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), reqwest::StatusCode::OK);
+        r.text().await.unwrap()
+    });
+
+    tokio::time::sleep(Duration::from_millis(40)).await;
+
+    let fast_started = Instant::now();
+    let mut fast_handles = Vec::new();
+    for i in 0..5 {
+        let cli = client.clone();
+        fast_handles.push(tokio::spawn(async move {
+            let r = cli
+                .get(format!("http://{edge_addr}/fast/{i}"))
+                .header("host", "shop.sites.mosetta.link")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), reqwest::StatusCode::OK);
+            assert_eq!(r.headers().get("x-handled-by").unwrap(), "worker-h2");
+        }));
+    }
+    for h in fast_handles {
+        h.await.unwrap();
+    }
+    let fast_elapsed = fast_started.elapsed();
+    assert!(
+        fast_elapsed < Duration::from_millis(350),
+        "fast parallel HTTP/2 requests must not block behind a 750ms slow response, took {fast_elapsed:?}"
+    );
+
+    let slow_body = slow_handle.await.unwrap();
+    assert!(slow_body.contains("/slow"));
+
+    edge.shutdown().await;
+    worker.shutdown().await;
+}
+
+#[tokio::test]
+async fn indeterminate_timeout_retries_only_safe_or_idempotent_requests() {
+    let tmp = TempDir::new().unwrap();
+
+    let slow_cnt = NodeCounters::new();
+    let slow_peer = start_node(
+        &tmp,
+        "retry-slow",
+        "peer-slow",
+        NodeRole::Primary,
+        16,
+        450,
+        None,
+        slow_cnt.clone(),
+        None,
+        None,
+    )
+    .await;
+
+    let fast_cnt = NodeCounters::new();
+    let fast_peer = start_node(
+        &tmp,
+        "retry-fast",
+        "peer-fast",
+        NodeRole::Primary,
+        4,
+        1,
+        None,
+        fast_cnt.clone(),
+        None,
+        None,
+    )
+    .await;
+
+    let bal_cfg = BalancerConfig {
+        local_node_id: "edge-retry".to_string(),
+        local_role: NodeRole::Edge,
+        local_raw_cap: Some(4),
+        proxy_timeout: Duration::from_millis(150),
+        cb_failure_threshold: 10,
+        peers: vec![
+            PeerNodeConfig {
+                node_id: "peer-slow".to_string(),
+                role: NodeRole::Primary,
+                proxy_url: format!("http://{}", slow_peer.public_addr),
+                internal_url: format!("http://{}", slow_peer.internal_addr),
+                effective_cap_hint: 16,
+            },
+            PeerNodeConfig {
+                node_id: "peer-fast".to_string(),
+                role: NodeRole::Primary,
+                proxy_url: format!("http://{}", fast_peer.public_addr),
+                internal_url: format!("http://{}", fast_peer.internal_addr),
+                effective_cap_hint: 4,
+            },
+        ],
+        ..BalancerConfig::default()
+    };
+    let edge = start_node(
+        &tmp,
+        "retry-edge",
+        "edge-retry",
+        NodeRole::Edge,
+        4,
+        0,
+        Some(bal_cfg),
+        NodeCounters::new(),
+        None,
+        None,
+    )
+    .await;
+    edge.state.balancer.as_ref().unwrap().poll_heartbeats_once().await;
+
+    let client = reqwest::Client::new();
+
+    // 1. Unsafe POST WITHOUT Idempotency-Key -> indeterminate timeout MUST NOT retry on peer-fast!
+    let r_unsafe = client
+        .post(format!("http://{}/v1/charge", edge.public_addr))
+        .header("host", "shop.sites.mosetta.link")
+        .body("{\"amount\":100}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        r_unsafe.status(),
+        reqwest::StatusCode::GATEWAY_TIMEOUT,
+        "non-idempotent POST must return 504 on indeterminate timeout instead of re-executing"
+    );
+    assert_eq!(
+        fast_cnt.writes.load(Ordering::Relaxed),
+        0,
+        "non-idempotent POST must NEVER be retried onto fallback peer"
+    );
+
+    // 2. POST WITH Idempotency-Key -> safe to fail over to peer-fast and succeed!
+    let r_idem = client
+        .post(format!("http://{}/v1/charge", edge.public_addr))
+        .header("host", "shop.sites.mosetta.link")
+        .header("idempotency-key", "charge-idem-001")
+        .body("{\"amount\":100}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_idem.status(), reqwest::StatusCode::OK);
+    assert_eq!(r_idem.headers().get("x-handled-by").unwrap(), "peer-fast");
+    assert_eq!(fast_cnt.writes.load(Ordering::Relaxed), 1);
+
+    // 3. Safe GET -> fails over cleanly to peer-fast and succeeds!
+    let r_get = client
+        .get(format!("http://{}/catalog", edge.public_addr))
+        .header("host", "shop.sites.mosetta.link")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_get.status(), reqwest::StatusCode::OK);
+    assert_eq!(r_get.headers().get("x-handled-by").unwrap(), "peer-fast");
+
+    edge.shutdown().await;
+    slow_peer.shutdown().await;
+    fast_peer.shutdown().await;
+}
+
+#[tokio::test]
+async fn unknown_or_unsynced_replica_db_routes_reads_fail_safe_to_primary() {
+    use std::collections::BTreeMap;
+
+    let tmp = TempDir::new().unwrap();
+    let primary_cnt = NodeCounters::new();
+    let worker_cnt = NodeCounters::new();
+
+    let worker = start_node(
+        &tmp,
+        "sync-worker",
+        "worker-sync",
+        NodeRole::Worker,
+        16,
+        1,
+        None,
+        worker_cnt.clone(),
+        None,
+        None,
+    )
+    .await;
+
+    let bal_cfg = BalancerConfig {
+        local_node_id: "primary-sync".to_string(),
+        local_role: NodeRole::Primary,
+        local_raw_cap: Some(4),
+        primary_headroom: 0.75,
+        peers: vec![PeerNodeConfig {
+            node_id: "worker-sync".to_string(),
+            role: NodeRole::Worker,
+            proxy_url: format!("http://{}", worker.public_addr),
+            internal_url: format!("http://{}", worker.internal_addr),
+            effective_cap_hint: 16,
+        }],
+        max_wal_lag_ms: 500,
+        warm_affinity_max_load: 0.0,
+        ..BalancerConfig::default()
+    };
+    let primary = start_node(
+        &tmp,
+        "sync-primary",
+        "primary-sync",
+        NodeRole::Primary,
+        4,
+        1,
+        Some(bal_cfg),
+        primary_cnt.clone(),
+        None,
+        None,
+    )
+    .await;
+
+    primary.state.local_node.set_db_lsns(BTreeMap::from([
+        ("registry".to_string(), 10),
+        ("app_p-shop".to_string(), 5),
+    ]));
+
+    let client = reqwest::Client::new();
+    let balancer = primary.state.balancer.as_ref().unwrap().clone();
+
+    // 1. Before any heartbeat (unknown peer state!): MUST stay on primary!
+    let r_unknown = client
+        .get(format!("http://{}/before-hb", primary.public_addr))
+        .header("host", "shop.sites.mosetta.link")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_unknown.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        r_unknown.headers().get("x-handled-by").unwrap(),
+        "primary-sync",
+        "unknown replica state before heartbeat must route reads to primary"
+    );
+
+    // 2. Heartbeat arrives, but worker is unsynced (`replication_synced = false`): MUST stay on primary!
+    worker.state.local_node.set_replication_synced(false);
+    balancer.poll_heartbeats_once().await;
+    let r_unsynced = client
+        .get(format!("http://{}/unsynced", primary.public_addr))
+        .header("host", "shop.sites.mosetta.link")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_unsynced.headers().get("x-handled-by").unwrap(), "primary-sync");
+
+    // 3. Worker synced ONLY `registry`, NOT `app_p-shop`: reads for `p-shop` MUST stay on primary!
+    worker.state.local_node.set_replication_synced(true);
+    worker.state.local_node.set_wal_lag_ms(0);
+    worker
+        .state
+        .local_node
+        .set_db_lsns(BTreeMap::from([("registry".to_string(), 10)]));
+    balancer.poll_heartbeats_once().await;
+    let r_missing_app = client
+        .get(format!("http://{}/missing-app-db", primary.public_addr))
+        .header("host", "shop.sites.mosetta.link")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        r_missing_app.headers().get("x-handled-by").unwrap(),
+        "primary-sync",
+        "replica missing app_p-shop journal position must route reads to primary"
+    );
+
+    // 4. Once worker syncs BOTH `registry` and `app_p-shop` with 0 lag -> eligible and receives reads!
+    worker.state.local_node.set_db_lsns(BTreeMap::from([
+        ("registry".to_string(), 10),
+        ("app_p-shop".to_string(), 5),
+    ]));
+    balancer.poll_heartbeats_once().await;
+    let r_synced = client
+        .get(format!("http://{}/synced-ok", primary.public_addr))
+        .header("host", "shop.sites.mosetta.link")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        r_synced.headers().get("x-handled-by").unwrap(),
+        "worker-sync",
+        "synced replica with up-to-date registry and app_p-shop LSNs should serve reads"
+    );
+
+    primary.shutdown().await;
+    worker.shutdown().await;
+}

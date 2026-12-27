@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
+use uuid::Uuid;
 
 /// Result of syncing all static storage objects into content-addressed blobs in the backup bucket.
 pub struct StorageSyncResult {
@@ -29,8 +30,9 @@ pub struct StorageSyncResult {
 /// Known content-addressed blob descriptor `(blob_key, stored_sha256, stored_size)` keyed by `plaintext_sha256`.
 pub type KnownBlobMap = HashMap<String, (String, String, u64)>;
 
-/// Stream all objects indexed in `mosetta-storage` (`.objects.sqlite`) to content-addressed
-/// `<prefix>blobs/<sha256>[.enc]` keys with deduplication and constant-RAM streaming.
+/// Stream all objects indexed in `mosetta-storage` (`.objects.sqlite`) to immutable
+/// `<prefix>blobs/<sha256>` (unencrypted) or `<prefix>blobs/<sha256>.<version>.enc` (encrypted)
+/// keys with safe deduplication and constant-RAM streaming.
 pub async fn backup_storage_objects(
     store: &dyn BackupStore,
     config: &BackupConfig,
@@ -50,6 +52,7 @@ pub async fn backup_storage_objects(
     let mut objects_skipped = 0u64;
     let mut bytes_uploaded = 0u64;
     let is_encrypted = config.encryption_key.is_some();
+    let blobs_prefix = format!("{}blobs/", config.prefix);
 
     for (meta, _disk_path) in entries {
         // Determine plaintext SHA-256: `mosetta-storage` stores quoted SHA-256 hex as ETag.
@@ -93,16 +96,14 @@ pub async fn backup_storage_objects(
             }
         };
 
-        let blob_key = if is_encrypted {
-            format!("{}blobs/{plaintext_sha256}.enc", config.prefix)
-        } else {
-            format!("{}blobs/{plaintext_sha256}", config.prefix)
-        };
-
-        // 1. Fast dedup via previous committed manifest (or earlier object in this same backup)
+        // 1. Safe dedup via previous committed manifest (or earlier object in this same backup).
+        // Confirm prefix, encryption mode, and remote object existence/size before reusing `known_key`
+        // so we never reference a missing blob and never overwrite an existing immutable object.
         if let Some((known_key, known_stored_sha, known_stored_size)) =
-            known_blobs.get(&plaintext_sha256)
-            && known_key == &blob_key
+            known_blobs.get(&plaintext_sha256).cloned()
+            && known_key.starts_with(&blobs_prefix)
+            && known_key.ends_with(".enc") == is_encrypted
+            && store.head(&known_key).await? == Some(known_stored_size)
         {
             objects_skipped += 1;
             objects.push(StoredObjectEntry {
@@ -114,40 +115,59 @@ pub async fn backup_storage_objects(
                 cache_control: pinned.meta.cache_control,
                 metadata: pinned.meta.metadata,
                 plaintext_sha256,
-                blob_key,
-                stored_sha256: known_stored_sha.clone(),
-                stored_size: *known_stored_size,
+                blob_key: known_key,
+                stored_sha256: known_stored_sha,
+                stored_size: known_stored_size,
             });
             continue;
         }
 
-        // 2. For unencrypted mode, also deduplicate via `HeadObject` if blob already exists in bucket
-        if !is_encrypted
-            && let Some(remote_len) = store.head(&blob_key).await?
-            && remote_len == pinned.meta.size
-        {
-            objects_skipped += 1;
-            known_blobs.insert(
-                plaintext_sha256.clone(),
-                (blob_key.clone(), plaintext_sha256.clone(), remote_len),
-            );
-            objects.push(StoredObjectEntry {
-                bucket: pinned.meta.bucket,
-                key: pinned.meta.key,
-                size: pinned.meta.size,
-                etag: pinned.meta.etag,
-                content_type: pinned.meta.content_type,
-                cache_control: pinned.meta.cache_control,
-                metadata: pinned.meta.metadata,
-                plaintext_sha256: plaintext_sha256.clone(),
-                blob_key,
-                stored_sha256: plaintext_sha256,
-                stored_size: remote_len,
-            });
-            continue;
+        // 2. For unencrypted mode, `<prefix>blobs/<plaintext_sha256>` is content-addressed by exact
+        // stored bytes (`stored_sha256 == plaintext_sha256`), so it is naturally immutable and can
+        // also deduplicate via `HeadObject` if already present in the bucket.
+        if !is_encrypted {
+            let unencrypted_blob_key = format!("{blobs_prefix}{plaintext_sha256}");
+            if let Some(remote_len) = store.head(&unencrypted_blob_key).await?
+                && remote_len == pinned.meta.size
+            {
+                objects_skipped += 1;
+                known_blobs.insert(
+                    plaintext_sha256.clone(),
+                    (
+                        unencrypted_blob_key.clone(),
+                        plaintext_sha256.clone(),
+                        remote_len,
+                    ),
+                );
+                objects.push(StoredObjectEntry {
+                    bucket: pinned.meta.bucket,
+                    key: pinned.meta.key,
+                    size: pinned.meta.size,
+                    etag: pinned.meta.etag,
+                    content_type: pinned.meta.content_type,
+                    cache_control: pinned.meta.cache_control,
+                    metadata: pinned.meta.metadata,
+                    plaintext_sha256: plaintext_sha256.clone(),
+                    blob_key: unencrypted_blob_key,
+                    stored_sha256: plaintext_sha256,
+                    stored_size: remote_len,
+                });
+                continue;
+            }
         }
 
-        // 3. Stream directly from pinned disk fd -> optional MEB1 AES-256-GCM -> S3 PutObject
+        // 3. Allocate a strictly immutable blob key before streaming directly from the pinned disk
+        // fd -> optional MEB1 AES-256-GCM -> S3 PutObject. Encrypted blobs always use a fresh random
+        // nonce (producing distinct ciphertext and `stored_sha256`), so each upload gets a unique
+        // versioned key and NEVER overwrites an object referenced by an older snapshot.
+        let blob_key = if is_encrypted {
+            format!(
+                "{blobs_prefix}{plaintext_sha256}.{}.enc",
+                Uuid::new_v4().simple()
+            )
+        } else {
+            format!("{blobs_prefix}{plaintext_sha256}")
+        };
         let obj_meta = pinned.meta.clone();
         let Some(reader) = pinned.into_reader() else {
             return Err(BackupError::Integrity("missing object body reader".into()));

@@ -889,3 +889,204 @@ export default {
 
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn streaming_backpressure_slow_reader_delivers_all_chunks_without_blocking_v8_thread() {
+    let engine = Arc::new(
+        V8Engine::new(V8EngineConfig {
+            worker_threads: 1,
+            max_cached_contexts_per_thread: 8,
+            max_concurrent_per_thread: 16,
+        })
+        .expect("v8 engine"),
+    );
+    let host = MockHostOps::new();
+
+    let graph = Arc::new(ModuleGraph::single_esm(
+        "slow-reader-backpressure",
+        1,
+        "index.mjs",
+        r#"
+export default {
+  fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === '/fast') {
+      return new Response('fast-ok');
+    }
+    const count = Number(url.searchParams.get('count') || '0');
+    const stream = new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < count; i++) {
+          controller.enqueue(new Uint8Array([i & 0xff]));
+        }
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+  },
+};
+"#,
+    ));
+
+    let limits = ExecutionLimits {
+        wall_timeout_ms: 60_000,
+        request_cpu_ms: 2_000,
+        ..ExecutionLimits::default()
+    };
+
+    let read_slow_stream = |count: usize| {
+        let eng = engine.clone();
+        let g = graph.clone();
+        let h = host.clone();
+        let lim = limits.clone();
+        async move {
+            let req = InvocationRequest::new(
+                g,
+                HttpRequest::get(format!("https://bp.invalid/stream?count={count}")),
+            )
+            .with_limits(lim);
+            let resp = eng.invoke(req, h).await.expect("streaming invoke ok");
+            assert_eq!(resp.head.status, 200);
+            let ResponseBody::Stream(mut stream) = resp.body else {
+                panic!("expected streaming body for count={count}");
+            };
+            let mut received = Vec::with_capacity(count);
+            while let Some(chunk_res) = stream.next_chunk().await {
+                let chunk = chunk_res.expect("chunk ok");
+                received.extend_from_slice(&chunk);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let stats = resp
+                .completion
+                .await
+                .expect("completion channel ok")
+                .expect("invocation stats ok");
+            let _ = stats;
+            let expected: Vec<u8> = (0..count).map(|i| (i & 0xff) as u8).collect();
+            assert_eq!(
+                received.len(),
+                count,
+                "count={count}: expected {count} bytes, got {}",
+                received.len()
+            );
+            assert_eq!(received, expected, "count={count}: byte sequence mismatch");
+        }
+    };
+
+    // Concurrent fast probe on the SAME 1-thread V8Engine while the 200-chunk stream is paused
+    // under channel backpressure (after 150ms, all 32 buffer slots are full and chunk #33 is
+    // suspended in `reserve_owned()`).
+    let fast_probe = {
+        let eng = engine.clone();
+        let g = graph.clone();
+        let h = host.clone();
+        let lim = limits.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let t0 = Instant::now();
+            let req = InvocationRequest::new(g, HttpRequest::get("https://bp.invalid/fast"))
+                .with_limits(lim);
+            let (head, body, _) = eng
+                .invoke(req, h)
+                .await
+                .expect("fast probe invoke ok")
+                .into_buffered()
+                .await
+                .expect("fast probe buffered ok");
+            let elapsed = t0.elapsed();
+            assert_eq!(head.status, 200);
+            assert_eq!(body, b"fast-ok");
+            assert!(
+                elapsed < Duration::from_millis(500),
+                "V8 worker thread was blocked during backpressure: fast probe took {elapsed:?}"
+            );
+        }
+    };
+
+    tokio::join!(
+        read_slow_stream(2),
+        read_slow_stream(32),
+        read_slow_stream(33),
+        read_slow_stream(100),
+        read_slow_stream(200),
+        fast_probe,
+    );
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn buffered_response_exceeding_max_response_bytes_returns_explicit_error() {
+    let engine = make_engine(1);
+    let host = MockHostOps::new();
+
+    let graph = Arc::new(ModuleGraph::single_esm(
+        "buffered-limit",
+        1,
+        "index.mjs",
+        r#"
+export default {
+  fetch(request) {
+    const url = new URL(request.url);
+    const size = Number(url.searchParams.get('size') || '0');
+    return new Response(new Uint8Array(size), { status: 200 });
+  },
+};
+"#,
+    ));
+
+    let limit_bytes = 4096usize;
+    let limits = ExecutionLimits {
+        max_response_bytes: limit_bytes,
+        ..ExecutionLimits::default()
+    };
+
+    // Exact boundary succeeds with HTTP 200
+    let (head, body, _) = engine
+        .invoke(
+            InvocationRequest::new(
+                graph.clone(),
+                HttpRequest::get(format!("https://lim.invalid/?size={limit_bytes}")),
+            )
+            .with_limits(limits.clone()),
+            host.clone(),
+        )
+        .await
+        .expect("exact limit must succeed")
+        .into_buffered()
+        .await
+        .expect("buffered ok");
+    assert_eq!(head.status, 200);
+    assert_eq!(body.len(), limit_bytes);
+
+    // Exceeding max_response_bytes returns explicit ResponseSizeLimitExceeded (HTTP 502), never 200
+    let over_size = limit_bytes + 1024;
+    let req = InvocationRequest::new(
+        graph,
+        HttpRequest::get(format!("https://lim.invalid/?size={over_size}")),
+    )
+    .with_limits(limits);
+    let grant = req.grant.clone();
+    let err = engine
+        .invoke(req, host)
+        .await
+        .err()
+        .expect("oversized buffered response must fail explicitly");
+    assert_eq!(
+        err,
+        EngineError::ResponseSizeLimitExceeded {
+            limit_bytes,
+            actual_bytes: over_size,
+        }
+    );
+    assert_eq!(err.http_status(), 502);
+    assert!(
+        !grant.is_active(),
+        "grant must be revoked on ResponseSizeLimitExceeded"
+    );
+
+    engine.shutdown().await;
+}

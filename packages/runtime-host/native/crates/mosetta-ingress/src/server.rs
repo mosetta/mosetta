@@ -1523,8 +1523,13 @@ async fn handle_dynamic_host(
         }
     }
 
-    // 4. Execute locally through Orchestrator with local load tracking + P0/P1/P2 priority
+    // 4. Execute locally through Orchestrator with local load tracking + P0/P1/P2 priority.
+    //    Separate the incoming guest site's quota from the executing code role: when a guest site
+    //    (e.g. `docs.mosetta.link` -> `project_id = Some(...)`) runs on `sys:platform` fallback,
+    //    charge fair admission against `PoolClass::Project` so guest traffic never saturates
+    //    `PoolClass::System` slots needed by nested `INVOKE(sys:auth)` calls!
     let _local_req_guard = state.local_node.begin_request();
+    let guest_via_system = project_id.is_some() && resolved.tenant.pool == PoolClass::System;
     let priority = match req_headers_map
         .get("x-mosetta-priority")
         .and_then(|v| v.to_str().ok())
@@ -1533,10 +1538,16 @@ async fn handle_dynamic_host(
     {
         Some("critical") | Some("p0") => Priority::Critical,
         Some("background") | Some("p2") => Priority::Background,
-        _ => match resolved.tenant.pool {
-            PoolClass::System => Priority::Critical,
-            PoolClass::Project => Priority::Normal,
-        },
+        _ => {
+            if guest_via_system {
+                Priority::Normal
+            } else {
+                match resolved.tenant.pool {
+                    PoolClass::System => Priority::Critical,
+                    PoolClass::Project => Priority::Normal,
+                }
+            }
+        }
     };
 
     let http_req = HttpRequest {
@@ -1546,10 +1557,17 @@ async fn handle_dynamic_host(
         body: req_body,
     };
 
-    let invocation = OrchestratedInvocation::new(resolved.tenant, resolved.module, http_req)
+    let mut invocation = OrchestratedInvocation::new(resolved.tenant, resolved.module, http_req)
         .with_grant_spec(resolved.grant_spec)
         .with_limits(resolved.limits)
         .with_priority(priority);
+    if let (true, Some(pid)) = (guest_via_system, project_id.as_ref()) {
+        invocation = invocation.with_admission_tenant(TenantKey::project(
+            pid.clone(),
+            "site-ingress",
+            1,
+        ));
+    }
 
     let orchestrated = match state.orchestrator.invoke(invocation).await {
         Ok(r) => r,

@@ -65,6 +65,17 @@ pub struct WalFrameBatch {
 }
 
 impl WalFrameBatch {
+    /// Approximate heap memory footprint of this batch in bytes (used for global WAL history budget).
+    pub fn estimated_bytes(&self) -> usize {
+        self.namespace.len()
+            + 64
+            + self
+                .pages
+                .iter()
+                .map(|(_, bytes)| 24 + bytes.len())
+                .sum::<usize>()
+    }
+
     pub fn compute_crc(
         generation: u64,
         lsn: u64,
@@ -271,6 +282,39 @@ pub fn apply_snapshot_to_replica_file(db_path: &Path, snapshot_bytes: &[u8]) -> 
     Ok(())
 }
 
+/// Atomically install a streamed snapshot file on disk into `db_path` (O(1) RAM regardless of DB size).
+///
+/// Validates the SQLite 3 header, normalizes Page 1 in-place to rollback-journal mode (`1, 1`),
+/// fsyncs, removes stale sidecars, and atomically replaces `db_path`.
+pub fn apply_snapshot_file_to_replica(db_path: &Path, staged_path: &Path) -> Result<(), SqlError> {
+    {
+        let mut file = OpenOptions::new().read(true).write(true).open(staged_path)?;
+        let len = file.metadata()?.len();
+        if len < 100 {
+            return Err(SqlError::Replication(
+                "snapshot file is smaller than 100-byte SQLite header".into(),
+            ));
+        }
+        let mut hdr = [0u8; 100];
+        file.seek(SeekFrom::Start(0))?;
+        file.read_exact(&mut hdr)?;
+        if &hdr[0..16] != b"SQLite format 3\0" {
+            return Err(SqlError::Replication(
+                "snapshot file is not a valid SQLite 3 database".into(),
+            ));
+        }
+        normalize_replica_page1_header(&mut hdr, None);
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(&hdr)?;
+        file.sync_data()?;
+    }
+
+    remove_sidecar_files(db_path);
+    replace_file_atomic(staged_path, db_path)?;
+    sync_parent_dir(db_path);
+    Ok(())
+}
+
 /// Apply a verified [`WalFrameBatch`] onto a replica database file.
 ///
 /// Caller must hold the replica's exclusive apply lock so no `READ_ONLY` SQLite connection
@@ -410,18 +454,30 @@ fn sync_parent_dir(path: &Path) {
     }
 }
 
+/// Create a consistent binary snapshot of a live SQLite connection on disk via SQLite's Online Backup API.
+/// Returns the snapshot file size in bytes.
+pub fn snapshot_connection_to_file(
+    src: &rusqlite::Connection,
+    dst_path: &Path,
+) -> Result<u64, SqlError> {
+    let _ = std::fs::remove_file(dst_path);
+    remove_sidecar_files(dst_path);
+    {
+        let mut dst = rusqlite::Connection::open(dst_path)?;
+        let backup = rusqlite::backup::Backup::new(src, &mut dst)?;
+        backup.step(-1)?;
+    }
+    remove_sidecar_files(dst_path);
+    let len = std::fs::metadata(dst_path)?.len();
+    Ok(len)
+}
+
 /// Create a consistent binary snapshot of a live SQLite connection via SQLite's Online Backup API.
 pub fn snapshot_connection_bytes(
     src: &rusqlite::Connection,
     scratch_path: &Path,
 ) -> Result<Vec<u8>, SqlError> {
-    let _ = std::fs::remove_file(scratch_path);
-    remove_sidecar_files(scratch_path);
-    {
-        let mut dst = rusqlite::Connection::open(scratch_path)?;
-        let backup = rusqlite::backup::Backup::new(src, &mut dst)?;
-        backup.step(-1)?;
-    }
+    let _ = snapshot_connection_to_file(src, scratch_path)?;
     let bytes = std::fs::read(scratch_path)?;
     let _ = std::fs::remove_file(scratch_path);
     remove_sidecar_files(scratch_path);

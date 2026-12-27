@@ -24,7 +24,11 @@ pub use hrana::{
 };
 pub use manager::SqlEngine;
 pub use migrations::{DEFAULT_MIGRATIONS_TABLE, list_applied_migrations};
-pub use replication::{MtlsPemBundle, ReplicaFollower, ReplicationMessage, ReplicationServer};
+pub use replication::{
+    MtlsPemBundle, NamespacePosition, ReconnectConfig, ReplicaFollower, ReplicaManager,
+    ReplicationHealthSnapshot, ReplicationMessage, ReplicationServer, ReplicationTracker,
+    SNAPSHOT_CHUNK_BYTES, fetch_primary_namespaces,
+};
 pub use splitter::SqlScriptSplitter;
 pub use types::{
     NamespaceKind, PreparedSql, QueryPriority, QueryResult, ReadConsistency, SqlColumn,

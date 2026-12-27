@@ -30,7 +30,8 @@ pub use acme::{
 pub use balancer::{
     BalancerConfig, CLUSTER_STATE_PATH, ClusterBalancer, HEADER_ACTION_INTENT, HEADER_NODE_STATE,
     HEADER_PROXY_HOP, LocalNodeTracker, LocalRequestGuard, NodeRole, NodeState,
-    PeerBalancerStatus, PeerNodeConfig, RequestIntent, RouteDecision, classify_request_intent,
+    PeerBalancerStatus, PeerNodeConfig, ReplicationStateProvider, RequestIntent, RouteDecision,
+    classify_request_intent, is_retry_safe_request,
 };
 pub use body::IngressBody;
 pub use cluster::{

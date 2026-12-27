@@ -183,8 +183,12 @@ pub struct SqlEngineConfig {
     pub busy_timeout: Duration,
     /// Enable WAL frame capture for primary-to-replica replication.
     pub enable_wal_capture: bool,
-    /// Number of recent committed WAL batches retained in memory for fast replica catch-up.
+    /// Number of recent committed WAL batches retained in memory per DB for fast replica catch-up.
     pub wal_history_limit: usize,
+    /// Global byte budget across all open databases for in-memory WAL frame history (default 16 MiB).
+    /// History is only retained for databases with active replication subscribers or incremental backup
+    /// retention enabled, preventing unbounded memory growth when idle.
+    pub wal_history_max_bytes: usize,
     /// Safe post-capture `PRAGMA wal_checkpoint(PASSIVE)` threshold (bytes) when WAL capture is
     /// enabled (`0` disables automatic passive checkpointing). Prevents unbounded `-wal` growth.
     pub wal_checkpoint_threshold_bytes: u64,
@@ -206,6 +210,7 @@ impl SqlEngineConfig {
             busy_timeout: Duration::from_secs(5),
             enable_wal_capture: false,
             wal_history_limit: 2048,
+            wal_history_max_bytes: 16 * 1024 * 1024,
             wal_checkpoint_threshold_bytes: 16 * 1024 * 1024,
             aging: AgingConfig::default(),
         }
@@ -238,6 +243,11 @@ impl SqlEngineConfig {
 
     pub fn with_wal_checkpoint_threshold_bytes(mut self, threshold_bytes: u64) -> Self {
         self.wal_checkpoint_threshold_bytes = threshold_bytes;
+        self
+    }
+
+    pub fn with_wal_history_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.wal_history_max_bytes = max_bytes;
         self
     }
 
@@ -397,6 +407,8 @@ pub struct SqlMetricsSnapshot {
     pub total_rows_written: u64,
     pub open_dbs: usize,
     pub total_evictions: u64,
+    #[serde(default)]
+    pub wal_history_bytes: usize,
 }
 
 /// Column metadata returned alongside rows.
