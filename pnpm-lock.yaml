@@ -766,6 +766,9 @@ importers:
       '@mosetta/auth-service':
         specifier: workspace:*
         version: link:../auth-service
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../content
       '@mosetta/core':
         specifier: workspace:*
         version: link:../core
@@ -778,6 +781,12 @@ importers:
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
+      '@mosetta/telemetry-core':
+        specifier: workspace:*
+        version: link:../telemetry-core
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy

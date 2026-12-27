@@ -21,6 +21,9 @@ export function buildServeArgs(options: IRuntimeHostOptions, dataDir: string): s
     '--data-dir', dataDir,
     '--announce-json',
   ];
+  if (options.sqlDir) args.push('--sql-dir', options.sqlDir);
+  if (options.storageDir) args.push('--storage-dir', options.storageDir);
+  if (options.syncMode) args.push('--sync-mode', options.syncMode);
   if (options.platformDomain) args.push('--platform-domain', options.platformDomain);
   if (options.projectsDomain) args.push('--projects-domain', options.projectsDomain);
   if (options.workers !== undefined) args.push('--workers', String(options.workers));

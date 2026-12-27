@@ -6,13 +6,14 @@ import { Errors } from '@mosetta/core';
 import type * as EsbuildTypes from 'esbuild';
 import { RuntimeHostError } from '../errors/runtimeHostError';
 
-export type TPlatformRoleName = 'idp' | 'auth' | 'api' | 'platform';
+export type TPlatformRoleName = 'idp' | 'auth' | 'api' | 'platform' | 'site';
 
 export interface IPlatformBundleSet {
   readonly idp: string;
   readonly auth: string;
   readonly api: string;
   readonly platform: string;
+  readonly site?: string;
 }
 
 export interface IBundleEntryOptions {
@@ -76,8 +77,8 @@ function createWorkspaceResolvePlugin(repoRoot: string): EsbuildTypes.Plugin {
 
 /**
  * Bundles real Mosetta Layer 3 system roles (`@mosetta/auth-service`, `@mosetta/tenancy`,
- * `@mosetta/host-platform`) and arbitrary project ESM entries via `esbuild` for execution inside
- * `mosetta-rt` V8 isolates.
+ * `@mosetta/host-platform`, `@mosetta/telemetry-core`) and arbitrary project ESM entries via
+ * `esbuild` for execution inside `mosetta-rt` V8 isolates.
  */
 export class PlatformBundleBuilder {
   static async bundleEntry(entryPath: string, options: IBundleEntryOptions = {}): Promise<string> {
@@ -120,12 +121,13 @@ export class PlatformBundleBuilder {
 
   static async buildAll(options: IBundleEntryOptions = {}): Promise<IPlatformBundleSet> {
     const workersDir = path.join(defaultPackageRoot(), 'src', 'platform', 'workers');
-    const [idp, auth, api, platform] = await Promise.all([
+    const [idp, auth, api, platform, site] = await Promise.all([
       PlatformBundleBuilder.bundleEntry(path.join(workersDir, 'idpWorker.ts'), options),
       PlatformBundleBuilder.bundleEntry(path.join(workersDir, 'authWorker.ts'), options),
       PlatformBundleBuilder.bundleEntry(path.join(workersDir, 'apiWorker.ts'), options),
       PlatformBundleBuilder.bundleEntry(path.join(workersDir, 'platformWorker.ts'), options),
+      PlatformBundleBuilder.bundleEntry(path.join(workersDir, 'siteWorker.ts'), options),
     ]);
-    return { idp, auth, api, platform };
+    return { idp, auth, api, platform, site };
   }
 }

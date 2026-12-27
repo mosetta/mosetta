@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -500,4 +500,58 @@ describe.skipIf(!NATIVE_BIN)('mosetta-rt live native E2E (Control Plane + Full P
       await session.shutdown();
     }
   }, 30_000);
+
+  it('passes 18/18 unmodified adapterParity.mjs scenarios against a live mosetta-rt instance with zero skips', async () => {
+    const outDir = makeTempDir('mosetta-rt-parity-');
+    const reportPath = path.join(outDir, 'parity-mosetta-rt.json');
+    const platform = await startNativePlatform({
+      binaryPath: NATIVE_BIN!,
+      port: 0,
+      internalPort: 0,
+      workers: 4,
+      platformDomain: 'mosetta.localhost',
+      projectsDomain: 'mosetta.localhost',
+      disableRateLimit: true,
+      disableEdgeCache: false,
+    });
+
+    try {
+      const port = new URL(platform.runtime.url).port;
+      const scriptPath = path.join(REPO_ROOT, 'tools/e2e-canary/scripts/adapterParity.mjs');
+      const { code, output } = await new Promise<{ code: number; output: string }>((resolve) => {
+        const chunks: string[] = [];
+        const child = spawn(
+          process.execPath,
+          [scriptPath, '--adapter', 'single-vps', '--out', reportPath],
+          {
+            cwd: REPO_ROOT,
+            env: {
+              ...process.env,
+              E2E_VPS_HTTP_PORT: port,
+              E2E_SIGN_IN_SECRET: platform.e2eSignInSecret,
+              MOSETTA_OPERATOR_TOKEN: platform.operatorToken,
+            },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        );
+        child.stdout.on('data', (d: Buffer) => chunks.push(d.toString('utf8')));
+        child.stderr.on('data', (d: Buffer) => chunks.push(d.toString('utf8')));
+        child.once('exit', (exitCode) => resolve({ code: exitCode ?? 1, output: chunks.join('') }));
+      });
+
+      expect(code, output).toBe(0);
+      const report = JSON.parse(fs.readFileSync(reportPath, 'utf8')) as {
+        total: number;
+        passed: number;
+        failed: number;
+        ok: boolean;
+      };
+      expect(report.total).toBe(18);
+      expect(report.passed).toBe(18);
+      expect(report.failed).toBe(0);
+      expect(report.ok).toBe(true);
+    } finally {
+      await platform.close();
+    }
+  }, 120_000);
 });

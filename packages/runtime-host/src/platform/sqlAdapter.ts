@@ -1,4 +1,6 @@
 import type { IHttpFetcher } from '@mosetta/host-platform/internal';
+import { objectStoreFetch } from '@mosetta/host-platform/platform';
+import type { IObjectStore, IObjectStoreObject } from '@mosetta/host-platform/platform';
 import type { ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 
 export interface INativeQueryResult {
@@ -18,6 +20,7 @@ export interface INativeStoreBinding {
   get(key: string, bucket?: string): Promise<{
     readonly found: boolean;
     readonly body?: string;
+    readonly bodyBase64?: string;
     readonly contentType?: string;
     readonly etag?: string;
     readonly size?: number;
@@ -134,4 +137,120 @@ export function createNativeInvokeFetcher(
       return invoke.fetch(new Request(req, { headers }));
     },
   };
+}
+
+/** Decodes standard base64 into exact binary bytes (pure Web API, zero Node Buffer dep). */
+export function decodeBase64Bytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+/** Encodes raw bytes into standard base64 (pure Web API, zero Node Buffer dep). */
+export function encodeBase64Bytes(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+/** Adapts `mosetta-rt` `env.STORE` for a single bucket to `@mosetta/host-platform`'s `IObjectStore`. */
+export function createNativeObjectStore(store: INativeStoreBinding, bucket: string): IObjectStore {
+  return {
+    async head(key: string): Promise<IObjectStoreObject | null> {
+      const meta = await store.head(key, bucket);
+      if (!meta.found) return null;
+      return {
+        key,
+        size: meta.size ?? 0,
+        etag: meta.etag ?? '',
+        httpMetadata: meta.contentType ? { contentType: meta.contentType } : undefined,
+      };
+    },
+    async get(key: string): Promise<IObjectStoreObject | null> {
+      const res = await store.get(key, bucket);
+      if (!res.found) return null;
+      const bytes = res.bodyBase64 !== undefined
+        ? decodeBase64Bytes(res.bodyBase64)
+        : new TextEncoder().encode(res.body ?? '');
+      const body = new ReadableStream<Uint8Array>({
+        start(controller): void {
+          if (bytes.byteLength > 0) controller.enqueue(bytes);
+          controller.close();
+        },
+      });
+      return {
+        key,
+        size: res.size ?? bytes.byteLength,
+        etag: res.etag ?? '',
+        httpMetadata: res.contentType ? { contentType: res.contentType } : undefined,
+        body,
+      };
+    },
+    async list(options?: { readonly prefix?: string; readonly limit?: number }): Promise<{
+      readonly objects: readonly { readonly key: string; readonly size: number; readonly etag: string; readonly uploaded: Date }[];
+      readonly truncated: boolean;
+    }> {
+      const listed = await store.list(options?.prefix ?? '', bucket, options?.limit ?? 1000);
+      const uploaded = new Date();
+      return {
+        objects: listed.items.map((item) => ({
+          key: item.key,
+          size: item.size,
+          etag: item.etag ?? '',
+          uploaded,
+        })),
+        truncated: listed.isTruncated,
+      };
+    },
+    async put(
+      key: string,
+      value: ArrayBuffer | Uint8Array | string,
+      options?: { readonly httpMetadata?: { readonly contentType?: string } },
+    ): Promise<IObjectStoreObject | null> {
+      const bytes = typeof value === 'string' ? value : new Uint8Array(value);
+      const res = await store.put(key, bytes, {
+        bucket,
+        contentType: options?.httpMetadata?.contentType,
+      });
+      return { key, size: res.size, etag: res.etag ?? '' };
+    },
+    async delete(key: string): Promise<void> {
+      await store.delete(key, bucket);
+    },
+  };
+}
+
+/** Composes an in-isolate `fetch` backed by `mosetta-storage` across all four standard Mosetta buckets. */
+export function createNativeStoreFetch(
+  store: INativeStoreBinding,
+  endpoint: string,
+  buckets: {
+    readonly code?: string;
+    readonly codePrivate?: string;
+    readonly projects?: string;
+    readonly cdn?: string;
+  } = {},
+): typeof fetch {
+  const code = buckets.code ?? 'code';
+  const codePrivate = buckets.codePrivate ?? 'code-private';
+  const projects = buckets.projects ?? 'projects';
+  const cdn = buckets.cdn ?? 'cdn';
+  return objectStoreFetch(
+    createNativeObjectStore(store, cdn),
+    { endpoint, bucket: cdn },
+    objectStoreFetch(
+      createNativeObjectStore(store, projects),
+      { endpoint, bucket: projects },
+      objectStoreFetch(
+        createNativeObjectStore(store, codePrivate),
+        { endpoint, bucket: codePrivate },
+        objectStoreFetch(createNativeObjectStore(store, code), { endpoint, bucket: code }),
+      ),
+    ),
+  );
 }
