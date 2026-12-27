@@ -1,19 +1,28 @@
 use anyhow::{Context, Result, anyhow, ensure};
+use http_body_util::{BodyExt, Empty};
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use mosetta_engine_v8::{V8Engine, V8EngineConfig};
 use mosetta_host_api::{
     ExecutionLimits, HostOps, HttpRequest, InvocationGrant, InvocationRequest, JsEngine,
     MockEngine, MockHostOps, ModuleEntry, ModuleGraph, ResponseBody,
 };
 use mosetta_host_ops::{RealHostOps, RealHostOpsConfig};
-use mosetta_sql::{SqlEngine, SqlEngineConfig, SyncMode};
+use mosetta_ingress::{
+    EdgeCacheConfig, IngressConfig, IngressServer, IngressState, RateLimitConfig,
+    StaticModuleResolver, SystemRole,
+};
+use mosetta_orchestrator::{FairAdmissionConfig, LruConfig, Orchestrator, OrchestratorConfig};
+use mosetta_sql::{PreparedSql, QueryPriority, SqlEngine, SqlEngineConfig, SqlValue, SyncMode};
 use mosetta_storage::{ObjectStore, ObjectStoreConfig, PutOptions, StorageLayout};
 use serde_json::{Value as JsonValue, json};
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -31,6 +40,35 @@ async fn main() -> Result<()> {
             let force_mock = args.iter().any(|a| a == "--mock");
             run_selftest(force_mock).await
         }
+        Some("serve") => {
+            let public_bind: SocketAddr = parse_flag_string(&args, "--public")
+                .unwrap_or_else(|| "127.0.0.1:9000".to_string())
+                .parse()
+                .context("invalid --public address")?;
+            let internal_bind: SocketAddr = parse_flag_string(&args, "--internal")
+                .unwrap_or_else(|| "127.0.0.1:9001".to_string())
+                .parse()
+                .context("invalid --internal address")?;
+            let data_dir = parse_flag_string(&args, "--data-dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::temp_dir().join("mosetta-rt-data"));
+            let platform_domain = parse_flag_string(&args, "--platform-domain")
+                .unwrap_or_else(|| "mosetta.local".to_string());
+            let projects_domain = parse_flag_string(&args, "--projects-domain")
+                .unwrap_or_else(|| format!("sites.{platform_domain}"));
+            let workers = parse_flag_usize(&args, "--workers").unwrap_or(4);
+            let force_mock = args.iter().any(|a| a == "--mock");
+            run_serve(
+                public_bind,
+                internal_bind,
+                data_dir,
+                platform_domain,
+                projects_domain,
+                workers,
+                force_mock,
+            )
+            .await
+        }
         Some("bench-stage2") => {
             let concurrency = parse_flag_usize(&args, "--concurrency").unwrap_or(16);
             let orders = parse_flag_usize(&args, "--orders").unwrap_or(640);
@@ -40,6 +78,25 @@ async fn main() -> Result<()> {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../.."));
             run_bench_stage2(repo_root, workers, concurrency, orders, reads).await
+        }
+        Some("bench-stage3") => {
+            let concurrency = parse_flag_usize(&args, "--concurrency").unwrap_or(16);
+            let ssr_concurrency = parse_flag_usize(&args, "--ssr-concurrency").unwrap_or(8);
+            let orders = parse_flag_usize(&args, "--orders").unwrap_or(640);
+            let reads = parse_flag_usize(&args, "--reads").unwrap_or(2000);
+            let workers = parse_flag_usize(&args, "--workers").unwrap_or(4);
+            let repo_root = parse_flag_string(&args, "--repo-root")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../.."));
+            run_bench_stage3(
+                repo_root,
+                workers,
+                concurrency,
+                ssr_concurrency,
+                orders,
+                reads,
+            )
+            .await
         }
         Some("lab-bridge") => {
             let memory_mb = args
@@ -59,7 +116,9 @@ async fn main() -> Result<()> {
             println!("Usage:");
             println!("  mosetta-rt version");
             println!("  mosetta-rt selftest [--mock]");
+            println!("  mosetta-rt serve [--public 127.0.0.1:9000] [--internal 127.0.0.1:9001] [--data-dir <dir>] [--platform-domain mosetta.local] [--projects-domain sites.mosetta.local] [--workers 4] [--mock]");
             println!("  mosetta-rt bench-stage2 [--concurrency 16] [--orders 640] [--reads 2000] [--workers 4] [--repo-root <path>]");
+            println!("  mosetta-rt bench-stage3 [--concurrency 16] [--ssr-concurrency 8] [--orders 640] [--reads 2000] [--workers 4] [--repo-root <path>]");
             println!("  mosetta-rt lab-bridge <memory_mb> <cpu_ms> <wall_ms>");
             Ok(())
         }
@@ -76,6 +135,87 @@ fn parse_flag_usize(args: &[String], name: &str) -> Option<usize> {
     parse_flag_string(args, name).and_then(|v| v.parse::<usize>().ok())
 }
 
+async fn run_serve(
+    public_bind: SocketAddr,
+    internal_bind: SocketAddr,
+    data_dir: PathBuf,
+    platform_domain: String,
+    projects_domain: String,
+    workers: usize,
+    force_mock: bool,
+) -> Result<()> {
+    std::fs::create_dir_all(&data_dir)?;
+    let sql = SqlEngine::open_primary(SqlEngineConfig::new(data_dir.join("sql")))?;
+    let storage = ObjectStore::open(
+        ObjectStoreConfig::new(data_dir.join("storage")).with_layout(StorageLayout::Digest),
+    )?;
+    let host_ops: Arc<dyn HostOps> =
+        RealHostOps::new(sql.clone(), storage.clone(), RealHostOpsConfig::default())?;
+
+    let engine: Arc<dyn JsEngine> = if !force_mock && V8Engine::is_v8_enabled() {
+        Arc::new(V8Engine::new(V8EngineConfig {
+            worker_threads: workers.max(1),
+            max_cached_contexts_per_thread: 32,
+            max_concurrent_per_thread: 8,
+        })?)
+    } else {
+        Arc::new(MockEngine::new())
+    };
+
+    let orchestrator = Orchestrator::new(
+        engine,
+        host_ops,
+        OrchestratorConfig {
+            admission: FairAdmissionConfig::default(),
+            lru: LruConfig {
+                affinity_lanes: workers.max(1),
+                ..LruConfig::default()
+            },
+            lru_sweep_interval: Some(Duration::from_secs(30)),
+        },
+    );
+
+    let resolver = StaticModuleResolver::new();
+    let cfg = IngressConfig {
+        platform_domain,
+        projects_domain,
+        ..IngressConfig::default()
+    };
+    let state = IngressState::new(cfg, sql.clone(), storage, orchestrator.clone(), resolver);
+    let running = IngressServer::bind(public_bind, internal_bind, state).await?;
+
+    println!(
+        "mosetta-rt serving public=http://{} internal=http://{} (engine={}, workers={})",
+        running.public_addr,
+        running.internal_addr,
+        orchestrator.engine().name(),
+        workers
+    );
+
+    wait_for_shutdown_signal().await;
+    println!("mosetta-rt shutting down gracefully...");
+    running.shutdown().await;
+    orchestrator.shutdown().await;
+    sql.shutdown();
+    Ok(())
+}
+
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
 async fn run_selftest(force_mock: bool) -> Result<()> {
     let host = MockHostOps::new();
     host.set_secret("default", "SELFTEST_SECRET", "mosetta-ok");
@@ -84,6 +224,7 @@ async fn run_selftest(force_mock: bool) -> Result<()> {
         Arc::new(V8Engine::new(V8EngineConfig {
             worker_threads: 2,
             max_cached_contexts_per_thread: 8,
+            ..V8EngineConfig::default()
         })?)
     } else {
         Arc::new(MockEngine::new())
@@ -137,6 +278,602 @@ export default {
     Ok(())
 }
 
+/// Reproducible end-to-end Stage 3 TCP/HTTP/1.1 + HTTP/2 benchmark:
+/// - Single unified `IngressServer` -> `Orchestrator` -> `V8Engine` (4 threads by default,
+///   with cooperative I/O multiplexing for dense SQL Group Commit) -> `RealHostOps` ->
+///   `mosetta-sql` + `mosetta-storage` on real disk.
+/// - `htmlCache=0` on all dynamic routes, `100% ok === total`, verified `stock + sold === 1_000_000`.
+async fn run_bench_stage3(
+    repo_root: PathBuf,
+    worker_threads: usize,
+    concurrency: usize,
+    ssr_concurrency: usize,
+    total_orders: usize,
+    total_reads: usize,
+) -> Result<()> {
+    ensure!(
+        V8Engine::is_v8_enabled(),
+        "bench-stage3 requires the `v8` feature to be enabled"
+    );
+
+    let tmp_dir = std::env::temp_dir().join(format!("mosetta-bench-stage3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir)?;
+
+    let perf_bundle = bundle_unmodified_perf_catalog(&repo_root, &tmp_dir)?;
+    let ssr_bundle = bundle_react19_ssr(&repo_root, &tmp_dir)?;
+
+    let ping_mod = Arc::new(ModuleGraph::single_esm(
+        "sys:api",
+        1,
+        "index.mjs",
+        "export default { fetch() { return Response.json({ ok: true }); } };",
+    ));
+    let perf_mod = Arc::new(ModuleGraph::single_esm(
+        "prj:perf-catalog:main",
+        1,
+        "perfCatalog.esm.mjs",
+        std::fs::read_to_string(&perf_bundle)?,
+    ));
+    let ssr_mod = Arc::new(ModuleGraph::single_esm(
+        "prj:react-ssr:main",
+        1,
+        "reactSsr.esm.mjs",
+        std::fs::read_to_string(&ssr_bundle)?,
+    ));
+
+    let engine: Arc<dyn JsEngine> = Arc::new(V8Engine::new(V8EngineConfig {
+        worker_threads,
+        max_cached_contexts_per_thread: 16,
+        max_concurrent_per_thread: 8,
+    })?);
+
+    println!(
+        "=== PM-0148 Stage 3 End-to-End HTTP Benchmark (Ingress HTTP/1.1+2 + Orchestrator + V8Engine {} threads, c={}, SSR c={}, htmlCache=0) ===",
+        worker_threads, concurrency, ssr_concurrency
+    );
+
+    // Phase 1: FullFsync suite (Ping H1/H2, listCatalog, order+receipt F_FULLFSYNC, React 19 SSR, code.* 16KB)
+    run_stage3_http_suite(
+        "F_FULLFSYNC",
+        SyncMode::FullFsync,
+        true,
+        &tmp_dir.join("fullfsync"),
+        &engine,
+        &ping_mod,
+        &perf_mod,
+        &ssr_mod,
+        concurrency,
+        ssr_concurrency,
+        total_orders,
+        total_reads,
+    )
+    .await?;
+
+    // Phase 2: POSIX FULL order+receipt suite
+    run_stage3_http_suite(
+        "POSIX FULL",
+        SyncMode::Full,
+        false,
+        &tmp_dir.join("posix-full"),
+        &engine,
+        &ping_mod,
+        &perf_mod,
+        &ssr_mod,
+        concurrency,
+        ssr_concurrency,
+        total_orders,
+        total_reads,
+    )
+    .await?;
+
+    let rss_mb = current_rss_mb();
+    let bin_mb = std::env::current_exe()
+        .ok()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map(|m| (m.len() as f64) / (1024.0 * 1024.0))
+        .unwrap_or(0.0);
+    println!(
+        "Process RSS: {:.1} MiB | Binary size: {:.1} MiB",
+        rss_mb, bin_mb
+    );
+
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_stage3_http_suite(
+    mode_label: &str,
+    sync_mode: SyncMode,
+    run_full_matrix: bool,
+    base_dir: &std::path::Path,
+    engine: &Arc<dyn JsEngine>,
+    ping_mod: &Arc<ModuleGraph>,
+    perf_mod: &Arc<ModuleGraph>,
+    ssr_mod: &Arc<ModuleGraph>,
+    concurrency: usize,
+    ssr_concurrency: usize,
+    total_orders: usize,
+    total_reads: usize,
+) -> Result<()> {
+    let sql = SqlEngine::open_primary(
+        SqlEngineConfig::new(base_dir.join("sql"))
+            .with_sync_mode(sync_mode)
+            .with_readers_per_db(concurrency.clamp(4, 16)),
+    )?;
+    let storage = ObjectStore::open(
+        ObjectStoreConfig::new(base_dir.join("store")).with_layout(StorageLayout::Digest),
+    )?;
+
+    // Seed registry with active projects
+    sql.query_prepared(
+        "registry",
+        PreparedSql::new(
+            "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, subdomain TEXT NOT NULL UNIQUE, status TEXT NOT NULL, mode TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 1)",
+            vec![],
+        ),
+        QueryPriority::High,
+    )
+    .await?;
+    for (id, sub) in [("perf-catalog", "perf"), ("react-ssr", "ssr")] {
+        sql.query_prepared(
+            "registry",
+            PreparedSql::new(
+                "INSERT OR REPLACE INTO projects (id, subdomain, status, mode, ready) VALUES (?, ?, 'active', 'shared', 1)",
+                vec![SqlValue::Text(id.into()), SqlValue::Text(sub.into())],
+            ),
+            QueryPriority::High,
+        )
+        .await?;
+    }
+
+    // Seed 16 KB immutable static JS bundle in `code` bucket
+    let static_16k = vec![b'a'; 16 * 1024];
+    storage
+        .put_bytes(
+            "code",
+            "projects/perf-catalog/assets/bundle-16k.js",
+            &static_16k,
+            PutOptions {
+                content_type: Some("application/javascript".into()),
+                ..PutOptions::default()
+            },
+        )
+        .await?;
+
+    let host_ops: Arc<dyn HostOps> =
+        RealHostOps::new(sql.clone(), storage.clone(), RealHostOpsConfig::default())?;
+    let orch = Orchestrator::new(
+        engine.clone(),
+        host_ops,
+        OrchestratorConfig {
+            admission: FairAdmissionConfig {
+                max_system_inflight: 64,
+                max_project_inflight: 128,
+                max_inflight_per_project: concurrency.max(32),
+                max_queue_per_project: 128,
+                ..FairAdmissionConfig::default()
+            },
+            lru_sweep_interval: None,
+            ..OrchestratorConfig::default()
+        },
+    );
+
+    let resolver = StaticModuleResolver::new();
+    resolver.register_system(SystemRole::Api, ping_mod.clone(), ExecutionLimits::default());
+    resolver.register_project(
+        "perf-catalog",
+        "main",
+        perf_mod.clone(),
+        ExecutionLimits::default(),
+    );
+    resolver.register_project(
+        "react-ssr",
+        "main",
+        ssr_mod.clone(),
+        ExecutionLimits::default(),
+    );
+
+    let cfg = IngressConfig {
+        platform_domain: "mosetta.link".into(),
+        projects_domain: "sites.mosetta.link".into(),
+        edge_cache: EdgeCacheConfig {
+            enabled: false, // htmlCache=0 on all dynamic benchmarks
+            ..EdgeCacheConfig::default()
+        },
+        rate_limit: RateLimitConfig {
+            enabled: false,
+            ..RateLimitConfig::default()
+        },
+        ..IngressConfig::default()
+    };
+    let state = IngressState::new(cfg, sql.clone(), storage, orch.clone(), resolver);
+    let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let server = IngressServer::bind(bind, bind, state).await?;
+    let pub_addr = server.public_addr;
+    let base_url = format!("http://{pub_addr}");
+
+    let client = reqwest::Client::builder()
+        .pool_max_idle_per_host(concurrency * 2)
+        .build()?;
+
+    if run_full_matrix {
+        // 1. 0-RPC Ping (HTTP/1.1)
+        for _ in 0..concurrency {
+            let r = client
+                .get(format!("{base_url}/ping"))
+                .header("host", "api.mosetta.link")
+                .send()
+                .await?;
+            ensure!(r.status() == 200);
+        }
+        let per_w = total_reads / concurrency;
+        let t0 = Instant::now();
+        let mut hs = Vec::with_capacity(concurrency);
+        for _ in 0..concurrency {
+            let c = client.clone();
+            let u = format!("{base_url}/ping");
+            hs.push(tokio::spawn(async move {
+                let mut lats = Vec::with_capacity(per_w);
+                for _ in 0..per_w {
+                    let s = Instant::now();
+                    let r = c.get(&u).header("host", "api.mosetta.link").send().await?;
+                    ensure!(r.status() == 200);
+                    let _ = r.bytes().await?;
+                    lats.push(s.elapsed().as_micros() as u64);
+                }
+                Ok::<Vec<u64>, anyhow::Error>(lats)
+            }));
+        }
+        let mut lats = Vec::with_capacity(total_reads);
+        for h in hs {
+            lats.extend(h.await??);
+        }
+        print_latency_row("0-RPC Ping (HTTP/1.1, c=16)", &mut lats, t0.elapsed().as_secs_f64(), "");
+
+        // 2. 0-RPC Ping (HTTP/2 h2c over a single multiplexed connection per worker pool)
+        let h2_lats = bench_h2c_ping(pub_addr, "api.mosetta.link", "/ping", concurrency, total_reads).await?;
+        let (mut h2_v, h2_elapsed) = h2_lats;
+        print_latency_row("0-RPC Ping (HTTP/2 h2c, c=16)", &mut h2_v, h2_elapsed, "");
+    }
+
+    // 3. Seed perfCatalog via real HTTP POST
+    let owner_hdr = r#"{"id":"__LEASED_OWNER__"}"#;
+    let seed_resp = client
+        .post(format!("{base_url}/perfCatalog/catalogOrder"))
+        .header("host", "perf.sites.mosetta.link")
+        .header("content-type", "application/json")
+        .header("x-mosetta-identity", owner_hdr)
+        .body(serde_json::to_vec(&json!({ "op": "seed", "marker": "A", "i": 0, "hot": false }))?)
+        .send()
+        .await?;
+    ensure!(seed_resp.status() == 200, "HTTP seed failed: {}", seed_resp.status());
+
+    if run_full_matrix {
+        // 4. perfCatalog listCatalog JOIN (HTTP/1.1, real WAL)
+        for i in 0..concurrency {
+            let r = client
+                .post(format!("{base_url}/perfCatalog/listCatalog"))
+                .header("host", "perf.sites.mosetta.link")
+                .header("content-type", "application/json")
+                .body(serde_json::to_vec(&json!({ "i": i }))?)
+                .send()
+                .await?;
+            ensure!(r.status() == 200);
+        }
+        let per_w = total_reads / concurrency;
+        let t0 = Instant::now();
+        let mut hs = Vec::with_capacity(concurrency);
+        for w in 0..concurrency {
+            let c = client.clone();
+            let u = format!("{base_url}/perfCatalog/listCatalog");
+            hs.push(tokio::spawn(async move {
+                let mut lats = Vec::with_capacity(per_w);
+                for k in 0..per_w {
+                    let s = Instant::now();
+                    let r = c
+                        .post(&u)
+                        .header("host", "perf.sites.mosetta.link")
+                        .header("content-type", "application/json")
+                        .body(serde_json::to_vec(&json!({ "i": w * per_w + k }))?)
+                        .send()
+                        .await?;
+                    ensure!(r.status() == 200);
+                    let _ = r.bytes().await?;
+                    lats.push(s.elapsed().as_micros() as u64);
+                }
+                Ok::<Vec<u64>, anyhow::Error>(lats)
+            }));
+        }
+        let mut lats = Vec::with_capacity(total_reads);
+        for h in hs {
+            lats.extend(h.await??);
+        }
+        print_latency_row(
+            "perfCatalog listCatalog JOIN (HTTP, WAL)",
+            &mut lats,
+            t0.elapsed().as_secs_f64(),
+            "",
+        );
+    }
+
+    // 5. perfCatalog order+receipt via HTTP (`F_FULLFSYNC` / `POSIX FULL`)
+    let metrics_before = sql.metrics_snapshot();
+    let per_w = (total_orders / concurrency).max(1);
+    let t0 = Instant::now();
+    let mut hs = Vec::with_capacity(concurrency);
+    for w in 0..concurrency {
+        let c = client.clone();
+        let u = format!("{base_url}/perfCatalog/catalogOrder");
+        hs.push(tokio::spawn(async move {
+            let mut lats = Vec::with_capacity(per_w);
+            for k in 0..per_w {
+                let order_id = 20_000 + w * per_w + k;
+                let s = Instant::now();
+                let r1 = c
+                    .post(&u)
+                    .header("host", "perf.sites.mosetta.link")
+                    .header("content-type", "application/json")
+                    .header("x-mosetta-identity", owner_hdr)
+                    .body(serde_json::to_vec(&json!({ "op": "order", "marker": "A", "i": order_id, "hot": false }))?)
+                    .send()
+                    .await?;
+                ensure!(r1.status() == 200, "order failed: {}", r1.status());
+                let _ = r1.bytes().await?;
+
+                let r2 = c
+                    .post(&u)
+                    .header("host", "perf.sites.mosetta.link")
+                    .header("content-type", "application/json")
+                    .header("x-mosetta-identity", owner_hdr)
+                    .body(serde_json::to_vec(&json!({ "op": "receipt", "marker": "A", "i": order_id, "hot": false }))?)
+                    .send()
+                    .await?;
+                ensure!(r2.status() == 200, "receipt failed: {}", r2.status());
+                let b2 = r2.bytes().await?;
+                let parsed: JsonValue = serde_json::from_slice(&b2)?;
+                let lines = parsed["lines"]
+                    .as_array()
+                    .ok_or_else(|| anyhow!("missing receipt lines"))?;
+                ensure!(lines.len() == 2);
+                for line in lines {
+                    let stock = line["stock"].as_i64().unwrap_or(-1);
+                    let sold = line["sold"].as_i64().unwrap_or(-1);
+                    ensure!(stock + sold == 1_000_000, "INVARIANT BROKEN: {stock}+{sold}");
+                }
+                lats.push(s.elapsed().as_micros() as u64);
+            }
+            Ok::<Vec<u64>, anyhow::Error>(lats)
+        }));
+    }
+    let mut lats = Vec::with_capacity(per_w * concurrency);
+    for h in hs {
+        lats.extend(h.await??);
+    }
+    let elapsed = t0.elapsed().as_secs_f64();
+    let metrics_after = sql.metrics_snapshot();
+
+    let inv_qr = sql
+        .query_json(
+            "app_perf-catalog",
+            "SELECT COUNT(*) FROM products p WHERE p.stock + (SELECT SUM(l.qty) FROM lines l WHERE l.product = p.id) != 1000000",
+            &[],
+        )
+        .await?;
+    let broken = match inv_qr.rows.first().and_then(|r| r.first()) {
+        Some(SqlValue::Integer(n)) => *n,
+        other => return Err(anyhow!("unexpected invariant result: {other:?}")),
+    };
+    ensure!(broken == 0, "GLOBAL INVARIANT VIOLATED: {broken}");
+
+    let delta_writes = metrics_after
+        .total_writes
+        .saturating_sub(metrics_before.total_writes);
+    let delta_groups = metrics_after
+        .total_groups
+        .saturating_sub(metrics_before.total_groups);
+    let avg_grp = if delta_groups > 0 {
+        delta_writes as f64 / delta_groups as f64
+    } else {
+        0.0
+    };
+    let extra = format!(
+        " | avgGroup={avg_grp:.2} maxGroup={} inv=1000000 OK",
+        metrics_after.max_group_size
+    );
+    print_latency_row(
+        &format!("perfCatalog order+receipt (HTTP, {mode_label})"),
+        &mut lats,
+        elapsed,
+        &extra,
+    );
+
+    if run_full_matrix {
+        // 6. Real React 19 SSR uncached (~20 KB HTML, c=8)
+        let warm = client
+            .get(format!("{base_url}/"))
+            .header("host", "ssr.sites.mosetta.link")
+            .send()
+            .await?;
+        ensure!(warm.status() == 200);
+        let warm_bytes = warm.bytes().await?;
+        ensure!(warm_bytes.starts_with(b"<!doctype html>"));
+        let html_len = warm_bytes.len();
+
+        let ssr_total = 400usize;
+        let per_w = (ssr_total / ssr_concurrency).max(1);
+        let t0 = Instant::now();
+        let mut hs = Vec::with_capacity(ssr_concurrency);
+        for _ in 0..ssr_concurrency {
+            let c = client.clone();
+            let u = format!("{base_url}/");
+            hs.push(tokio::spawn(async move {
+                let mut lats = Vec::with_capacity(per_w);
+                for _ in 0..per_w {
+                    let s = Instant::now();
+                    let r = c
+                        .get(&u)
+                        .header("host", "ssr.sites.mosetta.link")
+                        .send()
+                        .await?;
+                    ensure!(r.status() == 200);
+                    let b = r.bytes().await?;
+                    ensure!(b.len() == html_len);
+                    lats.push(s.elapsed().as_micros() as u64);
+                }
+                Ok::<Vec<u64>, anyhow::Error>(lats)
+            }));
+        }
+        let mut lats = Vec::with_capacity(per_w * ssr_concurrency);
+        for h in hs {
+            lats.extend(h.await??);
+        }
+        print_latency_row(
+            &format!("React 19 SSR uncached ({html_len} B, c={ssr_concurrency})"),
+            &mut lats,
+            t0.elapsed().as_secs_f64(),
+            "",
+        );
+
+        // 7. Public code.* 16 KB (direct mosetta-storage, 0 V8 invocations!)
+        let v8_before = engine.stats().total_invocations;
+        let per_w = total_reads / concurrency;
+        let t0 = Instant::now();
+        let mut hs = Vec::with_capacity(concurrency);
+        for _ in 0..concurrency {
+            let c = client.clone();
+            let u = format!("{base_url}/projects/perf-catalog/assets/bundle-16k.js");
+            hs.push(tokio::spawn(async move {
+                let mut lats = Vec::with_capacity(per_w);
+                for _ in 0..per_w {
+                    let s = Instant::now();
+                    let r = c.get(&u).header("host", "code.mosetta.link").send().await?;
+                    ensure!(r.status() == 200);
+                    let b = r.bytes().await?;
+                    ensure!(b.len() == 16 * 1024);
+                    lats.push(s.elapsed().as_micros() as u64);
+                }
+                Ok::<Vec<u64>, anyhow::Error>(lats)
+            }));
+        }
+        let mut lats = Vec::with_capacity(total_reads);
+        for h in hs {
+            lats.extend(h.await??);
+        }
+        let v8_after = engine.stats().total_invocations;
+        ensure!(
+            v8_after == v8_before,
+            "code.* static must have 0 V8 invocations, got {}",
+            v8_after - v8_before
+        );
+        print_latency_row(
+            "Public code.* 16 KB (direct storage, 0 V8)",
+            &mut lats,
+            t0.elapsed().as_secs_f64(),
+            " | v8=0",
+        );
+    }
+
+    server.shutdown().await;
+    sql.shutdown();
+    Ok(())
+}
+
+async fn bench_h2c_ping(
+    addr: SocketAddr,
+    host: &str,
+    path: &str,
+    concurrency: usize,
+    total_requests: usize,
+) -> Result<(Vec<u64>, f64)> {
+    let stream = TcpStream::connect(addr).await?;
+    let _ = stream.set_nodelay(true);
+    let io = TokioIo::new(stream);
+    let (sender, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io).await?;
+    let conn_task = tokio::spawn(async move {
+        let _ = conn.await;
+    });
+
+    // Warmup
+    for _ in 0..concurrency {
+        let mut s = sender.clone();
+        let req = http::Request::builder()
+            .version(http::Version::HTTP_2)
+            .uri(format!("http://{host}{path}"))
+            .body(Empty::<bytes::Bytes>::new())?;
+        let resp = s.send_request(req).await?;
+        ensure!(resp.status() == 200);
+        let _ = resp.into_body().collect().await?;
+    }
+
+    let per_w = total_requests / concurrency;
+    let t0 = Instant::now();
+    let mut hs = Vec::with_capacity(concurrency);
+    for _ in 0..concurrency {
+        let s_clone = sender.clone();
+        let uri = format!("http://{host}{path}");
+        hs.push(tokio::spawn(async move {
+            let mut lats = Vec::with_capacity(per_w);
+            for _ in 0..per_w {
+                let mut s = s_clone.clone();
+                let st = Instant::now();
+                let req = http::Request::builder()
+                    .version(http::Version::HTTP_2)
+                    .uri(&uri)
+                    .body(Empty::<bytes::Bytes>::new())?;
+                let resp = s.send_request(req).await?;
+                ensure!(resp.status() == 200);
+                let _ = resp.into_body().collect().await?;
+                lats.push(st.elapsed().as_micros() as u64);
+            }
+            Ok::<Vec<u64>, anyhow::Error>(lats)
+        }));
+    }
+    let mut all = Vec::with_capacity(total_requests);
+    for h in hs {
+        all.extend(h.await??);
+    }
+    let elapsed = t0.elapsed().as_secs_f64();
+    drop(sender);
+    conn_task.abort();
+    Ok((all, elapsed))
+}
+
+fn current_rss_mb() -> f64 {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = Command::new("ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            && let Ok(text) = String::from_utf8(out.stdout)
+            && let Ok(kb) = text.trim().parse::<f64>()
+        {
+            return kb / 1024.0;
+        }
+        0.0
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("VmRSS:")
+                    && let Some(kb_str) = rest.split_whitespace().next()
+                    && let Ok(kb) = kb_str.parse::<f64>()
+                {
+                    return kb / 1024.0;
+                }
+            }
+        }
+        0.0
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        0.0
+    }
+}
+
 /// Reproducible end-to-end Stage 2 benchmark:
 /// - Real unmodified `tools/performance/fixtures/tiles/perfCatalog/perfCatalog.server.ts`
 ///   (`seed` -> `listCatalog` JOIN -> concurrent `order+receipt` under `F_FULLFSYNC` and POSIX `FULL`)
@@ -161,7 +898,6 @@ async fn run_bench_stage2(
     let _ = std::fs::remove_dir_all(&tmp_dir);
     std::fs::create_dir_all(&tmp_dir)?;
 
-    // Bundle REAL unmodified perfCatalog.server.ts via esbuild
     let bundle_path = bundle_unmodified_perf_catalog(&repo_root, &tmp_dir)?;
     let perf_esm = std::fs::read_to_string(&bundle_path)?;
     let perf_mod = Arc::new(ModuleGraph::single_esm(
@@ -193,6 +929,7 @@ export default {
     let engine: Arc<dyn JsEngine> = Arc::new(V8Engine::new(V8EngineConfig {
         worker_threads,
         max_cached_contexts_per_thread: 16,
+        ..V8EngineConfig::default()
     })?);
 
     println!(
@@ -200,7 +937,6 @@ export default {
         worker_threads, concurrency
     );
 
-    // 1. Run perfCatalog under SyncMode::FullFsync (macOS F_FULLFSYNC / strict durability)
     run_perf_catalog_suite(
         "F_FULLFSYNC",
         SyncMode::FullFsync,
@@ -214,7 +950,6 @@ export default {
     )
     .await?;
 
-    // 2. Run perfCatalog under SyncMode::Full (POSIX FULL)
     run_perf_catalog_suite(
         "POSIX FULL",
         SyncMode::Full,
@@ -228,7 +963,6 @@ export default {
     )
     .await?;
 
-    // 3. Run 3-RPC Object Store benchmark on real disk (.objects.sqlite + streaming files)
     let store_sql = SqlEngine::open_primary(SqlEngineConfig::new(tmp_dir.join("sql-store3")))?;
     let store_obj = ObjectStore::open(
         ObjectStoreConfig::new(tmp_dir.join("store-bench3")).with_layout(StorageLayout::Digest),
@@ -250,7 +984,6 @@ export default {
     let store_host: Arc<dyn HostOps> =
         RealHostOps::new(store_sql.clone(), store_obj.clone(), RealHostOpsConfig::default())?;
 
-    // Warmup
     for _ in 0..concurrency {
         let r = engine
             .invoke(
@@ -290,7 +1023,12 @@ export default {
     for h in handles {
         lats.extend(h.await??);
     }
-    print_latency_row("3-RPC Object Store (real disk, digest)", &mut lats, t0.elapsed().as_secs_f64(), "");
+    print_latency_row(
+        "3-RPC Object Store (real disk, digest)",
+        &mut lats,
+        t0.elapsed().as_secs_f64(),
+        "",
+    );
 
     engine.shutdown().await;
     store_sql.shutdown();
@@ -322,7 +1060,6 @@ async fn run_perf_catalog_suite(
     let owner_hdr = r#"{"id":"__LEASED_OWNER__"}"#;
     let project = "perf-catalog";
 
-    // 1. Seed via real CatalogOrder { op: "seed" }
     let seed_req = HttpRequest::post(
         "https://bench.invalid/perfCatalog/catalogOrder",
         serde_json::to_vec(&json!({ "op": "seed", "marker": "A", "i": 0, "hot": false }))?,
@@ -331,7 +1068,11 @@ async fn run_perf_catalog_suite(
     .with_header("x-mosetta-identity", owner_hdr);
     let seed_inv = InvocationRequest::new(perf_mod.clone(), seed_req)
         .with_grant(InvocationGrant::for_project(project, 50));
-    let (head, body, _) = engine.invoke(seed_inv, host_dyn.clone()).await?.into_buffered().await?;
+    let (head, body, _) = engine
+        .invoke(seed_inv, host_dyn.clone())
+        .await?
+        .into_buffered()
+        .await?;
     ensure!(
         head.status == 200,
         "seed failed ({}): {}",
@@ -339,7 +1080,6 @@ async fn run_perf_catalog_suite(
         String::from_utf8_lossy(&body)
     );
 
-    // 2. Benchmark `listCatalog` JOIN (real WAL reader pool + prepare_cached)
     if sync_mode == SyncMode::FullFsync {
         for i in 0..concurrency {
             let req = HttpRequest::post(
@@ -349,7 +1089,11 @@ async fn run_perf_catalog_suite(
             .with_header("content-type", "application/json");
             let inv = InvocationRequest::new(perf_mod.clone(), req)
                 .with_grant(InvocationGrant::for_project(project, 50));
-            let (h, _, _) = engine.invoke(inv, host_dyn.clone()).await?.into_buffered().await?;
+            let (h, _, _) = engine
+                .invoke(inv, host_dyn.clone())
+                .await?
+                .into_buffered()
+                .await?;
             ensure!(h.status == 200);
         }
 
@@ -372,7 +1116,11 @@ async fn run_perf_catalog_suite(
                     let inv = InvocationRequest::new(m.clone(), req)
                         .with_grant(InvocationGrant::for_project(project, 50));
                     let (h, body, _) = eng.invoke(inv, hd.clone()).await?.into_buffered().await?;
-                    ensure!(h.status == 200, "listCatalog failed: {}", String::from_utf8_lossy(&body));
+                    ensure!(
+                        h.status == 200,
+                        "listCatalog failed: {}",
+                        String::from_utf8_lossy(&body)
+                    );
                     lats.push(s.elapsed().as_micros() as u64);
                 }
                 Ok::<Vec<u64>, anyhow::Error>(lats)
@@ -382,10 +1130,14 @@ async fn run_perf_catalog_suite(
         for h in handles {
             lats.extend(h.await??);
         }
-        print_latency_row("perfCatalog listCatalog JOIN (real WAL)", &mut lats, t0.elapsed().as_secs_f64(), "");
+        print_latency_row(
+            "perfCatalog listCatalog JOIN (real WAL)",
+            &mut lats,
+            t0.elapsed().as_secs_f64(),
+            "",
+        );
     }
 
-    // 3. Benchmark concurrent `order + receipt` transactions
     let metrics_before = sql.metrics_snapshot();
     let per_worker = (total_orders / concurrency).max(1);
     let t0 = Instant::now();
@@ -399,7 +1151,6 @@ async fn run_perf_catalog_suite(
             for k in 0..per_worker {
                 let order_id = 10_000 + w * per_worker + k;
                 let s = Instant::now();
-                // Step A: order (3-statement atomic batch inside Group Commit)
                 let order_req = HttpRequest::post(
                     "https://bench.invalid/perfCatalog/catalogOrder",
                     serde_json::to_vec(&json!({ "op": "order", "marker": "A", "i": order_id, "hot": false }))?,
@@ -409,9 +1160,13 @@ async fn run_perf_catalog_suite(
                 let inv = InvocationRequest::new(m.clone(), order_req)
                     .with_grant(InvocationGrant::for_project(project, 50));
                 let (h1, b1, _) = eng.invoke(inv, hd.clone()).await?.into_buffered().await?;
-                ensure!(h1.status == 200, "order failed ({}): {}", h1.status, String::from_utf8_lossy(&b1));
+                ensure!(
+                    h1.status == 200,
+                    "order failed ({}): {}",
+                    h1.status,
+                    String::from_utf8_lossy(&b1)
+                );
 
-                // Step B: receipt (verify committed snapshot immediately)
                 let rec_req = HttpRequest::post(
                     "https://bench.invalid/perfCatalog/catalogOrder",
                     serde_json::to_vec(&json!({ "op": "receipt", "marker": "A", "i": order_id, "hot": false }))?,
@@ -421,9 +1176,16 @@ async fn run_perf_catalog_suite(
                 let inv2 = InvocationRequest::new(m.clone(), rec_req)
                     .with_grant(InvocationGrant::for_project(project, 50));
                 let (h2, b2, _) = eng.invoke(inv2, hd.clone()).await?.into_buffered().await?;
-                ensure!(h2.status == 200, "receipt failed ({}): {}", h2.status, String::from_utf8_lossy(&b2));
+                ensure!(
+                    h2.status == 200,
+                    "receipt failed ({}): {}",
+                    h2.status,
+                    String::from_utf8_lossy(&b2)
+                );
                 let parsed: JsonValue = serde_json::from_slice(&b2)?;
-                let lines = parsed["lines"].as_array().ok_or_else(|| anyhow!("missing receipt lines"))?;
+                let lines = parsed["lines"]
+                    .as_array()
+                    .ok_or_else(|| anyhow!("missing receipt lines"))?;
                 ensure!(lines.len() == 2, "expected 2 receipt lines");
                 for line in lines {
                     let stock = line["stock"].as_i64().unwrap_or(-1);
@@ -445,7 +1207,6 @@ async fn run_perf_catalog_suite(
     let elapsed = t0.elapsed().as_secs_f64();
     let metrics_after = sql.metrics_snapshot();
 
-    // Global SQL invariant check: EVERY product in the DB must satisfy stock + sold === 1_000_000
     let inv_qr = sql
         .query_json(
             &format!("app_{project}"),
@@ -454,7 +1215,7 @@ async fn run_perf_catalog_suite(
         )
         .await?;
     let broken_count = match inv_qr.rows.first().and_then(|r| r.first()) {
-        Some(mosetta_sql::SqlValue::Integer(n)) => *n,
+        Some(SqlValue::Integer(n)) => *n,
         other => return Err(anyhow!("unexpected invariant query result: {other:?}")),
     };
     ensure!(
@@ -462,8 +1223,12 @@ async fn run_perf_catalog_suite(
         "GLOBAL INVARIANT VIOLATED: {broken_count} products have stock + sold != 1_000_000"
     );
 
-    let delta_writes = metrics_after.total_writes.saturating_sub(metrics_before.total_writes);
-    let delta_groups = metrics_after.total_groups.saturating_sub(metrics_before.total_groups);
+    let delta_writes = metrics_after
+        .total_writes
+        .saturating_sub(metrics_before.total_writes);
+    let delta_groups = metrics_after
+        .total_groups
+        .saturating_sub(metrics_before.total_groups);
     let avg_grp = if delta_groups > 0 {
         delta_writes as f64 / delta_groups as f64
     } else {
@@ -491,11 +1256,14 @@ fn print_latency_row(label: &str, lats: &mut [u64], elapsed_secs: f64, extra: &s
     let p50 = (lats[n / 2] as f64) / 1000.0;
     let p95 = (lats[(n * 95) / 100] as f64) / 1000.0;
     println!(
-        "{label:<44} | {rps:>9.1} r/s | p50={p50:>6.2} ms | p95={p95:>6.2} ms | ok={n}/{n}{extra}"
+        "{label:<46} | {rps:>9.1} r/s | p50={p50:>6.2} ms | p95={p95:>6.2} ms | ok={n}/{n}{extra}"
     );
 }
 
-fn bundle_unmodified_perf_catalog(repo_root: &std::path::Path, tmp_dir: &std::path::Path) -> Result<PathBuf> {
+fn bundle_unmodified_perf_catalog(
+    repo_root: &std::path::Path,
+    tmp_dir: &std::path::Path,
+) -> Result<PathBuf> {
     let build_mjs = tmp_dir.join("bundle_perf.mjs");
     let out_file = tmp_dir.join("perfCatalog.esm.mjs");
     std::fs::write(
@@ -550,6 +1318,114 @@ await esbuild.build({
     Ok(out_file)
 }
 
+fn bundle_react19_ssr(
+    repo_root: &std::path::Path,
+    tmp_dir: &std::path::Path,
+) -> Result<PathBuf> {
+    let src_file = tmp_dir.join("reactSsr.tsx");
+    let build_mjs = tmp_dir.join("bundle_ssr.mjs");
+    let out_file = tmp_dir.join("reactSsr.esm.mjs");
+    std::fs::write(
+        &src_file,
+        r#"
+import React from 'react';
+import { renderToString } from 'react-dom/server';
+
+const items = Array.from({ length: 160 }, (_, i) => ({
+  id: i + 1,
+  sku: 'MOS-' + String(1000 + i),
+  name: 'Mosetta Tile Component #' + (i + 1),
+  category: ['Layout', 'Commerce', 'Editorial', 'Analytics'][i % 4],
+  price: 19 + (i % 25) * 5,
+}));
+
+function Page() {
+  return React.createElement(
+    'html',
+    { lang: 'en' },
+    React.createElement(
+      'head',
+      null,
+      React.createElement('meta', { charSet: 'utf-8' }),
+      React.createElement('title', null, 'Mosetta React 19 SSR Stage 3 Benchmark'),
+    ),
+    React.createElement(
+      'body',
+      null,
+      React.createElement(
+        'main',
+        { className: 'catalog' },
+        React.createElement('h1', null, 'Mosetta React 19 SSR Uncached Benchmark'),
+        React.createElement(
+          'section',
+          { className: 'grid' },
+          items.map((it) =>
+            React.createElement(
+              'article',
+              { key: it.id, 'data-sku': it.sku, className: 'card' },
+              React.createElement('h2', null, it.name),
+              React.createElement('span', { className: 'cat' }, it.category),
+              React.createElement('strong', null, '$' + it.price + '.00'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+export default {
+  fetch() {
+    const html = '<!doctype html>' + renderToString(React.createElement(Page));
+    return new Response(html, {
+      status: 200,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+      },
+    });
+  },
+};
+"#,
+    )?;
+    std::fs::write(
+        &build_mjs,
+        r#"
+import { createRequire } from 'node:module';
+import path from 'node:path';
+const repoRoot = process.argv[2];
+const srcFile = process.argv[3];
+const outFile = process.argv[4];
+const require = createRequire(path.join(repoRoot, 'packages/cli/package.json'));
+const esbuild = require('esbuild');
+await esbuild.build({
+  entryPoints: [srcFile],
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  conditions: ['browser', 'import', 'default'],
+  mainFields: ['module', 'main'],
+  target: 'es2022',
+  nodePaths: [
+    path.join(repoRoot, 'node_modules'),
+    path.join(repoRoot, 'packages/react/node_modules'),
+  ],
+  outfile: outFile,
+  logLevel: 'error',
+});
+"#,
+    )?;
+    let status = Command::new("node")
+        .arg(&build_mjs)
+        .arg(repo_root)
+        .arg(&src_file)
+        .arg(&out_file)
+        .status()
+        .context("failed to execute node esbuild bundler for React 19 SSR")?;
+    ensure!(status.success(), "esbuild bundling of React 19 SSR failed");
+    Ok(out_file)
+}
+
 /// Framed stdio bridge over fd 3 compatible with `mosetta-runtime-lab/bridge/runtime.mjs`.
 #[cfg(unix)]
 async fn run_lab_bridge(memory_mb: usize, cpu_ms: u64, wall_ms: u64) -> Result<()> {
@@ -583,6 +1459,7 @@ async fn run_lab_bridge(memory_mb: usize, cpu_ms: u64, wall_ms: u64) -> Result<(
         Arc::new(V8Engine::new(V8EngineConfig {
             worker_threads: 1,
             max_cached_contexts_per_thread: 4,
+            ..V8EngineConfig::default()
         })?)
     } else {
         Arc::new(MockEngine::new())

@@ -17,8 +17,16 @@ mosetta-engine-v8 = { workspace = true }
 mosetta-sql = { workspace = true }
 mosetta-storage = { workspace = true }
 mosetta-host-ops = { workspace = true }
+mosetta-orchestrator = { workspace = true }
+mosetta-ingress = { workspace = true }
 anyhow = { workspace = true }
+bytes = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
 libc = { workspace = true }
+reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

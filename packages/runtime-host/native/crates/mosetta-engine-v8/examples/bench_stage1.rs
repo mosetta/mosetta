@@ -212,6 +212,7 @@ await esbuild.build({
         V8Engine::new(V8EngineConfig {
             worker_threads: 4,
             max_cached_contexts_per_thread: 16,
+            ..V8EngineConfig::default()
         })
         .unwrap(),
     );

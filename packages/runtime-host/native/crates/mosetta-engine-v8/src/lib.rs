@@ -34,6 +34,10 @@ pub struct V8EngineConfig {
     pub worker_threads: usize,
     /// Maximum number of warm cached V8 contexts retained per worker thread (LRU eviction).
     pub max_cached_contexts_per_thread: usize,
+    /// Maximum number of concurrent I/O-multiplexed invocations per worker thread for the same
+    /// project (keeps SQL Group Commit batches dense on 4-6 vCPU hosts without multiplying V8
+    /// isolates or RSS).
+    pub max_concurrent_per_thread: usize,
 }
 
 impl Default for V8EngineConfig {
@@ -41,6 +45,7 @@ impl Default for V8EngineConfig {
         Self {
             worker_threads: 2,
             max_cached_contexts_per_thread: 32,
+            max_concurrent_per_thread: 8,
         }
     }
 }

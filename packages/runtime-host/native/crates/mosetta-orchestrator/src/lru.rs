@@ -1,0 +1,358 @@
+use crate::key::TenantKey;
+use crate::metrics::OrchestratorMetrics;
+use mosetta_host_api::JsEngine;
+use parking_lot::Mutex;
+use std::collections::{HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+/// Configuration for [`ModuleLruTracker`].
+#[derive(Debug, Clone)]
+pub struct LruConfig {
+    /// Maximum number of warm modules tracked before evicting LRU idle modules.
+    pub max_warm_modules: usize,
+    /// Approximate memory budget for warm module graphs/contexts before evicting LRU idle modules.
+    pub max_warm_bytes: usize,
+    /// Idle TTL after which unused modules are evicted via `JsEngine::evict_module`.
+    pub idle_ttl: Duration,
+    /// Number of affinity lanes for least-loaded spill tracking.
+    pub affinity_lanes: usize,
+}
+
+impl Default for LruConfig {
+    fn default() -> Self {
+        Self {
+            max_warm_modules: 256,
+            max_warm_bytes: 256 * 1024 * 1024,
+            idle_ttl: Duration::from_secs(300),
+            affinity_lanes: 4,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct WarmModuleEntry {
+    key: TenantKey,
+    module_id: String,
+    approx_bytes: usize,
+    active_refs: usize,
+    last_used: Instant,
+    preferred_lane: usize,
+}
+
+struct LruInner {
+    entries: HashMap<String, WarmModuleEntry>,
+    order: VecDeque<String>,
+    total_bytes: usize,
+    lane_loads: Vec<usize>,
+}
+
+/// Active lease pinning a warm module while an invocation is running.
+pub struct ModuleLease {
+    canonical_key: String,
+    assigned_lane: usize,
+    is_warm_hit: bool,
+    tracker: Arc<ModuleLruTracker>,
+}
+
+impl ModuleLease {
+    pub fn assigned_lane(&self) -> usize {
+        self.assigned_lane
+    }
+
+    pub fn is_warm_hit(&self) -> bool {
+        self.is_warm_hit
+    }
+}
+
+impl Drop for ModuleLease {
+    fn drop(&mut self) {
+        self.tracker
+            .release_lease(&self.canonical_key, self.assigned_lane);
+    }
+}
+
+/// Tracks warm modules by [`TenantKey`], implements affinity + least-loaded spill selection,
+/// and performs granular LRU/memory/TTL eviction via [`JsEngine::evict_module`] without restart.
+pub struct ModuleLruTracker {
+    config: LruConfig,
+    inner: Mutex<LruInner>,
+    metrics: Arc<OrchestratorMetrics>,
+}
+
+impl ModuleLruTracker {
+    pub fn new(config: LruConfig, metrics: Arc<OrchestratorMetrics>) -> Arc<Self> {
+        let lanes = config.affinity_lanes.max(1);
+        Arc::new(Self {
+            config,
+            inner: Mutex::new(LruInner {
+                entries: HashMap::new(),
+                order: VecDeque::new(),
+                total_bytes: 0,
+                lane_loads: vec![0; lanes],
+            }),
+            metrics,
+        })
+    }
+
+    pub fn warm_count(&self) -> usize {
+        self.inner.lock().entries.len()
+    }
+
+    pub fn warm_bytes(&self) -> usize {
+        self.inner.lock().total_bytes
+    }
+
+    /// Synchronously reserve a module lease (before `await`), updating LRU order and choosing
+    /// either the module's warm affinity lane or the least-loaded spill lane.
+    pub fn reserve(
+        self: &Arc<Self>,
+        key: &TenantKey,
+        module_id: &str,
+        approx_bytes: usize,
+        engine: &dyn JsEngine,
+    ) -> ModuleLease {
+        let canonical = key.canonical_key();
+        let now = Instant::now();
+        let mut to_evict: Vec<(String, u64)> = Vec::new();
+        let (assigned_lane, is_warm_hit);
+
+        {
+            let mut inner = self.inner.lock();
+            let lanes = inner.lane_loads.len();
+
+            if let Some(entry) = inner.entries.get_mut(&canonical) {
+                is_warm_hit = true;
+                entry.active_refs += 1;
+                entry.last_used = now;
+                let pref = entry.preferred_lane;
+                assigned_lane = select_lane_with_spill(&inner.lane_loads, pref);
+                inner.lane_loads[assigned_lane] += 1;
+                touch_order(&mut inner.order, &canonical);
+            } else {
+                is_warm_hit = false;
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                module_id.hash(&mut h);
+                let pref = (h.finish() as usize) % lanes;
+                assigned_lane = select_lane_with_spill(&inner.lane_loads, pref);
+                inner.lane_loads[assigned_lane] += 1;
+
+                let bytes = approx_bytes.max(1);
+                inner.total_bytes = inner.total_bytes.saturating_add(bytes);
+                inner.entries.insert(
+                    canonical.clone(),
+                    WarmModuleEntry {
+                        key: key.clone(),
+                        module_id: module_id.to_string(),
+                        approx_bytes: bytes,
+                        active_refs: 1,
+                        last_used: now,
+                        preferred_lane: pref,
+                    },
+                );
+                inner.order.push_back(canonical.clone());
+            }
+
+            // Collect idle LRU victims if entry count or memory budget exceeded
+            collect_lru_victims(&mut inner, &self.config, now, &mut to_evict);
+        }
+
+        if is_warm_hit {
+            self.metrics.warm_hits.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.metrics.cold_starts.fetch_add(1, Ordering::Relaxed);
+        }
+
+        for (mod_id, ver) in to_evict {
+            engine.evict_module(&mod_id, Some(ver));
+            self.metrics.lru_evictions.fetch_add(1, Ordering::Relaxed);
+        }
+
+        ModuleLease {
+            canonical_key: canonical,
+            assigned_lane,
+            is_warm_hit,
+            tracker: self.clone(),
+        }
+    }
+
+    fn release_lease(&self, canonical_key: &str, assigned_lane: usize) {
+        let mut inner = self.inner.lock();
+        if let Some(load) = inner.lane_loads.get_mut(assigned_lane) {
+            *load = load.saturating_sub(1);
+        }
+        if let Some(entry) = inner.entries.get_mut(canonical_key) {
+            entry.active_refs = entry.active_refs.saturating_sub(1);
+            entry.last_used = Instant::now();
+        }
+    }
+
+    /// Sweep idle modules exceeding `idle_ttl`, `max_warm_modules`, or `max_warm_bytes`
+    /// and evict them through `JsEngine::evict_module` without restarting the process.
+    pub fn evict_idle(&self, engine: &dyn JsEngine) -> usize {
+        self.evict_idle_at(engine, Instant::now())
+    }
+
+    /// Deterministic sweep variant accepting an explicit `now` timestamp (useful for tests).
+    pub fn evict_idle_at(&self, engine: &dyn JsEngine, now: Instant) -> usize {
+        let mut to_evict: Vec<(String, u64)> = Vec::new();
+        {
+            let mut inner = self.inner.lock();
+            // 1. Evict TTL-expired idle modules
+            let expired_keys: Vec<String> = inner
+                .order
+                .iter()
+                .filter_map(|k| {
+                    let e = inner.entries.get(k)?;
+                    if e.active_refs == 0 && now.saturating_duration_since(e.last_used) >= self.config.idle_ttl {
+                        Some(k.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+
+            for k in expired_keys {
+                if let Some(entry) = inner.entries.remove(&k) {
+                    inner.total_bytes = inner.total_bytes.saturating_sub(entry.approx_bytes);
+                    inner.order.retain(|item| item != &k);
+                    to_evict.push((entry.module_id, entry.key.version));
+                }
+            }
+
+            // 2. Evict by count / memory budget
+            collect_lru_victims(&mut inner, &self.config, now, &mut to_evict);
+        }
+
+        let evicted = to_evict.len();
+        for (mod_id, ver) in to_evict {
+            engine.evict_module(&mod_id, Some(ver));
+        }
+        if evicted > 0 {
+            self.metrics
+                .lru_evictions
+                .fetch_add(evicted as u64, Ordering::Relaxed);
+        }
+        evicted
+    }
+
+    /// Immediately invalidate all cached modules belonging to `project_id`.
+    pub fn invalidate_project(&self, project_id: &str, engine: &dyn JsEngine) -> usize {
+        let mut to_evict: Vec<(String, u64)> = Vec::new();
+        {
+            let mut inner = self.inner.lock();
+            let matched: Vec<String> = inner
+                .entries
+                .iter()
+                .filter(|(_, e)| e.key.project_id == project_id)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in matched {
+                if let Some(entry) = inner.entries.remove(&k) {
+                    inner.total_bytes = inner.total_bytes.saturating_sub(entry.approx_bytes);
+                    inner.order.retain(|item| item != &k);
+                    to_evict.push((entry.module_id, entry.key.version));
+                }
+            }
+        }
+        let count = to_evict.len();
+        for (mod_id, ver) in to_evict {
+            engine.evict_module(&mod_id, Some(ver));
+        }
+        if count > 0 {
+            self.metrics
+                .lru_evictions
+                .fetch_add(count as u64, Ordering::Relaxed);
+        }
+        count
+    }
+
+    /// Immediately invalidate a specific `module_id` (optionally pinned to `version`).
+    pub fn invalidate_module(&self, module_id: &str, version: Option<u64>, engine: &dyn JsEngine) -> usize {
+        let mut removed = 0usize;
+        {
+            let mut inner = self.inner.lock();
+            let matched: Vec<String> = inner
+                .entries
+                .iter()
+                .filter(|(_, e)| {
+                    e.module_id == module_id && version.map(|v| e.key.version == v).unwrap_or(true)
+                })
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in matched {
+                if let Some(entry) = inner.entries.remove(&k) {
+                    inner.total_bytes = inner.total_bytes.saturating_sub(entry.approx_bytes);
+                    inner.order.retain(|item| item != &k);
+                    removed += 1;
+                }
+            }
+        }
+        engine.evict_module(module_id, version);
+        if removed > 0 {
+            self.metrics
+                .lru_evictions
+                .fetch_add(removed as u64, Ordering::Relaxed);
+        }
+        removed
+    }
+}
+
+fn select_lane_with_spill(loads: &[usize], preferred: usize) -> usize {
+    if loads[preferred] == 0 {
+        return preferred;
+    }
+    let mut best = preferred;
+    let mut best_load = loads[preferred];
+    for offset in 1..loads.len() {
+        let idx = (preferred + offset) % loads.len();
+        if loads[idx] < best_load {
+            best = idx;
+            best_load = loads[idx];
+            if best_load == 0 {
+                break;
+            }
+        }
+    }
+    best
+}
+
+fn touch_order(order: &mut VecDeque<String>, key: &str) {
+    if let Some(pos) = order.iter().position(|k| k == key) {
+        order.remove(pos);
+    }
+    order.push_back(key.to_string());
+}
+
+fn collect_lru_victims(
+    inner: &mut LruInner,
+    config: &LruConfig,
+    _now: Instant,
+    out: &mut Vec<(String, u64)>,
+) {
+    let max_entries = config.max_warm_modules.max(1);
+    let max_bytes = config.max_warm_bytes.max(1);
+
+    let mut cursor = 0usize;
+    while (inner.entries.len() > max_entries || inner.total_bytes > max_bytes)
+        && cursor < inner.order.len()
+    {
+        let key = inner.order[cursor].clone();
+        let is_idle = inner
+            .entries
+            .get(&key)
+            .map(|e| e.active_refs == 0)
+            .unwrap_or(true);
+        if is_idle {
+            inner.order.remove(cursor);
+            if let Some(entry) = inner.entries.remove(&key) {
+                inner.total_bytes = inner.total_bytes.saturating_sub(entry.approx_bytes);
+                out.push((entry.module_id, entry.key.version));
+            }
+        } else {
+            cursor += 1;
+        }
+    }
+}

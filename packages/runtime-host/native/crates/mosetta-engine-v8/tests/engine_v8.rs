@@ -16,6 +16,7 @@ fn make_engine(threads: usize) -> V8Engine {
     V8Engine::new(V8EngineConfig {
         worker_threads: threads,
         max_cached_contexts_per_thread: 16,
+        ..V8EngineConfig::default()
     })
     .expect("V8Engine::new")
 }
