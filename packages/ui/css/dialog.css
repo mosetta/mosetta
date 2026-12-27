@@ -4,9 +4,10 @@
   position: fixed;
   inset: 0;
   z-index: 10020;
+  box-sizing: border-box;
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: clamp(24px, 4vh, 48px) 24px;
   background: var(--nc-backdrop, var(--dui-border));
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -14,9 +15,11 @@
 }
 
 .nc-dialog {
-  width: min(460px, 100%);
-  max-height: calc(100vh - 40px);
-  overflow-y: auto;
+  box-sizing: border-box;
+  width: min(640px, 100%);
+  max-width: calc(100vw - 48px);
+  max-height: calc(100dvh - clamp(48px, 8vh, 96px));
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -29,14 +32,24 @@
 }
 
 .nc-dialog--sm {
-  width: min(410px, 100%);
+  width: min(480px, 100%);
+}
+
+.nc-dialog--md {
+  width: min(640px, 100%);
+}
+
+.nc-dialog--lg {
+  width: min(800px, 100%);
 }
 
 .nc-dialog__header {
+  flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  background: inherit;
 }
 
 .nc-dialog__title {
@@ -73,16 +86,23 @@
 }
 
 .nc-dialog__desc {
+  flex: 0 0 auto;
   margin: -6px 0 0;
   font-size: 13.5px;
   line-height: 1.5;
   color: var(--nc-muted, var(--dui-muted-foreground));
+  background: inherit;
 }
 
 .nc-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  background: inherit;
 }
 
 .nc-dialog__error {
@@ -97,11 +117,13 @@
 }
 
 .nc-dialog__footer {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 2px;
+  background: inherit;
 }
 
 .nc-dialog__btn {
