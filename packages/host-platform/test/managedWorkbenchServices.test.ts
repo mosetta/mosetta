@@ -203,4 +203,83 @@ describe('managed Workbench application routes', () => {
     const customOffer = managedPageOffers(bundle, [shell, customMedia]);
     expect(customOffer.entries[0].routeConflict).toBe(true);
   });
+
+  it('upgrades a locked managed sub-route alongside shell wildcard routes without self-conflict while rejecting foreign route collisions', async () => {
+    const editorOrigin = (entry: string) => ({ palette: '@mosetta/editor', version: '0.0.189', entry });
+    const workbenchList = {
+      ...page('workbenchList', '/workbench/{kind}'),
+      paletteOrigin: editorOrigin('workbenchList'),
+    } as unknown as IContentEntityRecord;
+    const workbenchEditor = {
+      ...page('workbenchEditor', '/workbench/{kind}/{name}'),
+      paletteOrigin: editorOrigin('workbenchEditor'),
+    } as unknown as IContentEntityRecord;
+    const workbenchDomains = {
+      ...page('workbenchDomains', '/workbench/domains'),
+      paletteOrigin: editorOrigin('workbenchDomains'),
+    } as unknown as IContentEntityRecord;
+    const workbenchPalettes = {
+      ...page('workbenchPalettes', '/workbench/palettes/{...name}'),
+      paletteOrigin: editorOrigin('workbenchPalettes'),
+    } as unknown as IContentEntityRecord;
+    const existingMedia = {
+      ...page('workbenchMedia', '/workbench/media'),
+      paletteOrigin: { palette: '@mosetta/media-library', version: '0.0.2', entry: 'workbenchMedia' },
+    } as unknown as IContentEntityRecord;
+    // Intentionally place wildcard routes before the catch-all shell to verify order independence.
+    const fullWorkbench = [workbenchList, workbenchEditor, workbenchDomains, workbenchPalettes, shell, existingMedia];
+
+    const v2Document = {
+      id: 'workbenchMedia', pattern: '/workbench/media', reference: '@mosetta/editor@0.0.189/page',
+      children: [{ id: 'm', reference: '@mosetta/media-library@0.0.4/media', children: [] }],
+    };
+    const v2Release = {
+      palette: '@mosetta/media-library',
+      version: '0.0.4',
+      source: 'media',
+      bytes: new TextEncoder().encode(JSON.stringify({
+        palette: '@mosetta/media-library', version: '0.0.4', format: 1,
+        entries: [{ kind: 'pages', name: 'workbenchMedia', document: v2Document }],
+      })),
+    };
+    const v2Bundle = await readManagedPaletteRelease(v2Release);
+    expect(managedPageOffers(v2Bundle, fullWorkbench).entries[0]).toMatchObject({
+      name: 'workbenchMedia', nameConflict: false, routeConflict: false,
+    });
+    expect(makeManagedPaletteChanges({
+      entries: v2Bundle.entries, release: v2Release, entities: fullWorkbench, namespace: 'one',
+    })).toMatchObject([{
+      operation: 'publish',
+      locked: true,
+      pattern: '/workbench/media',
+      paletteOrigin: { palette: '@mosetta/media-library', version: '0.0.4', entry: 'workbenchMedia' },
+    }]);
+
+    // Nested literal sub-route under /workbench/{kind}/{name} is allowed for a connected palette.
+    const nested = await plan('/workbench/telemetry/catalog', telemetry, 'telemetry', [workbenchList, workbenchEditor, shell]);
+    expect(nested.conflict).toBe(false);
+    expect(nested.apply()).toMatchObject([{ pattern: '/workbench/telemetry/catalog', operation: 'add', locked: true }]);
+
+    // Foreign palette colliding with existing /workbench/media, /workbench/domains, /workbench/palettes/*,
+    // or shell wildcard shapes must still fail with ROUTE_IN_USE.
+    for (const blocked of await Promise.all([
+      plan('/workbench/media', '@acme/other', 'ext/acme', fullWorkbench),
+      plan('/workbench/domains', '@acme/other', 'ext/acme', fullWorkbench),
+      plan('/workbench/palettes/foo', '@acme/other', 'ext/acme', fullWorkbench),
+      plan('/workbench/{slug}', '@acme/other', 'ext/acme', fullWorkbench),
+      plan('/workbench/{slug}/{id}', '@acme/other', 'ext/acme', fullWorkbench),
+    ])) {
+      expect(blocked.conflict).toBe(true);
+      expect(() => blocked.apply()).toThrow('Route already occupied');
+    }
+
+    // Standalone locked parameterized route without a matching /{prefix}/{...rest} shell stays frozen.
+    const lockedBlog = {
+      ...page('blogPost', '/blog/{slug}'),
+      paletteOrigin: { palette: '@acme/blog', version: '1.0.0', entry: 'blogPost' },
+    } as unknown as IContentEntityRecord;
+    const blogCollision = await plan('/blog/about', '@acme/other', 'ext/acme', [lockedBlog]);
+    expect(blogCollision.conflict).toBe(true);
+    expect(() => blogCollision.apply()).toThrow('Route already occupied');
+  });
 });

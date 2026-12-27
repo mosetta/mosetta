@@ -1221,6 +1221,171 @@ describe('native managed palette content commands', () => {
     expect(await new SqlContentManifest(f.sql).readEntity(projectId, 'pages', 'hello'))
       .toMatchObject({ locked: true, endpoint: 'action', paletteOrigin: { palette, version }, liveRev: 1 });
   });
+
+  it('upgrades a locked managed route from v1 to v2 via managedReleasePlan and managedReleaseApply without ROUTE_IN_USE while blocking conflicts with other pages', async () => {
+    const f = await setupMigrationHarness();
+    const projectId = f.cabinetId;
+    const publicCode = 'https://code.test/projects/platform/';
+    const catalogs = new SqlProjectResourceCatalogues(f.sql);
+    const source = await catalogs.source(projectId);
+    await catalogs.bindSource(projectId, source.sourceGeneration, 'd'.repeat(64));
+
+    const seedLockedEditorPage = (name: string, pattern: string) => {
+      const resource = `res-${name}`;
+      const origin = JSON.stringify({ palette: '@mosetta/editor', version: '0.0.189', entry: name });
+      f.raw.prepare('INSERT INTO resource_ownership VALUES (?, ?, \'pages\', ?, ?, \'common\', 1, \'live\')')
+        .run(projectId, resource, `pages/${name}`, `inc-${name}`);
+      f.raw.prepare(
+        'INSERT INTO project_content_entities (project_id, resource_id, kind, name, live_rev, next_rev, locked, palette_origin_json) '
+        + 'VALUES (?, ?, \'pages\', ?, 1, 2, 1, ?)',
+      ).run(projectId, resource, name, origin);
+      const blob = contentBlobOf({ id: name, pattern, reference: '@mosetta/editor@0.0.189/page', children: [] });
+      f.raw.prepare(
+        'INSERT INTO project_content_versions (project_id, resource_id, rev, status, blob_key, blob_sha256, pattern, created_at_ms) '
+        + 'VALUES (?, ?, 1, \'published\', ?, ?, ?, 0)',
+      ).run(projectId, resource, blob.key, blob.sha256, pattern);
+    };
+    seedLockedEditorPage('workbench', '/workbench/{...rest}');
+    seedLockedEditorPage('workbenchList', '/workbench/{kind}');
+    seedLockedEditorPage('workbenchEditor', '/workbench/{kind}/{name}');
+    seedLockedEditorPage('workbenchDomains', '/workbench/domains');
+
+    const mediaPalette = '@mosetta/media-library';
+    const otherPalette = '@acme/other-media';
+    for (const [file, body] of threeTierStoreFiles([
+      { id: '@mosetta/editor@0.0.189/page/component' },
+      { id: `${mediaPalette}@0.0.2/media/component` },
+      { id: `${mediaPalette}@0.0.4/media/component` },
+      { id: `${otherPalette}@1.0.0/media/component` },
+    ])) {
+      f.codeStore.set(publicCode + file, JSON.stringify(body));
+    }
+    for (const rel of [
+      '@mosetta/editor@0.0.189/page/page.component.js',
+      `${mediaPalette}@0.0.2/media/media.component.js`,
+      `${mediaPalette}@0.0.4/media/media.component.js`,
+      `${otherPalette}@1.0.0/media/media.component.js`,
+    ]) {
+      f.codeStore.set(publicCode + rel, 'export default {}');
+    }
+
+    const putSitePages = (palette: string, version: string, name: string, pattern: string) => {
+      f.codeStore.set(`${publicCode}${palette}@${version}/site-pages.json`, JSON.stringify({
+        format: 1,
+        palette,
+        version,
+        entries: [{
+          kind: 'pages',
+          name,
+          document: {
+            id: name,
+            reference: '@mosetta/editor@0.0.189/page',
+            pattern,
+            children: [{ id: 'media-root', reference: `${palette}@${version}/media`, children: [] }],
+          },
+        }],
+      }));
+    };
+    putSitePages(mediaPalette, '0.0.2', 'workbenchMedia', '/workbench/media');
+    putSitePages(mediaPalette, '0.0.4', 'workbenchMedia', '/workbench/media');
+    putSitePages(otherPalette, '1.0.0', 'otherMedia', '/workbench/media');
+
+    const root = rootContentController(projectId, {
+      database: f.sql, verifier: f.verifier, ttlMs: 2000, schemas: createContentSchemas(serverSchemaBuilder),
+      providers: (project) => providersFor(f.storeTemplate, project),
+      permissions: new ProjectPermissionCatalogues(f.contentFetch),
+      fetch: f.contentFetch,
+    });
+    const call = (action: string, input: object) => root.handle(
+      new Request('https://cabinet.test/__mosetta__/content/commands', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${f.opSession.accessToken}` },
+        body: JSON.stringify({ action, input }),
+      }),
+    );
+
+    // Install v1 (0.0.2) on /workbench/media
+    const offerV1 = await (await call('managedReleaseOffer', { palette: mediaPalette, version: '0.0.2' })).json() as {
+      readonly ok: boolean;
+      readonly pages: { readonly digest: string; readonly entries: readonly { readonly name: string; readonly routeConflict: boolean }[] };
+    };
+    expect(offerV1.ok).toBe(true);
+    expect(offerV1.pages.entries[0]).toMatchObject({ name: 'workbenchMedia', routeConflict: false });
+    const installV1 = await (await call('managedReleaseInstall', {
+      palette: mediaPalette,
+      version: '0.0.2',
+      pages: { digest: offerV1.pages.digest, entries: [{ kind: 'pages', name: 'workbenchMedia' }] },
+    })).json();
+    expect(installV1).toEqual({ ok: true, managed: 1 });
+
+    // Upgrade v1 -> v2 (0.0.4) on the same /workbench/media route via managedReleasePlan + managedReleaseApply
+    const planV2 = await (await call('managedReleasePlan', { palette: mediaPalette, version: '0.0.4' })).json();
+    expect(planV2).toEqual({ ok: true, managed: 1 });
+    const applyV2 = await (await call('managedReleaseApply', { palette: mediaPalette, version: '0.0.4' })).json();
+    expect(applyV2).toEqual({ ok: true, managed: 1 });
+
+    const upgraded = await new SqlContentManifest(f.sql).readEntity(projectId, 'pages', 'workbenchMedia');
+    expect(upgraded).toMatchObject({
+      locked: true,
+      liveRev: 2,
+      paletteOrigin: { palette: mediaPalette, version: '0.0.4', entry: 'workbenchMedia' },
+      versions: [
+        { rev: 1, status: 'archived', pattern: '/workbench/media' },
+        { rev: 2, status: 'published', pattern: '/workbench/media' },
+      ],
+    });
+    const v2Blob = f.objectStore.get(`projects/${projectId}/${upgraded!.versions[1].blobKey}`);
+    expect(JSON.parse(v2Blob!.body)).toMatchObject({
+      pattern: '/workbench/media',
+      children: [{ reference: `${mediaPalette}@0.0.4/media` }],
+    });
+
+    // Negative: another palette trying to occupy /workbench/media must still fail with ROUTE_IN_USE
+    const conflictOffer = await (await call('managedReleaseOffer', { palette: otherPalette, version: '1.0.0' })).json() as {
+      readonly ok: boolean;
+      readonly pages: { readonly digest: string; readonly entries: readonly { readonly name: string; readonly routeConflict: boolean }[] };
+    };
+    expect(conflictOffer.pages.entries[0]).toMatchObject({ name: 'otherMedia', routeConflict: true });
+    const conflictInstall = await (await call('managedReleaseInstall', {
+      palette: otherPalette,
+      version: '1.0.0',
+      pages: { digest: conflictOffer.pages.digest, entries: [{ kind: 'pages', name: 'otherMedia' }] },
+    })).json();
+    expect(conflictInstall).toEqual({
+      ok: false,
+      code: 'ROUTE_IN_USE',
+      message: 'Route already occupied: /workbench/media',
+    });
+
+    // Negative: upgrading a different palette onto a route already owned by workbenchMedia must fail with ROUTE_IN_USE
+    putSitePages(otherPalette, '1.0.0', 'otherMedia', '/workbench/other-media');
+    const cleanOffer = await (await call('managedReleaseOffer', { palette: otherPalette, version: '1.0.0' })).json() as {
+      readonly pages: { readonly digest: string };
+    };
+    expect(await (await call('managedReleaseInstall', {
+      palette: otherPalette,
+      version: '1.0.0',
+      pages: { digest: cleanOffer.pages.digest, entries: [{ kind: 'pages', name: 'otherMedia' }] },
+    })).json()).toEqual({ ok: true, managed: 1 });
+    for (const [file, body] of threeTierStoreFiles([
+      { id: '@mosetta/editor@0.0.189/page/component' },
+      { id: `${mediaPalette}@0.0.2/media/component` },
+      { id: `${mediaPalette}@0.0.4/media/component` },
+      { id: `${otherPalette}@1.0.0/media/component` },
+      { id: `${otherPalette}@2.0.0/media/component` },
+    ])) {
+      f.codeStore.set(publicCode + file, JSON.stringify(body));
+    }
+    f.codeStore.set(`${publicCode}${otherPalette}@2.0.0/media/media.component.js`, 'export default {}');
+    putSitePages(otherPalette, '2.0.0', 'otherMedia', '/workbench/media');
+    expect(await (await call('managedReleaseApply', { palette: otherPalette, version: '2.0.0' })).json()).toEqual({
+      ok: false,
+      code: 'ROUTE_IN_USE',
+      message: 'Route already occupied: /workbench/media',
+    });
+    expect(await new SqlContentManifest(f.sql).readEntity(projectId, 'pages', 'workbenchMedia'))
+      .toMatchObject({ liveRev: 2, paletteOrigin: { palette: mediaPalette, version: '0.0.4' } });
+  });
 });
 
 describe('ordinary content publication with a pinned external catalog', () => {
