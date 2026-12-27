@@ -89,14 +89,18 @@ export class BackupEnvelopeCrypto {
   }
 
   static async decrypt(envelopeBytes: Uint8Array, encryptionKey: string): Promise<Uint8Array<ArrayBuffer>> {
-    let parsed: Partial<IEncryptedEnvelopeJson>;
+    let raw: unknown;
     try {
-      parsed = JSON.parse(DECODER.decode(envelopeBytes)) as Partial<IEncryptedEnvelopeJson>;
+      raw = JSON.parse(DECODER.decode(envelopeBytes));
     } catch (caught) {
       throw new BackupCryptoError('Encrypted backup envelope is not valid JSON', {
         parentError: Errors.toError(caught),
       });
     }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new BackupCryptoError('Unsupported or malformed encrypted backup envelope');
+    }
+    const parsed = raw as Partial<IEncryptedEnvelopeJson>;
     if (
       parsed.v !== ENVELOPE_VERSION
       || parsed.alg !== 'AES-256-GCM'

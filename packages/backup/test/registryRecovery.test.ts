@@ -121,4 +121,24 @@ COMMIT;`);
       db.close();
     }
   });
+
+  it('preserves valid statement terminators when SQL statements end with trailing -- comments', () => {
+    const source = encoder.encode(
+      'BEGIN TRANSACTION;\nCREATE TABLE t (id TEXT) -- trailing comment\n;\nCREATE TABLE u (id TEXT);\nINSERT INTO t VALUES (\'row--with-dashes\');\nCOMMIT;\n',
+    );
+    const output = registryRecoveryDump(registryRecoveryDump(source));
+    const sql = decoder.decode(output);
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec(sql);
+      expect(db.prepare('SELECT id FROM t').all()).toEqual([{ id: 'row--with-dashes' }]);
+      expect(db.prepare('SELECT name FROM sqlite_master WHERE type = \'table\' ORDER BY name').all()).toEqual([
+        { name: 't' },
+        { name: 'u' },
+      ]);
+    } finally {
+      db.close();
+    }
+    expect(registryRecoveryDump(new Uint8Array())).toEqual(new Uint8Array());
+  });
 });

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { REGISTRY_MIGRATIONS } from '../../tenancy/src/migrations';
 import { d1Like, migrated } from '../../tenancy/test/sqlite';
 import {
+  BackupConfigError,
   BackupCryptoError,
   BackupEnvelopeCrypto,
   BackupIntegrityError,
@@ -762,6 +763,164 @@ describe('@mosetta/backup', () => {
       const etag = await store.replaceSiteFile(file, initial!.etag);
       expect(await store.getBytes(bucket, key)).toMatchObject({ bytes: after, etag });
     }
+  });
+
+  it('rejects non-object JSON payloads in BackupEnvelopeCrypto.decrypt with BackupCryptoError', async () => {
+    const key = 'another-valid-secret-key-at-least-16';
+    for (const raw of ['null', '123', '"hello"', '[]', 'true']) {
+      await expect(BackupEnvelopeCrypto.decrypt(ENCODER.encode(raw), key)).rejects.toThrow(BackupCryptoError);
+    }
+  });
+
+  it('rejects invalid keepSnapshots values without deleting snapshots and deletes manifest.json first during prune', async () => {
+    const srcS3Store = new MockS3Store();
+    srcS3Store.put('mosetta-projects', 'projects/p1/home.json', ENCODER.encode('{"v":1}'));
+    const backupS3Store = new MockS3Store();
+    const srcSqld = new MockSqldServer();
+    srcSqld.projects = [{ id: 'p1', subdomain: 'demo', namespace: 'demo', palettes: [] }];
+    srcSqld.dumps.set('default', 'BEGIN TRANSACTION;\nCREATE TABLE projects(id TEXT);\nCOMMIT;\n');
+    srcSqld.dumps.set('app-p1', 'BEGIN TRANSACTION;\nCREATE TABLE notes(id INT);\nCOMMIT;\n');
+
+    const deletedKeys: string[] = [];
+    let failDeleteKey: string | null = null;
+    const trackingFetch: typeof fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      if ((init?.method ?? 'GET') === 'DELETE') {
+        const key = decodeURIComponent(url.pathname.replace(/^\/[^/]+\//, ''));
+        deletedKeys.push(key);
+        if (failDeleteKey && key === failDeleteKey) {
+          return new Response('simulated delete failure', { status: 500 });
+        }
+      }
+      return backupS3Store.fetch(input, init);
+    };
+
+    let tick = 1;
+    const service = new InstanceBackupService({
+      sourceS3: new S3BackupBucketClient({ endpoint: 'http://garage:3900', credentials: CREDS, fetch: srcS3Store.fetch }),
+      sourceBuckets: ['mosetta-projects'],
+      sqld: new SqldDumpClient({ url: 'http://sqld:8080', namespaceUrl: 'http://caddy:8082', namespaceMode: 'path', fetch: srcSqld.fetch }),
+      backupS3: new S3BackupBucketClient({ endpoint: 'http://offsite-s3:9000', credentials: CREDS, fetch: trackingFetch }),
+      backupBucket: 'offsite-backups',
+      backupPrefix: 'prod',
+      encryptionKey: 'super-secret-backup-key-32-bytes!',
+      now: () => new Date(Date.UTC(2026, 11, 27, 0, tick++, 0)),
+      idSuffix: () => 'fix1',
+    });
+
+    const run1 = await service.backup({ envText: 'A=1\n' });
+    const run2 = await service.backup({ envText: 'A=1\n' });
+    const run3 = await service.backup({ envText: 'A=1\n' });
+
+    for (const bad of [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      await expect(service.pruneSnapshots(bad)).rejects.toThrow(BackupConfigError);
+      await expect(service.backup({ keepSnapshots: bad })).rejects.toThrow(BackupConfigError);
+    }
+    expect((await service.listSnapshots()).map((s) => s.snapshotId)).toEqual([run3.snapshotId, run2.snapshotId, run1.snapshotId]);
+    expect(deletedKeys).toEqual([]);
+
+    // If deleting manifest.json fails, no db/object/env keys are removed and all snapshots remain intact.
+    const run1Manifest = `prod/snapshots/${run1.snapshotId}/manifest.json`;
+    failDeleteKey = run1Manifest;
+    await expect(service.pruneSnapshots(2)).rejects.toThrow();
+    expect(deletedKeys).toEqual([run1Manifest]);
+    expect((await service.verifySnapshot(run1.snapshotId)).ok).toBe(true);
+
+    // If deletion fails mid-way after manifest.json, manifest.json was removed first so listSnapshots excludes the broken snapshot.
+    deletedKeys.length = 0;
+    failDeleteKey = run1.manifest.databases[0].path;
+    await expect(service.pruneSnapshots(2)).rejects.toThrow();
+    expect(deletedKeys[0]).toBe(run1Manifest);
+    expect((await service.listSnapshots()).map((s) => s.snapshotId)).toEqual([run3.snapshotId, run2.snapshotId]);
+
+    // Clean prune of run2 also deletes manifest.json first.
+    deletedKeys.length = 0;
+    failDeleteKey = null;
+    expect(await service.pruneSnapshots(1)).toEqual([run2.snapshotId]);
+    expect(deletedKeys[0]).toBe(`prod/snapshots/${run2.snapshotId}/manifest.json`);
+    expect((await service.listSnapshots()).map((s) => s.snapshotId)).toEqual([run3.snapshotId]);
+  });
+
+  it('reports corrupt gzip and wrong encryption key in verifySnapshot and blocks partial restoreSnapshot mutations', async () => {
+    const srcS3Store = new MockS3Store();
+    srcS3Store.put('mosetta-projects', 'projects/p1/home.json', ENCODER.encode('{"title":"Home"}'));
+    const backupS3Store = new MockS3Store();
+    const srcSqld = new MockSqldServer();
+    srcSqld.projects = [{ id: 'p1', subdomain: 'demo', namespace: 'demo', palettes: [] }];
+    srcSqld.dumps.set('default', 'BEGIN TRANSACTION;\nCREATE TABLE projects(id TEXT);\nCOMMIT;\n');
+    srcSqld.dumps.set('app-p1', 'BEGIN TRANSACTION;\nCREATE TABLE notes(id INT);\nCOMMIT;\n');
+
+    const backupS3 = new S3BackupBucketClient({ endpoint: 'http://offsite-s3:9000', credentials: CREDS, fetch: backupS3Store.fetch });
+    const goodKey = 'super-secret-backup-key-32-bytes!';
+    const wrongKey = 'different-wrong-backup-key-32-bytes!';
+    const backupSvc = new InstanceBackupService({
+      sourceS3: new S3BackupBucketClient({ endpoint: 'http://garage:3900', credentials: CREDS, fetch: srcS3Store.fetch }),
+      sourceBuckets: ['mosetta-projects'],
+      sqld: new SqldDumpClient({ url: 'http://sqld:8080', namespaceUrl: 'http://caddy:8082', namespaceMode: 'path', fetch: srcSqld.fetch }),
+      backupS3,
+      backupBucket: 'offsite-backups',
+      backupPrefix: 'prod',
+      encryptionKey: goodKey,
+      now: () => new Date(Date.UTC(2026, 11, 27, 1, 0, 0)),
+      idSuffix: () => 'vrf1',
+    });
+
+    const snap = await backupSvc.backup({ envText: 'SECRETS_KEY=abc\n' });
+
+    // 1) Wrong encryption key returns { ok: false, envVerified: false, errors: [...] } instead of throwing.
+    const wrongKeyS3Store = new MockS3Store();
+    const wrongKeySqld = new MockSqldServer();
+    const wrongKeySvc = new InstanceBackupService({
+      sourceS3: new S3BackupBucketClient({ endpoint: 'http://new-garage:3900', credentials: CREDS, fetch: wrongKeyS3Store.fetch }),
+      sourceBuckets: ['mosetta-projects'],
+      sqld: new SqldDumpClient({ url: 'http://new-sqld:8080', namespaceUrl: 'http://new-caddy:8082', namespaceMode: 'path', fetch: wrongKeySqld.fetch }),
+      backupS3,
+      backupBucket: 'offsite-backups',
+      backupPrefix: 'prod',
+      encryptionKey: wrongKey,
+    });
+    const wrongKeyVerify = await wrongKeySvc.verifySnapshot(snap.snapshotId);
+    expect(wrongKeyVerify.ok).toBe(false);
+    expect(wrongKeyVerify.envVerified).toBe(false);
+    expect(wrongKeyVerify.errors.some((e) => e.includes('Failed to decrypt backup envelope'))).toBe(true);
+    await expect(wrongKeySvc.restoreSnapshot(snap.snapshotId)).rejects.toThrow(BackupCryptoError);
+    expect(wrongKeySqld.restored.size).toBe(0);
+    expect(wrongKeyS3Store.buckets.size).toBe(0);
+
+    // 2) Corrupting databases[1] (.sql.gz tail byte) reports an error in verifySnapshot and prevents default DB mutation on restoreSnapshot.
+    const db1Path = snap.manifest.databases[1].path;
+    const origDb1 = backupS3Store.get('offsite-backups', db1Path)!.bytes.slice();
+    const corruptDb1 = origDb1.slice();
+    corruptDb1[corruptDb1.byteLength - 1] ^= 0xff;
+    backupS3Store.put('offsite-backups', db1Path, corruptDb1);
+
+    const dbVerify = await backupSvc.verifySnapshot(snap.snapshotId);
+    expect(dbVerify.ok).toBe(false);
+    expect(dbVerify.envVerified).toBe(true);
+    expect(dbVerify.errors.some((e) => e.includes(db1Path))).toBe(true);
+
+    const targetS3Store = new MockS3Store();
+    const targetSqld = new MockSqldServer();
+    const restoreSvc = new InstanceBackupService({
+      sourceS3: new S3BackupBucketClient({ endpoint: 'http://new-garage:3900', credentials: CREDS, fetch: targetS3Store.fetch }),
+      sourceBuckets: ['mosetta-projects'],
+      sqld: new SqldDumpClient({ url: 'http://new-sqld:8080', namespaceUrl: 'http://new-caddy:8082', namespaceMode: 'path', fetch: targetSqld.fetch }),
+      backupS3,
+      backupBucket: 'offsite-backups',
+      backupPrefix: 'prod',
+      encryptionKey: goodKey,
+    });
+    await expect(restoreSvc.restoreSnapshot(snap.snapshotId)).rejects.toThrow(BackupIntegrityError);
+    expect(targetSqld.restored.size).toBe(0);
+    expect(targetS3Store.buckets.size).toBe(0);
+
+    // 3) Restore valid DB1 and corrupt an object blob: restoreSnapshot must fail before touching default or app-p1 DBs.
+    backupS3Store.put('offsite-backups', db1Path, origDb1);
+    const objKey = `prod/snapshots/${snap.snapshotId}/objects/${snap.manifest.objects[0].sha256}`;
+    backupS3Store.put('offsite-backups', objKey, ENCODER.encode('tampered-blob-bytes'));
+    await expect(restoreSvc.restoreSnapshot(snap.snapshotId)).rejects.toThrow(BackupIntegrityError);
+    expect(targetSqld.restored.size).toBe(0);
+    expect(targetS3Store.buckets.size).toBe(0);
   });
 
   it('exposes edge-safe runtime subpath without CLI helpers', () => {
