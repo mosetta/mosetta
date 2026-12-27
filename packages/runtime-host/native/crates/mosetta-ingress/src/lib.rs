@@ -19,6 +19,7 @@ pub mod rate_limit;
 pub mod registry;
 pub mod server;
 pub mod tls;
+pub mod upstream;
 
 pub use acme::{
     AcmeCertResolver, AcmeConfig, AcmeError, AcmeManager, AcmeMetrics, AcmeMetricsSnapshot,
@@ -35,7 +36,7 @@ pub use cluster::{
     CLUSTER_EVENTS_PATH, ClusterAuthError, ClusterBusConfig, ClusterEvent, ClusterEventBus,
     HEADER_CLUSTER_NODE, HEADER_CLUSTER_NONCE, HEADER_CLUSTER_SIG, HEADER_CLUSTER_TS,
 };
-pub use config::{IngressConfig, normalize_host};
+pub use config::{IngressConfig, normalize_host, parse_upstream_routes};
 pub use control::{
     BackupMetricsFn, CONTROL_API_PREFIX, ControlEventLog, ControlLogEvent, ControlPlaneContext,
     DeployLimitsInput, DeployModuleEntryInput, DeployModuleRequest, DeployedModuleSummary,

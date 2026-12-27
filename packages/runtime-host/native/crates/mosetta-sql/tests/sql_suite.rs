@@ -864,3 +864,208 @@ async fn sql_priority_p0_beats_p1_p2_storm_without_starving_p2() {
         .unwrap();
     assert_eq!(total.rows[0][0], SqlValue::Integer(42));
 }
+
+#[tokio::test]
+async fn namespace_normalization_unifies_legacy_hyphen_and_canonical_underscore() {
+    use mosetta_sql::{NamespaceKind, normalize_namespace};
+
+    assert_eq!(normalize_namespace("default").unwrap(), "registry");
+    assert_eq!(normalize_namespace("registry").unwrap(), "registry");
+    assert_eq!(
+        normalize_namespace("app-01d870c5-3a52-4978-b836-6702f9ac3a36").unwrap(),
+        "app_01d870c5-3a52-4978-b836-6702f9ac3a36"
+    );
+    assert_eq!(
+        normalize_namespace("app_01d870c5-3a52-4978-b836-6702f9ac3a36").unwrap(),
+        "app_01d870c5-3a52-4978-b836-6702f9ac3a36"
+    );
+    assert_eq!(
+        normalize_namespace("app-palette-0765ae2a04d4cdd1544e45a851e6f99715e08caa").unwrap(),
+        "app_palette-0765ae2a04d4cdd1544e45a851e6f99715e08caa"
+    );
+    assert_eq!(
+        normalize_namespace("internal-01d870c5-3a52-4978-b836-6702f9ac3a36").unwrap(),
+        "internal_01d870c5-3a52-4978-b836-6702f9ac3a36"
+    );
+    assert!(normalize_namespace("app-").is_err());
+    assert!(normalize_namespace("internal-").is_err());
+    assert!(normalize_namespace("../escape").is_err());
+
+    assert_eq!(NamespaceKind::classify("default").unwrap(), NamespaceKind::Registry);
+    assert_eq!(
+        NamespaceKind::classify("app-palette-abc123").unwrap(),
+        NamespaceKind::Palette("abc123".into())
+    );
+    assert_eq!(
+        NamespaceKind::classify("internal-proj1").unwrap(),
+        NamespaceKind::Internal("proj1".into())
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let engine = SqlEngine::open_primary(
+        SqlEngineConfig::new(dir.path()).with_sync_mode(SyncMode::Normal),
+    )
+    .unwrap();
+
+    // Writes via legacy `app-<id>` and reads via canonical `app_<id>` share one `.sqlite` file & cache slot
+    engine
+        .query_prepared(
+            "app-palette-deadbeef",
+            PreparedSql::new("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)", vec![]),
+            QueryPriority::Normal,
+        )
+        .await
+        .unwrap();
+    engine
+        .query_prepared(
+            "app-palette-deadbeef",
+            PreparedSql::new(
+                "INSERT INTO kv (k, v) VALUES (?, ?)",
+                vec![SqlValue::Text("a".into()), SqlValue::Text("from-hyphen".into())],
+            ),
+            QueryPriority::Normal,
+        )
+        .await
+        .unwrap();
+
+    let res = engine
+        .query_prepared(
+            "app_palette-deadbeef",
+            PreparedSql::new("SELECT v FROM kv WHERE k = ?", vec![SqlValue::Text("a".into())]),
+            QueryPriority::Normal,
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.rows, vec![vec![SqlValue::Text("from-hyphen".into())]]);
+    assert_eq!(engine.open_namespaces(), vec!["app_palette-deadbeef".to_string()]);
+    assert!(dir.path().join("app_palette-deadbeef.sqlite").exists());
+    assert!(!dir.path().join("app-palette-deadbeef.sqlite").exists());
+
+    // Same for `default` <-> `registry` and `internal-<id>` <-> `internal_<id>`
+    engine
+        .query_prepared(
+            "default",
+            PreparedSql::new("CREATE TABLE meta (x INT)", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    engine
+        .query_prepared(
+            "registry",
+            PreparedSql::new("INSERT INTO meta (x) VALUES (7)", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    let meta = engine
+        .query_prepared("default", PreparedSql::new("SELECT x FROM meta", vec![]), QueryPriority::High)
+        .await
+        .unwrap();
+    assert_eq!(meta.rows, vec![vec![SqlValue::Integer(7)]]);
+}
+
+#[tokio::test]
+async fn streaming_wal_replication_preserves_all_batches_across_periodic_passive_checkpoints() {
+    let primary_dir = tempfile::tempdir().unwrap();
+    let replica_dir = tempfile::tempdir().unwrap();
+
+    // Small threshold (16 KiB) forces multiple passive checkpoints + WAL resets during the test
+    let primary = SqlEngine::open_primary(
+        SqlEngineConfig::new(primary_dir.path())
+            .with_sync_mode(SyncMode::Normal)
+            .with_wal_capture(true)
+            .with_wal_checkpoint_threshold_bytes(16 * 1024),
+    )
+    .unwrap();
+    let replica = SqlEngine::open_replica(
+        SqlEngineConfig::new(replica_dir.path()).with_sync_mode(SyncMode::Normal),
+    )
+    .unwrap();
+
+    primary
+        .query_prepared(
+            "registry",
+            PreparedSql::new("CREATE TABLE items (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    primary
+        .query_prepared(
+            "registry",
+            PreparedSql::new(
+                "INSERT INTO items (id, payload) VALUES (1, ?)",
+                vec![SqlValue::Text("seed-row".into())],
+            ),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+
+    let (srv_mtls, cli_mtls, _rogue) = generate_mtls_test_bundles();
+    let server = ReplicationServer::bind(
+        "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+        primary.clone(),
+        &srv_mtls,
+    )
+    .await
+    .unwrap();
+
+    let mut follower = ReplicaFollower::start(
+        server.local_addr(),
+        "localhost",
+        "registry",
+        replica.clone(),
+        cli_mtls,
+    )
+    .await
+    .unwrap();
+
+    // Write 60 distinct transactions (~2 KiB payload each -> ~120 KiB > 16 KiB threshold -> multiple WAL resets)
+    let blob = "x".repeat(2048);
+    for id in 2..=61i64 {
+        primary
+            .query_prepared(
+                "registry",
+                PreparedSql::new(
+                    "INSERT INTO items (id, payload) VALUES (?, ?)",
+                    vec![SqlValue::Integer(id), SqlValue::Text(format!("{id}:{blob}"))],
+                ),
+                QueryPriority::High,
+            )
+            .await
+            .unwrap();
+    }
+
+    let primary_lsn = primary.get_or_open("registry").unwrap().current_lsn();
+    let replica_db = replica.get_or_open("registry").unwrap();
+    replica_db
+        .wait_for_lsn(primary_lsn, Duration::from_secs(5))
+        .await
+        .unwrap();
+
+    let count = replica
+        .query_prepared(
+            "registry",
+            PreparedSql::new("SELECT COUNT(*), MIN(id), MAX(id) FROM items", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    assert_eq!(count.rows[0][0], SqlValue::Integer(61));
+    assert_eq!(count.rows[0][1], SqlValue::Integer(1));
+    assert_eq!(count.rows[0][2], SqlValue::Integer(61));
+
+    // Confirm `-wal` stayed bounded instead of growing linearly to >120 KiB
+    let wal_len = std::fs::metadata(primary_dir.path().join("registry.sqlite-wal"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    assert!(
+        wal_len < 96 * 1024,
+        "expected periodic passive checkpoint to keep WAL bounded, got {wal_len} bytes"
+    );
+
+    follower.stop().await;
+    server.shutdown().await;
+}

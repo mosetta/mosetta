@@ -778,9 +778,27 @@ importers:
       '@mosetta/identity':
         specifier: workspace:*
         version: link:../identity
+      '@mosetta/mcp':
+        specifier: workspace:*
+        version: link:../mcp
+      '@mosetta/media':
+        specifier: workspace:*
+        version: link:../media
+      '@mosetta/router':
+        specifier: workspace:*
+        version: link:../router
+      '@mosetta/s3-media':
+        specifier: workspace:*
+        version: link:../s3-media
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
+      '@mosetta/server-action':
+        specifier: workspace:*
+        version: link:../server-action
+      '@mosetta/services':
+        specifier: workspace:*
+        version: link:../services
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores

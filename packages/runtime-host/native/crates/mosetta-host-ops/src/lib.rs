@@ -11,19 +11,40 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use dashmap::DashMap;
 use mosetta_host_api::{
-    BoxFuture, EngineError, HostOpRequest, HostOpResponse, HostOps, HttpRequest, HttpResponseData,
-    InvocationGrant, LogLevel, validate_outbound_url, validate_resolved_ips,
+    BoxFuture, DynamicModuleInput, EngineError, HostOpRequest, HostOpResponse, HostOps,
+    HttpRequest, HttpResponseData, InvocationGrant, LogLevel, validate_outbound_url,
+    validate_resolved_ips,
 };
 use mosetta_sql::SqlEngine;
 use mosetta_storage::{
-    ListObjectsV2Request, ObjectStore, PutOptions, ReadOptions, StorageError,
+    ListObjectsV2Request, ObjectStore, PutOptions, ReadOptions, SqlMutableObjects, StorageError,
+    WriteMutableObject,
 };
 use parking_lot::Mutex;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value as JsonValue, json};
+use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// Payload passed to the registered dynamic isolate execution callback (`FactoryGate` `IWorkerLoader`).
+#[derive(Debug, Clone)]
+pub struct EvalDynamicCall {
+    pub worker_name: String,
+    pub entry: String,
+    pub modules: Option<BTreeMap<String, DynamicModuleInput>>,
+    pub static_env_json: Option<String>,
+    pub props_json: Option<String>,
+    pub project_id: Option<String>,
+    pub db_namespace: Option<String>,
+    pub allow_outbound_fetch: bool,
+    pub request: HttpRequest,
+}
+
+/// Optional dynamic sub-isolate execution callback (wired by `mosetta-rt` orchestrator).
+pub type EvalDynamicCallback =
+    Arc<dyn Fn(EvalDynamicCall) -> BoxFuture<'static, Result<HostOpResponse, EngineError>> + Send + Sync>;
 
 /// Optional nested worker invocation callback (wired by Stage 3 orchestrator).
 pub type InvokeWorkerCallback =
@@ -42,6 +63,20 @@ pub struct RealHostOpsConfig {
     pub fetch_connect_timeout: Duration,
     pub max_fetch_response_bytes: usize,
     pub custom_dns_lookup: Option<DnsLookupFn>,
+    /// Route mutable pointers (`index.json`, `manifest.json`, `releases/bindings/*`, etc.)
+    /// coherently through `vps_mutable_objects` in `registry.sqlite`.
+    pub mutable_objects_sql: bool,
+    pub registry_namespace: String,
+    pub code_bucket: String,
+    pub code_private_bucket: String,
+    pub cdn_bucket: String,
+    pub projects_bucket: String,
+    /// Host -> upstream base URL rewrites allowed strictly for trusted `sys:*` roles
+    /// (e.g. `idp.mosetta.link -> http://pocket-id:1411` to avoid Docker hairpin NAT).
+    pub trusted_internal_rewrites: BTreeMap<String, String>,
+    /// Explicit private origin prefixes allowed strictly for trusted `sys:*` roles
+    /// (e.g. `http://builder:8080`). Never honored for guest project isolates.
+    pub trusted_internal_origins: Vec<String>,
 }
 
 impl Default for RealHostOpsConfig {
@@ -51,6 +86,14 @@ impl Default for RealHostOpsConfig {
             fetch_connect_timeout: Duration::from_secs(5),
             max_fetch_response_bytes: 16 * 1024 * 1024,
             custom_dns_lookup: None,
+            mutable_objects_sql: true,
+            registry_namespace: "registry".to_string(),
+            code_bucket: "code".to_string(),
+            code_private_bucket: "code-private".to_string(),
+            cdn_bucket: "cdn".to_string(),
+            projects_bucket: "projects".to_string(),
+            trusted_internal_rewrites: BTreeMap::new(),
+            trusted_internal_origins: Vec::new(),
         }
     }
 }
@@ -95,10 +138,14 @@ impl Resolve for SsrfSafeResolver {
 pub struct RealHostOps {
     sql: Arc<SqlEngine>,
     storage: Arc<ObjectStore>,
+    mutable_objects: SqlMutableObjects,
+    config: RealHostOpsConfig,
     secrets: DashMap<(String, String), String>,
     http_client: reqwest::Client,
+    internal_http_client: reqwest::Client,
     max_fetch_response_bytes: usize,
     invoke_handler: Mutex<Option<InvokeWorkerCallback>>,
+    eval_dynamic_handler: Mutex<Option<EvalDynamicCallback>>,
     log_sink: Mutex<Option<LogSinkCallback>>,
 }
 
@@ -109,7 +156,7 @@ impl RealHostOps {
         config: RealHostOpsConfig,
     ) -> Result<Arc<Self>, EngineError> {
         let resolver = Arc::new(SsrfSafeResolver {
-            custom_lookup: config.custom_dns_lookup,
+            custom_lookup: config.custom_dns_lookup.clone(),
         });
         let http_client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -118,14 +165,27 @@ impl RealHostOps {
             .dns_resolver(resolver)
             .build()
             .map_err(|e| EngineError::Internal(format!("failed to build HTTP client: {e}")))?;
+        let internal_http_client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(config.fetch_timeout)
+            .connect_timeout(config.fetch_connect_timeout)
+            .build()
+            .map_err(|e| EngineError::Internal(format!("failed to build internal HTTP client: {e}")))?;
+
+        let mutable_objects = SqlMutableObjects::new(sql.clone(), &config.registry_namespace);
+        let max_fetch_response_bytes = config.max_fetch_response_bytes;
 
         Ok(Arc::new(Self {
             sql,
             storage,
+            mutable_objects,
+            config,
             secrets: DashMap::new(),
             http_client,
-            max_fetch_response_bytes: config.max_fetch_response_bytes,
+            internal_http_client,
+            max_fetch_response_bytes,
             invoke_handler: Mutex::new(None),
+            eval_dynamic_handler: Mutex::new(None),
             log_sink: Mutex::new(None),
         }))
     }
@@ -152,18 +212,97 @@ impl RealHostOps {
         *self.invoke_handler.lock() = Some(handler);
     }
 
+    pub fn set_eval_dynamic_handler(&self, handler: EvalDynamicCallback) {
+        *self.eval_dynamic_handler.lock() = Some(handler);
+    }
+
     pub fn set_log_sink(&self, sink: LogSinkCallback) {
         *self.log_sink.lock() = Some(sink);
     }
 
-    async fn execute_fetch(&self, req: HttpRequest) -> Result<HttpResponseData, EngineError> {
-        // 1. Pre-DNS URL & IP-literal validation (`PM-0131`)
-        let validated = validate_outbound_url(&req.url)?;
+    fn is_mutable_key(&self, bucket: &str, key: &str) -> bool {
+        if !self.config.mutable_objects_sql {
+            return false;
+        }
+        let is_code_ptr = key.starts_with("projects/")
+            && (key.ends_with("/index.json")
+                || key.ends_with("/deps/index.json")
+                || key.ends_with("/drafts/pool.json"));
+        let is_release_binding =
+            key.starts_with("projects/") && key.contains("/releases/bindings/");
+        let is_priv_ptr = is_code_ptr
+            || (key.starts_with("projects/")
+                && (key.ends_with("/revisions.json") || key.ends_with("/head.json")));
+        let is_content_ptr = key.starts_with("projects/")
+            && key.ends_with("/manifest.json")
+            && key.matches('/').count() == 2;
 
-        // 2. Build reqwest request (no auto-redirects, DNS validated by SsrfSafeResolver)
+        if bucket == self.config.code_bucket {
+            return is_code_ptr || is_release_binding;
+        }
+        if bucket == self.config.code_private_bucket {
+            return is_priv_ptr || is_release_binding;
+        }
+        if bucket == self.config.projects_bucket || bucket == self.config.cdn_bucket {
+            return is_content_ptr;
+        }
+        false
+    }
+
+    fn resolve_trusted_internal_fetch(
+        &self,
+        is_system: bool,
+        raw_url: &str,
+    ) -> Option<(String, Option<String>)> {
+        if !is_system {
+            return None;
+        }
+        for origin in &self.config.trusted_internal_origins {
+            let trimmed = origin.trim_end_matches('/');
+            if !trimmed.is_empty()
+                && (raw_url == trimmed
+                    || raw_url
+                        .strip_prefix(trimmed)
+                        .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?')))
+            {
+                return Some((raw_url.to_string(), None));
+            }
+        }
+        let rest = raw_url
+            .strip_prefix("https://")
+            .or_else(|| raw_url.strip_prefix("http://"))?;
+        let (authority, path_and_query) = match rest.find('/') {
+            Some(idx) => (&rest[..idx], &rest[idx..]),
+            None => (rest, "/"),
+        };
+        let host = authority
+            .split(':')
+            .next()
+            .unwrap_or(authority)
+            .to_ascii_lowercase();
+        let target_base = self.config.trusted_internal_rewrites.get(&host)?;
+        let rewritten = format!("{}{}", target_base.trim_end_matches('/'), path_and_query);
+        Some((rewritten, Some(authority.to_string())))
+    }
+
+    async fn execute_fetch(
+        &self,
+        req: HttpRequest,
+        is_system: bool,
+    ) -> Result<HttpResponseData, EngineError> {
+        let (target_url, client, override_host, validation_host) =
+            if let Some((rewritten, host_hdr)) = self.resolve_trusted_internal_fetch(is_system, &req.url) {
+                (rewritten, &self.internal_http_client, host_hdr, String::new())
+            } else {
+                // 1. Pre-DNS URL & IP-literal validation (`PM-0131`)
+                let validated = validate_outbound_url(&req.url)?;
+                (validated.url, &self.http_client, None, validated.host)
+            };
+
+        // 2. Build reqwest request (no auto-redirects, DNS validated by SsrfSafeResolver for public calls)
         let method = reqwest::Method::from_bytes(req.method.as_bytes())
             .map_err(|e| EngineError::HostOpError(format!("invalid HTTP method: {e}")))?;
-        let mut builder = self.http_client.request(method, &validated.url);
+        let mut builder = client.request(method, &target_url);
         for (name, value) in &req.headers {
             if name.eq_ignore_ascii_case("host") || name.eq_ignore_ascii_case("content-length") {
                 continue;
@@ -174,6 +313,12 @@ impl RealHostOps {
             ) {
                 builder = builder.header(hn, hv);
             }
+        }
+        if let Some(host_hdr) = override_host {
+            builder = builder
+                .header("host", &host_hdr)
+                .header("x-forwarded-host", &host_hdr)
+                .header("x-forwarded-proto", "https");
         }
         if !req.body.is_empty() {
             builder = builder.body(req.body);
@@ -194,7 +339,7 @@ impl RealHostOps {
                 || chain.contains("zero addresses")
             {
                 EngineError::SsrfBlocked {
-                    host: validated.host.clone(),
+                    host: validation_host.clone(),
                     reason: chain,
                 }
             } else {
@@ -242,31 +387,72 @@ impl HostOps for RealHostOps {
     ) -> BoxFuture<'a, Result<HostOpResponse, EngineError>> {
         Box::pin(async move {
             grant.check_active()?;
+            let is_system = grant.spec().project_id.starts_with("sys:");
             match op {
-                HostOpRequest::DbQuery { sql, params } => {
+                HostOpRequest::DbQuery {
+                    sql,
+                    params,
+                    namespace,
+                } => {
                     grant.check_binding("DATABASE")?;
+                    let db_ns = if let Some(ref ns) = namespace {
+                        if !is_system {
+                            return Err(EngineError::CapabilityRevoked {
+                                reason: "cross-namespace SQL access is restricted to trusted system roles".into(),
+                            });
+                        }
+                        ns.as_str()
+                    } else {
+                        grant.spec().db_namespace.as_str()
+                    };
                     let qr = self
                         .sql
-                        .query_json(&grant.spec().db_namespace, &sql, &params)
+                        .query_json(db_ns, &sql, &params)
                         .await
                         .map_err(|e| EngineError::HostOpError(e.to_string()))?;
                     Ok(HostOpResponse::Json(qr.to_mosetta_json()))
                 }
-                HostOpRequest::DbBatch { statements } => {
+                HostOpRequest::DbBatch {
+                    statements,
+                    namespace,
+                } => {
                     grant.check_binding("DATABASE")?;
+                    let db_ns = if let Some(ref ns) = namespace {
+                        if !is_system {
+                            return Err(EngineError::CapabilityRevoked {
+                                reason: "cross-namespace SQL access is restricted to trusted system roles".into(),
+                            });
+                        }
+                        ns.as_str()
+                    } else {
+                        grant.spec().db_namespace.as_str()
+                    };
                     let qrs = self
                         .sql
-                        .batch_json(&grant.spec().db_namespace, &statements)
+                        .batch_json(db_ns, &statements)
                         .await
                         .map_err(|e| EngineError::HostOpError(e.to_string()))?;
                     let arr: Vec<JsonValue> = qrs.iter().map(|q| q.to_mosetta_json()).collect();
                     Ok(HostOpResponse::Json(JsonValue::Array(arr)))
                 }
-                HostOpRequest::DbMigrate { migrations } => {
+                HostOpRequest::DbMigrate {
+                    migrations,
+                    namespace,
+                } => {
                     grant.check_binding("DATABASE")?;
+                    let db_ns = if let Some(ref ns) = namespace {
+                        if !is_system {
+                            return Err(EngineError::CapabilityRevoked {
+                                reason: "cross-namespace SQL access is restricted to trusted system roles".into(),
+                            });
+                        }
+                        ns.as_str()
+                    } else {
+                        grant.spec().db_namespace.as_str()
+                    };
                     let applied = self
                         .sql
-                        .migrate(&grant.spec().db_namespace, migrations)
+                        .migrate(db_ns, migrations)
                         .await
                         .map_err(|e| EngineError::HostOpError(e.to_string()))?;
                     let arr: Vec<JsonValue> =
@@ -276,6 +462,21 @@ impl HostOps for RealHostOps {
                 HostOpRequest::StoreGet { bucket, key } => {
                     grant.check_binding("STORE")?;
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
+                    if self.is_mutable_key(&b, &key)
+                        && let Ok(Some(rec)) = self.mutable_objects.read(&b, &key).await
+                    {
+                        return match rec.body {
+                            Some(bytes) => Ok(HostOpResponse::Json(json!({
+                                "found": true,
+                                "body": String::from_utf8_lossy(&bytes),
+                                "bodyBase64": BASE64_STD.encode(&bytes),
+                                "contentType": rec.content_type.unwrap_or_else(|| "application/json; charset=utf-8".into()),
+                                "etag": rec.etag.unwrap_or_default(),
+                                "size": bytes.len(),
+                            }))),
+                            None => Ok(HostOpResponse::Json(json!({ "found": false }))),
+                        };
+                    }
                     match self
                         .storage
                         .get_stream(&b, &key, ReadOptions::default())
@@ -312,6 +513,30 @@ impl HostOps for RealHostOps {
                 } => {
                     grant.check_binding("STORE")?;
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
+                    if self.is_mutable_key(&b, &key) {
+                        let size = body.len();
+                        let written = self
+                            .mutable_objects
+                            .write(
+                                &b,
+                                &key,
+                                WriteMutableObject {
+                                    body: Some(body),
+                                    content_type,
+                                    cache_control: Some("no-cache".into()),
+                                    ..WriteMutableObject::default()
+                                },
+                            )
+                            .await
+                            .map_err(|e| EngineError::HostOpError(e.to_string()))?;
+                        let _ = self.storage.delete(&b, &key).await;
+                        let etag = written.and_then(|w| w.etag).unwrap_or_default();
+                        return Ok(HostOpResponse::Json(json!({
+                            "ok": true,
+                            "size": size,
+                            "etag": etag,
+                        })));
+                    }
                     let meta = self
                         .storage
                         .put_bytes(
@@ -334,6 +559,19 @@ impl HostOps for RealHostOps {
                 HostOpRequest::StoreHead { bucket, key } => {
                     grant.check_binding("STORE")?;
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
+                    if self.is_mutable_key(&b, &key)
+                        && let Ok(Some(rec)) = self.mutable_objects.read(&b, &key).await
+                    {
+                        return match rec.body {
+                            Some(bytes) => Ok(HostOpResponse::Json(json!({
+                                "found": true,
+                                "contentType": rec.content_type.unwrap_or_else(|| "application/json; charset=utf-8".into()),
+                                "etag": rec.etag.unwrap_or_default(),
+                                "size": bytes.len(),
+                            }))),
+                            None => Ok(HostOpResponse::Json(json!({ "found": false }))),
+                        };
+                    }
                     match self.storage.head(&b, &key, ReadOptions::default()).await {
                         Ok(meta) => Ok(HostOpResponse::Json(json!({
                             "found": true,
@@ -350,6 +588,19 @@ impl HostOps for RealHostOps {
                 HostOpRequest::StoreDelete { bucket, key } => {
                     grant.check_binding("STORE")?;
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
+                    if self.is_mutable_key(&b, &key) {
+                        let _ = self
+                            .mutable_objects
+                            .write(
+                                &b,
+                                &key,
+                                WriteMutableObject {
+                                    body: None,
+                                    ..WriteMutableObject::default()
+                                },
+                            )
+                            .await;
+                    }
                     let deleted = self
                         .storage
                         .delete(&b, &key)
@@ -421,9 +672,47 @@ impl HostOps for RealHostOps {
                         ))),
                     }
                 }
+                HostOpRequest::EvalDynamic {
+                    worker_name,
+                    entry,
+                    modules,
+                    static_env_json,
+                    props_json,
+                    project_id,
+                    db_namespace,
+                    allow_outbound_fetch,
+                    request,
+                } => {
+                    grant.check_binding("LOADER")?;
+                    if !is_system {
+                        return Err(EngineError::CapabilityRevoked {
+                            reason: "LOADER is restricted to trusted system roles".into(),
+                        });
+                    }
+                    let handler = self.eval_dynamic_handler.lock().clone();
+                    match handler {
+                        Some(h) => {
+                            h(EvalDynamicCall {
+                                worker_name,
+                                entry,
+                                modules,
+                                static_env_json,
+                                props_json,
+                                project_id,
+                                db_namespace,
+                                allow_outbound_fetch,
+                                request,
+                            })
+                            .await
+                        }
+                        None => Err(EngineError::HostOpError(
+                            "no dynamic isolate loader handler registered".into(),
+                        )),
+                    }
+                }
                 HostOpRequest::Fetch { request, .. } => {
                     grant.consume_subrequest()?;
-                    let resp = self.execute_fetch(request).await?;
+                    let resp = self.execute_fetch(request, is_system).await?;
                     Ok(HostOpResponse::Http(resp))
                 }
                 HostOpRequest::Log { level, message } => {

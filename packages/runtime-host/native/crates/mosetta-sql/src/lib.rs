@@ -28,6 +28,7 @@ pub use replication::{MtlsPemBundle, ReplicaFollower, ReplicationMessage, Replic
 pub use splitter::SqlScriptSplitter;
 pub use types::{
     NamespaceKind, PreparedSql, QueryPriority, QueryResult, ReadConsistency, SqlColumn,
-    SqlEngineConfig, SqlMetricsSnapshot, SqlPhaseTimings, SqlValue, SyncMode, validate_namespace,
+    SqlEngineConfig, SqlMetricsSnapshot, SqlPhaseTimings, SqlValue, SyncMode, normalize_namespace,
+    validate_namespace,
 };
 pub use wal::WalFrameBatch;

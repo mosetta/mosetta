@@ -8,7 +8,9 @@ export type TRuntimeHostErrorCode
     | 'CONTROL_HTTP_ERROR'
     | 'PROCESS_EXITED'
     | 'SHUTDOWN_FAILED'
-    | 'BUNDLE_BUILD_FAILED';
+    | 'BUNDLE_BUILD_FAILED'
+    | 'SECRETS_UNAVAILABLE'
+    | 'CAPABILITY_FORBIDDEN';
 
 /** Domain exception thrown by `@mosetta/runtime-host` control plane operations. */
 export class RuntimeHostError extends AppError {

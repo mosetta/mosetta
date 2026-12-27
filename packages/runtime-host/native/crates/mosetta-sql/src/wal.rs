@@ -127,7 +127,7 @@ pub struct CommittedWalGroup {
 #[derive(Debug)]
 pub struct WalTailReader {
     wal_path: PathBuf,
-    last_salt: Option<(u32, u32)>,
+    last_epoch: Option<(u32, u32, u32)>,
     next_frame_idx: u64,
 }
 
@@ -137,9 +137,16 @@ impl WalTailReader {
         wal_os.push("-wal");
         Self {
             wal_path: PathBuf::from(wal_os),
-            last_salt: None,
+            last_epoch: None,
             next_frame_idx: 0,
         }
+    }
+
+    /// Current size of the backing `-wal` file in bytes (`0` when absent).
+    pub fn wal_file_len(&self) -> u64 {
+        std::fs::metadata(&self.wal_path)
+            .map(|m| m.len())
+            .unwrap_or(0)
     }
 
     /// Synchronize cursor to the end of the current WAL file (e.g. after startup or checkpoint).
@@ -152,12 +159,18 @@ impl WalTailReader {
     pub fn read_committed_groups(&mut self) -> Result<Vec<CommittedWalGroup>, SqlError> {
         let mut file = match File::open(&self.wal_path) {
             Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.last_epoch = None;
+                self.next_frame_idx = 0;
+                return Ok(Vec::new());
+            }
             Err(e) => return Err(SqlError::Io(e)),
         };
 
         let file_len = file.metadata()?.len();
         if file_len < WAL_HEADER_SIZE as u64 {
+            self.last_epoch = None;
+            self.next_frame_idx = 0;
             return Ok(Vec::new());
         }
 
@@ -166,8 +179,9 @@ impl WalTailReader {
         let header = WalHeader::parse(&hdr_buf)?;
 
         let salt = (header.salt1, header.salt2);
-        if self.last_salt != Some(salt) {
-            self.last_salt = Some(salt);
+        let epoch = (header.checkpoint_seq, header.salt1, header.salt2);
+        if self.last_epoch != Some(epoch) {
+            self.last_epoch = Some(epoch);
             self.next_frame_idx = 0;
         }
 

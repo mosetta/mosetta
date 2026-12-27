@@ -846,6 +846,12 @@ fn open_writer_conn(path: &Path, config: &SqlEngineConfig) -> Result<Connection,
         SyncMode::Normal => ("NORMAL", "OFF"),
     };
     let autocheckpoint = if config.enable_wal_capture { 0 } else { 1000 };
+    let journal_size_limit = if config.enable_wal_capture && config.wal_checkpoint_threshold_bytes > 0
+    {
+        config.wal_checkpoint_threshold_bytes as i64
+    } else {
+        -1
+    };
     conn.execute_batch(&format!(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = {sync_pragma};
@@ -853,7 +859,8 @@ fn open_writer_conn(path: &Path, config: &SqlEngineConfig) -> Result<Connection,
          PRAGMA foreign_keys = ON;
          PRAGMA temp_store = MEMORY;
          PRAGMA cache_size = -16000;
-         PRAGMA wal_autocheckpoint = {autocheckpoint};"
+         PRAGMA wal_autocheckpoint = {autocheckpoint};
+         PRAGMA journal_size_limit = {journal_size_limit};"
     ))?;
     Ok(conn)
 }
@@ -1364,6 +1371,21 @@ fn execute_group_commit(
                     };
                     let _ = lsn_tx.send(batch.lsn);
                     let _ = wal_tx.send(batch);
+                }
+                // Safe post-capture passive checkpoint prevents unbounded `-wal` growth when
+                // `wal_autocheckpoint = 0` is active for WAL replication. Runs strictly AFTER
+                // `read_committed_groups()` has captured and broadcast every committed frame, and
+                // uses `PASSIVE` so concurrent WAL readers are never stalled.
+                if config.wal_checkpoint_threshold_bytes > 0
+                    && reader.wal_file_len() >= config.wal_checkpoint_threshold_bytes
+                    && let Err(e) = conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);")
+                {
+                    tracing::debug!(
+                        target: "mosetta_sql",
+                        namespace = %namespace,
+                        error = %e,
+                        "post-capture passive WAL checkpoint skipped"
+                    );
                 }
             }
             Err(e) => {

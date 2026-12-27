@@ -24,7 +24,7 @@ use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
 enum WorkerMessage {
-    Invoke(PendingInvoke),
+    Invoke(Box<PendingInvoke>),
     Evict {
         module_id: String,
         version: Option<u64>,
@@ -220,18 +220,31 @@ impl V8EngineInner {
 
     fn select_lane(&self, module_id: &str, project_id: &str) -> usize {
         let n = self.lanes.len();
+        // Partition lanes when `n >= 2` so trusted `sys:*` platform workers never starve
+        // guest/project isolates spawned via `EvalDynamic` (`FactoryGate`) and vice versa.
+        let (start, count) = if n >= 2 {
+            let sys_count = (n / 2).max(1);
+            if project_id.starts_with("sys:") {
+                (0, sys_count)
+            } else {
+                (sys_count, n - sys_count)
+            }
+        } else {
+            (0, n)
+        };
+
         let mut h = std::collections::hash_map::DefaultHasher::new();
         module_id.hash(&mut h);
-        let preferred = (h.finish() as usize) % n;
+        let preferred = start + ((h.finish() as usize) % count);
 
         // 1. Fast path: preferred affinity lane is completely idle
         if self.lanes[preferred].in_flight.load(Ordering::Acquire) == 0 {
             return preferred;
         }
 
-        // 2. Next best: any completely idle lane (spreads CPU-bound work like SSR across cores)
-        for offset in 1..n {
-            let idx = (preferred + offset) % n;
+        // 2. Next best: any completely idle lane in this pool partition
+        for offset in 1..count {
+            let idx = start + ((preferred - start + offset) % count);
             if self.lanes[idx].in_flight.load(Ordering::Acquire) == 0 {
                 return idx;
             }
@@ -241,8 +254,8 @@ impl V8EngineInner {
         //    project below `max_concurrent_per_thread` so tenants never share an active isolate
         //    while same-project I/O calls batch cleanly into SQL Group Commit.
         let mut best_same: Option<(usize, usize)> = None;
-        for offset in 0..n {
-            let idx = (preferred + offset) % n;
+        for offset in 0..count {
+            let idx = start + ((preferred - start + offset) % count);
             let load = self.lanes[idx].in_flight.load(Ordering::Acquire);
             if load >= self.max_concurrent_per_thread {
                 continue;
@@ -264,11 +277,11 @@ impl V8EngineInner {
             return idx;
         }
 
-        // 4. Fallback: overall least-loaded lane
+        // 4. Fallback: overall least-loaded lane in this partition
         let mut best = preferred;
         let mut best_load = self.lanes[preferred].in_flight.load(Ordering::Acquire);
-        for offset in 1..n {
-            let idx = (preferred + offset) % n;
+        for offset in 1..count {
+            let idx = start + ((preferred - start + offset) % count);
             let load = self.lanes[idx].in_flight.load(Ordering::Acquire);
             if load < best_load {
                 best = idx;
@@ -296,11 +309,11 @@ impl JsEngine for V8EngineInner {
             lane.in_flight.fetch_add(1, Ordering::AcqRel);
 
             let (reply_tx, reply_rx) = oneshot::channel();
-            let msg = WorkerMessage::Invoke(PendingInvoke {
+            let msg = WorkerMessage::Invoke(Box::new(PendingInvoke {
                 req,
                 host_ops,
                 reply: reply_tx,
-            });
+            }));
             if lane.tx.send(msg).await.is_err() {
                 lane.in_flight.fetch_sub(1, Ordering::AcqRel);
                 self.metrics.total_errors.fetch_add(1, Ordering::Relaxed);
@@ -581,7 +594,7 @@ fn worker_thread_main(
                     }
                     WorkerMessage::Invoke(item) => {
                         let prio = item.req.priority;
-                        pending.push(prio, item);
+                        pending.push(prio, *item);
                     }
                 }
                 continue;
@@ -675,7 +688,7 @@ fn worker_thread_main(
                                 next_inv_id = next_inv_id.wrapping_add(1).max(1);
                                 start_invocation(
                                     inv_id,
-                                    item,
+                                    *item,
                                     &mut managed,
                                     &mut active,
                                     &in_flight,
@@ -690,7 +703,7 @@ fn worker_thread_main(
                                 );
                             } else {
                                 let prio = item.req.priority;
-                                pending.push(prio, item);
+                                pending.push(prio, *item);
                             }
                         }
                     }
@@ -767,7 +780,10 @@ fn can_accept_now(
         return false;
     }
     let incoming_proj = &req.grant.spec().project_id;
-    active.values().all(|inv| &inv.project_id == incoming_proj)
+    let incoming_sys = incoming_proj.starts_with("sys:");
+    active.values().all(|inv| {
+        &inv.project_id == incoming_proj || (incoming_sys && inv.project_id.starts_with("sys:"))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -977,6 +993,8 @@ fn start_invocation(
     .to_string();
     let bindings_json =
         serde_json::to_string(&req.module.bindings).unwrap_or_else(|_| "[]".into());
+    let static_env_json = req.static_env_json.unwrap_or_default();
+    let props_json = req.props_json.unwrap_or_default();
     let req_body = req.request.body;
 
     let wd = watchdog.arm(
@@ -1002,10 +1020,19 @@ fn start_invocation(
                 let a0 = v8::String::new(tc, &req_meta_json).unwrap();
                 let a1 = make_uint8_array(tc, req_body);
                 let a2 = v8::String::new(tc, &bindings_json).unwrap();
+                let a3 = v8::String::new(tc, &static_env_json).unwrap();
+                let a4 = v8::String::new(tc, &props_json).unwrap();
                 let res = func.call(
                     tc,
                     global.into(),
-                    &[a_id.into(), a0.into(), a1.into(), a2.into()],
+                    &[
+                        a_id.into(),
+                        a0.into(),
+                        a1.into(),
+                        a2.into(),
+                        a3.into(),
+                        a4.into(),
+                    ],
                 );
                 tc.perform_microtask_checkpoint();
                 if res.is_none() || tc.has_caught() {
@@ -1377,12 +1404,20 @@ fn drain_loop_commands(
                     let host = inv.host_ops.clone();
                     let g = inv.grant.clone();
                     tokio::task::spawn_local(async move {
-                        let result = host.invoke(&g, op).await;
+                        let result = host.invoke(&g, *op).await;
                         let _ = tx.send(AsyncEvent::HostOpDone {
                             inv_id,
                             op_id: id,
                             result,
                         });
+                    });
+                } else {
+                    let _ = evt_tx.send(AsyncEvent::HostOpDone {
+                        inv_id,
+                        op_id: id,
+                        result: Err(EngineError::HostOpError(format!(
+                            "host op references inactive invocation {inv_id}"
+                        ))),
                     });
                 }
             }

@@ -50,6 +50,7 @@ pub enum HostRoute {
     CodeStatic,
     CdnStatic,
     S3Api,
+    Upstream { target: String },
     System(SystemRole),
     Project(ProjectRecord),
     Unknown,
@@ -92,6 +93,12 @@ impl RegisteredRouteInfo {
                 host,
                 kind: "s3_api".into(),
                 role: None,
+                project_id: None,
+            },
+            HostRoute::Upstream { target } => Self {
+                host,
+                kind: "upstream".into(),
+                role: Some(target.clone()),
                 project_id: None,
             },
             HostRoute::System(role) => Self {
@@ -203,6 +210,12 @@ impl HostRegistry {
 
         if let Some(dynamic) = self.dynamic_routes.get(&host) {
             return Ok(dynamic.value().clone());
+        }
+
+        if let Some(target) = self.config.upstream_routes.get(&host) {
+            return Ok(HostRoute::Upstream {
+                target: target.clone(),
+            });
         }
 
         if host == self.config.code_host() {

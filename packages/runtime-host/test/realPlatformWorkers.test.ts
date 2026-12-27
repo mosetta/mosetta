@@ -1,0 +1,549 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { REGISTRY_MIGRATIONS } from '@mosetta/tenancy';
+import { describe, expect, it, vi } from 'vitest';
+import { PlatformBundleBuilder } from '../src/platform/platformBundles';
+import { NativePlatformAuthorities } from '../src/platform/real/nativeAuthorities';
+import { buildNativeBaseExports, buildNativeServiceCall, nativeDatabaseGrant } from '../src/platform/real/nativeCabinetAndServices';
+import {
+  createNativeHostContext,
+  createNativeLoopbackFetch,
+  handleNativeCapabilityRequest,
+} from '../src/platform/real/nativeHostContext';
+import { NativeWorkerLoader, getCapDescriptor, registerCapDescriptor } from '../src/platform/real/nativeLoader';
+import { resolveNativeProviders } from '../src/platform/real/nativeProviders';
+import {
+  createIdentityConsumerEnv,
+  createNativeDatabaseRpc,
+  loadNativeRealConfig,
+  nativeClientIp,
+  nativeIdentityDiscoveryFor,
+  normalizeHostname,
+} from '../src/platform/real/nativeTypes';
+import type { INativeMultiDbBinding, INativeRealEnv } from '../src/platform/real/nativeTypes';
+import { handleRealApiRequest } from '../src/platform/real/realApiWorker';
+import { handleRealAuthRequest } from '../src/platform/real/realAuthWorker';
+import { handleRealPlatformRequest } from '../src/platform/real/realPlatformWorker';
+import { createNativeInvokeFetcher, createNativeSqlDatabase } from '../src/platform/sqlAdapter';
+import type { INativeDatabaseBinding, INativeStoreBinding } from '../src/platform/sqlAdapter';
+
+function makeSqliteDbBinding(db: DatabaseSync): INativeDatabaseBinding {
+  return {
+    query(sql, params = []) {
+      const trimmed = sql.trim().toUpperCase();
+      const stmt = db.prepare(sql);
+      const args = params as Array<string | number | null | Uint8Array>;
+      if (trimmed.startsWith('SELECT') || trimmed.startsWith('PRAGMA') || trimmed.includes('RETURNING')) {
+        const rawRows = stmt.all(...args) as Array<Record<string, unknown>>;
+        const columns = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
+        const rows = rawRows.map((r) => columns.map((c) => r[c]));
+        return Promise.resolve({ columns, rows, changes: 0, lastRowId: 0 });
+      }
+      const res = stmt.run(...args);
+      return Promise.resolve({ columns: [], rows: [], changes: Number(res.changes ?? 0), lastRowId: Number(res.lastInsertRowid ?? 0) });
+    },
+    async batch(statements) {
+      const out = [];
+      for (const s of statements) {
+        out.push(await this.query(s.sql, s.params ?? []));
+      }
+      return out;
+    },
+    migrate(migrations) {
+      const applied: string[] = [];
+      for (const m of migrations) {
+        db.exec(m.sql);
+        applied.push(m.name);
+      }
+      return Promise.resolve(applied);
+    },
+  };
+}
+
+function makeInMemoryMultiDb(): { readonly binding: INativeMultiDbBinding; readonly dbs: Map<string, DatabaseSync> } {
+  const dbs = new Map<string, DatabaseSync>();
+  const getDb = (ns: string): DatabaseSync => {
+    let existing = dbs.get(ns);
+    if (!existing) {
+      existing = new DatabaseSync(':memory:');
+      if (ns === 'registry') {
+        for (const m of REGISTRY_MIGRATIONS) existing.exec(m.sql);
+        const now = new Date().toISOString();
+        existing.prepare(
+          `INSERT INTO projects (id, subdomain, status, mode, storage_prefix, created_at, ready)
+           VALUES (?, ?, 'active', 'shared', ?, ?, 1)`,
+        ).run('proj-platform', 'platform', 'projects/proj-platform/', now);
+        existing.prepare(
+          `INSERT INTO projects (id, subdomain, status, mode, storage_prefix, created_at, ready)
+           VALUES (?, ?, 'active', 'shared', ?, ?, 1)`,
+        ).run('proj-docs', 'docs', 'projects/proj-docs/', now);
+      }
+      dbs.set(ns, existing);
+    }
+    return existing;
+  };
+  const root = makeSqliteDbBinding(getDb('registry'));
+  return {
+    dbs,
+    binding: {
+      ...root,
+      open(namespace: string): INativeDatabaseBinding {
+        return makeSqliteDbBinding(getDb(namespace));
+      },
+    },
+  };
+}
+
+function makeMemoryStore(): {
+  readonly store: INativeStoreBinding;
+  readonly objects: Map<string, { body: Uint8Array; contentType: string; etag: string }>;
+} {
+  const objects = new Map<string, { body: Uint8Array; contentType: string; etag: string }>();
+  const store: INativeStoreBinding = {
+    get(key, bucket = 'code') {
+      const hit = objects.get(`${bucket}/${key}`);
+      if (!hit) return Promise.resolve({ found: false });
+      return Promise.resolve({
+        found: true,
+        bodyBase64: Buffer.from(hit.body).toString('base64'),
+        contentType: hit.contentType,
+        etag: hit.etag,
+        size: hit.body.byteLength,
+      });
+    },
+    put(key, body, opts) {
+      const bucket = opts?.bucket ?? 'code';
+      const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body;
+      const etag = `"${crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12)}"`;
+      objects.set(`${bucket}/${key}`, {
+        body: bytes,
+        contentType: opts?.contentType ?? 'application/octet-stream',
+        etag,
+      });
+      return Promise.resolve({ ok: true, size: bytes.byteLength, etag });
+    },
+    head(key, bucket = 'code') {
+      const hit = objects.get(`${bucket}/${key}`);
+      if (!hit) return Promise.resolve({ found: false });
+      return Promise.resolve({ found: true, contentType: hit.contentType, etag: hit.etag, size: hit.body.byteLength });
+    },
+    delete(key, bucket = 'code') {
+      return Promise.resolve({ deleted: objects.delete(`${bucket}/${key}`) });
+    },
+    list(prefix = '', bucket = 'code', limit = 1000) {
+      const pfx = `${bucket}/${prefix}`;
+      const items = [];
+      for (const [full, val] of objects.entries()) {
+        if (full.startsWith(pfx) && items.length < limit) {
+          items.push({
+            key: full.slice(bucket.length + 1),
+            size: val.body.byteLength,
+            contentType: val.contentType,
+            etag: val.etag,
+          });
+        }
+      }
+      return Promise.resolve({ items, isTruncated: false });
+    },
+  };
+  return { store, objects };
+}
+
+async function createMockRealEnv(extraSecrets: Record<string, string> = {}): Promise<INativeRealEnv> {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  const secretsMap: Record<string, string> = {
+    PUBLIC_SCHEME: 'https',
+    PLATFORM_DOMAIN: 'mosetta.link',
+    PROJECTS_DOMAIN: 'mosetta.link',
+    IDENTITY_ISSUER: 'https://auth.mosetta.link',
+    IDENTITY_AUDIENCE: 'mosetta',
+    IDENTITY_SIGNING_KEYS: JSON.stringify({ keys: [{ ...jwk, kid: 'k1', alg: 'ES256', use: 'sig' }] }),
+    IDENTITY_ACTIVE_KID: 'k1',
+    IDENTITY_INTERNAL_SECRET: 'internal-secret-32-bytes-minimum-test',
+    SECRETS_KEY: crypto.randomBytes(32).toString('base64'),
+    PREVIEW_SIGNING_KEY: 'preview-signing-key-test-value',
+    OIDC_ISSUER: 'https://idp.mosetta.link',
+    OIDC_CLIENT_ID: 'client-1',
+    OIDC_CLIENT_SECRET: 'secret-1',
+    CABINET_PROJECT: 'proj-platform',
+    EDIT_PAGES: '/workbench',
+    BUILDER_URL: 'http://builder.internal:8080',
+    MOSETTA_BUILDER_TOKEN: 'builder-secret',
+    S3_ACCESS_KEY_ID: 'ak-test',
+    S3_SECRET_ACCESS_KEY: 'sk-test',
+    ...extraSecrets,
+  };
+  const { binding: db } = makeInMemoryMultiDb();
+  const { store } = makeMemoryStore();
+  return {
+    DATABASE: db,
+    STORE: store,
+    SECRETS: {
+      get(name) {
+        return Promise.resolve(secretsMap[name] ?? null);
+      },
+    },
+    INVOKE: {
+      fetch(input, init) {
+        const req = input instanceof Request && init === undefined ? input : new Request(input, init);
+        const target = req.headers.get('x-mosetta-target-worker') ?? 'sys:platform';
+        return Promise.resolve(Response.json({ invoked: target, url: req.url }));
+      },
+    },
+    LOADER: {
+      eval(opts, input) {
+        if (opts.modules === null) return Promise.resolve({ cacheMiss: true });
+        return Promise.resolve(Response.json({
+          workerName: opts.workerName,
+          entry: opts.entry,
+          moduleCount: Object.keys(opts.modules).length,
+          projectId: opts.projectId,
+          dbNamespace: opts.dbNamespace,
+          url: input instanceof Request ? input.url : String(input),
+        }));
+      },
+    },
+  };
+}
+
+describe('Real production platform bundle helpers and workers (in-process unit coverage)', () => {
+  it('covers nativeTypes config loading, DB RPC, client IP, hostname normalization, and discovery', async () => {
+    const env = await createMockRealEnv({ ALLOW_INSECURE_ENDPOINTS: '1', PUBLIC_SCHEME: 'http' });
+    const cfg = await loadNativeRealConfig(env.SECRETS);
+    expect(cfg.platformDomain).toBe('mosetta.link');
+    expect(cfg.allowInsecure).toBe(true);
+    expect(cfg.s3Credentials?.accessKeyId).toBe('ak-test');
+
+    expect(normalizeHostname('https://Sub.Example.Test/', 'fallback')).toBe('sub.example.test');
+    expect(normalizeHostname('http://bad host:::', 'fallback')).toBe('fallback');
+    expect(normalizeHostname('Plain.Host/', 'fallback')).toBe('plain.host');
+    expect(normalizeHostname(undefined, 'fallback')).toBe('fallback');
+
+    expect(nativeClientIp(new Request('https://a.test', { headers: { 'x-real-ip': '1.2.3.4' } }))).toBe('1.2.3.4');
+    expect(nativeClientIp(new Request('https://a.test', { headers: { 'x-forwarded-for': '5.6.7.8, 9.9.9.9' } }))).toBe('5.6.7.8');
+    expect(nativeClientIp(new Request('https://a.test'))).toBe('127.0.0.1');
+
+    const nonDisc = nativeIdentityDiscoveryFor(new Request('https://a.test/'), 'https://auth.mosetta.link', false);
+    expect(nonDisc).toBeNull();
+    const okDisc = nativeIdentityDiscoveryFor(
+      new Request('https://a.test/.well-known/oauth-protected-resource'),
+      'https://auth.mosetta.link',
+      false,
+    );
+    expect(okDisc?.status).toBe(200);
+    const badDisc = nativeIdentityDiscoveryFor(
+      new Request('https://a.test/.well-known/oauth-protected-resource'),
+      'not-a-url',
+      false,
+    );
+    expect(badDisc?.status).toBe(500);
+
+    const rpc = createNativeDatabaseRpc(env.DATABASE.open('app_test1'));
+    const applied = await rpc.migrate([{ name: 'm1', sql: 'CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)' }]);
+    expect(applied).toEqual(['m1']);
+    const batchRes = await rpc.batch([
+      { sql: 'INSERT INTO t (id, v) VALUES (?, ?)', params: [1, 'hello'] },
+      { sql: 'SELECT id, v FROM t', params: [] },
+    ]);
+    expect(batchRes[0].changes).toBe(1);
+    expect(batchRes[1].rows).toEqual([[1, 'hello']]);
+  });
+
+  it('covers NativeWorkerLoader warm hit, cold cacheMiss fallback, WASM encoding, and capability descriptors', async () => {
+    const evalCalls: Array<{ modules: unknown; propsJson?: string | null; dbNamespace?: string | null }> = [];
+    let warmHit = false;
+    const loader = new NativeWorkerLoader({
+      eval(opts) {
+        evalCalls.push({ modules: opts.modules, propsJson: opts.propsJson, dbNamespace: opts.dbNamespace });
+        if (opts.modules === null) {
+          return Promise.resolve(warmHit ? new Response('warm-ok', { status: 200 }) : { cacheMiss: true });
+        }
+        return Promise.resolve(new Response('cold-ok', { status: 200 }));
+      },
+    });
+
+    const dbStub = registerCapDescriptor({ query: vi.fn() }, { __mosettaCap: 'database', project: 'p1' });
+    expect(getCapDescriptor(dbStub)?.__mosettaCap).toBe('database');
+    expect(getCapDescriptor(null)).toBeNull();
+
+    const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d]).buffer;
+    const stub = loader.get('prj:p1:site:abc', () => ({
+      mainModule: 'index.js',
+      modules: { 'index.js': 'export default {}', 'mod.wasm': { wasm: wasmBytes } },
+      env: { FOO: 'bar' },
+      globalOutbound: {},
+    }));
+
+    const first = await stub.getEntrypoint(undefined, {
+      props: { bindings: { DATABASE: dbStub, PLAIN: 'yes', SKIP_FN: () => null }, extra: 1 },
+    }).fetch(new Request('https://docs.mosetta.link/', { method: 'POST', body: 'hi' }));
+    expect(first.status).toBe(200);
+    expect(await first.text()).toBe('cold-ok');
+    expect(evalCalls[0].dbNamespace).toBe('app_p1');
+
+    // Second call with warmHit = true takes fast path (modules: null)
+    warmHit = true;
+    const second = await stub.getEntrypoint(undefined, { props: { bindings: {} } }).fetch(new Request('https://docs.mosetta.link/'));
+    expect(await second.text()).toBe('warm-ok');
+
+    // Third call with warmHit = false triggers cacheMiss -> repopulates via factory
+    warmHit = false;
+    const third = await stub.getEntrypoint(undefined, { props: { bindings: {} } }).fetch(
+      new Request('https://docs.mosetta.link/submit', { method: 'POST', body: 'payload' }),
+    );
+    expect(await third.text()).toBe('cold-ok');
+  });
+
+  it('covers nativeProviders defaults, template parsing, and invalid JSON fallback', async () => {
+    const env = await createMockRealEnv({ ROOT_PROJECT_TEMPLATE: '{invalid', NEWCOMER_PROJECT_LIMIT: '5' });
+    const cfg = await loadNativeRealConfig(env.SECRETS);
+    const providers = resolveNativeProviders(cfg);
+    expect(providers.templateData.newcomerLimit).toBe(5);
+    expect(providers.platformProvidersRaw).toContain('platform-public');
+    expect(providers.apiProvidersRaw).toContain('api-public');
+    expect(providers.publishTargetsRaw).toContain('palettes');
+
+    const envValid = await createMockRealEnv({
+      ROOT_PROJECT_TEMPLATE: JSON.stringify({
+        templateSubdomain: 'tpl',
+        templateEntities: [],
+        configurationId: 'v2',
+        storageBucket: null,
+        newcomerLimit: 3,
+      }),
+    });
+    const pValid = resolveNativeProviders(await loadNativeRealConfig(envValid.SECRETS));
+    expect(pValid.templateData.templateSubdomain).toBe('tpl');
+  });
+
+  it('covers nativeHostContext loopback fetch, capability exports, and stateless /__mosetta_rt_cap__/* endpoints', async () => {
+    const env = await createMockRealEnv();
+    const cfg = await loadNativeRealConfig(env.SECRETS);
+    await env.STORE.put('projects/docs/index.json', '{"version":1}', { bucket: 'code', contentType: 'application/json' });
+    await env.STORE.put('projects/p1/logo.png', new Uint8Array([1, 2, 3]), { bucket: 'cdn', contentType: 'image/png' });
+
+    const loopback = createNativeLoopbackFetch(cfg, env.STORE, env.INVOKE);
+    const codeGet = await loopback('https://code.mosetta.link/projects/docs/index.json');
+    expect(codeGet.status).toBe(200);
+    const etag = codeGet.headers.get('etag')!;
+    const code304 = await loopback('https://code.mosetta.link/projects/docs/index.json', { headers: { 'if-none-match': etag } });
+    expect(code304.status).toBe(304);
+    const codeHead = await loopback('https://code.mosetta.link/projects/docs/index.json', { method: 'HEAD' });
+    expect(codeHead.status).toBe(200);
+    const codeHead304 = await loopback('https://code.mosetta.link/projects/docs/index.json', { method: 'HEAD', headers: { 'if-none-match': etag } });
+    expect(codeHead304.status).toBe(304);
+    const code404 = await loopback('https://code.mosetta.link/projects/docs/missing.json');
+    expect(code404.status).toBe(404);
+    const head404 = await loopback('https://code.mosetta.link/projects/docs/missing.json', { method: 'HEAD' });
+    expect(head404.status).toBe(404);
+
+    const cdnGet = await loopback('https://cdn.mosetta.link/projects/p1/logo.png');
+    expect(cdnGet.status).toBe(200);
+    const authInv = await loopback('https://auth.mosetta.link/.well-known/jwks.json');
+    expect((await authInv.json() as { invoked: string }).invoked).toBe('sys:auth');
+    const apiInv = await loopback('https://api.mosetta.link/v1/health');
+    expect((await apiInv.json() as { invoked: string }).invoked).toBe('sys:api');
+    const platInv = await loopback('https://docs.mosetta.link/');
+    expect((await platInv.json() as { invoked: string }).invoked).toBe('sys:platform');
+
+    const grant = {
+      provider: {
+        name: 'custom-data',
+        store: 'custom',
+        intent: 'read-write',
+        connector: {
+          transport: 's3',
+          endpoint: 'https://s3.native.internal/',
+          bucket: 'projects',
+          prefix: 'projects/p1/',
+          credentials: { accessKeyId: 'a', secretAccessKey: 'b' },
+        },
+      },
+      mode: 'read-write',
+      view: 'action',
+    };
+    const hostOpts = {
+      storeFetch: loopback,
+      projectDatabase: (id: string) => createNativeDatabaseRpc(env.DATABASE.open(`app_${id}`)),
+      secrets: () => null,
+      cabinetProjectId: () => 'proj-platform',
+      callerOutbound: (req: Request) => Promise.resolve(Response.json({ outbound: req.url })),
+    };
+    const ctx = createNativeHostContext(hostOpts);
+    expect(nativeDatabaseGrant('p1', ctx)).toBeTypeOf('function');
+    const secCap = (ctx.exports!.SecretsCapability as (o: { props: unknown }) => { get(n: string): Promise<string | null> })({
+      props: { project: 'p1', namespace: '@x/y', module: 'm' },
+    });
+    await expect(secCap.get('API_KEY')).rejects.toThrow(/No secrets configured/);
+
+    const putCap = await handleNativeCapabilityRequest(
+      new Request('https://cap.internal/__mosetta_rt_cap__/store', {
+        method: 'POST',
+        headers: {
+          'x-mosetta-cap-method': 'put',
+          'x-mosetta-cap-key': 'hello.txt',
+          'x-mosetta-cap-grant': JSON.stringify(grant),
+          'x-mosetta-cap-meta': JSON.stringify({ contentType: 'text/plain' }),
+        },
+        body: 'world',
+      }),
+      hostOpts,
+    );
+    expect(putCap.status).toBe(200);
+
+    const getCap = await handleNativeCapabilityRequest(
+      new Request('https://cap.internal/__mosetta_rt_cap__/store', {
+        method: 'POST',
+        headers: { 'x-mosetta-cap-method': 'get', 'x-mosetta-cap-key': 'hello.txt', 'x-mosetta-cap-grant': JSON.stringify(grant) },
+      }),
+      hostOpts,
+    );
+    expect(getCap.status, `getCap status=${getCap.status}`).toBe(200);
+    expect(await getCap.text()).toBe('world');
+
+    const condCap = await handleNativeCapabilityRequest(
+      new Request('https://cap.internal/__mosetta_rt_cap__/store', {
+        method: 'POST',
+        headers: {
+          'x-mosetta-cap-method': 'conditionalGet',
+          'x-mosetta-cap-key': 'hello.txt',
+          'x-mosetta-cap-etag': '"none"',
+          'x-mosetta-cap-grant': JSON.stringify(grant),
+        },
+      }),
+      hostOpts,
+    );
+    expect(condCap.status).toBe(200);
+
+    const listCap = await handleNativeCapabilityRequest(
+      new Request('https://cap.internal/__mosetta_rt_cap__/store', {
+        method: 'POST',
+        headers: { 'x-mosetta-cap-method': 'list', 'x-mosetta-cap-key': '', 'x-mosetta-cap-grant': JSON.stringify(grant) },
+      }),
+      hostOpts,
+    );
+    expect(listCap.status).toBe(200);
+
+    const delCap = await handleNativeCapabilityRequest(
+      new Request('https://cap.internal/__mosetta_rt_cap__/store', {
+        method: 'POST',
+        headers: { 'x-mosetta-cap-method': 'delete', 'x-mosetta-cap-key': 'hello.txt', 'x-mosetta-cap-grant': JSON.stringify(grant) },
+      }),
+      hostOpts,
+    );
+    expect(delCap.status).toBe(204);
+
+    const telCap = await handleNativeCapabilityRequest(
+      new Request('https://cap.internal/__mosetta_rt_cap__/telemetry', { method: 'POST', body: '{}' }),
+      hostOpts,
+    );
+    expect(telCap.status).toBe(200);
+
+    const fetchCap = await handleNativeCapabilityRequest(
+      new Request('https://cap.internal/__mosetta_rt_cap__/fetcher', {
+        method: 'POST',
+        headers: {
+          'x-mosetta-cap-kind': 'CallerOutbound',
+          'x-mosetta-cap-props': JSON.stringify({}),
+          'x-mosetta-cap-orig-url': 'https://docs.mosetta.link/a',
+        },
+        body: 'x',
+      }),
+      hostOpts,
+    );
+    expect((await fetchCap.json() as { outbound: string }).outbound).toBe('https://docs.mosetta.link/a');
+
+    const badCap = await handleNativeCapabilityRequest(
+      new Request('https://cap.internal/__mosetta_rt_cap__/unknown', { method: 'POST' }),
+      hostOpts,
+    );
+    expect(badCap.status).toBe(404);
+  });
+
+  it('covers NativePlatformAuthorities, realAuthWorker, realApiWorker, and realPlatformWorker request paths', async () => {
+    const env = await createMockRealEnv();
+    const cfg = await loadNativeRealConfig(env.SECRETS);
+    const providers = resolveNativeProviders(cfg);
+    const registryDb = createNativeSqlDatabase(env.DATABASE.open('registry'));
+    const loopbackFetch = createNativeLoopbackFetch(cfg, env.STORE, env.INVOKE);
+    const identityConsumerEnv = createIdentityConsumerEnv(cfg, createNativeInvokeFetcher(env.INVOKE, 'sys:auth'));
+    const openInternalDb = (id: string) => createNativeDatabaseRpc(env.DATABASE.open(`internal_${id}`));
+
+    const authorities = new NativePlatformAuthorities({
+      config: cfg,
+      providers,
+      registryDb,
+      openInternalDatabase: openInternalDb,
+      cabinetProjectId: () => 'proj-platform',
+      loader: new NativeWorkerLoader(env.LOADER!),
+      apiFetcher: createNativeInvokeFetcher(env.INVOKE, 'sys:api'),
+      identityConsumerEnv,
+      fetchImpl: loopbackFetch,
+    });
+    expect((await authorities.rateLimiter.limit({ key: 'k1' })).success).toBe(true);
+    expect(authorities.platformConfigOf()).toBeTruthy();
+    expect(authorities.controlAuthority()).toBeTruthy();
+    expect(authorities.resourceReadConfigOf()).toBeTruthy();
+    expect(authorities.previewConfigOf()).toBeTruthy();
+    expect(authorities.previewReadConfigOf()).toBeTruthy();
+    expect(authorities.platformInternalHttp()).toBeTruthy();
+    expect(authorities.projectAuthorizationSource()).toBeTruthy();
+    expect(typeof (await authorities.mediaAvailable('proj-docs'))).toBe('boolean');
+
+    const baseExports = buildNativeBaseExports({
+      loopbackFetch,
+      openAppDb: (id) => createNativeDatabaseRpc(env.DATABASE.open(`app_${id}`)),
+      authorities,
+      cabinetProjectId: () => 'proj-platform',
+      identityConsumerEnv,
+    });
+    expect(baseExports.secrets()).toBeTruthy();
+    expect(buildNativeServiceCall).toBeTypeOf('function');
+
+    // Real auth worker JWKS + discovery
+    const jwksRes = await handleRealAuthRequest(new Request('https://auth.mosetta.link/.well-known/jwks.json'), env);
+    expect(jwksRes.status).toBe(200);
+    const oauthMetaRes = await handleRealAuthRequest(new Request('https://auth.mosetta.link/.well-known/oauth-authorization-server'), env);
+    expect(oauthMetaRes.status).toBe(200);
+
+    // Real API worker OAuth protected resource discovery
+    const apiRes = await handleRealApiRequest(new Request('https://api.mosetta.link/.well-known/oauth-protected-resource'), env);
+    expect(apiRes.status).toBe(200);
+
+    // Real platform worker discovery, /workbench 302, /__mosetta_rt_cap__/telemetry, and cabinet discovery
+    const platDisc = await handleRealPlatformRequest(
+      new Request('https://docs.mosetta.link/.well-known/oauth-protected-resource'),
+      env,
+    );
+    expect(platDisc.status).toBe(200);
+    const wbRes = await handleRealPlatformRequest(
+      new Request('https://docs.mosetta.link/workbench', { headers: { accept: 'text/html' } }),
+      env,
+    );
+    expect(wbRes.status).toBe(302);
+    const capTel = await handleRealPlatformRequest(
+      new Request('https://cap.internal/__mosetta_rt_cap__/telemetry', { method: 'POST', body: '{}' }),
+      env,
+    );
+    expect(capTel.status).toBe(200);
+    const cabDisc = await handleRealPlatformRequest(
+      new Request('https://platform.mosetta.link/.well-known/oauth-protected-resource'),
+      env,
+    );
+    expect(cabDisc.status).toBe(200);
+
+    // Production bundle emitter (`manifest.json` + `{platform,api,auth}.mjs`)
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-prod-bundles-unit-'));
+    try {
+      const built = await PlatformBundleBuilder.buildProductionBundles(outDir);
+      expect(built.files).toEqual(['manifest.json', 'platform.mjs', 'api.mjs', 'auth.mjs']);
+      expect(fs.existsSync(path.join(outDir, 'manifest.json'))).toBe(true);
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+});

@@ -74,6 +74,7 @@ async fn real_host_ops_sql_storage_secrets_and_ssrf_without_v8() {
                     name: "v1".into(),
                     sql: "CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT NOT NULL)".into(),
                 }],
+                namespace: None,
             },
         )
         .await
@@ -94,6 +95,7 @@ async fn real_host_ops_sql_storage_secrets_and_ssrf_without_v8() {
                         params: vec![json!(2), json!("world")],
                     },
                 ],
+                namespace: None,
             },
         )
         .await
@@ -106,6 +108,7 @@ async fn real_host_ops_sql_storage_secrets_and_ssrf_without_v8() {
             HostOpRequest::DbQuery {
                 sql: "SELECT id, body FROM notes ORDER BY id".into(),
                 params: vec![],
+                namespace: None,
             },
         )
         .await
@@ -233,6 +236,7 @@ async fn real_host_ops_sql_storage_secrets_and_ssrf_without_v8() {
             HostOpRequest::DbQuery {
                 sql: "SELECT 1".into(),
                 params: vec![],
+                namespace: None,
             },
         )
         .await;

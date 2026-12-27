@@ -1,3 +1,5 @@
+mod bundles;
+
 use anyhow::{Context, Result, anyhow, ensure};
 use http_body_util::{BodyExt, Empty};
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -17,7 +19,7 @@ use mosetta_ingress::{
     AcmeConfig, AcmeManager, AcmeMode, BalancerConfig, CLOUDFLARE_API_BASE, ClusterBusConfig,
     ControlEventLog, ControlPlaneContext, DynamicModuleResolver, EdgeCacheConfig, IngressConfig,
     IngressServer, IngressState, LETS_ENCRYPT_PRODUCTION_DIRECTORY, NodeRole, PeerNodeConfig,
-    RateLimitConfig, StaticModuleResolver, SystemRole, bind_tls_listeners,
+    RateLimitConfig, StaticModuleResolver, SystemRole, bind_tls_listeners, parse_upstream_routes,
 };
 use mosetta_orchestrator::{
     FairAdmissionConfig, LruConfig, OrchestratedInvocation, Orchestrator, OrchestratorConfig,
@@ -117,6 +119,20 @@ async fn main() -> Result<()> {
                         .context("invalid --http-redirect address")
                 })
                 .transpose()?;
+            let bundles_dir = parse_flag_string(&args, "--bundles-dir")
+                .or_else(|| env_nonempty("MOSETTA_BUNDLES_DIR"))
+                .map(PathBuf::from)
+                .or_else(|| {
+                    let default_path = PathBuf::from("/opt/mosetta/bundles");
+                    default_path.is_dir().then_some(default_path)
+                });
+            let upstream_routes = match parse_flag_string(&args, "--upstream-routes")
+                .or_else(|| env_nonempty("MOSETTA_UPSTREAM_ROUTES"))
+            {
+                Some(raw) => parse_upstream_routes(&raw)
+                    .map_err(|e| anyhow!("invalid upstream routes: {e}"))?,
+                None => BTreeMap::new(),
+            };
             run_serve(ServeOptions {
                 public_bind,
                 internal_bind,
@@ -125,6 +141,8 @@ async fn main() -> Result<()> {
                 data_dir,
                 sql_dir,
                 storage_dir,
+                bundles_dir,
+                upstream_routes,
                 platform_domain,
                 projects_domain,
                 workers,
@@ -228,6 +246,8 @@ struct ServeOptions {
     data_dir: PathBuf,
     sql_dir: PathBuf,
     storage_dir: PathBuf,
+    bundles_dir: Option<PathBuf>,
+    upstream_routes: BTreeMap<String, String>,
     platform_domain: String,
     projects_domain: String,
     workers: usize,
@@ -389,7 +409,15 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     std::fs::create_dir_all(&opts.data_dir)?;
     std::fs::create_dir_all(&opts.sql_dir)?;
     std::fs::create_dir_all(&opts.storage_dir)?;
-    let sql_cfg = SqlEngineConfig::new(&opts.sql_dir).with_sync_mode(opts.sync_mode);
+    let enable_wal_capture = opts.is_primary && env_nonempty("MOSETTA_SQL_REPL_LISTEN").is_some();
+    let mut sql_cfg = SqlEngineConfig::new(&opts.sql_dir)
+        .with_sync_mode(opts.sync_mode)
+        .with_wal_capture(enable_wal_capture);
+    if let Some(mb) =
+        env_nonempty("MOSETTA_SQL_WAL_CHECKPOINT_MB").and_then(|v| v.parse::<u64>().ok())
+    {
+        sql_cfg = sql_cfg.with_wal_checkpoint_threshold_bytes(mb.saturating_mul(1024 * 1024));
+    }
     let sql = if opts.is_primary {
         SqlEngine::open_primary(sql_cfg)?
     } else {
@@ -398,7 +426,30 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     let storage = ObjectStore::open(
         ObjectStoreConfig::new(&opts.storage_dir).with_layout(StorageLayout::Digest),
     )?;
-    let real_host_ops = RealHostOps::new(sql.clone(), storage.clone(), RealHostOpsConfig::default())?;
+    let code_bucket = env_nonempty("S3_BUCKET_CODE").unwrap_or_else(|| "code".to_string());
+    let code_private_bucket =
+        env_nonempty("S3_BUCKET_CODE_PRIVATE").unwrap_or_else(|| "code-private".to_string());
+    let cdn_bucket = env_nonempty("S3_BUCKET_CDN").unwrap_or_else(|| "cdn".to_string());
+    let projects_bucket =
+        env_nonempty("S3_BUCKET_PROJECTS").unwrap_or_else(|| "projects".to_string());
+
+    let mut trusted_internal_origins = Vec::new();
+    if let Some(builder_url) = env_nonempty("BUILDER_URL") {
+        trusted_internal_origins.push(builder_url);
+    }
+    if let Some(ch_url) = env_nonempty("CLICKHOUSE_URL") {
+        trusted_internal_origins.push(ch_url);
+    }
+    let host_ops_cfg = RealHostOpsConfig {
+        code_bucket: code_bucket.clone(),
+        code_private_bucket: code_private_bucket.clone(),
+        cdn_bucket: cdn_bucket.clone(),
+        projects_bucket: projects_bucket.clone(),
+        trusted_internal_rewrites: opts.upstream_routes.clone(),
+        trusted_internal_origins,
+        ..RealHostOpsConfig::default()
+    };
+    let real_host_ops = RealHostOps::new(sql.clone(), storage.clone(), host_ops_cfg)?;
     let host_ops: Arc<dyn HostOps> = real_host_ops.clone();
 
     // Optional mTLS WAL replication (primary listener or replica follower for `registry`)
@@ -430,11 +481,12 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         );
     }
 
+    let worker_threads = opts.workers.max(2);
     let engine: Arc<dyn JsEngine> = if !opts.force_mock && V8Engine::is_v8_enabled() {
         Arc::new(V8Engine::new(V8EngineConfig {
-            worker_threads: opts.workers.max(1),
+            worker_threads,
             max_cached_contexts_per_thread: 32,
-            max_concurrent_per_thread: 8,
+            max_concurrent_per_thread: 16,
         })?)
     } else {
         Arc::new(MockEngine::new())
@@ -446,7 +498,7 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         OrchestratorConfig {
             admission: FairAdmissionConfig::default(),
             lru: LruConfig {
-                affinity_lanes: opts.workers.max(1),
+                affinity_lanes: worker_threads,
                 ..LruConfig::default()
             },
             lru_sweep_interval: Some(Duration::from_secs(30)),
@@ -456,6 +508,32 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     let resolver = DynamicModuleResolver::new();
     let event_log = Arc::new(ControlEventLog::new());
     let shutdown_trigger = CancellationToken::new();
+
+    // Seed system secrets from process environment and auto-load platform bundles if present.
+    bundles::seed_system_secrets_from_env(
+        &real_host_ops,
+        &opts.platform_domain,
+        &opts.projects_domain,
+        &code_bucket,
+        &code_private_bucket,
+        &cdn_bucket,
+        &projects_bucket,
+    );
+    let dev_idp_enabled = env_nonempty("DEV_IDP_ENABLED").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let load_from_code = env_nonempty("MOSETTA_BUNDLES_FROM_CODE")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let startup_bundles_loaded = bundles::load_startup_bundles(
+        opts.bundles_dir.as_deref(),
+        &resolver,
+        &storage,
+        &code_bucket,
+        load_from_code,
+        dev_idp_enabled,
+    )
+    .await?;
+
+    // Wire native dynamic sub-isolate execution (`FactoryGate` `IWorkerLoader`) into `RealHostOps`.
+    bundles::wire_eval_dynamic_handler(&real_host_ops, orchestrator.clone());
 
     // Wire zero-hop inter-worker `env.INVOKE.fetch(...)` callback into `RealHostOps`.
     {
@@ -549,12 +627,10 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     let mut cfg = IngressConfig {
         platform_domain: opts.platform_domain,
         projects_domain: opts.projects_domain,
-        code_bucket: env_nonempty("S3_BUCKET_CODE").unwrap_or_else(|| "code".to_string()),
-        code_private_bucket: env_nonempty("S3_BUCKET_CODE_PRIVATE")
-            .unwrap_or_else(|| "code-private".to_string()),
-        cdn_bucket: env_nonempty("S3_BUCKET_CDN").unwrap_or_else(|| "cdn".to_string()),
-        projects_bucket: env_nonempty("S3_BUCKET_PROJECTS")
-            .unwrap_or_else(|| "projects".to_string()),
+        code_bucket,
+        code_private_bucket,
+        cdn_bucket,
+        projects_bucket,
         s3_gateway: s3_gateway_config_from_env(),
         cluster: cluster_cfg,
         node_role: if opts.is_primary {
@@ -565,6 +641,7 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         local_node_cap,
         primary_headroom,
         balancer: balancer_cfg,
+        upstream_routes: opts.upstream_routes,
         ..IngressConfig::default()
     };
     if opts.disable_rate_limit {
@@ -617,20 +694,26 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
             "pid": std::process::id(),
             "httpAddr": running.public_addr.to_string(),
             "internalAddr": running.internal_addr.to_string(),
+            "httpsAddr": tls_running.as_ref().map(|t| t.https_addr.to_string()),
+            "httpRedirectAddr": tls_running.as_ref().and_then(|t| t.http_addr.map(|a| a.to_string())),
             "engine": orchestrator.engine().name(),
-            "workers": opts.workers,
+            "workers": worker_threads,
             "dataDir": opts.data_dir.display().to_string(),
             "backupSchedulerEnabled": backup_scheduler.is_some(),
+            "startupBundlesLoaded": startup_bundles_loaded,
+            "walCaptureEnabled": enable_wal_capture,
         });
         println!("{}", serde_json::to_string(&ready)?);
         let _ = std::io::stdout().flush();
     } else {
         println!(
-            "mosetta-rt serving public=http://{} internal=http://{} (engine={}, workers={})",
+            "mosetta-rt serving public=http://{} internal=http://{} (engine={}, workers={}, bundles={}, wal_capture={})",
             running.public_addr,
             running.internal_addr,
             orchestrator.engine().name(),
-            opts.workers
+            worker_threads,
+            startup_bundles_loaded,
+            enable_wal_capture,
         );
     }
 

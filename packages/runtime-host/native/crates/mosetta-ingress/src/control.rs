@@ -353,13 +353,25 @@ impl ModuleResolver for DynamicModuleResolver {
         if let Some(entry) = self.projects.read().get(&project.id) {
             return Some(entry.resolved.clone());
         }
-        let fallback = self.default_project.read().clone()?;
-        let mut resolved = fallback.resolved;
-        resolved.tenant =
-            TenantKey::project(project.id.clone(), "default", resolved.module.version);
-        resolved.grant_spec.project_id = project.id.clone();
-        resolved.grant_spec.db_namespace = format!("app_{}", project.id);
-        Some(resolved)
+        if let Some(fallback) = self.default_project.read().clone() {
+            let mut resolved = fallback.resolved;
+            resolved.tenant =
+                TenantKey::project(project.id.clone(), "default", resolved.module.version);
+            resolved.grant_spec.project_id = project.id.clone();
+            resolved.grant_spec.db_namespace = format!("app_{}", project.id);
+            return Some(resolved);
+        }
+        if let Some(platform) = self.system.read().get(&SystemRole::Platform)
+            && platform
+                .resolved
+                .module
+                .bindings
+                .iter()
+                .any(|b| b == "LOADER")
+        {
+            return Some(platform.resolved.clone());
+        }
+        None
     }
 }
 

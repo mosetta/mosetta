@@ -130,4 +130,57 @@ export class PlatformBundleBuilder {
     ]);
     return { idp, auth, api, platform, site };
   }
+
+  /**
+   * Builds real production Layer 3 system bundles (`sys:platform`, `sys:api`, `sys:auth`) for
+   * standalone `mosetta-rt serve --bundles-dir <outDir>` and writes `<outDir>/manifest.json`
+   * alongside `{platform,api,auth}.mjs`.
+   */
+  static async buildProductionBundles(
+    outDir: string,
+    options: IBundleEntryOptions = {},
+  ): Promise<{ readonly outDir: string; readonly files: readonly string[] }> {
+    const realDir = path.join(defaultPackageRoot(), 'src', 'platform', 'real');
+    const bundleOpts: IBundleEntryOptions = { platform: 'browser', ...options };
+    const [platform, api, auth] = await Promise.all([
+      PlatformBundleBuilder.bundleEntry(path.join(realDir, 'realPlatformWorker.ts'), bundleOpts),
+      PlatformBundleBuilder.bundleEntry(path.join(realDir, 'realApiWorker.ts'), bundleOpts),
+      PlatformBundleBuilder.bundleEntry(path.join(realDir, 'realAuthWorker.ts'), bundleOpts),
+    ]);
+    const targetDir = path.resolve(outDir);
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'platform.mjs'), platform, 'utf8');
+    fs.writeFileSync(path.join(targetDir, 'api.mjs'), api, 'utf8');
+    fs.writeFileSync(path.join(targetDir, 'auth.mjs'), auth, 'utf8');
+    const manifest = {
+      workers: [
+        {
+          tenantKey: 'sys:platform',
+          entry: 'platform.mjs',
+          modules: { 'platform.mjs': 'platform.mjs' },
+          bindings: ['DATABASE', 'STORE', 'SECRETS', 'INVOKE', 'LOADER'],
+          dbNamespace: 'registry',
+        },
+        {
+          tenantKey: 'sys:api',
+          entry: 'api.mjs',
+          modules: { 'api.mjs': 'api.mjs' },
+          bindings: ['DATABASE', 'STORE', 'SECRETS', 'INVOKE', 'LOADER'],
+          dbNamespace: 'registry',
+        },
+        {
+          tenantKey: 'sys:auth',
+          entry: 'auth.mjs',
+          modules: { 'auth.mjs': 'auth.mjs' },
+          bindings: ['DATABASE', 'STORE', 'SECRETS', 'INVOKE'],
+          dbNamespace: 'registry',
+        },
+      ],
+    };
+    fs.writeFileSync(path.join(targetDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+    return {
+      outDir: targetDir,
+      files: ['manifest.json', 'platform.mjs', 'api.mjs', 'auth.mjs'],
+    };
+  }
 }

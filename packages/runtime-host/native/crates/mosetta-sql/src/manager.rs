@@ -6,7 +6,7 @@ use crate::hrana::{
 };
 use crate::types::{
     NamespaceKind, PreparedSql, QueryPriority, QueryResult, ReadConsistency, SqlEngineConfig,
-    SqlMetricsSnapshot,
+    SqlMetricsSnapshot, normalize_namespace,
 };
 use mosetta_host_api::{Priority, SqlMigration, SqlStatement};
 use parking_lot::Mutex;
@@ -58,30 +58,31 @@ impl SqlEngine {
         &self.config
     }
 
-    /// Resolve the on-disk `.sqlite` file path for a validated namespace.
+    /// Resolve the on-disk `.sqlite` file path for a validated and normalized namespace.
     pub fn db_path(&self, namespace: &str) -> Result<PathBuf, SqlError> {
-        let _ = NamespaceKind::classify(namespace)?;
-        Ok(self.config.data_dir.join(format!("{namespace}.sqlite")))
+        let canonical = normalize_namespace(namespace)?;
+        Ok(self.config.data_dir.join(format!("{canonical}.sqlite")))
     }
 
     /// Open (or reuse from cache) a [`NamespaceDb`], evicting the least-recently-used non-pinned DB
     /// if `max_open_dbs` would be exceeded.
     pub fn get_or_open(&self, namespace: &str) -> Result<Arc<NamespaceDb>, SqlError> {
-        let kind = NamespaceKind::classify(namespace)?;
+        let canonical = normalize_namespace(namespace)?;
+        let kind = NamespaceKind::classify(&canonical)?;
         {
             let map = self.dbs.lock();
-            if let Some(db) = map.get(namespace) {
+            if let Some(db) = map.get(&canonical) {
                 db.touch();
                 return Ok(db.clone());
             }
         }
 
-        let path = self.config.data_dir.join(format!("{namespace}.sqlite"));
+        let path = self.config.data_dir.join(format!("{canonical}.sqlite"));
         let mut evicted: Option<Arc<NamespaceDb>> = None;
 
         let opened = {
             let mut map = self.dbs.lock();
-            if let Some(db) = map.get(namespace) {
+            if let Some(db) = map.get(&canonical) {
                 db.touch();
                 return Ok(db.clone());
             }
@@ -117,14 +118,14 @@ impl SqlEngine {
 
             let db = match self.default_role {
                 DbRole::Primary => {
-                    NamespaceDb::open_primary(namespace.to_string(), path, ns_cfg, self.metrics.clone(), 1, 0)?
+                    NamespaceDb::open_primary(canonical.clone(), path, ns_cfg, self.metrics.clone(), 1, 0)?
                 }
                 DbRole::Replica => {
-                    NamespaceDb::open_replica(namespace.to_string(), path, ns_cfg, self.metrics.clone())?
+                    NamespaceDb::open_replica(canonical.clone(), path, ns_cfg, self.metrics.clone())?
                 }
             };
             let arc = Arc::new(db);
-            map.insert(namespace.to_string(), arc.clone());
+            map.insert(canonical, arc.clone());
             arc
         };
 
@@ -241,7 +242,8 @@ impl SqlEngine {
 
     /// Explicitly close a namespace (runs `PRAGMA wal_checkpoint(TRUNCATE)`).
     pub fn close_namespace(&self, namespace: &str) {
-        let removed = self.dbs.lock().remove(namespace);
+        let key = normalize_namespace(namespace).unwrap_or_else(|_| namespace.to_string());
+        let removed = self.dbs.lock().remove(&key);
         if let Some(db) = removed {
             db.close_sync();
         }

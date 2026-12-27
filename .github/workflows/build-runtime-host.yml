@@ -98,10 +98,10 @@ jobs:
             ./mosetta-rt selftest --mock
           )
 
-      - name: Verify live 18/18 adapter-parity on release mosetta-rt
+      - name: Verify live 18/18 adapter-parity and real production bundles E2E on release mosetta-rt
         env:
           MOSETTA_RT_BIN: ${{ github.workspace }}/packages/runtime-host/native/target/release/mosetta-rt
-        run: pnpm exec vitest run packages/runtime-host/test/nativePlatformE2E.test.ts
+        run: pnpm exec vitest run packages/runtime-host/test/nativePlatformE2E.test.ts packages/runtime-host/test/realPlatformBundlesE2E.test.ts
 
       - uses: actions/upload-artifact@v7
         with:
@@ -179,7 +179,7 @@ jobs:
         env:
           MOSETTA_RT_BIN: ${{ github.workspace }}/packages/runtime-host/native/target/release/mosetta-rt.exe
         run: |
-          pnpm exec vitest run packages/runtime-host/test/controlPlane.test.ts packages/runtime-host/test/nativePlatformE2E.test.ts
+          pnpm exec vitest run packages/runtime-host/test/controlPlane.test.ts packages/runtime-host/test/nativePlatformE2E.test.ts packages/runtime-host/test/realPlatformBundlesE2E.test.ts
 
       - uses: actions/upload-artifact@v7
         with:
