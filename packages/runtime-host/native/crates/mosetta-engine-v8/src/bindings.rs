@@ -6,7 +6,8 @@ use crate::structured_clone::native_structured_clone;
 use mosetta_host_api::{
     EngineError, HostOpRequest, HostOps, HttpResponseHead, InvocationGrant, LogLevel,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -18,17 +19,17 @@ const JS_CRYPTO_RUNTIME: &str = include_str!("js/03_crypto_runtime.js");
 
 /// Commands emitted synchronously by JS native callbacks into the worker's Tokio LocalSet loop.
 pub enum LoopCommand {
-    ScheduleTimer { id: u64, delay_ms: u64, repeat: bool },
-    CancelTimer { id: u64 },
-    StartHostOp { id: u64, op: HostOpRequest },
-    StreamHead { head: HttpResponseHead, is_stream: bool },
-    StreamChunk(Vec<u8>),
-    StreamEnd,
-    StreamError(String),
-    InvocationDone { ok: bool, detail: String },
+    ScheduleTimer { inv_id: u64, id: u64, delay_ms: u64, repeat: bool },
+    CancelTimer { inv_id: u64, id: u64 },
+    StartHostOp { inv_id: u64, id: u64, op: HostOpRequest },
+    StreamHead { inv_id: u64, head: HttpResponseHead, is_stream: bool },
+    StreamChunk { inv_id: u64, bytes: Vec<u8> },
+    StreamEnd { inv_id: u64 },
+    StreamError { inv_id: u64, msg: String },
+    InvocationDone { inv_id: u64, ok: bool, detail: String },
 }
 
-/// Active per-invocation handle swapped into a warm context before each dispatch.
+/// Active per-invocation handle registered in a warm context for the duration of one invocation.
 pub struct ActiveInvocation {
     pub cmd_tx: mpsc::UnboundedSender<LoopCommand>,
     pub grant: Arc<InvocationGrant>,
@@ -40,7 +41,8 @@ pub struct ContextState {
     pub started_at: Instant,
     pub handles: Arc<NativeHandleRegistry>,
     pub crypto: Arc<CryptoKeyStore>,
-    pub active: RefCell<Option<ActiveInvocation>>,
+    pub active: RefCell<HashMap<u64, ActiveInvocation>>,
+    pub current_inv: Cell<Option<u64>>,
 }
 
 impl ContextState {
@@ -49,8 +51,17 @@ impl ContextState {
             started_at: Instant::now(),
             handles: Arc::new(NativeHandleRegistry::default()),
             crypto: Arc::new(CryptoKeyStore::default()),
-            active: RefCell::new(None),
+            active: RefCell::new(HashMap::new()),
+            current_inv: Cell::new(None),
         })
+    }
+
+    pub fn resolve_inv_id(&self, explicit_inv_id: u64) -> Option<u64> {
+        if explicit_inv_id != 0 {
+            Some(explicit_inv_id)
+        } else {
+            self.current_inv.get()
+        }
     }
 }
 
@@ -201,9 +212,11 @@ fn cb_log(
         _ => LogLevel::Log,
     };
     if let Some(state) = get_state(scope)
-        && let Some(active) = state.active.borrow().as_ref() {
-            active.host_ops.log(&active.grant, level, msg);
-        }
+        && let Some(inv_id) = state.current_inv.get()
+        && let Some(active) = state.active.borrow().get(&inv_id)
+    {
+        active.host_ops.log(&active.grant, level, msg);
+    }
 }
 
 fn cb_get_async_ctx(
@@ -232,11 +245,16 @@ fn cb_set_timer(
     let delay_ms = args.get(1).number_value(scope).unwrap_or(0.0).max(0.0) as u64;
     let repeat = args.get(2).boolean_value(scope);
     if let Some(state) = get_state(scope)
-        && let Some(active) = state.active.borrow().as_ref() {
-            let _ = active
-                .cmd_tx
-                .send(LoopCommand::ScheduleTimer { id, delay_ms, repeat });
-        }
+        && let Some(inv_id) = state.current_inv.get()
+        && let Some(active) = state.active.borrow().get(&inv_id)
+    {
+        let _ = active.cmd_tx.send(LoopCommand::ScheduleTimer {
+            inv_id,
+            id,
+            delay_ms,
+            repeat,
+        });
+    }
 }
 
 fn cb_clear_timer(
@@ -246,9 +264,13 @@ fn cb_clear_timer(
 ) {
     let id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
     if let Some(state) = get_state(scope)
-        && let Some(active) = state.active.borrow().as_ref() {
-            let _ = active.cmd_tx.send(LoopCommand::CancelTimer { id });
-        }
+        && let Some(inv_id) = state.current_inv.get()
+        && let Some(active) = state.active.borrow().get(&inv_id)
+    {
+        let _ = active
+            .cmd_tx
+            .send(LoopCommand::CancelTimer { inv_id, id });
+    }
 }
 
 fn cb_decoder_create(
@@ -439,9 +461,10 @@ fn cb_host_op_start(
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
-    let id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
-    let op_json = args.get(1).to_rust_string_lossy(scope);
-    let body_bytes = extract_bytes(scope, args.get(2));
+    let explicit_inv_id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
+    let id = args.get(1).number_value(scope).unwrap_or(0.0) as u64;
+    let op_json = args.get(2).to_rust_string_lossy(scope);
+    let body_bytes = extract_bytes(scope, args.get(3));
 
     let Ok(mut op) = serde_json::from_str::<HostOpRequest>(&op_json) else {
         throw_str(scope, "TypeError:Invalid HostOpRequest payload");
@@ -462,9 +485,13 @@ fn cb_host_op_start(
     }
 
     if let Some(state) = get_state(scope)
-        && let Some(active) = state.active.borrow().as_ref() {
-            let _ = active.cmd_tx.send(LoopCommand::StartHostOp { id, op });
-        }
+        && let Some(inv_id) = state.resolve_inv_id(explicit_inv_id)
+        && let Some(active) = state.active.borrow().get(&inv_id)
+    {
+        let _ = active
+            .cmd_tx
+            .send(LoopCommand::StartHostOp { inv_id, id, op });
+    }
 }
 
 fn cb_stream_head(
@@ -472,15 +499,20 @@ fn cb_stream_head(
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
-    let head_json = args.get(0).to_rust_string_lossy(scope);
-    let is_stream = args.get(1).boolean_value(scope);
+    let explicit_inv_id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
+    let head_json = args.get(1).to_rust_string_lossy(scope);
+    let is_stream = args.get(2).boolean_value(scope);
     if let Ok(head) = serde_json::from_str::<HttpResponseHead>(&head_json)
         && let Some(state) = get_state(scope)
-            && let Some(active) = state.active.borrow().as_ref() {
-                let _ = active
-                    .cmd_tx
-                    .send(LoopCommand::StreamHead { head, is_stream });
-            }
+        && let Some(inv_id) = state.resolve_inv_id(explicit_inv_id)
+        && let Some(active) = state.active.borrow().get(&inv_id)
+    {
+        let _ = active.cmd_tx.send(LoopCommand::StreamHead {
+            inv_id,
+            head,
+            is_stream,
+        });
+    }
 }
 
 fn cb_stream_chunk(
@@ -488,22 +520,30 @@ fn cb_stream_chunk(
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
-    let bytes = extract_bytes(scope, args.get(0));
+    let explicit_inv_id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
+    let bytes = extract_bytes(scope, args.get(1));
     if let Some(state) = get_state(scope)
-        && let Some(active) = state.active.borrow().as_ref() {
-            let _ = active.cmd_tx.send(LoopCommand::StreamChunk(bytes));
-        }
+        && let Some(inv_id) = state.resolve_inv_id(explicit_inv_id)
+        && let Some(active) = state.active.borrow().get(&inv_id)
+    {
+        let _ = active
+            .cmd_tx
+            .send(LoopCommand::StreamChunk { inv_id, bytes });
+    }
 }
 
 fn cb_stream_end(
     scope: &mut v8::PinScope<'_, '_>,
-    _args: v8::FunctionCallbackArguments,
+    args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
+    let explicit_inv_id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
     if let Some(state) = get_state(scope)
-        && let Some(active) = state.active.borrow().as_ref() {
-            let _ = active.cmd_tx.send(LoopCommand::StreamEnd);
-        }
+        && let Some(inv_id) = state.resolve_inv_id(explicit_inv_id)
+        && let Some(active) = state.active.borrow().get(&inv_id)
+    {
+        let _ = active.cmd_tx.send(LoopCommand::StreamEnd { inv_id });
+    }
 }
 
 fn cb_stream_error(
@@ -511,11 +551,16 @@ fn cb_stream_error(
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
-    let msg = args.get(0).to_rust_string_lossy(scope);
+    let explicit_inv_id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
+    let msg = args.get(1).to_rust_string_lossy(scope);
     if let Some(state) = get_state(scope)
-        && let Some(active) = state.active.borrow().as_ref() {
-            let _ = active.cmd_tx.send(LoopCommand::StreamError(msg));
-        }
+        && let Some(inv_id) = state.resolve_inv_id(explicit_inv_id)
+        && let Some(active) = state.active.borrow().get(&inv_id)
+    {
+        let _ = active
+            .cmd_tx
+            .send(LoopCommand::StreamError { inv_id, msg });
+    }
 }
 
 fn cb_invocation_done(
@@ -523,10 +568,15 @@ fn cb_invocation_done(
     args: v8::FunctionCallbackArguments,
     _rv: v8::ReturnValue,
 ) {
-    let ok = args.get(0).boolean_value(scope);
-    let detail = args.get(1).to_rust_string_lossy(scope);
+    let explicit_inv_id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
+    let ok = args.get(1).boolean_value(scope);
+    let detail = args.get(2).to_rust_string_lossy(scope);
     if let Some(state) = get_state(scope)
-        && let Some(active) = state.active.borrow().as_ref() {
-            let _ = active.cmd_tx.send(LoopCommand::InvocationDone { ok, detail });
-        }
+        && let Some(inv_id) = state.resolve_inv_id(explicit_inv_id)
+        && let Some(active) = state.active.borrow().get(&inv_id)
+    {
+        let _ = active
+            .cmd_tx
+            .send(LoopCommand::InvocationDone { inv_id, ok, detail });
+    }
 }

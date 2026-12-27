@@ -402,7 +402,7 @@
     }
   };
 
-  function callHostOp(opObj, bodyBytes = null) {
+  function callHostOp(opObj, bodyBytes = null, invId = 0) {
     const id = _nextHostOpId++;
     const deferred = Promise.withResolvers();
     const cur = __nativeGetAsyncCtx();
@@ -412,7 +412,7 @@
       ctx: cur instanceof Map ? new Map(cur) : undefined,
     });
     const bytes = bodyBytes ? toUint8View(bodyBytes) : new Uint8Array(0);
-    __nativeHostOpStart(id, JSON.stringify(opObj), bytes);
+    __nativeHostOpStart(invId, id, JSON.stringify(opObj), bytes);
     return deferred.promise;
   }
 
@@ -477,7 +477,7 @@
   // ---------------------------------------------------------------------------
   // Mosetta Zero-Hop Host Bindings (DATABASE, STORE, SECRETS, INVOKE)
   // ---------------------------------------------------------------------------
-  function buildMosettaBindings(bindingNames) {
+  function buildMosettaBindings(bindingNames, invId) {
     const allowed = new Set(bindingNames || []);
     const bindings = {};
 
@@ -487,21 +487,21 @@
           const { meta } = await callHostOp({
             op: 'db_query',
             payload: { sql: String(sql), params: Array.isArray(params) ? params : [] },
-          });
+          }, null, invId);
           return meta;
         },
         async batch(statements) {
           const { meta } = await callHostOp({
             op: 'db_batch',
             payload: { statements: Array.isArray(statements) ? statements : [] },
-          });
+          }, null, invId);
           return meta;
         },
         async migrate(migrations) {
           const { meta } = await callHostOp({
             op: 'db_migrate',
             payload: { migrations: Array.isArray(migrations) ? migrations : [] },
-          });
+          }, null, invId);
           return meta;
         },
       };
@@ -513,7 +513,7 @@
           const { meta } = await callHostOp({
             op: 'store_get',
             payload: { bucket: bucket ?? null, key: String(key) },
-          });
+          }, null, invId);
           return meta;
         },
         async put(key, body, opts = {}) {
@@ -532,6 +532,7 @@
               },
             },
             bytes,
+            invId,
           );
           return meta;
         },
@@ -539,21 +540,21 @@
           const { meta } = await callHostOp({
             op: 'store_head',
             payload: { bucket: bucket ?? null, key: String(key) },
-          });
+          }, null, invId);
           return meta;
         },
         async delete(key, bucket) {
           const { meta } = await callHostOp({
             op: 'store_delete',
             payload: { bucket: bucket ?? null, key: String(key) },
-          });
+          }, null, invId);
           return meta;
         },
         async list(prefix = '', bucket, limit = 1000) {
           const { meta } = await callHostOp({
             op: 'store_list',
             payload: { bucket: bucket ?? null, prefix: String(prefix), limit: Number(limit) },
-          });
+          }, null, invId);
           return meta;
         },
       };
@@ -565,7 +566,7 @@
           const { meta } = await callHostOp({
             op: 'secret_get',
             payload: { name: String(name) },
-          });
+          }, null, invId);
           return meta;
         },
       };
@@ -593,6 +594,7 @@
               },
             },
             body,
+            invId,
           );
           const bodyVal =
             meta.status === 204 || meta.status === 205 || meta.status === 304 || req.method === 'HEAD'
@@ -611,28 +613,30 @@
   // ---------------------------------------------------------------------------
   // Invocation Dispatcher (supports ESM export default, globalThis.default,
   // globalThis.__mosetta_worker__, addEventListener('fetch'), streaming SSE,
-  // cancellation, and ctx.waitUntil)
+  // cooperative per-invocation multiplexing, cancellation, and ctx.waitUntil)
   // ---------------------------------------------------------------------------
-  let _activeRequestAbort = null;
-  let _activeStreamReader = null;
+  const _activeInvocations = new Map();
 
-  globalThis.__mosettaCancelActive = function (reason) {
-    if (_activeRequestAbort) {
-      _activeRequestAbort.abort(new DOMException(reason || 'Cancelled', 'AbortError'));
+  globalThis.__mosettaCancelActive = function (invId, reason) {
+    const state = _activeInvocations.get(invId);
+    if (!state) return;
+    if (state.reqAbort) {
+      state.reqAbort.abort(new DOMException(reason || 'Cancelled', 'AbortError'));
     }
-    if (_activeStreamReader) {
-      const r = _activeStreamReader;
-      _activeStreamReader = null;
+    if (state.streamReader) {
+      const r = state.streamReader;
+      state.streamReader = null;
       r.cancel(reason || 'Cancelled').catch(() => {});
     }
   };
 
-  globalThis.__mosettaDispatch = async function (reqMetaJson, bodyBytes, bindingNamesJson) {
+  globalThis.__mosettaDispatch = async function (invId, reqMetaJson, bodyBytes, bindingNamesJson) {
     const reqMeta = JSON.parse(reqMetaJson);
     const bindingNames = JSON.parse(bindingNamesJson);
     const waitUntilPromises = [];
     const reqAbort = new AbortController();
-    _activeRequestAbort = reqAbort;
+    const invState = { reqAbort, streamReader: null };
+    _activeInvocations.set(invId, invState);
 
     const reqInit = {
       method: reqMeta.method,
@@ -648,7 +652,7 @@
       reqInit.body = bodyBytes;
     }
     const request = new Request(reqMeta.url, reqInit);
-    const bindings = buildMosettaBindings(bindingNames);
+    const bindings = buildMosettaBindings(bindingNames, invId);
     const env = Object.assign({}, bindings);
     const ctx = {
       props: { bindings },
@@ -731,9 +735,9 @@
       const hasStaticBytes = !isHead && !hasStream && response._bodyBytes !== null && response._bodyBytes.byteLength > 0;
 
       if (hasStream) {
-        __nativeStreamHead(headJson, true);
+        __nativeStreamHead(invId, headJson, true);
         const reader = response._bodyStream.getReader();
-        _activeStreamReader = reader;
+        invState.streamReader = reader;
         try {
           for (;;) {
             const { value, done } = await reader.read();
@@ -750,36 +754,35 @@
               throw new TypeError('Response ReadableStream chunk must be Uint8Array');
             }
             if (chunk.byteLength > 0) {
-              __nativeStreamChunk(chunk);
+              __nativeStreamChunk(invId, chunk);
             }
           }
-          __nativeStreamEnd();
+          __nativeStreamEnd(invId);
         } catch (streamErr) {
-          __nativeStreamError(String(streamErr?.stack || streamErr));
+          __nativeStreamError(invId, String(streamErr?.stack || streamErr));
         } finally {
-          _activeStreamReader = null;
+          invState.streamReader = null;
           try { reader.releaseLock(); } catch {}
         }
       } else if (hasStaticBytes) {
-        __nativeStreamHead(headJson, false);
-        __nativeStreamChunk(response._bodyBytes);
-        __nativeStreamEnd();
+        __nativeStreamHead(invId, headJson, false);
+        __nativeStreamChunk(invId, response._bodyBytes);
+        __nativeStreamEnd(invId);
       } else {
-        __nativeStreamHead(headJson, false);
-        __nativeStreamEnd();
+        __nativeStreamHead(invId, headJson, false);
+        __nativeStreamEnd(invId);
       }
 
       // Wait for all ctx.waitUntil tasks before signaling invocation completion
       if (waitUntilPromises.length > 0) {
         await Promise.allSettled(waitUntilPromises);
       }
-      __nativeInvocationDone(true, String(waitUntilPromises.length));
+      __nativeInvocationDone(invId, true, String(waitUntilPromises.length));
     } catch (err) {
       const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-      __nativeInvocationDone(false, msg);
+      __nativeInvocationDone(invId, false, msg);
     } finally {
-      _activeRequestAbort = null;
-      _activeStreamReader = null;
+      _activeInvocations.delete(invId);
     }
   };
 })(globalThis);

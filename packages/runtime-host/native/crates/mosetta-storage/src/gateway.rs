@@ -74,6 +74,55 @@ impl S3Gateway {
         Self { store, config }
     }
 
+    /// Parse `(bucket, key)` and verify SigV4 authentication (header or presigned URL) without
+    /// touching the underlying disk store. Used by `mosetta-ingress` when routing SQL-backed
+    /// mutable pointers (`vps_mutable_objects`) through the `s3.*` endpoint.
+    pub fn authorize_request(
+        &self,
+        req: &S3RequestHead,
+        now: SystemTime,
+    ) -> Result<(String, String), StorageError> {
+        if req.header("x-amz-copy-source").is_some() {
+            return Err(StorageError::BadRequest("x-amz-copy-source not supported".into()));
+        }
+        let url = Url::parse(&req.url).map_err(|_| StorageError::BadRequest("invalid URL".into()))?;
+        let (bucket, key) = parse_bucket_and_key(&url, &req.method)?;
+        let has_presign = url.query_pairs().any(|(k, _)| k == "X-Amz-Signature");
+
+        if req.external_presigned_only || has_presign {
+            if key.is_empty()
+                || !(req.method.eq_ignore_ascii_case("GET")
+                    || req.method.eq_ignore_ascii_case("PUT"))
+            {
+                return Err(StorageError::Forbidden(
+                    "presigned URLs only allow GET/PUT on object keys".into(),
+                ));
+            }
+            verify_presigned_request(
+                &req.method,
+                &req.url,
+                &req.headers,
+                &self.config.region,
+                |id| {
+                    if id == self.config.credentials.access_key_id {
+                        Some(self.config.credentials.secret_access_key.clone())
+                    } else {
+                        None
+                    }
+                },
+                now,
+            )?;
+        } else {
+            if !key.is_empty() && url.query().is_some() {
+                return Err(StorageError::BadRequest(
+                    "unexpected query string on object request".into(),
+                ));
+            }
+            self.authorize_header(req, &bucket, &key, now)?;
+        }
+        Ok((bucket, key))
+    }
+
     pub async fn handle<R: AsyncRead + Unpin + Send>(
         &self,
         req: S3RequestHead,

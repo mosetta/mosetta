@@ -1,0 +1,1231 @@
+use crate::body::IngressBody;
+use crate::cluster::{CLUSTER_EVENTS_PATH, ClusterAuthError, ClusterEvent, ClusterEventBus};
+use crate::config::{IngressConfig, normalize_host};
+use crate::edge_cache::{EdgeHtmlCache, weak_etag_matches};
+use crate::mutable_keys::is_sql_mutable_object;
+use crate::perimeter::{
+    CorsProfile, PerimeterDecision, apply_cors_headers, apply_security_headers,
+    check_public_perimeter,
+};
+use crate::rate_limit::{IngressRateLimiter, RateLimitDecision};
+use crate::registry::{HostRegistry, HostRoute, ProjectRecord, SystemRole};
+use bytes::Bytes;
+use http::header::{HeaderName, HeaderValue};
+use http::{HeaderMap, Method, Request, Response, StatusCode};
+use http_body_util::BodyExt;
+use hyper::body::Incoming;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::server::conn::auto;
+use mosetta_host_api::{
+    ExecutionLimits, GrantSpec, HttpRequest, ModuleGraph, ResponseBody,
+};
+use mosetta_orchestrator::{OrchestratedInvocation, Orchestrator, PoolClass, TenantKey};
+use mosetta_sql::SqlEngine;
+use mosetta_storage::{
+    ObjectStore, ReadOptions, S3Gateway, S3RequestHead, S3ResponseBody, SqlMutableObjects,
+    StorageError, WriteMutableObject,
+};
+use parking_lot::RwLock;
+use percent_encoding::percent_decode_str;
+use serde_json::json;
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::SystemTime;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+
+/// Resolved runnable module + grant + execution limits for a host route.
+#[derive(Clone)]
+pub struct ResolvedModule {
+    pub tenant: TenantKey,
+    pub module: Arc<ModuleGraph>,
+    pub grant_spec: GrantSpec,
+    pub limits: ExecutionLimits,
+}
+
+/// Pluggable module resolver mapping a system role or project record to its runnable [`ModuleGraph`].
+pub trait ModuleResolver: Send + Sync + 'static {
+    fn resolve_system(&self, role: SystemRole) -> Option<ResolvedModule>;
+    fn resolve_project(&self, project: &ProjectRecord) -> Option<ResolvedModule>;
+}
+
+/// In-memory [`ModuleResolver`] for tests, benchmarks, and static deployments.
+#[derive(Default)]
+pub struct StaticModuleResolver {
+    system: RwLock<HashMap<SystemRole, ResolvedModule>>,
+    projects: RwLock<HashMap<String, ResolvedModule>>,
+    default_project: RwLock<Option<Arc<ModuleGraph>>>,
+}
+
+impl StaticModuleResolver {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn register_system(
+        &self,
+        role: SystemRole,
+        module: Arc<ModuleGraph>,
+        limits: ExecutionLimits,
+    ) {
+        let tenant = TenantKey::system(role.as_str(), module.version);
+        let grant_spec = GrantSpec {
+            invocation_id: String::new(),
+            project_id: tenant.project_id.clone(),
+            db_namespace: "registry".to_string(),
+            default_bucket: "code".to_string(),
+            max_subrequests: limits.max_subrequests,
+            allow_outbound_fetch: true,
+            allowed_bindings: module.bindings.clone(),
+        };
+        self.system.write().insert(
+            role,
+            ResolvedModule {
+                tenant,
+                module,
+                grant_spec,
+                limits,
+            },
+        );
+    }
+
+    pub fn register_project(
+        &self,
+        project_id: impl Into<String>,
+        palette: impl Into<String>,
+        module: Arc<ModuleGraph>,
+        limits: ExecutionLimits,
+    ) {
+        let project_id = project_id.into();
+        let tenant = TenantKey::project(project_id.clone(), palette, module.version);
+        let grant_spec = GrantSpec {
+            invocation_id: String::new(),
+            project_id: project_id.clone(),
+            db_namespace: format!("app_{project_id}"),
+            default_bucket: "code".to_string(),
+            max_subrequests: limits.max_subrequests,
+            allow_outbound_fetch: true,
+            allowed_bindings: module.bindings.clone(),
+        };
+        self.projects.write().insert(
+            project_id,
+            ResolvedModule {
+                tenant,
+                module,
+                grant_spec,
+                limits,
+            },
+        );
+    }
+
+    pub fn set_default_project_module(&self, module: Arc<ModuleGraph>) {
+        *self.default_project.write() = Some(module);
+    }
+}
+
+impl ModuleResolver for StaticModuleResolver {
+    fn resolve_system(&self, role: SystemRole) -> Option<ResolvedModule> {
+        self.system.read().get(&role).cloned()
+    }
+
+    fn resolve_project(&self, project: &ProjectRecord) -> Option<ResolvedModule> {
+        if let Some(m) = self.projects.read().get(&project.id).cloned() {
+            return Some(m);
+        }
+        let fallback = self.default_project.read().clone()?;
+        let limits = ExecutionLimits::default();
+        let tenant = TenantKey::project(project.id.clone(), "default", fallback.version);
+        let grant_spec = GrantSpec {
+            invocation_id: String::new(),
+            project_id: project.id.clone(),
+            db_namespace: format!("app_{}", project.id),
+            default_bucket: "code".to_string(),
+            max_subrequests: limits.max_subrequests,
+            allow_outbound_fetch: true,
+            allowed_bindings: fallback.bindings.clone(),
+        };
+        Some(ResolvedModule {
+            tenant,
+            module: fallback,
+            grant_spec,
+            limits,
+        })
+    }
+}
+
+/// Core shared state backing both public (HTTP/1.1+2) and internal listeners.
+pub struct IngressState {
+    pub config: IngressConfig,
+    pub sql: Arc<SqlEngine>,
+    pub storage: Arc<ObjectStore>,
+    pub mutable_objects: SqlMutableObjects,
+    pub s3_gateway: Option<S3Gateway>,
+    pub orchestrator: Arc<Orchestrator>,
+    pub resolver: Arc<dyn ModuleResolver>,
+    pub registry: HostRegistry,
+    pub edge_cache: EdgeHtmlCache,
+    pub rate_limiter: IngressRateLimiter,
+    pub cluster: ClusterEventBus,
+}
+
+impl IngressState {
+    pub fn new(
+        config: IngressConfig,
+        sql: Arc<SqlEngine>,
+        storage: Arc<ObjectStore>,
+        orchestrator: Arc<Orchestrator>,
+        resolver: Arc<dyn ModuleResolver>,
+    ) -> Arc<Self> {
+        let mutable_objects = SqlMutableObjects::new(sql.clone(), &config.registry_namespace);
+        let s3_gateway = config
+            .s3_gateway
+            .clone()
+            .map(|cfg| S3Gateway::new(storage.clone(), cfg));
+        let registry = HostRegistry::new(sql.clone(), config.clone());
+        let edge_cache = EdgeHtmlCache::new(config.edge_cache.clone());
+        let rate_limiter = IngressRateLimiter::new(config.rate_limit.clone());
+        let cluster = ClusterEventBus::new(config.cluster.clone());
+
+        Arc::new(Self {
+            config,
+            sql,
+            storage,
+            mutable_objects,
+            s3_gateway,
+            orchestrator,
+            resolver,
+            registry,
+            edge_cache,
+            rate_limiter,
+            cluster,
+        })
+    }
+
+    /// Apply a cluster invalidation event locally (and optionally called directly by the origin node).
+    pub fn apply_cluster_event(&self, event: &ClusterEvent) {
+        match event {
+            ClusterEvent::InvalidateProject { project_id } => {
+                self.edge_cache.invalidate_project(project_id);
+                self.registry.invalidate_project(project_id);
+                self.orchestrator.invalidate_project(project_id);
+            }
+            ClusterEvent::InvalidateHost { host } => {
+                self.edge_cache.invalidate_host(host);
+                self.registry.invalidate_host(host);
+            }
+            ClusterEvent::InvalidatePath { host, path } => {
+                self.edge_cache.invalidate_path(host, path);
+            }
+            ClusterEvent::InvalidateRegistry => {
+                self.registry.invalidate_all();
+            }
+            ClusterEvent::EvictModule { module_id, version } => {
+                self.orchestrator.invalidate_module(module_id, *version);
+            }
+            ClusterEvent::ClearAll => {
+                self.edge_cache.clear_all();
+                self.registry.invalidate_all();
+            }
+        }
+    }
+
+    /// Broadcast an invalidation event to configured peers and apply it locally.
+    pub async fn broadcast_and_apply(&self, event: &ClusterEvent) -> Result<usize, String> {
+        self.apply_cluster_event(event);
+        self.cluster.broadcast(event).await
+    }
+}
+
+/// Running unified HTTP/1.1+2 public server + separate loopback internal listener.
+pub struct RunningIngress {
+    pub public_addr: SocketAddr,
+    pub internal_addr: SocketAddr,
+    pub state: Arc<IngressState>,
+    shutdown: CancellationToken,
+    public_task: tokio::task::JoinHandle<()>,
+    internal_task: tokio::task::JoinHandle<()>,
+}
+
+impl RunningIngress {
+    pub async fn shutdown(self) {
+        self.shutdown.cancel();
+        let _ = self.public_task.await;
+        let _ = self.internal_task.await;
+    }
+
+    pub fn shutdown_token(&self) -> CancellationToken {
+        self.shutdown.clone()
+    }
+}
+
+/// Unified HTTP/1.1 + HTTP/2 (`h2c`) ingress server sitting behind a minimal Caddy TLS terminator.
+pub struct IngressServer;
+
+impl IngressServer {
+    /// Bind and launch both the single unified public listener (`HTTP/1.1 + HTTP/2`) and the
+    /// dedicated loopback/private internal listener (`health`, `tls_ask`, `cluster/events`).
+    pub async fn bind(
+        public_bind: SocketAddr,
+        internal_bind: SocketAddr,
+        state: Arc<IngressState>,
+    ) -> std::io::Result<RunningIngress> {
+        let public_listener = TcpListener::bind(public_bind).await?;
+        let internal_listener = TcpListener::bind(internal_bind).await?;
+        let public_addr = public_listener.local_addr()?;
+        let internal_addr = internal_listener.local_addr()?;
+        let shutdown = CancellationToken::new();
+
+        let pub_state = state.clone();
+        let pub_shutdown = shutdown.clone();
+        let public_task = tokio::spawn(async move {
+            accept_loop(public_listener, pub_state, pub_shutdown, false).await;
+        });
+
+        let int_state = state.clone();
+        let int_shutdown = shutdown.clone();
+        let internal_task = tokio::spawn(async move {
+            accept_loop(internal_listener, int_state, int_shutdown, true).await;
+        });
+
+        Ok(RunningIngress {
+            public_addr,
+            internal_addr,
+            state,
+            shutdown,
+            public_task,
+            internal_task,
+        })
+    }
+}
+
+async fn accept_loop(
+    listener: TcpListener,
+    state: Arc<IngressState>,
+    shutdown: CancellationToken,
+    is_internal: bool,
+) {
+    loop {
+        let accept_res = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => break,
+            res = listener.accept() => res,
+        };
+        let (stream, peer_addr) = match accept_res {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::warn!(error = %e, internal = is_internal, "TCP accept error");
+                continue;
+            }
+        };
+        let _ = stream.set_nodelay(true);
+        let conn_state = state.clone();
+        let conn_shutdown = shutdown.clone();
+
+        tokio::spawn(async move {
+            let io = TokioIo::new(stream);
+            let mut builder = auto::Builder::new(TokioExecutor::new());
+            builder.http1().keep_alive(true);
+            builder.http2().enable_connect_protocol();
+
+            let service = service_fn(move |req: Request<Incoming>| {
+                let st = conn_state.clone();
+                async move {
+                    let resp = if is_internal {
+                        handle_internal(st, req).await
+                    } else {
+                        handle_public(st, req, peer_addr).await
+                    };
+                    Ok::<Response<IngressBody>, Infallible>(resp)
+                }
+            });
+
+            let conn = builder.serve_connection(io, service);
+            tokio::pin!(conn);
+            tokio::select! {
+                res = conn.as_mut() => {
+                    if let Err(e) = res {
+                        tracing::debug!(error = %e, peer = %peer_addr, "HTTP connection closed");
+                    }
+                }
+                _ = conn_shutdown.cancelled() => {
+                    conn.as_mut().graceful_shutdown();
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), conn).await;
+                }
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public HTTP/1.1 + HTTP/2 handler
+// ---------------------------------------------------------------------------
+
+async fn handle_public(
+    state: Arc<IngressState>,
+    req: Request<Incoming>,
+    peer_addr: SocketAddr,
+) -> Response<IngressBody> {
+    let path = req.uri().path().to_string();
+
+    // 1. Public perimeter path guards (previously in Caddyfile + Node perimeter)
+    if let PerimeterDecision::Reject { status, body } = check_public_perimeter(&path) {
+        return plain_response(status, body, true);
+    }
+
+    // 2. Extract canonical Host (supports both HTTP/1.1 Host header and HTTP/2 :authority)
+    let raw_host = extract_host(&req);
+    let host = normalize_host(&raw_host);
+    if host.is_empty() {
+        return plain_response(StatusCode::BAD_REQUEST, "Missing Host header", true);
+    }
+
+    let route = match state.registry.resolve_host(&host).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!(error = %e, host = %host, "Registry lookup failed");
+            return plain_response(StatusCode::SERVICE_UNAVAILABLE, "Registry unavailable", true);
+        }
+    };
+
+    // 3. Built-in memory-bounded rate limiter (per route bucket + client IP)
+    let client_ip = extract_client_ip(req.headers(), peer_addr, state.config.trust_proxy_headers);
+    let rate_bucket = match &route {
+        HostRoute::CodeStatic | HostRoute::CdnStatic => "static",
+        HostRoute::S3Api => "s3",
+        HostRoute::System(role) => role.as_str(),
+        HostRoute::Project(_) => "site",
+        HostRoute::Unknown => "unknown",
+    };
+    if let RateLimitDecision::Limited { retry_after_secs } =
+        state.rate_limiter.check(rate_bucket, &client_ip)
+    {
+        let mut resp = plain_response(StatusCode::TOO_MANY_REQUESTS, "Too Many Requests", true);
+        if let Ok(v) = HeaderValue::from_str(&retry_after_secs.to_string()) {
+            resp.headers_mut().insert(http::header::RETRY_AFTER, v);
+        }
+        return resp;
+    }
+
+    // 4. Route dispatch: static/S3 completely bypass V8 (`v8_invocations == 0`)
+    match route {
+        HostRoute::CodeStatic => {
+            handle_static_host(&state, req, &state.config.code_bucket, CorsProfile::Code).await
+        }
+        HostRoute::CdnStatic => {
+            handle_static_host(&state, req, &state.config.cdn_bucket, CorsProfile::Cdn).await
+        }
+        HostRoute::S3Api => handle_s3_host(&state, req, &raw_host).await,
+        HostRoute::System(role) => {
+            let Some(resolved) = state.resolver.resolve_system(role) else {
+                return plain_response(StatusCode::NOT_FOUND, "System role not configured", true);
+            };
+            handle_dynamic_host(&state, req, &host, None, resolved).await
+        }
+        HostRoute::Project(project) => {
+            let Some(resolved) = state.resolver.resolve_project(&project) else {
+                return plain_response(StatusCode::NOT_FOUND, "Project bundle not found", true);
+            };
+            handle_dynamic_host(&state, req, &host, Some(project.id.clone()), resolved).await
+        }
+        HostRoute::Unknown => plain_response(StatusCode::NOT_FOUND, "Unknown host", true),
+    }
+}
+
+/// Direct `code.*` / `cdn.*` handler with ZERO V8 invocations:
+/// - `OPTIONS` -> instant `204` + CORS
+/// - SQL mutable pointers (`index.json`, `deps/index.json`, `drafts/pool.json`, `manifest.json`, `releases/bindings/*`) -> `SqlMutableObjects` with `ETag`/`304`
+/// - All other artifacts -> streaming `ObjectStore` with `Range`/`206`/`416`, `ETag`/`304`, `immutable` Cache-Control
+async fn handle_static_host(
+    state: &IngressState,
+    req: Request<Incoming>,
+    bucket: &str,
+    cors_profile: CorsProfile,
+) -> Response<IngressBody> {
+    if req.method() == Method::OPTIONS {
+        let mut resp = Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(IngressBody::empty())
+            .unwrap();
+        apply_cors_headers(resp.headers_mut(), cors_profile, true);
+        apply_security_headers(resp.headers_mut());
+        return resp;
+    }
+
+    if req.method() != Method::GET && req.method() != Method::HEAD {
+        let mut resp = plain_response(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed", true);
+        apply_cors_headers(resp.headers_mut(), cors_profile, false);
+        return resp;
+    }
+
+    let head_only = req.method() == Method::HEAD;
+    let raw_key = req.uri().path().trim_start_matches('/');
+    let key = match percent_decode_str(raw_key).decode_utf8() {
+        Ok(k) if !k.is_empty() => k.into_owned(),
+        _ => {
+            let mut resp = plain_response(StatusCode::NOT_FOUND, "Not Found", true);
+            apply_cors_headers(resp.headers_mut(), cors_profile, false);
+            return resp;
+        }
+    };
+
+    let if_none_match = header_str(req.headers(), http::header::IF_NONE_MATCH);
+    let if_match = header_str(req.headers(), http::header::IF_MATCH);
+    let range = header_str(req.headers(), http::header::RANGE);
+
+    // Mutable JSON pointers & release bindings live in primary SQL (`vps_mutable_objects`)
+    if is_sql_mutable_object(bucket, &key, &state.config) {
+        return serve_sql_mutable(
+            state,
+            bucket,
+            &key,
+            head_only,
+            if_none_match.as_deref(),
+            cors_profile,
+        )
+        .await;
+    }
+
+    // Immutable artifacts & media stream directly from `mosetta-storage`
+    match state
+        .storage
+        .get_stream(
+            bucket,
+            &key,
+            ReadOptions {
+                if_match,
+                if_none_match,
+                range,
+                head_only,
+            },
+        )
+        .await
+    {
+        Ok(stream) => {
+            let status = StatusCode::from_u16(stream.status).unwrap_or(StatusCode::OK);
+            let mut builder = Response::builder().status(status);
+            let headers = builder.headers_mut().unwrap();
+
+            insert_header(headers, "etag", &stream.meta.etag);
+            insert_header(headers, "content-type", &stream.meta.content_type);
+            insert_header(headers, "content-length", &stream.content_length.to_string());
+            insert_header(headers, "accept-ranges", "bytes");
+            insert_header(
+                headers,
+                "last-modified",
+                &httpdate::fmt_http_date(stream.meta.last_modified),
+            );
+            if let Some(r) = stream.range {
+                insert_header(
+                    headers,
+                    "content-range",
+                    &format!("bytes {}-{}/{}", r.start, r.end, stream.meta.size),
+                );
+            }
+
+            let cache_control = if !stream.meta.cache_control.is_empty() {
+                stream.meta.cache_control.as_str()
+            } else if cors_profile == CorsProfile::Code && key.ends_with(".json") {
+                "no-cache"
+            } else {
+                "public, max-age=31536000, immutable"
+            };
+            insert_header(headers, "cache-control", cache_control);
+            apply_cors_headers(headers, cors_profile, false);
+            apply_security_headers(headers);
+
+            let body = if head_only {
+                IngressBody::empty()
+            } else {
+                IngressBody::from_storage_stream(Box::new(stream))
+            };
+            builder.body(body).unwrap()
+        }
+        Err(StorageError::NotModified { etag }) => {
+            let mut resp = Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .body(IngressBody::empty())
+                .unwrap();
+            insert_header(resp.headers_mut(), "etag", &etag);
+            apply_cors_headers(resp.headers_mut(), cors_profile, false);
+            apply_security_headers(resp.headers_mut());
+            resp
+        }
+        Err(StorageError::RangeNotSatisfiable { size }) => {
+            let mut resp = Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .body(IngressBody::empty())
+                .unwrap();
+            insert_header(resp.headers_mut(), "content-range", &format!("bytes */{size}"));
+            apply_cors_headers(resp.headers_mut(), cors_profile, false);
+            apply_security_headers(resp.headers_mut());
+            resp
+        }
+        Err(err) => {
+            let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            let mut resp = plain_response(status, status.canonical_reason().unwrap_or("Error"), true);
+            apply_cors_headers(resp.headers_mut(), cors_profile, false);
+            resp
+        }
+    }
+}
+
+async fn serve_sql_mutable(
+    state: &IngressState,
+    bucket: &str,
+    key: &str,
+    head_only: bool,
+    if_none_match: Option<&str>,
+    cors_profile: CorsProfile,
+) -> Response<IngressBody> {
+    let record = match state.mutable_objects.read(bucket, key).await {
+        Ok(Some(rec)) => rec,
+        Ok(None) => {
+            let mut resp = plain_response(StatusCode::NOT_FOUND, "Not Found", true);
+            apply_cors_headers(resp.headers_mut(), cors_profile, false);
+            return resp;
+        }
+        Err(err) => {
+            let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            let mut resp = plain_response(status, "Mutable storage error", true);
+            apply_cors_headers(resp.headers_mut(), cors_profile, false);
+            return resp;
+        }
+    };
+
+    let Some(body_bytes) = record.body else {
+        let mut resp = plain_response(StatusCode::NOT_FOUND, "Not Found", true);
+        apply_cors_headers(resp.headers_mut(), cors_profile, false);
+        return resp;
+    };
+
+    if let (Some(inm), Some(etag)) = (if_none_match, record.etag.as_deref())
+        && weak_etag_matches(inm, etag)
+    {
+        let mut resp = Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .body(IngressBody::empty())
+            .unwrap();
+        insert_header(resp.headers_mut(), "etag", etag);
+        insert_header(
+            resp.headers_mut(),
+            "cache-control",
+            record.cache_control.as_deref().unwrap_or("no-cache"),
+        );
+        apply_cors_headers(resp.headers_mut(), cors_profile, false);
+        apply_security_headers(resp.headers_mut());
+        return resp;
+    }
+
+    let mut resp = Response::builder()
+        .status(StatusCode::OK)
+        .body(if head_only {
+            IngressBody::empty()
+        } else {
+            IngressBody::from_bytes(body_bytes.clone())
+        })
+        .unwrap();
+    if let Some(ref etag) = record.etag {
+        insert_header(resp.headers_mut(), "etag", etag);
+    }
+    insert_header(
+        resp.headers_mut(),
+        "content-type",
+        record
+            .content_type
+            .as_deref()
+            .unwrap_or("application/json; charset=utf-8"),
+    );
+    insert_header(
+        resp.headers_mut(),
+        "cache-control",
+        record.cache_control.as_deref().unwrap_or("no-cache"),
+    );
+    insert_header(
+        resp.headers_mut(),
+        "content-length",
+        &body_bytes.len().to_string(),
+    );
+    apply_cors_headers(resp.headers_mut(), cors_profile, false);
+    apply_security_headers(resp.headers_mut());
+    resp
+}
+
+/// Direct `s3.<platformDomain>/*` handler with ZERO V8 invocations:
+/// - `OPTIONS` -> instant `204` + CORS
+/// - Routes mutable pointers (`vps_mutable_objects`) coherently through `SqlMutableObjects` after SigV4 auth
+/// - Streams all other S3 operations through `S3Gateway` (`mosetta-storage`)
+async fn handle_s3_host(
+    state: &IngressState,
+    req: Request<Incoming>,
+    raw_host: &str,
+) -> Response<IngressBody> {
+    if req.method() == Method::OPTIONS {
+        let mut resp = Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(IngressBody::empty())
+            .unwrap();
+        apply_cors_headers(resp.headers_mut(), CorsProfile::S3, true);
+        apply_security_headers(resp.headers_mut());
+        return resp;
+    }
+
+    let Some(ref gateway) = state.s3_gateway else {
+        return plain_response(StatusCode::SERVICE_UNAVAILABLE, "S3 gateway disabled", true);
+    };
+
+    let method = req.method().as_str().to_string();
+    let path_and_query = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str())
+        .unwrap_or("/");
+    let full_url = format!("http://{raw_host}{path_and_query}");
+    let headers_vec = headers_to_pairs(req.headers());
+    let s3_head = S3RequestHead {
+        method: method.clone(),
+        url: full_url,
+        headers: headers_vec,
+        external_presigned_only: false,
+    };
+    let now = SystemTime::now();
+
+    // Check if the target `(bucket, key)` is a SQL-backed mutable pointer so reads/writes stay
+    // strictly coherent with `vps_mutable_objects` without shadow stale files on disk.
+    let auth_check = gateway.authorize_request(&s3_head, now);
+    if let Ok((bucket, key)) = &auth_check
+        && !key.is_empty()
+        && is_sql_mutable_object(bucket, key, &state.config)
+    {
+        return handle_s3_mutable(state, req, bucket, key).await;
+    }
+
+    // Stream incoming request body into S3Gateway via a bounded duplex pipe (no full RAM buffering)
+    let (mut pipe_tx, pipe_rx) = tokio::io::duplex(64 * 1024);
+    let mut incoming_body = req.into_body();
+    let pump = tokio::spawn(async move {
+        while let Some(frame_res) = incoming_body.frame().await {
+            match frame_res {
+                Ok(frame) => {
+                    if let Ok(data) = frame.into_data()
+                        && pipe_tx.write_all(&data).await.is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = pipe_tx.shutdown().await;
+    });
+
+    let s3_resp = gateway.handle(s3_head, pipe_rx, now).await;
+    pump.abort();
+
+    let status = StatusCode::from_u16(s3_resp.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut builder = Response::builder().status(status);
+    let headers = builder.headers_mut().unwrap();
+    for (k, v) in s3_resp.headers {
+        insert_header(headers, &k, &v);
+    }
+    apply_cors_headers(headers, CorsProfile::S3, false);
+    apply_security_headers(headers);
+
+    let body = match s3_resp.body {
+        S3ResponseBody::Empty => IngressBody::empty(),
+        S3ResponseBody::Bytes(b) => IngressBody::from_bytes(b),
+        S3ResponseBody::Stream(s) => IngressBody::from_storage_stream(s),
+    };
+    builder.body(body).unwrap()
+}
+
+async fn handle_s3_mutable(
+    state: &IngressState,
+    req: Request<Incoming>,
+    bucket: &str,
+    key: &str,
+) -> Response<IngressBody> {
+    let method = req.method().clone();
+    let if_match = header_str(req.headers(), http::header::IF_MATCH);
+    let if_none_match = header_str(req.headers(), http::header::IF_NONE_MATCH);
+    let content_type = header_str(req.headers(), http::header::CONTENT_TYPE);
+    let cache_control = header_str(req.headers(), http::header::CACHE_CONTROL);
+
+    match method {
+        Method::GET | Method::HEAD => {
+            serve_sql_mutable(
+                state,
+                bucket,
+                key,
+                method == Method::HEAD,
+                if_none_match.as_deref(),
+                CorsProfile::S3,
+            )
+            .await
+        }
+        Method::PUT => {
+            let body = match read_limited_body(req.into_body(), state.config.max_request_body_bytes).await {
+                Ok(b) => b,
+                Err(status) => return plain_response(status, "Payload Too Large", true),
+            };
+            match state
+                .mutable_objects
+                .write(
+                    bucket,
+                    key,
+                    WriteMutableObject {
+                        body: Some(body),
+                        if_match,
+                        if_none_match,
+                        content_type,
+                        cache_control,
+                    },
+                )
+                .await
+            {
+                Ok(Some(written)) => {
+                    // Best-effort purge of any shadow file on disk so only SQL is authoritative
+                    let _ = state.storage.delete(bucket, key).await;
+                    let mut resp = Response::builder()
+                        .status(StatusCode::OK)
+                        .body(IngressBody::empty())
+                        .unwrap();
+                    if let Some(etag) = written.etag {
+                        insert_header(resp.headers_mut(), "etag", &etag);
+                    }
+                    apply_cors_headers(resp.headers_mut(), CorsProfile::S3, false);
+                    apply_security_headers(resp.headers_mut());
+                    resp
+                }
+                Ok(None) => {
+                    let mut resp = plain_response(StatusCode::PRECONDITION_FAILED, "Precondition Failed", true);
+                    apply_cors_headers(resp.headers_mut(), CorsProfile::S3, false);
+                    resp
+                }
+                Err(err) => {
+                    let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                    let mut resp = plain_response(status, "Mutable write failed", true);
+                    apply_cors_headers(resp.headers_mut(), CorsProfile::S3, false);
+                    resp
+                }
+            }
+        }
+        Method::DELETE => {
+            let _ = state
+                .mutable_objects
+                .write(
+                    bucket,
+                    key,
+                    WriteMutableObject {
+                        body: None,
+                        if_match,
+                        if_none_match,
+                        ..WriteMutableObject::default()
+                    },
+                )
+                .await;
+            let _ = state.storage.delete(bucket, key).await;
+            let mut resp = Response::builder()
+                .status(StatusCode::NO_CONTENT)
+                .body(IngressBody::empty())
+                .unwrap();
+            apply_cors_headers(resp.headers_mut(), CorsProfile::S3, false);
+            apply_security_headers(resp.headers_mut());
+            resp
+        }
+        _ => {
+            let mut resp = plain_response(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed", true);
+            apply_cors_headers(resp.headers_mut(), CorsProfile::S3, false);
+            resp
+        }
+    }
+}
+
+/// Dynamic site / system host handler: Edge HTML cache -> Orchestrator -> zero-buffer streaming.
+async fn handle_dynamic_host(
+    state: &IngressState,
+    req: Request<Incoming>,
+    host: &str,
+    project_id: Option<String>,
+    resolved: ResolvedModule,
+) -> Response<IngressBody> {
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let query = req.uri().query().map(str::to_string);
+    let path_and_query = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str().to_string())
+        .unwrap_or_else(|| "/".to_string());
+
+    let request_cacheable =
+        resolved.tenant.pool == PoolClass::Project && state.edge_cache.is_request_cacheable(&method, req.headers());
+    let cache_key = if request_cacheable {
+        Some(EdgeHtmlCache::cache_key(host, &path, query.as_deref()))
+    } else {
+        None
+    };
+
+    // 1. Edge HTML cache lookup (HIT serves directly without invoking Orchestrator / V8)
+    if let Some(ref key) = cache_key {
+        let if_none_match = header_str(req.headers(), http::header::IF_NONE_MATCH);
+        if let Some(hit) = state.edge_cache.lookup(key, if_none_match.as_deref()) {
+            let status = if hit.not_modified {
+                StatusCode::NOT_MODIFIED
+            } else {
+                StatusCode::from_u16(hit.entry.status).unwrap_or(StatusCode::OK)
+            };
+            let mut builder = Response::builder().status(status);
+            let headers = builder.headers_mut().unwrap();
+            for (k, v) in &hit.entry.headers {
+                if !k.eq_ignore_ascii_case("content-length")
+                    && !k.eq_ignore_ascii_case("age")
+                    && !k.eq_ignore_ascii_case("x-mosetta-edge-cache")
+                {
+                    append_header(headers, k, v);
+                }
+            }
+            if let Some(ref etag) = hit.entry.etag {
+                insert_header(headers, "etag", etag);
+            }
+            insert_header(headers, "age", &hit.age_secs.to_string());
+            insert_header(headers, "x-mosetta-edge-cache", "HIT");
+            apply_security_headers(headers);
+
+            let body = if hit.not_modified || method == Method::HEAD {
+                IngressBody::empty()
+            } else {
+                insert_header(headers, "content-length", &hit.entry.body.len().to_string());
+                IngressBody::from_bytes(hit.entry.body)
+            };
+            return builder.body(body).unwrap();
+        }
+    }
+
+    // 2. Build serializable HttpRequest and invoke Orchestrator
+    let headers_vec = headers_to_pairs(req.headers());
+    let req_body = if method == Method::GET || method == Method::HEAD {
+        Vec::new()
+    } else {
+        match read_limited_body(req.into_body(), state.config.max_request_body_bytes).await {
+            Ok(b) => b,
+            Err(status) => return plain_response(status, "Payload Too Large", true),
+        }
+    };
+
+    let http_req = HttpRequest {
+        method: method.as_str().to_string(),
+        url: format!("https://{host}{path_and_query}"),
+        headers: headers_vec,
+        body: req_body,
+    };
+
+    let invocation = OrchestratedInvocation::new(resolved.tenant, resolved.module, http_req)
+        .with_grant_spec(resolved.grant_spec)
+        .with_limits(resolved.limits);
+
+    let orchestrated = match state.orchestrator.invoke(invocation).await {
+        Ok(r) => r,
+        Err(err) => {
+            let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            let mut resp = plain_response(status, &err.to_string(), true);
+            if let Some(retry) = err.retry_after_secs() {
+                insert_header(resp.headers_mut(), "retry-after", &retry.to_string());
+            }
+            return resp;
+        }
+    };
+
+    let status = StatusCode::from_u16(orchestrated.head.status).unwrap_or(StatusCode::OK);
+    let resp_headers = orchestrated.head.headers;
+
+    match orchestrated.body {
+        // Zero-buffer streaming response (SSE / ReadableStream)
+        ResponseBody::Stream(stream) => {
+            state.edge_cache.record_bypass();
+            let mut builder = Response::builder().status(status);
+            let headers = builder.headers_mut().unwrap();
+            for (k, v) in &resp_headers {
+                if !k.eq_ignore_ascii_case("transfer-encoding") {
+                    append_header(headers, k, v);
+                }
+            }
+            insert_header(headers, "x-mosetta-edge-cache", "BYPASS");
+            apply_security_headers(headers);
+            builder.body(IngressBody::from_engine_stream(stream)).unwrap()
+        }
+        ResponseBody::Bytes(bytes) => {
+            let cache_status = if let Some(key) = cache_key {
+                if let Some(ttl) =
+                    state
+                        .edge_cache
+                        .response_cache_ttl(status.as_u16(), &resp_headers, bytes.len())
+                {
+                    state.edge_cache.record_miss();
+                    state.edge_cache.store(
+                        key,
+                        project_id,
+                        host.to_string(),
+                        path,
+                        status.as_u16(),
+                        resp_headers.clone(),
+                        Bytes::from(bytes.clone()),
+                        ttl,
+                    );
+                    "MISS"
+                } else {
+                    state.edge_cache.record_bypass();
+                    "BYPASS"
+                }
+            } else {
+                state.edge_cache.record_bypass();
+                "BYPASS"
+            };
+
+            let mut builder = Response::builder().status(status);
+            let headers = builder.headers_mut().unwrap();
+            for (k, v) in &resp_headers {
+                if !k.eq_ignore_ascii_case("content-length")
+                    && !k.eq_ignore_ascii_case("transfer-encoding")
+                {
+                    append_header(headers, k, v);
+                }
+            }
+            insert_header(headers, "x-mosetta-edge-cache", cache_status);
+            apply_security_headers(headers);
+            if method == Method::HEAD {
+                builder.body(IngressBody::empty()).unwrap()
+            } else {
+                insert_header(headers, "content-length", &bytes.len().to_string());
+                builder.body(IngressBody::from_bytes(bytes)).unwrap()
+            }
+        }
+        ResponseBody::Empty => {
+            state.edge_cache.record_bypass();
+            let mut builder = Response::builder().status(status);
+            let headers = builder.headers_mut().unwrap();
+            for (k, v) in &resp_headers {
+                if !k.eq_ignore_ascii_case("transfer-encoding") {
+                    append_header(headers, k, v);
+                }
+            }
+            insert_header(headers, "x-mosetta-edge-cache", "BYPASS");
+            apply_security_headers(headers);
+            builder.body(IngressBody::empty()).unwrap()
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Internal loopback/private listener (health, tls_ask, cluster/events)
+// ---------------------------------------------------------------------------
+
+async fn handle_internal(
+    state: Arc<IngressState>,
+    req: Request<Incoming>,
+) -> Response<IngressBody> {
+    let path = req.uri().path();
+    match (req.method(), path) {
+        (&Method::GET, "/__mosetta_vps_health__") => {
+            let sql_metrics = state.sql.metrics_snapshot();
+            let orch_metrics = state.orchestrator.metrics();
+            let engine_stats = state.orchestrator.engine_stats();
+            let cache_stats = state.edge_cache.stats();
+
+            let payload = json!({
+                "ok": true,
+                "sql": {
+                    "open_dbs": sql_metrics.open_dbs,
+                    "total_writes": sql_metrics.total_writes,
+                    "total_groups": sql_metrics.total_groups,
+                    "max_group_size": sql_metrics.max_group_size,
+                    "total_reads": sql_metrics.total_reads,
+                },
+                "storage": {
+                    "root": state.storage.root().display().to_string(),
+                },
+                "orchestrator": orch_metrics,
+                "engine": engine_stats,
+                "edge_cache": cache_stats,
+                "cluster": {
+                    "node_id": state.cluster.node_id(),
+                    "configured": state.cluster.is_configured(),
+                    "peers": state.cluster.peers().len(),
+                },
+            });
+            let bytes = serde_json::to_vec(&payload).unwrap_or_default();
+            let mut resp = Response::builder()
+                .status(StatusCode::OK)
+                .body(IngressBody::from_bytes(bytes))
+                .unwrap();
+            insert_header(resp.headers_mut(), "content-type", "application/json");
+            insert_header(resp.headers_mut(), "cache-control", "no-store");
+            resp
+        }
+        (&Method::GET, "/__mosetta_vps_tls_ask__") => {
+            // Defense in depth: never approve forwarded external requests
+            if req.headers().contains_key("x-forwarded-for")
+                || req.headers().contains_key("x-real-ip")
+            {
+                return internal_text(StatusCode::FORBIDDEN, "Forbidden");
+            }
+            let domain = req
+                .uri()
+                .query()
+                .and_then(|q| {
+                    url::form_urlencoded::parse(q.as_bytes())
+                        .find(|(k, _)| k == "domain")
+                        .map(|(_, v)| v.into_owned())
+                })
+                .unwrap_or_default();
+            if domain.trim().is_empty() {
+                return internal_text(StatusCode::BAD_REQUEST, "Missing domain");
+            }
+            match state.registry.check_tls_ask(&domain).await {
+                Ok(true) => internal_text(StatusCode::OK, "OK"),
+                Ok(false) => internal_text(StatusCode::FORBIDDEN, "Forbidden"),
+                Err(_) => internal_text(StatusCode::SERVICE_UNAVAILABLE, "Registry unavailable"),
+            }
+        }
+        (&Method::POST, CLUSTER_EVENTS_PATH) => {
+            let headers = req.headers().clone();
+            let body = match read_limited_body(req.into_body(), 256 * 1024).await {
+                Ok(b) => b,
+                Err(status) => return internal_text(status, "Payload Too Large"),
+            };
+            match state
+                .cluster
+                .verify_incoming(&headers, &body, SystemTime::now())
+            {
+                Ok(event) => {
+                    state.apply_cluster_event(&event);
+                    let mut resp = Response::builder()
+                        .status(StatusCode::NO_CONTENT)
+                        .body(IngressBody::empty())
+                        .unwrap();
+                    insert_header(resp.headers_mut(), "cache-control", "no-store");
+                    resp
+                }
+                Err(ClusterAuthError::InvalidPayload(msg)) => {
+                    internal_text(StatusCode::BAD_REQUEST, &msg)
+                }
+                Err(_) => internal_text(StatusCode::FORBIDDEN, "Forbidden"),
+            }
+        }
+        _ => internal_text(StatusCode::NOT_FOUND, "Not Found"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn extract_host(req: &Request<Incoming>) -> String {
+    if let Some(hv) = req.headers().get(http::header::HOST)
+        && let Ok(s) = hv.to_str()
+        && !s.trim().is_empty()
+    {
+        return s.trim().to_string();
+    }
+    if let Some(auth) = req.uri().authority() {
+        return auth.as_str().to_string();
+    }
+    String::new()
+}
+
+fn extract_client_ip(headers: &HeaderMap, peer_addr: SocketAddr, trust_proxy: bool) -> String {
+    if trust_proxy {
+        if let Some(val) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        if let Some(val) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+            && let Some(first) = val.split(',').next().map(str::trim)
+            && !first.is_empty()
+        {
+            return first.to_string();
+        }
+    }
+    peer_addr.ip().to_string()
+}
+
+fn headers_to_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
+    let mut out = Vec::with_capacity(headers.len());
+    for (k, v) in headers {
+        if let Ok(val) = v.to_str() {
+            out.push((k.as_str().to_string(), val.to_string()));
+        }
+    }
+    out
+}
+
+fn header_str(headers: &HeaderMap, name: http::header::HeaderName) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+async fn read_limited_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u8>, StatusCode> {
+    let mut out = Vec::new();
+    while let Some(frame_res) = body.frame().await {
+        let frame = frame_res.map_err(|_| StatusCode::BAD_REQUEST)?;
+        if let Ok(data) = frame.into_data() {
+            if out.len().saturating_add(data.len()) > max_bytes {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            out.extend_from_slice(&data);
+        }
+    }
+    Ok(out)
+}
+
+fn plain_response(status: StatusCode, body: &str, with_security: bool) -> Response<IngressBody> {
+    let mut resp = Response::builder()
+        .status(status)
+        .body(IngressBody::from_bytes(body.as_bytes().to_vec()))
+        .unwrap();
+    insert_header(resp.headers_mut(), "content-type", "text/plain; charset=utf-8");
+    insert_header(
+        resp.headers_mut(),
+        "content-length",
+        &body.len().to_string(),
+    );
+    if with_security {
+        apply_security_headers(resp.headers_mut());
+    }
+    resp
+}
+
+fn internal_text(status: StatusCode, body: &str) -> Response<IngressBody> {
+    let mut resp = Response::builder()
+        .status(status)
+        .body(IngressBody::from_bytes(body.as_bytes().to_vec()))
+        .unwrap();
+    insert_header(resp.headers_mut(), "content-type", "text/plain; charset=utf-8");
+    insert_header(resp.headers_mut(), "cache-control", "no-store");
+    resp
+}
+
+fn insert_header(headers: &mut HeaderMap, name: &str, value: &str) {
+    if let (Ok(hn), Ok(hv)) = (
+        HeaderName::from_bytes(name.as_bytes()),
+        HeaderValue::from_str(value),
+    ) {
+        headers.insert(hn, hv);
+    }
+}
+
+fn append_header(headers: &mut HeaderMap, name: &str, value: &str) {
+    if let (Ok(hn), Ok(hv)) = (
+        HeaderName::from_bytes(name.as_bytes()),
+        HeaderValue::from_str(value),
+    ) {
+        headers.append(hn, hv);
+    }
+}

@@ -6,6 +6,8 @@ members = [
   "crates/mosetta-sql",
   "crates/mosetta-storage",
   "crates/mosetta-host-ops",
+  "crates/mosetta-orchestrator",
+  "crates/mosetta-ingress",
   "crates/mosetta-rt",
 ]
 
@@ -22,6 +24,8 @@ mosetta-engine-v8 = { path = "crates/mosetta-engine-v8", default-features = fals
 mosetta-sql = { path = "crates/mosetta-sql" }
 mosetta-storage = { path = "crates/mosetta-storage" }
 mosetta-host-ops = { path = "crates/mosetta-host-ops" }
+mosetta-orchestrator = { path = "crates/mosetta-orchestrator" }
+mosetta-ingress = { path = "crates/mosetta-ingress" }
 
 # Upstream denoland/rusty_v8 — strictly pinned version, isolated ONLY in mosetta-engine-v8
 v8 = "=158.1.0"
@@ -31,11 +35,19 @@ rusqlite = { version = "0.37", features = ["bundled", "backup", "functions", "co
 crc32c = "0.6"
 
 # Async & concurrency
-tokio = { version = "1.49.0", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "io-util", "net", "fs", "process"] }
+tokio = { version = "1.49.0", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "io-util", "net", "fs", "process", "signal"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 futures = "0.3"
 parking_lot = "0.12"
 dashmap = "6"
+
+# HTTP/1.1 + HTTP/2 (h2)
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "client", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "http1", "http2"] }
+hmac = "0.12"
 
 # Serialization & errors
 serde = { version = "1", features = ["derive"] }
