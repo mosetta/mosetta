@@ -178,12 +178,14 @@ export class SitePortabilityService {
       : SiteArchiveObjects.openLegacy(this.cfg, db, targetProjectId);
     const override = state
       ? await this.manifestOverride(db, { objects, state, project: targetProjectId, bytes: byName.get('content/manifest.json') })
-      : null;
+      : await this.assertUnmanagedManifestAllowed(db, objects, targetProjectId, byName.has('content/manifest.json'));
     const app = byName.get('db/app.sql');
     if (app && !this.cfg.sqld.restoreNamespace) throw new BackupIntegrityError('This host cannot restore an application database');
     const appAlreadyRestored = await this.sameTargetApp(targetProjectId, app);
+    const pending = this.collectObjects({ manifest, byName }, Boolean(override));
+    objects.assertImportFiles(pending.files);
     if (state) await new SiteArchiveMemory(this.cfg.internalDatabase).restore(targetProjectId, state, byName.get(SITE_MEMORY_PATH));
-    const counts = await this.restoreObjects({ manifest, byName }, objects, Boolean(override));
+    await objects.putFiles(pending.files, Boolean(state));
     if (app && !appAlreadyRestored) await this.cfg.sqld.restoreNamespace?.(`app-${targetProjectId}`, app);
     if (state) {
       await state.restore(db, { project: targetProjectId, media: objects.restoredMedia, source: objects.source, bootstrapManifest: override?.bootstrap });
@@ -194,7 +196,8 @@ export class SitePortabilityService {
     return {
       manifest,
       targetProjectId,
-      ...counts,
+      contentFilesRestored: pending.contentFilesRestored,
+      mediaFilesRestored: pending.mediaFilesRestored,
       appDatabaseRestored: Boolean(app),
       editorStateRestored: Boolean(state),
     };
@@ -207,6 +210,16 @@ export class SitePortabilityService {
       .bind(targetProjectId).first<{ namespace: string }>();
     if (!target) throw new BackupIntegrityError('Register the target project before importing its editor');
     return rebaseSiteArchive(state, byName, manifest.namespace, target.namespace);
+  }
+
+  private async assertUnmanagedManifestAllowed(
+    ...args: [db: ISqlDatabase, objects: SiteArchiveObjects, project: string, hasManifest: boolean]
+  ): Promise<null> {
+    const [db, objects, project, hasManifest] = args;
+    if (objects.hasManagedManifest && hasManifest && await new SqlContentManifest(db).readHead(project)) {
+      throw new BackupIntegrityError('Managed site manifest requires editor metadata');
+    }
+    return null;
   }
 
   private async manifestOverride(
@@ -239,10 +252,15 @@ export class SitePortabilityService {
     await content.markManifestSynced(project, head.revision, version);
   }
 
-  private async restoreObjects(
-    ...args: [archive: { manifest: ISiteArchiveManifest; byName: Map<string, Uint8Array> }, objects: SiteArchiveObjects, deferManifest: boolean]
-  ): Promise<{ contentFilesRestored: number; mediaFilesRestored: number }> {
-    const [{ manifest, byName }, objects, deferManifest] = args;
+  private collectObjects(
+    archive: { manifest: ISiteArchiveManifest; byName: Map<string, Uint8Array> },
+    deferManifest: boolean,
+  ): {
+    files: { path: string; bytes: Uint8Array; contentType?: string }[];
+    contentFilesRestored: number;
+    mediaFilesRestored: number;
+  } {
+    const { manifest, byName } = archive;
     const types = new Map(manifest.files.map(({ path, contentType }) => [path, contentType]));
     let contentFilesRestored = 0;
     let mediaFilesRestored = 0;
@@ -256,8 +274,7 @@ export class SitePortabilityService {
       if (content) contentFilesRestored++;
       else mediaFilesRestored++;
     }
-    await objects.putFiles(files);
-    return { contentFilesRestored, mediaFilesRestored };
+    return { files, contentFilesRestored, mediaFilesRestored };
   }
 
   private async sameTargetApp(target: string, app?: Uint8Array): Promise<boolean> {
