@@ -422,7 +422,7 @@ fn touch_lru(order: &mut VecDeque<String>, key: &str) {
     order.push_back(key.to_string());
 }
 
-fn compute_weak_etag(body: &[u8]) -> String {
+pub(crate) fn compute_weak_etag(body: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(body);
     let mut hex = String::with_capacity(16);

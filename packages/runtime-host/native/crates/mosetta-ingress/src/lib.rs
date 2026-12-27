@@ -10,6 +10,7 @@ pub mod acme;
 pub mod balancer;
 pub mod body;
 pub mod cluster;
+pub mod compression;
 pub mod config;
 pub mod control;
 pub mod edge_cache;
@@ -35,6 +36,11 @@ pub use body::IngressBody;
 pub use cluster::{
     CLUSTER_EVENTS_PATH, ClusterAuthError, ClusterBusConfig, ClusterEvent, ClusterEventBus,
     HEADER_CLUSTER_NODE, HEADER_CLUSTER_NONCE, HEADER_CLUSTER_SIG, HEADER_CLUSTER_TS,
+};
+pub use compression::{
+    CompressionConfig, CompressionStats, ContentEncoding, ResponseCompressor, encoded_etag,
+    is_compressible_content_type, merge_vary_accept_encoding, negotiate_encoding,
+    negotiate_encoding_str,
 };
 pub use config::{IngressConfig, normalize_host, parse_upstream_routes};
 pub use control::{

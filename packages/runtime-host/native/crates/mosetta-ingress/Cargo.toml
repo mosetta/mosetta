@@ -14,9 +14,11 @@ mosetta-sql = { workspace = true }
 mosetta-storage = { workspace = true }
 
 base64 = { workspace = true }
+brotli = { workspace = true }
 aes-gcm = { workspace = true }
 bytes = { workspace = true }
 dashmap = { workspace = true }
+flate2 = { workspace = true }
 futures = { workspace = true }
 hmac = { workspace = true }
 http = { workspace = true }
@@ -47,6 +49,7 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
+zstd = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
