@@ -14,6 +14,9 @@ v8 = ["mosetta-engine-v8/v8"]
 [dependencies]
 mosetta-host-api = { workspace = true }
 mosetta-engine-v8 = { workspace = true }
+mosetta-sql = { workspace = true }
+mosetta-storage = { workspace = true }
+mosetta-host-ops = { workspace = true }
 anyhow = { workspace = true }
 libc = { workspace = true }
 serde = { workspace = true }
@@ -22,3 +25,6 @@ tokio = { workspace = true }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

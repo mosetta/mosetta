@@ -3,6 +3,9 @@ resolver = "2"
 members = [
   "crates/mosetta-host-api",
   "crates/mosetta-engine-v8",
+  "crates/mosetta-sql",
+  "crates/mosetta-storage",
+  "crates/mosetta-host-ops",
   "crates/mosetta-rt",
 ]
 
@@ -16,12 +19,19 @@ publish = false
 [workspace.dependencies]
 mosetta-host-api = { path = "crates/mosetta-host-api" }
 mosetta-engine-v8 = { path = "crates/mosetta-engine-v8", default-features = false }
+mosetta-sql = { path = "crates/mosetta-sql" }
+mosetta-storage = { path = "crates/mosetta-storage" }
+mosetta-host-ops = { path = "crates/mosetta-host-ops" }
 
 # Upstream denoland/rusty_v8 — strictly pinned version, isolated ONLY in mosetta-engine-v8
 v8 = "=158.1.0"
 
+# Embedded SQLite (bundled C SQLite, zero libsql-server/openworkers dependencies)
+rusqlite = { version = "0.37", features = ["bundled", "backup", "functions", "column_decltype"] }
+crc32c = "0.6"
+
 # Async & concurrency
-tokio = { version = "1.49.0", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "io-util", "net", "fs"] }
+tokio = { version = "1.49.0", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "io-util", "net", "fs", "process"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 futures = "0.3"
 parking_lot = "0.12"
@@ -33,6 +43,11 @@ serde_json = "1"
 thiserror = "2"
 anyhow = "1"
 bytes = "1"
+
+# TLS & mTLS
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pemfile = "2"
 
 # Web APIs, Crypto, Compression, URL, HTTP
 url = "2.5"
@@ -51,6 +66,8 @@ regex = "1"
 rsa = { version = "0.9", features = ["sha2", "sha1"] }
 sha1 = "0.10"
 sha2 = "0.10"
+md-5 = "0.10"
+httpdate = "1"
 p256 = { version = "0.13", features = ["ecdsa", "jwk"] }
 p384 = { version = "0.13", features = ["ecdsa", "jwk"] }
 p521 = { version = "0.13", features = ["ecdsa", "jwk"] }
@@ -62,6 +79,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 libc = "0.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Testing helpers
+tempfile = "3"
+rcgen = "0.13"
 
 [profile.dev.package.num-bigint-dig]
 opt-level = 3
