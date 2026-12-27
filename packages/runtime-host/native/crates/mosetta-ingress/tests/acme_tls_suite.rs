@@ -1040,6 +1040,20 @@ async fn acme_local_ca_mode_and_auto_renewal_of_expiring_certificate() {
     assert_eq!(m.orders_succeeded, 2);
     assert_eq!(m.renewals_succeeded, 1);
 
+    // Verify internal health reports ACME metrics deterministically before the next
+    // handshake (which may spawn an async background renewal because local_ca_cert_ttl < renew_before)
+    let health = reqwest::get(format!(
+        "http://{}/__mosetta_vps_health__",
+        plain_running.internal_addr
+    ))
+    .await
+    .unwrap();
+    assert_eq!(health.status(), reqwest::StatusCode::OK);
+    let health_json: serde_json::Value =
+        serde_json::from_slice(&health.bytes().await.unwrap()).unwrap();
+    assert_eq!(health_json["acme"]["orders_succeeded"], 2);
+    assert_eq!(health_json["acme"]["renewals_succeeded"], 1);
+
     // Subsequent TLS request succeeds seamlessly with renewed cert
     let (st2, _, _) = tls_h2_get(
         tls_running.https_addr,
@@ -1050,18 +1064,6 @@ async fn acme_local_ca_mode_and_auto_renewal_of_expiring_certificate() {
     .await
     .unwrap();
     assert_eq!(st2, StatusCode::OK);
-
-    // Verify internal health reports ACME metrics
-    let health = reqwest::get(format!(
-        "http://{}/__mosetta_vps_health__",
-        plain_running.internal_addr
-    ))
-    .await
-    .unwrap();
-    assert_eq!(health.status(), reqwest::StatusCode::OK);
-    let health_json: serde_json::Value =
-        serde_json::from_slice(&health.bytes().await.unwrap()).unwrap();
-    assert_eq!(health_json["acme"]["renewals_succeeded"], 1);
 
     plain_running.shutdown().await;
     tls_running.shutdown().await;
