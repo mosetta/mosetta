@@ -19,6 +19,7 @@ mosetta-storage = { workspace = true }
 mosetta-host-ops = { workspace = true }
 mosetta-orchestrator = { workspace = true }
 mosetta-ingress = { workspace = true }
+mosetta-backup = { workspace = true }
 anyhow = { workspace = true }
 bytes = { workspace = true }
 http = { workspace = true }

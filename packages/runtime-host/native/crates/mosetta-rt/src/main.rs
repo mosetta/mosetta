@@ -1,6 +1,10 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use http_body_util::{BodyExt, Empty};
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use mosetta_backup::{
+    BackupConfig, BackupService, BackupSource, BackupStore, FsBackupStore, S3BackupConfig,
+    S3BackupStore,
+};
 use mosetta_engine_v8::{V8Engine, V8EngineConfig};
 use mosetta_host_api::{
     ExecutionLimits, HostOps, HttpRequest, InvocationGrant, InvocationRequest, JsEngine,
@@ -107,6 +111,10 @@ async fn main() -> Result<()> {
             let wall_ms = args.get(3).and_then(|s| s.parse::<u64>().ok()).unwrap_or(4000);
             run_lab_bridge(memory_mb, cpu_ms, wall_ms).await
         }
+        Some("backup") => run_backup_cli(&args[1..]).await,
+        Some("verify") => run_verify_cli(&args[1..]).await,
+        Some("restore") => run_restore_cli(&args[1..]).await,
+        Some("backup-prune") => run_backup_prune_cli(&args[1..]).await,
         _ => {
             println!(
                 "mosetta-rt {} — Mosetta unified runtime (v8={})",
@@ -120,6 +128,11 @@ async fn main() -> Result<()> {
             println!("  mosetta-rt bench-stage2 [--concurrency 16] [--orders 640] [--reads 2000] [--workers 4] [--repo-root <path>]");
             println!("  mosetta-rt bench-stage3 [--concurrency 16] [--ssr-concurrency 8] [--orders 640] [--reads 2000] [--workers 4] [--repo-root <path>]");
             println!("  mosetta-rt lab-bridge <memory_mb> <cpu_ms> <wall_ms>");
+            println!("  mosetta-rt backup --data-dir <dir> [--sql-dir <dir>] [--storage-dir <dir>] [--layout path|digest] [--node-id <id>]");
+            println!("  mosetta-rt verify --snapshot <id|latest>");
+            println!("  mosetta-rt restore --snapshot <id|latest> --data-dir <dir> [--sql-dir <dir>] [--storage-dir <dir>]");
+            println!("  mosetta-rt backup-prune --keep <N>");
+            println!("Env for backup commands: BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY, BACKUP_S3_REGION, BACKUP_S3_PREFIX, BACKUP_S3_FORCE_PATH_STYLE, BACKUP_ENCRYPTION_KEY, BACKUP_NODE_ID");
             Ok(())
         }
     }
@@ -1606,5 +1619,98 @@ async fn write_tagged_frame<W: AsyncWriteExt + Unpin>(
         w.write_all(payload).await?;
     }
     w.flush().await?;
+    Ok(())
+}
+
+fn build_backup_service_from_env(node_id_override: Option<String>) -> Result<BackupService> {
+    let mut cfg = BackupConfig::from_env()?;
+    if let Some(node_id) = node_id_override
+        && !node_id.trim().is_empty()
+    {
+        cfg.node_id = node_id;
+    }
+
+    let store: Arc<dyn BackupStore> =
+        if std::env::var("BACKUP_S3_ENDPOINT").ok().filter(|v| !v.trim().is_empty()).is_some() {
+            let s3_cfg = S3BackupConfig::from_env()?;
+            if cfg.prefix.is_empty() && !s3_cfg.prefix.is_empty() {
+                cfg.prefix = s3_cfg.prefix.clone();
+            }
+            Arc::new(S3BackupStore::new(s3_cfg)?)
+        } else if let Some(fs_dir) = std::env::var("BACKUP_FS_DIR")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+        {
+            Arc::new(FsBackupStore::open(fs_dir)?)
+        } else {
+            return Err(anyhow!(
+                "backup destination not configured: set BACKUP_S3_ENDPOINT/BACKUP_S3_BUCKET/BACKUP_S3_ACCESS_KEY_ID/BACKUP_S3_SECRET_ACCESS_KEY (or BACKUP_FS_DIR)"
+            ));
+        };
+
+    Ok(BackupService::new(store, cfg))
+}
+
+fn resolve_data_dirs(args: &[String]) -> Result<(PathBuf, PathBuf)> {
+    let data_dir = parse_flag_string(args, "--data-dir")
+        .or_else(|| std::env::var("BACKUP_DATA_DIR").ok().filter(|v| !v.trim().is_empty()))
+        .map(PathBuf::from);
+    let sql_dir = parse_flag_string(args, "--sql-dir")
+        .map(PathBuf::from)
+        .or_else(|| data_dir.as_ref().map(|d| d.join("sql")))
+        .ok_or_else(|| anyhow!("--data-dir or --sql-dir is required"))?;
+    let storage_dir = parse_flag_string(args, "--storage-dir")
+        .map(PathBuf::from)
+        .or_else(|| data_dir.as_ref().map(|d| d.join("storage")))
+        .ok_or_else(|| anyhow!("--data-dir or --storage-dir is required"))?;
+    Ok((sql_dir, storage_dir))
+}
+
+async fn run_backup_cli(args: &[String]) -> Result<()> {
+    let (sql_dir, storage_dir) = resolve_data_dirs(args)?;
+    let layout = match parse_flag_string(args, "--layout").as_deref() {
+        Some("digest") => StorageLayout::Digest,
+        _ => StorageLayout::Path,
+    };
+    let node_id = parse_flag_string(args, "--node-id");
+    let service = build_backup_service_from_env(node_id)?;
+    let source = BackupSource::offline(sql_dir, storage_dir, layout);
+    let report = service.backup(&source).await?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+async fn run_verify_cli(args: &[String]) -> Result<()> {
+    let snapshot = parse_flag_string(args, "--snapshot")
+        .or_else(|| args.first().filter(|a| !a.starts_with("--")).cloned())
+        .unwrap_or_else(|| "latest".to_string());
+    let service = build_backup_service_from_env(None)?;
+    let report = service.verify(&snapshot).await?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+async fn run_restore_cli(args: &[String]) -> Result<()> {
+    let snapshot = parse_flag_string(args, "--snapshot")
+        .or_else(|| args.first().filter(|a| !a.starts_with("--")).cloned())
+        .unwrap_or_else(|| "latest".to_string());
+    let (sql_dir, storage_dir) = resolve_data_dirs(args)?;
+    let service = build_backup_service_from_env(None)?;
+    let report = service.restore(&snapshot, &sql_dir, &storage_dir).await?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+async fn run_backup_prune_cli(args: &[String]) -> Result<()> {
+    let keep = parse_flag_usize(args, "--keep")
+        .or_else(|| {
+            std::env::var("BACKUP_KEEP_SNAPSHOTS")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+        })
+        .ok_or_else(|| anyhow!("--keep <N> (or BACKUP_KEEP_SNAPSHOTS) is required"))?;
+    let service = build_backup_service_from_env(None)?;
+    let report = service.prune(keep).await?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }

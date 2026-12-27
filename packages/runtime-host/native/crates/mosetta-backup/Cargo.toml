@@ -1,0 +1,32 @@
+[package]
+name = "mosetta-backup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Native disaster-recovery backup engine for mosetta-rt: online SQLite snapshots, incremental WAL segments, content-addressed streaming S3 sync, and AES-256-GCM encryption (zero V8 dependencies)."
+
+[dependencies]
+mosetta-sql = { workspace = true }
+mosetta-storage = { workspace = true }
+rusqlite = { workspace = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+flate2 = { workspace = true }
+futures = { workspace = true }
+parking_lot = { workspace = true }
+percent-encoding = { workspace = true }
+reqwest = { workspace = true }
+ring = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

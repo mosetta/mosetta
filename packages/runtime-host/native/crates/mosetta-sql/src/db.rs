@@ -462,6 +462,27 @@ impl NamespaceDb {
         }
     }
 
+    /// Return buffered WAL batches strictly after `from_lsn` (including when `from_lsn == 0`
+    /// and history starts at `lsn == 1`) for incremental WAL backups.
+    pub fn wal_batches_after(&self, from_lsn: u64) -> Option<(u64, Vec<WalFrameBatch>)> {
+        let state = self.repl_state.read();
+        if from_lsn >= state.lsn {
+            return Some((state.generation, Vec::new()));
+        }
+        let first = state.history.front()?;
+        if from_lsn + 1 >= first.lsn {
+            let batches = state
+                .history
+                .iter()
+                .filter(|b| b.lsn > from_lsn)
+                .cloned()
+                .collect();
+            Some((state.generation, batches))
+        } else {
+            None
+        }
+    }
+
     /// Wait until this DB's applied/committed LSN reaches at least `target_lsn`.
     pub async fn wait_for_lsn(&self, target_lsn: u64, timeout: Duration) -> Result<u64, SqlError> {
         if self.current_lsn() >= target_lsn {
