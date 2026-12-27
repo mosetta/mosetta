@@ -367,10 +367,13 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     const rtBin = resolveRtBinary();
     expect(rtBin, 'mosetta-rt binary must be built').toBeTruthy();
 
-    // 1. Build real production bundles (`platform.mjs`, `api.mjs`, `auth.mjs`, `manifest.json`)
+    // 1. Build real production bundles (`platform.mjs`, `api.mjs`, `auth.mjs`, `bundles-manifest.json`, `manifest.json`)
     const bundlesDir = path.join(workDir, 'bundles');
     const built = await PlatformBundleBuilder.buildProductionBundles(bundlesDir);
-    expect(built.files).toEqual(['manifest.json', 'platform.mjs', 'api.mjs', 'auth.mjs']);
+    expect(built.files).toEqual(['bundles-manifest.json', 'manifest.json', 'platform.mjs', 'api.mjs', 'auth.mjs']);
+    expect(built.manifest.files['platform.mjs']?.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(built.manifest.files['api.mjs']?.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(built.manifest.files['auth.mjs']?.sha256).toMatch(/^[a-f0-9]{64}$/);
 
     // 2. Start mock Pocket ID HTTP upstream (`idp.mosetta.link` -> `http://127.0.0.1:<port>`)
     mockIdpServer = http.createServer((req, res) => {

@@ -20,6 +20,9 @@ pub enum EngineError {
     #[error("Outbound subrequest limit exceeded ({limit})")]
     SubrequestLimitExceeded { limit: u32 },
 
+    #[error("Response body size limit exceeded ({actual_bytes} bytes > {limit_bytes} bytes)")]
+    ResponseSizeLimitExceeded { limit_bytes: usize, actual_bytes: usize },
+
     #[error("Outbound request blocked by SSRF policy ({host}): {reason}")]
     SsrfBlocked { host: String, reason: String },
 
@@ -54,6 +57,7 @@ impl EngineError {
             | Self::MemoryLimitExceeded { .. }
             | Self::WallTimeoutExceeded { .. }
             | Self::SubrequestLimitExceeded { .. } => 546,
+            Self::ResponseSizeLimitExceeded { .. } => 502,
             Self::SsrfBlocked { .. } | Self::CapabilityRevoked { .. } => 403,
             Self::Cancelled => 499,
             Self::EngineUnavailable(_) => 503,

@@ -784,6 +784,56 @@
   // cooperative per-invocation multiplexing, cancellation, and ctx.waitUntil)
   // ---------------------------------------------------------------------------
   const _activeInvocations = new Map();
+  let _nextStreamWriteId = 1;
+  const _pendingStreamWrites = new Map();
+
+  globalThis.__mosettaResolveStreamWrite = function (writeId, ok) {
+    const entry = _pendingStreamWrites.get(writeId);
+    if (!entry) return;
+    _pendingStreamWrites.delete(writeId);
+    if (entry.invState) {
+      entry.invState.pendingStreamWrites.delete(writeId);
+    }
+    const prev = __nativeGetAsyncCtx();
+    __nativeSetAsyncCtx(entry.ctx);
+    try {
+      entry.resolve(Boolean(ok));
+    } finally {
+      __nativeSetAsyncCtx(prev);
+    }
+  };
+
+  function writeStreamChunk(invId, invState, chunk) {
+    const writeId = _nextStreamWriteId++;
+    const deferred = Promise.withResolvers();
+    const cur = __nativeGetAsyncCtx();
+    _pendingStreamWrites.set(writeId, {
+      resolve: deferred.resolve,
+      ctx: cur instanceof Map ? new Map(cur) : undefined,
+      invState,
+    });
+    invState.pendingStreamWrites.add(writeId);
+    __nativeStreamChunk(invId, chunk, writeId);
+    return deferred.promise;
+  }
+
+  function settlePendingStreamWrites(invState, ok) {
+    if (!invState.pendingStreamWrites || invState.pendingStreamWrites.size === 0) return;
+    const writeIds = Array.from(invState.pendingStreamWrites);
+    invState.pendingStreamWrites.clear();
+    for (const writeId of writeIds) {
+      const entry = _pendingStreamWrites.get(writeId);
+      if (!entry) continue;
+      _pendingStreamWrites.delete(writeId);
+      const prev = __nativeGetAsyncCtx();
+      __nativeSetAsyncCtx(entry.ctx);
+      try {
+        entry.resolve(Boolean(ok));
+      } finally {
+        __nativeSetAsyncCtx(prev);
+      }
+    }
+  }
 
   globalThis.__mosettaCancelActive = function (invId, reason) {
     const state = _activeInvocations.get(invId);
@@ -791,6 +841,7 @@
     if (state.reqAbort) {
       state.reqAbort.abort(new DOMException(reason || 'Cancelled', 'AbortError'));
     }
+    settlePendingStreamWrites(state, false);
     if (state.streamReader) {
       const r = state.streamReader;
       state.streamReader = null;
@@ -803,7 +854,7 @@
     const bindingNames = JSON.parse(bindingNamesJson);
     const waitUntilPromises = [];
     const reqAbort = new AbortController();
-    const invState = { reqAbort, streamReader: null };
+    const invState = { reqAbort, streamReader: null, pendingStreamWrites: new Set() };
     _activeInvocations.set(invId, invState);
     const prevAsyncCtx = __nativeGetAsyncCtx();
     const dispatchAsyncCtx = prevAsyncCtx instanceof Map ? new Map(prevAsyncCtx) : new Map();
@@ -940,7 +991,14 @@
               throw new TypeError('Response ReadableStream chunk must be Uint8Array');
             }
             if (chunk.byteLength > 0) {
-              __nativeStreamChunk(invId, chunk);
+              const ok = await writeStreamChunk(invId, invState, chunk);
+              if (!ok) {
+                if (invState.streamReader === reader) {
+                  invState.streamReader = null;
+                }
+                reader.cancel('Stream closed').catch(() => {});
+                break;
+              }
             }
           }
           __nativeStreamEnd(invId);
@@ -948,11 +1006,12 @@
           __nativeStreamError(invId, String(streamErr?.stack || streamErr));
         } finally {
           invState.streamReader = null;
+          settlePendingStreamWrites(invState, false);
           try { reader.releaseLock(); } catch {}
         }
       } else if (hasStaticBytes) {
         __nativeStreamHead(invId, headJson, false);
-        __nativeStreamChunk(invId, response._bodyBytes);
+        __nativeStreamChunk(invId, response._bodyBytes, 0);
         __nativeStreamEnd(invId);
       } else {
         __nativeStreamHead(invId, headJson, false);
@@ -968,6 +1027,7 @@
       const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       __nativeInvocationDone(invId, false, msg);
     } finally {
+      settlePendingStreamWrites(invState, false);
       __nativeSetAsyncCtx(prevAsyncCtx);
       _activeInvocations.delete(invId);
     }

@@ -327,6 +327,7 @@ async fn full_e2e_backup_verify_restore_wal_delta_tamper_and_prune_over_sigv4_s3
             .with_wal_capture(true),
     )
     .unwrap();
+    sql.set_incremental_backup_enabled(true);
 
     sql.query_prepared(
         "registry",
@@ -1121,4 +1122,247 @@ async fn secret_redaction_key_parsing_and_vhost_addressing() {
     )]));
     let collected: Vec<Bytes> = s.map(|r| r.unwrap()).collect().await;
     assert_eq!(collected.len(), 1);
+}
+
+#[tokio::test]
+async fn encrypted_immutable_blobs_survive_delete_readd_and_prune() {
+    let tmp = TempDir::new().unwrap();
+    let src_sql_dir = tmp.path().join("sql");
+    let src_storage_dir = tmp.path().join("storage");
+    let backup_dir = tmp.path().join("fs-backup-bucket");
+
+    let sql = SqlEngine::open_primary(SqlEngineConfig::new(&src_sql_dir)).unwrap();
+    sql.query_prepared(
+        "registry",
+        PreparedSql::new(
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT NOT NULL);
+             INSERT INTO items VALUES (1, 'v1');",
+            vec![],
+        ),
+        QueryPriority::High,
+    )
+    .await
+    .unwrap();
+
+    let storage = ObjectStore::open(
+        ObjectStoreConfig::new(&src_storage_dir).with_layout(StorageLayout::Path),
+    )
+    .unwrap();
+
+    let payload = b"same-content-across-delete";
+    let fs_store: Arc<dyn BackupStore> = Arc::new(FsBackupStore::open(&backup_dir).unwrap());
+    let enc_key = EncryptionKey::generate_random().unwrap();
+    let service = BackupService::new(
+        fs_store.clone(),
+        BackupConfig::new("node-immutable")
+            .with_prefix("vps-stage")
+            .with_encryption_key(enc_key),
+    );
+    let source = BackupSource::live(sql.clone(), storage.clone());
+
+    // Snapshot A: `assets/hello.txt` exists
+    storage
+        .put_bytes(
+            "media",
+            "assets/hello.txt",
+            payload,
+            PutOptions {
+                content_type: Some("text/plain".into()),
+                ..PutOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+    let snap_a = service.backup(&source).await.unwrap();
+    assert_eq!(snap_a.objects_uploaded, 1);
+    assert_eq!(snap_a.objects_skipped, 0);
+
+    let manifest_a = service.load_manifest(&snap_a.snapshot_id).await.unwrap();
+    let entry_a = manifest_a
+        .objects
+        .iter()
+        .find(|o| o.bucket == "media" && o.key == "assets/hello.txt")
+        .expect("snapshot A must include assets/hello.txt")
+        .clone();
+    assert!(entry_a.blob_key.starts_with("vps-stage/blobs/"));
+    assert!(entry_a.blob_key.ends_with(".enc"));
+    let raw_blob_a_before = fs_store
+        .get_bytes(&entry_a.blob_key)
+        .await
+        .unwrap()
+        .expect("blob A must exist in backup store");
+
+    // Snapshot B: `assets/hello.txt` is deleted
+    storage.delete("media", "assets/hello.txt").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let snap_b = service.backup(&source).await.unwrap();
+    assert_eq!(snap_b.objects_total, 0);
+    service
+        .verify(&snap_a.snapshot_id)
+        .await
+        .expect("verify(A) must pass after snapshot B deletes the file");
+
+    // Snapshot C: `assets/hello.txt` is re-added with the EXACT SAME plaintext bytes
+    storage
+        .put_bytes(
+            "media",
+            "assets/hello.txt",
+            payload,
+            PutOptions {
+                content_type: Some("text/plain".into()),
+                ..PutOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let snap_c = service.backup(&source).await.unwrap();
+    assert_eq!(snap_c.objects_total, 1);
+    assert_eq!(snap_c.objects_uploaded, 1);
+
+    let manifest_c = service.load_manifest(&snap_c.snapshot_id).await.unwrap();
+    let entry_c = manifest_c
+        .objects
+        .iter()
+        .find(|o| o.bucket == "media" && o.key == "assets/hello.txt")
+        .expect("snapshot C must include assets/hello.txt")
+        .clone();
+
+    // Immutable key invariant: C MUST NOT overwrite A's blob key!
+    assert_eq!(entry_a.plaintext_sha256, entry_c.plaintext_sha256);
+    assert_ne!(
+        entry_a.blob_key, entry_c.blob_key,
+        "re-uploaded encrypted blob must use a distinct immutable object key"
+    );
+    assert_ne!(
+        entry_a.stored_sha256, entry_c.stored_sha256,
+        "fresh random nonce must produce distinct ciphertext digest"
+    );
+    let raw_blob_a_after = fs_store
+        .get_bytes(&entry_a.blob_key)
+        .await
+        .unwrap()
+        .expect("blob A must still exist after snapshot C");
+    assert_eq!(
+        raw_blob_a_before, raw_blob_a_after,
+        "blob A bytes must remain strictly unmodified after snapshot C"
+    );
+
+    // Helper to restore a snapshot and assert `assets/hello.txt` matches `payload`
+    let assert_restore_hello = |label: &str, snapshot_id: String| {
+        let svc = &service;
+        let base = tmp.path().join(label);
+        async move {
+            let r_sql = base.join("sql");
+            let r_st = base.join("storage");
+            let rep = svc.restore(&snapshot_id, &r_sql, &r_st).await.unwrap();
+            assert_eq!(rep.objects_restored, 1);
+            let restored_store = ObjectStore::open(
+                ObjectStoreConfig::new(&r_st).with_layout(StorageLayout::Path),
+            )
+            .unwrap();
+            let restored_bytes = restored_store
+                .get_stream("media", "assets/hello.txt", ReadOptions::default())
+                .await
+                .unwrap()
+                .collect_bytes()
+                .await
+                .unwrap();
+            assert_eq!(restored_bytes, payload);
+        }
+    };
+
+    // Both A and C must verify & restore cleanly right after C!
+    service
+        .verify(&snap_a.snapshot_id)
+        .await
+        .expect("verify(A) must pass after snapshot C");
+    service
+        .verify(&snap_c.snapshot_id)
+        .await
+        .expect("verify(C) must pass");
+    assert_restore_hello("restore-a-before-prune-b", snap_a.snapshot_id.clone()).await;
+    assert_restore_hello("restore-c-before-prune-b", snap_c.snapshot_id.clone()).await;
+
+    // Prune snapshot B while keeping A and C: both A and C must stay 100% valid & restorable!
+    let prune_b = service.prune_snapshot(&snap_b.snapshot_id).await.unwrap();
+    assert_eq!(prune_b.snapshots_deleted, 1);
+    assert_eq!(prune_b.snapshots_kept, 2);
+    assert_eq!(prune_b.orphan_blobs_deleted, 0);
+    assert_eq!(
+        service.list_snapshots().await.unwrap(),
+        vec![snap_a.snapshot_id.clone(), snap_c.snapshot_id.clone()]
+    );
+
+    service
+        .verify(&snap_a.snapshot_id)
+        .await
+        .expect("verify(A) must pass after pruning B");
+    service
+        .verify(&snap_c.snapshot_id)
+        .await
+        .expect("verify(C) must pass after pruning B");
+    assert_restore_hello("restore-a-after-prune-b", snap_a.snapshot_id.clone()).await;
+    assert_restore_hello("restore-c-after-prune-b", snap_c.snapshot_id.clone()).await;
+
+    // Prune(1): keep only C, delete A -> A's orphaned immutable blob MUST be GC'd while C stays valid!
+    let prune_keep_c = service.prune(1).await.unwrap();
+    assert_eq!(prune_keep_c.snapshots_kept, 1);
+    assert_eq!(prune_keep_c.snapshots_deleted, 1);
+    assert_eq!(
+        prune_keep_c.orphan_blobs_deleted, 1,
+        "A's orphaned immutable blob must be garbage-collected once A is pruned"
+    );
+    assert!(
+        fs_store.head(&entry_a.blob_key).await.unwrap().is_none(),
+        "A's orphaned blob key must be deleted from the backup store"
+    );
+    assert!(
+        fs_store.head(&entry_c.blob_key).await.unwrap().is_some(),
+        "C's live blob key must remain in the backup store"
+    );
+    service
+        .verify(&snap_c.snapshot_id)
+        .await
+        .expect("verify(C) must pass after prune(1)");
+    assert_restore_hello("restore-c-after-prune-1", snap_c.snapshot_id.clone()).await;
+
+    // Consecutive backup D must deduplicate C's immutable blob key without re-uploading
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let snap_d = service.backup(&source).await.unwrap();
+    assert_eq!(snap_d.objects_uploaded, 0);
+    assert_eq!(snap_d.objects_skipped, 1);
+    let manifest_d = service.load_manifest(&snap_d.snapshot_id).await.unwrap();
+    let entry_d = manifest_d
+        .objects
+        .iter()
+        .find(|o| o.bucket == "media" && o.key == "assets/hello.txt")
+        .unwrap();
+    assert_eq!(entry_d.blob_key, entry_c.blob_key);
+    assert_eq!(entry_d.stored_sha256, entry_c.stored_sha256);
+    service
+        .verify(&snap_d.snapshot_id)
+        .await
+        .expect("verify(D) must pass");
+
+    // If a known blob is missing remotely, dedup `head()` check must detect it and upload a fresh immutable blob
+    fs_store.delete(&entry_c.blob_key).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let snap_e = service.backup(&source).await.unwrap();
+    assert_eq!(snap_e.objects_uploaded, 1);
+    assert_eq!(snap_e.objects_skipped, 0);
+    let manifest_e = service.load_manifest(&snap_e.snapshot_id).await.unwrap();
+    let entry_e = manifest_e
+        .objects
+        .iter()
+        .find(|o| o.bucket == "media" && o.key == "assets/hello.txt")
+        .unwrap();
+    assert_ne!(entry_e.blob_key, entry_c.blob_key);
+    service
+        .verify(&snap_e.snapshot_id)
+        .await
+        .expect("verify(E) must pass after healing missing remote blob");
+    assert_restore_hello("restore-e-after-heal", snap_e.snapshot_id.clone()).await;
+
+    sql.shutdown();
 }

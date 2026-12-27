@@ -373,6 +373,11 @@ enum AsyncEvent {
         op_id: u64,
         result: Result<HostOpResponse, EngineError>,
     },
+    StreamWriteDone {
+        inv_id: u64,
+        write_id: u64,
+        ok: bool,
+    },
     RequestCancelled(u64),
     StreamCancelled(u64),
 }
@@ -400,11 +405,16 @@ struct LiveInvocation {
     buffered_bytes: Vec<u8>,
     is_streaming: bool,
     timers: HashMap<u64, AbortHandle>,
+    stream_writes: HashMap<u64, AbortHandle>,
     watchers: Vec<AbortHandle>,
     done: Option<(bool, String)>,
 }
 
 impl LiveInvocation {
+    fn is_foreground(&self) -> bool {
+        self.reply_opt.is_some() || self.stream_tx_opt.is_some()
+    }
+
     fn remaining_cpu_ms(&self) -> u64 {
         let budget_us = self.limits.request_cpu_ms.saturating_mul(1_000);
         let rem_us = budget_us.saturating_sub(self.cpu_used_us);
@@ -422,6 +432,9 @@ impl LiveInvocation {
 
     fn cleanup_handles(&mut self) {
         for (_, h) in self.timers.drain() {
+            h.abort();
+        }
+        for (_, h) in self.stream_writes.drain() {
             h.abort();
         }
         for w in self.watchers.drain(..) {
@@ -754,7 +767,9 @@ fn worker_thread_main(
 fn async_event_priority(evt: &AsyncEvent, active: &HashMap<u64, LiveInvocation>) -> Priority {
     match evt {
         AsyncEvent::RequestCancelled(_) | AsyncEvent::StreamCancelled(_) => Priority::Critical,
-        AsyncEvent::FireTimer { inv_id, .. } | AsyncEvent::HostOpDone { inv_id, .. } => active
+        AsyncEvent::FireTimer { inv_id, .. }
+        | AsyncEvent::HostOpDone { inv_id, .. }
+        | AsyncEvent::StreamWriteDone { inv_id, .. } => active
             .get(inv_id)
             .map(|inv| inv.priority)
             .unwrap_or(Priority::Normal),
@@ -770,7 +785,12 @@ fn can_accept_now(
     if active.is_empty() {
         return true;
     }
-    if active.len() >= max_concurrent {
+    // Count only foreground invocations (still producing HTTP response head/body) against
+    // `max_concurrent` so background `ctx.waitUntil` tasks cannot stall incoming HTTP requests
+    // or nested `sys:*` calls, while keeping a hard cap on total active tasks for memory safety.
+    let foreground = active.values().filter(|inv| inv.is_foreground()).count();
+    let max_total = max_concurrent.saturating_mul(8).max(128);
+    if foreground >= max_concurrent || active.len() >= max_total {
         return false;
     }
     let Some(m) = managed.as_ref() else {
@@ -976,6 +996,7 @@ fn start_invocation(
         buffered_bytes: Vec::new(),
         is_streaming: false,
         timers: HashMap::new(),
+        stream_writes: HashMap::new(),
         watchers,
         done: None,
     };
@@ -1106,6 +1127,10 @@ fn handle_async_event(
                 return;
             }
             inv.stream_cancel_notified = true;
+            for (_, h) in inv.stream_writes.drain() {
+                h.abort();
+            }
+            inv.stream_tx_opt = None;
             inv.grant.revoke("response stream cancelled");
 
             let wd = watchdog.arm(
@@ -1264,6 +1289,58 @@ fn handle_async_event(
                         global.into(),
                         &[id_v8.into(), ok_v8.into(), json_v8.into(), bytes_v8.into()],
                     );
+                    scope.perform_microtask_checkpoint();
+                }
+            }
+            inv.ctx_state.current_inv.set(None);
+            let used_us = wd.disarm();
+            inv.cpu_used_us = inv.cpu_used_us.saturating_add(used_us);
+            check_after_slice(
+                inv_id,
+                managed,
+                active,
+                in_flight,
+                active_project,
+                metrics,
+                platform,
+                cmd_rx,
+                evt_tx,
+            );
+        }
+        AsyncEvent::StreamWriteDone {
+            inv_id,
+            write_id,
+            ok,
+        } => {
+            let Some(m) = managed.as_mut() else {
+                return;
+            };
+            let Some(inv) = active.get_mut(&inv_id) else {
+                return;
+            };
+            inv.stream_writes.remove(&write_id);
+            let wd = watchdog.arm(
+                m.isolate.thread_safe_handle(),
+                m.limit_state.clone(),
+                inv.remaining_cpu_ms(),
+                inv.remaining_wall_ms().max(1),
+                TerminationReason::RequestCpuLimit,
+                inv.cancel.clone(),
+            );
+            inv.ctx_state.current_inv.set(Some(inv_id));
+            {
+                v8::scope!(let handle_scope, &mut m.isolate);
+                let ctx = v8::Local::new(handle_scope, &inv.context_global);
+                let scope = &mut v8::ContextScope::new(handle_scope, ctx);
+                let global = ctx.global(scope);
+                let key = v8::String::new(scope, "__mosettaResolveStreamWrite").unwrap();
+                if let Some(func) = global
+                    .get(scope, key.into())
+                    .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
+                {
+                    let id_v8 = v8::Number::new(scope, write_id as f64);
+                    let ok_v8 = v8::Boolean::new(scope, ok);
+                    let _ = func.call(scope, global.into(), &[id_v8.into(), ok_v8.into()]);
                     scope.perform_microtask_checkpoint();
                 }
             }
@@ -1449,20 +1526,108 @@ fn drain_loop_commands(
                     }
                 }
             }
-            LoopCommand::StreamChunk { inv_id, bytes } => {
+            LoopCommand::StreamChunk {
+                inv_id,
+                write_id,
+                bytes,
+            } => {
+                let mut overflow_err: Option<EngineError> = None;
                 if let Some(inv) = active.get_mut(&inv_id) {
                     if inv.is_streaming {
-                        if let Some(tx) = &inv.stream_tx_opt
-                            && tx.try_send(Ok(bytes)).is_err()
-                            && tx.is_closed()
-                        {
-                            inv.stream_cancel.cancel();
+                        if let Some(tx) = &inv.stream_tx_opt {
+                            match tx.try_send(Ok(bytes)) {
+                                Ok(()) => {
+                                    if write_id != 0 {
+                                        let _ = evt_tx.send(AsyncEvent::StreamWriteDone {
+                                            inv_id,
+                                            write_id,
+                                            ok: true,
+                                        });
+                                    }
+                                }
+                                Err(mpsc::error::TrySendError::Closed(_)) => {
+                                    inv.stream_cancel.cancel();
+                                    inv.stream_tx_opt = None;
+                                    if write_id != 0 {
+                                        let _ = evt_tx.send(AsyncEvent::StreamWriteDone {
+                                            inv_id,
+                                            write_id,
+                                            ok: false,
+                                        });
+                                    }
+                                }
+                                Err(mpsc::error::TrySendError::Full(item)) => {
+                                    // Honest async backpressure: reserve channel capacity on the
+                                    // LocalSet without blocking the V8 thread or dropping chunks.
+                                    let tx_owned = tx.clone();
+                                    let evt_tx_bg = evt_tx.clone();
+                                    let stream_cancel = inv.stream_cancel.clone();
+                                    let handle = tokio::task::spawn_local(async move {
+                                        match tx_owned.reserve_owned().await {
+                                            Ok(permit) => {
+                                                permit.send(item);
+                                                if write_id != 0 {
+                                                    let _ = evt_tx_bg.send(
+                                                        AsyncEvent::StreamWriteDone {
+                                                            inv_id,
+                                                            write_id,
+                                                            ok: true,
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                            Err(_) => {
+                                                stream_cancel.cancel();
+                                                if write_id != 0 {
+                                                    let _ = evt_tx_bg.send(
+                                                        AsyncEvent::StreamWriteDone {
+                                                            inv_id,
+                                                            write_id,
+                                                            ok: false,
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    });
+                                    if write_id != 0 {
+                                        if let Some(prev) = inv
+                                            .stream_writes
+                                            .insert(write_id, handle.abort_handle())
+                                        {
+                                            prev.abort();
+                                        }
+                                    } else {
+                                        inv.watchers.push(handle.abort_handle());
+                                    }
+                                }
+                            }
+                        } else if write_id != 0 {
+                            let _ = evt_tx.send(AsyncEvent::StreamWriteDone {
+                                inv_id,
+                                write_id,
+                                ok: false,
+                            });
                         }
-                    } else if inv.buffered_bytes.len().saturating_add(bytes.len())
-                        <= inv.limits.max_response_bytes
-                    {
-                        inv.buffered_bytes.extend_from_slice(&bytes);
+                    } else {
+                        let actual_bytes = inv.buffered_bytes.len().saturating_add(bytes.len());
+                        if actual_bytes > inv.limits.max_response_bytes {
+                            inv.buffered_bytes.clear();
+                            inv.buffered_head = None;
+                            overflow_err = Some(EngineError::ResponseSizeLimitExceeded {
+                                limit_bytes: inv.limits.max_response_bytes,
+                                actual_bytes,
+                            });
+                        } else {
+                            inv.buffered_bytes.extend_from_slice(&bytes);
+                        }
                     }
+                }
+                if let Some(err) = overflow_err
+                    && let Some(inv) = active.remove(&inv_id)
+                {
+                    inv.finish_with_error(err);
+                    in_flight.fetch_sub(1, Ordering::AcqRel);
                 }
             }
             LoopCommand::StreamEnd { inv_id } => {

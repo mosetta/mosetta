@@ -1,4 +1,4 @@
-use crate::db::{DbRole, NamespaceDb, SharedSqlMetrics};
+use crate::db::{DbRole, NamespaceDb, SharedSqlMetrics, WalHistoryBudget};
 use crate::error::SqlError;
 use crate::hrana::{
     HranaBatch, HranaBatchResult, HranaPipelineRequest, HranaPipelineResponse,
@@ -6,12 +6,12 @@ use crate::hrana::{
 };
 use crate::types::{
     NamespaceKind, PreparedSql, QueryPriority, QueryResult, ReadConsistency, SqlEngineConfig,
-    SqlMetricsSnapshot, normalize_namespace,
+    SqlMetricsSnapshot, normalize_namespace, validate_namespace,
 };
 use mosetta_host_api::{Priority, SqlMigration, SqlStatement};
 use parking_lot::Mutex;
 use serde_json::Value as JsonValue;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,34 +28,93 @@ pub struct SqlEngine {
     default_role: DbRole,
     dbs: Mutex<HashMap<String, Arc<NamespaceDb>>>,
     metrics: Arc<SharedSqlMetrics>,
+    wal_budget: Arc<WalHistoryBudget>,
     total_evictions: AtomicU64,
 }
 
 impl SqlEngine {
     pub fn open_primary(config: SqlEngineConfig) -> Result<Arc<Self>, SqlError> {
         std::fs::create_dir_all(&config.data_dir)?;
-        Ok(Arc::new(Self {
+        let wal_budget = WalHistoryBudget::new(config.wal_history_max_bytes);
+        let engine = Arc::new(Self {
             config,
             default_role: DbRole::Primary,
             dbs: Mutex::new(HashMap::new()),
             metrics: Arc::new(SharedSqlMetrics::default()),
+            wal_budget: wal_budget.clone(),
             total_evictions: AtomicU64::new(0),
-        }))
+        });
+        let weak = Arc::downgrade(&engine);
+        wal_budget.set_evict_hook(Arc::new(move |excess_bytes| {
+            if let Some(eng) = weak.upgrade() {
+                eng.evict_wal_history_bytes(excess_bytes);
+            }
+        }));
+        Ok(engine)
     }
 
     pub fn open_replica(config: SqlEngineConfig) -> Result<Arc<Self>, SqlError> {
         std::fs::create_dir_all(&config.data_dir)?;
-        Ok(Arc::new(Self {
+        let wal_budget = WalHistoryBudget::new(config.wal_history_max_bytes);
+        let engine = Arc::new(Self {
             config,
             default_role: DbRole::Replica,
             dbs: Mutex::new(HashMap::new()),
             metrics: Arc::new(SharedSqlMetrics::default()),
+            wal_budget: wal_budget.clone(),
             total_evictions: AtomicU64::new(0),
-        }))
+        });
+        let weak = Arc::downgrade(&engine);
+        wal_budget.set_evict_hook(Arc::new(move |excess_bytes| {
+            if let Some(eng) = weak.upgrade() {
+                eng.evict_wal_history_bytes(excess_bytes);
+            }
+        }));
+        Ok(engine)
     }
 
     pub fn config(&self) -> &SqlEngineConfig {
         &self.config
+    }
+
+    /// Total bytes currently held across all open databases' in-memory WAL histories.
+    pub fn wal_history_bytes(&self) -> usize {
+        self.wal_budget.used_bytes()
+    }
+
+    /// Enable or disable engine-wide WAL history retention for incremental WAL backups.
+    pub fn set_incremental_backup_enabled(&self, enabled: bool) {
+        self.wal_budget.set_incremental_backup_enabled(enabled);
+        if !enabled {
+            let dbs: Vec<Arc<NamespaceDb>> = self.dbs.lock().values().cloned().collect();
+            for db in dbs {
+                db.set_wal_history_retained(false);
+            }
+        }
+    }
+
+    fn evict_wal_history_bytes(&self, target_bytes: usize) {
+        let mut remaining = target_bytes;
+        if remaining == 0 {
+            return;
+        }
+        let mut dbs: Vec<(usize, Arc<NamespaceDb>)> = {
+            let map = self.dbs.lock();
+            map.values()
+                .map(|db| (db.wal_history_bytes(), db.clone()))
+                .filter(|(b, _)| *b > 0)
+                .collect()
+        };
+        // Evict from databases holding the most buffered WAL bytes first so no single DB
+        // starves siblings under the global byte budget.
+        dbs.sort_by_key(|a| std::cmp::Reverse(a.0));
+        for (_, db) in dbs {
+            if remaining == 0 {
+                break;
+            }
+            let freed = db.evict_oldest_wal_bytes(remaining);
+            remaining = remaining.saturating_sub(freed);
+        }
     }
 
     /// Resolve the on-disk `.sqlite` file path for a validated and normalized namespace.
@@ -117,12 +176,22 @@ impl SqlEngine {
             }
 
             let db = match self.default_role {
-                DbRole::Primary => {
-                    NamespaceDb::open_primary(canonical.clone(), path, ns_cfg, self.metrics.clone(), 1, 0)?
-                }
-                DbRole::Replica => {
-                    NamespaceDb::open_replica(canonical.clone(), path, ns_cfg, self.metrics.clone())?
-                }
+                DbRole::Primary => NamespaceDb::open_primary(
+                    canonical.clone(),
+                    path,
+                    ns_cfg,
+                    self.metrics.clone(),
+                    self.wal_budget.clone(),
+                    1,
+                    0,
+                )?,
+                DbRole::Replica => NamespaceDb::open_replica(
+                    canonical.clone(),
+                    path,
+                    ns_cfg,
+                    self.metrics.clone(),
+                    self.wal_budget.clone(),
+                )?,
             };
             let arc = Arc::new(db);
             map.insert(canonical, arc.clone());
@@ -139,6 +208,60 @@ impl SqlEngine {
 
     pub fn open_namespaces(&self) -> Vec<String> {
         self.dbs.lock().keys().cloned().collect()
+    }
+
+    /// Discover all canonical database namespaces present in memory or on disk in `data_dir`.
+    /// Places `registry` first when present, followed by sorted `app_*`, `internal_*`, `pal_*`, etc.
+    pub fn list_all_namespaces(&self) -> Vec<String> {
+        let mut set = BTreeSet::new();
+        for ns in self.open_namespaces() {
+            if let Ok(norm) = normalize_namespace(&ns) {
+                set.insert(norm);
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(&self.config.data_dir) {
+            for entry in entries.flatten() {
+                if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                    continue;
+                }
+                let fname = entry.file_name();
+                let Some(name) = fname.to_str() else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
+                }
+                if let Some(stem) = name.strip_suffix(".sqlite")
+                    && validate_namespace(stem).is_ok()
+                    && let Ok(norm) = normalize_namespace(stem)
+                {
+                    set.insert(norm);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(set.len());
+        if set.remove("registry") {
+            out.push("registry".to_string());
+        }
+        out.extend(set);
+        out
+    }
+
+    /// Return `(namespace, generation, lsn)` for all known namespaces (open + on-disk).
+    pub fn namespace_positions(&self) -> Vec<(String, u64, u64)> {
+        let all = self.list_all_namespaces();
+        let open_map: HashMap<String, (u64, u64)> = {
+            let map = self.dbs.lock();
+            map.iter()
+                .map(|(k, db)| (k.clone(), (db.current_generation(), db.current_lsn())))
+                .collect()
+        };
+        all.into_iter()
+            .map(|ns| {
+                let (gen_id, lsn) = open_map.get(&ns).copied().unwrap_or((1, 0));
+                (ns, gen_id, lsn)
+            })
+            .collect()
     }
 
     /// Execute a JSON-parameterized query (used directly by `RealHostOps`).
@@ -286,6 +409,7 @@ impl SqlEngine {
             total_rows_written: self.metrics.total_rows_written.load(Ordering::Relaxed),
             open_dbs: self.dbs.lock().len(),
             total_evictions: self.total_evictions.load(Ordering::Relaxed),
+            wal_history_bytes: self.wal_budget.used_bytes(),
         }
     }
 }

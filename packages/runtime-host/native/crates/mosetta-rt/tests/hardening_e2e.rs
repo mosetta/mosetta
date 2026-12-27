@@ -1,0 +1,573 @@
+#![cfg(feature = "v8")]
+
+use serde_json::Value as JsonValue;
+use sha2::{Digest, Sha256};
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+struct SpawnedRt {
+    child: Child,
+    http_addr: String,
+    internal_addr: String,
+    control_token: String,
+}
+
+impl SpawnedRt {
+    fn spawn(
+        data_dir: &Path,
+        extra_args: &[&str],
+        envs: &[(&str, String)],
+    ) -> Self {
+        let bin = env!("CARGO_BIN_EXE_mosetta-rt");
+        let control_token = format!("tok-hardening-{}", free_port());
+        let mut cmd = Command::new(bin);
+        cmd.args([
+            "serve",
+            "--role",
+            "primary",
+            "--public",
+            "127.0.0.1:0",
+            "--internal",
+            "127.0.0.1:0",
+            "--data-dir",
+            data_dir.to_str().unwrap(),
+            "--platform-domain",
+            "mosetta.link",
+            "--projects-domain",
+            "mosetta.link",
+            "--workers",
+            "4",
+            "--sync-mode",
+            "normal",
+            "--disable-rate-limit",
+            "--disable-edge-cache",
+            "--announce-json",
+        ]);
+        cmd.args(extra_args);
+        cmd.env("MOSETTA_RT_CONTROL_TOKEN", &control_token);
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        cmd.stdout(Stdio::piped());
+        cmd.stderr(Stdio::piped());
+
+        let mut child = cmd.spawn().expect("spawn mosetta-rt");
+        let stdout = child.stdout.take().expect("stdout pipe");
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let ready: JsonValue = loop {
+            line.clear();
+            let n = reader.read_line(&mut line).expect("read ready line");
+            if n == 0 {
+                let mut err_buf = String::new();
+                if let Some(mut se) = child.stderr.take() {
+                    let _ = std::io::Read::read_to_string(&mut se, &mut err_buf);
+                }
+                panic!("mosetta-rt exited before ready. stderr={err_buf}");
+            }
+            if let Ok(v) = serde_json::from_str::<JsonValue>(line.trim())
+                && v.get("event").and_then(|e| e.as_str()) == Some("ready")
+            {
+                break v;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for mosetta-rt");
+        };
+
+        let http_addr = ready["httpAddr"].as_str().unwrap().to_string();
+        let internal_addr = ready["internalAddr"].as_str().unwrap().to_string();
+        Self {
+            child,
+            http_addr,
+            internal_addr,
+            control_token,
+        }
+    }
+
+    async fn shutdown(mut self) {
+        let client = reqwest::Client::new();
+        let _ = client
+            .post(format!(
+                "http://{}/__mosetta_rt_control__/shutdown",
+                self.internal_addr
+            ))
+            .header("authorization", format!("Bearer {}", self.control_token))
+            .header("content-type", "application/json")
+            .body("{}")
+            .send()
+            .await;
+        for _ in 0..40 {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for SpawnedRt {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn write_verified_bundle_set(
+    dir: &Path,
+    platform_js: &str,
+    api_js: &str,
+    auth_js: &str,
+) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("platform.mjs"), platform_js).unwrap();
+    std::fs::write(dir.join("api.mjs"), api_js).unwrap();
+    std::fs::write(dir.join("auth.mjs"), auth_js).unwrap();
+
+    let p_sha = sha256_hex(platform_js.as_bytes());
+    let a_sha = sha256_hex(api_js.as_bytes());
+    let u_sha = sha256_hex(auth_js.as_bytes());
+
+    let manifest = serde_json::json!({
+        "version": 1,
+        "files": {
+            "platform.mjs": { "sha256": p_sha, "bytes": platform_js.len() },
+            "api.mjs": { "sha256": a_sha, "bytes": api_js.len() },
+            "auth.mjs": { "sha256": u_sha, "bytes": auth_js.len() }
+        },
+        "workers": [
+            {
+                "tenantKey": "sys:platform",
+                "entry": "platform.mjs",
+                "modules": { "platform.mjs": "platform.mjs" },
+                "sha256": { "platform.mjs": p_sha },
+                "bindings": ["DATABASE", "STORE", "SECRETS", "INVOKE", "LOADER"],
+                "dbNamespace": "registry"
+            },
+            {
+                "tenantKey": "sys:api",
+                "entry": "api.mjs",
+                "modules": { "api.mjs": "api.mjs" },
+                "sha256": { "api.mjs": a_sha },
+                "bindings": ["DATABASE", "STORE", "SECRETS", "INVOKE", "LOADER"],
+                "dbNamespace": "registry"
+            },
+            {
+                "tenantKey": "sys:auth",
+                "entry": "auth.mjs",
+                "modules": { "auth.mjs": "auth.mjs" },
+                "sha256": { "auth.mjs": u_sha },
+                "bindings": ["DATABASE", "STORE", "SECRETS", "INVOKE"],
+                "dbNamespace": "registry"
+            }
+        ]
+    });
+    std::fs::write(
+        dir.join("bundles-manifest.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn prod_profile_verifies_bundles_manifest_sha256_and_presence_while_dev_allows_no_bundles() {
+    let tmp = TempDir::new().unwrap();
+    let bin = env!("CARGO_BIN_EXE_mosetta-rt");
+
+    // 1. `--profile prod` without bundles MUST fail fast before binding!
+    let missing_out = Command::new(bin)
+        .args([
+            "serve",
+            "--profile",
+            "prod",
+            "--public",
+            "127.0.0.1:0",
+            "--internal",
+            "127.0.0.1:0",
+            "--data-dir",
+            tmp.path().join("missing").to_str().unwrap(),
+            "--bundles-dir",
+            tmp.path().join("empty-bundles").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run mosetta-rt prod without bundles");
+    assert!(
+        !missing_out.status.success(),
+        "prod profile without platform/api/auth bundles must fail fast"
+    );
+    let missing_stderr = String::from_utf8_lossy(&missing_out.stderr);
+    assert!(
+        missing_stderr.contains("sys:platform")
+            && missing_stderr.contains("sys:api")
+            && missing_stderr.contains("sys:auth"),
+        "error must name missing core bundles, got: {missing_stderr}"
+    );
+
+    // 2. `--profile stage` with tampered `platform.mjs` SHA-256 MUST fail fast!
+    let tampered_dir = tmp.path().join("tampered-bundles");
+    let ok_worker = "export default { fetch() { return new Response('ok'); } };";
+    write_verified_bundle_set(&tampered_dir, ok_worker, ok_worker, ok_worker);
+    std::fs::write(
+        tampered_dir.join("platform.mjs"),
+        "export default { fetch() { return new Response('tampered!!'); } };",
+    )
+    .unwrap();
+
+    let tampered_out = Command::new(bin)
+        .args([
+            "serve",
+            "--profile",
+            "stage",
+            "--public",
+            "127.0.0.1:0",
+            "--internal",
+            "127.0.0.1:0",
+            "--data-dir",
+            tmp.path().join("tampered-data").to_str().unwrap(),
+            "--bundles-dir",
+            tampered_dir.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run mosetta-rt stage with tampered bundle");
+    assert!(
+        !tampered_out.status.success(),
+        "stage profile with tampered bundle SHA-256 must fail fast"
+    );
+    let tampered_stderr = String::from_utf8_lossy(&tampered_out.stderr);
+    assert!(
+        tampered_stderr.contains("mismatch"),
+        "tampered bundle must report size/SHA-256 mismatch, got: {tampered_stderr}"
+    );
+
+    // 3. Valid `bundles-manifest.json` passes `--profile prod` cleanly!
+    let valid_dir = tmp.path().join("valid-bundles");
+    write_verified_bundle_set(&valid_dir, ok_worker, ok_worker, ok_worker);
+    let prod_rt = SpawnedRt::spawn(
+        &tmp.path().join("valid-prod-data"),
+        &["--profile", "prod", "--bundles-dir", valid_dir.to_str().unwrap()],
+        &[],
+    );
+    prod_rt.shutdown().await;
+
+    // 4. Default `--profile dev` starts cleanly WITHOUT bundles!
+    let dev_rt = SpawnedRt::spawn(
+        &tmp.path().join("dev-no-bundles"),
+        &["--profile", "dev"],
+        &[],
+    );
+    dev_rt.shutdown().await;
+}
+
+#[tokio::test]
+async fn thirty_two_concurrent_guest_chains_with_nested_auth_and_slow_wait_until_never_deadlock_or_delay_http() {
+    let tmp = TempDir::new().unwrap();
+    let bundles_dir = tmp.path().join("bundles");
+    let data_dir = tmp.path().join("data");
+
+    // `sys:platform` serves guest site `chain.mosetta.link` (project `proj-chain`, no project override),
+    // calls nested `env.INVOKE.fetch(sys:auth)` which schedules an 850ms `ctx.waitUntil`, AND
+    // schedules its own 850ms `ctx.waitUntil`!
+    let platform_js = r#"
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname === '/seed') {
+      await env.DATABASE.open('registry').query(`
+        CREATE TABLE IF NOT EXISTS projects (
+          id TEXT PRIMARY KEY,
+          subdomain TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          ready INTEGER NOT NULL DEFAULT 1
+        )
+      `);
+      await env.DATABASE.open('registry').query(
+        "INSERT OR REPLACE INTO projects (id, subdomain, status, mode, ready) VALUES ('proj-chain', 'chain', 'active', 'shared', 1)"
+      );
+      return Response.json({ seeded: true });
+    }
+    const authRes = await env.INVOKE.fetch('https://auth.internal/verify?n=' + (url.searchParams.get('n') || '0'), {
+      headers: { 'x-mosetta-target-worker': 'sys:auth' },
+    });
+    const authJson = await authRes.json();
+    // Register slow background waitUntil work (850ms) — MUST NOT delay HTTP response!
+    ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, 850)));
+    return Response.json({ ok: true, auth: authJson });
+  }
+};
+"#;
+    let auth_js = r#"
+export default {
+  async fetch(request, _env, ctx) {
+    const url = new URL(request.url);
+    // Slow background waitUntil inside nested sys:auth (850ms) — MUST NOT block INVOKE response!
+    ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, 850)));
+    return Response.json({ verified: true, n: url.searchParams.get('n') || '0' });
+  }
+};
+"#;
+    let api_js = "export default { fetch() { return new Response('api-ok'); } };";
+
+    write_verified_bundle_set(&bundles_dir, platform_js, api_js, auth_js);
+    let rt = SpawnedRt::spawn(
+        &data_dir,
+        &["--profile", "prod", "--bundles-dir", bundles_dir.to_str().unwrap()],
+        &[],
+    );
+
+    let client = reqwest::Client::new();
+    let seed = client
+        .get(format!("http://{}/seed", rt.http_addr))
+        .header("host", "platform.mosetta.link")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(seed.status(), 200);
+
+    // Fire 32 simultaneous guest site chains (`chain.mosetta.link` -> `sys:platform` -> `INVOKE(sys:auth)`):
+    // - Must NOT deadlock on `PoolClass::System` (guest quota separated from `sys:platform` role!).
+    // - Must NOT wait for the 850ms `waitUntil` tasks in either `sys:auth` or `sys:platform`!
+    let started = Instant::now();
+    let mut handles = Vec::new();
+    for i in 0..32usize {
+        let cli = client.clone();
+        let addr = rt.http_addr.clone();
+        handles.push(tokio::spawn(async move {
+            let r = cli
+                .get(format!("http://{addr}/page?n={i}"))
+                .header("host", "chain.mosetta.link")
+                .send()
+                .await
+                .unwrap();
+            let status = r.status();
+            let body = r.text().await.unwrap();
+            (i, status, body)
+        }));
+    }
+
+    for h in handles {
+        let (i, status, body) = h.await.unwrap();
+        assert_eq!(status, 200, "chain {i} failed: {body}");
+        let v: JsonValue = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["auth"]["verified"], true);
+        assert_eq!(v["auth"]["n"], i.to_string());
+    }
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(750),
+        "32 concurrent guest chains with 850ms waitUntil must complete HTTP responses without waiting on waitUntil (<750ms), took {elapsed:?}"
+    );
+
+    rt.shutdown().await;
+}
+
+#[tokio::test]
+async fn trusted_sys_api_builder_handles_6s_delay_and_17mib_artifact_while_guest_keeps_strict_defaults() {
+    let tmp = TempDir::new().unwrap();
+    let bundles_dir = tmp.path().join("bundles");
+    let data_dir = tmp.path().join("data");
+
+    // Local mock build-broker on 127.0.0.1: sleeps 6 seconds and returns a 17 MiB binary artifact.
+    let artifact_len: usize = 17 * 1024 * 1024;
+    let broker_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let broker_addr = broker_listener.local_addr().unwrap();
+    let broker_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = broker_listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut req_buf = vec![0u8; 4096];
+                let _ = socket.read(&mut req_buf).await;
+                // Deliberately exceed guest 5s wall_timeout_ms (6s delay)
+                tokio::time::sleep(Duration::from_secs(6)).await;
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {artifact_len}\r\nConnection: close\r\n\r\n"
+                );
+                if socket.write_all(header.as_bytes()).await.is_err() {
+                    return;
+                }
+                let chunk = vec![0x5Au8; 256 * 1024];
+                let mut remaining = artifact_len;
+                while remaining > 0 {
+                    let n = remaining.min(chunk.len());
+                    if socket.write_all(&chunk[..n]).await.is_err() {
+                        return;
+                    }
+                    remaining -= n;
+                }
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+
+    let builder_url = format!("http://{broker_addr}");
+    let platform_js = r#"
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === '/seed') {
+      await env.DATABASE.open('registry').query(`
+        CREATE TABLE IF NOT EXISTS projects (
+          id TEXT PRIMARY KEY,
+          subdomain TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          ready INTEGER NOT NULL DEFAULT 1
+        )
+      `);
+      await env.DATABASE.open('registry').query(
+        "INSERT OR REPLACE INTO projects (id, subdomain, status, mode, ready) VALUES ('guest1', 'guest1', 'active', 'shared', 1)"
+      );
+      return Response.json({ ok: true });
+    }
+    return new Response('platform-ok');
+  }
+};
+"#;
+    let api_js = r#"
+export default {
+  async fetch(_request, env) {
+    const builderUrl = await env.SECRETS.get('BUILDER_URL');
+    const resp = await fetch(builderUrl + '/build', { method: 'POST', body: '{}' });
+    const bytes = new Uint8Array(await resp.arrayBuffer());
+    return Response.json({
+      status: resp.status,
+      bytes: bytes.byteLength,
+      first: bytes[0],
+      last: bytes[bytes.byteLength - 1],
+    });
+  }
+};
+"#;
+    let auth_js = "export default { fetch() { return new Response('auth-ok'); } };";
+
+    write_verified_bundle_set(&bundles_dir, platform_js, api_js, auth_js);
+    let rt = SpawnedRt::spawn(
+        &data_dir,
+        &["--profile", "prod", "--bundles-dir", bundles_dir.to_str().unwrap()],
+        &[("BUILDER_URL", builder_url.clone())],
+    );
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+
+    // Seed guest1 project and deploy a guest worker testing default guest limits
+    let seed = client
+        .get(format!("http://{}/seed", rt.http_addr))
+        .header("host", "platform.mosetta.link")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(seed.status(), 200);
+
+    let deploy_payload = serde_json::to_vec(&serde_json::json!({
+        "tenantKey": "prj:guest1:main",
+        "entry": "index.mjs",
+        "modules": {
+            "index.mjs": format!(r#"
+export default {{
+  async fetch(request) {{
+    const u = new URL(request.url);
+    if (u.pathname === '/ssrf') {{
+      try {{
+        await fetch('{builder_url}/build');
+        return new Response('unexpected-allow', {{ status: 200 }});
+      }} catch (e) {{
+        return Response.json({{ blocked: true, error: String(e) }}, {{ status: 403 }});
+      }}
+    }}
+    if (u.pathname === '/slow-guest') {{
+      await new Promise((r) => setTimeout(r, 6000));
+      return new Response('should-have-timed-out');
+    }}
+    return new Response('guest-ok');
+  }}
+}};
+"#)
+        }
+    }))
+    .unwrap();
+    let deploy = client
+        .post(format!(
+            "http://{}/__mosetta_rt_control__/modules/deploy",
+            rt.internal_addr
+        ))
+        .header("authorization", format!("Bearer {}", rt.control_token))
+        .header("content-type", "application/json")
+        .body(deploy_payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deploy.status(), 200);
+
+    // Run trusted `sys:api` build (6s + 17 MiB) AND guest negative checks in parallel!
+    let api_fut = client
+        .post(format!("http://{}/v1/build", rt.http_addr))
+        .header("host", "api.mosetta.link")
+        .send();
+    let guest_ssrf_fut = client
+        .get(format!("http://{}/ssrf", rt.http_addr))
+        .header("host", "guest1.mosetta.link")
+        .send();
+    let guest_timeout_fut = client
+        .get(format!("http://{}/slow-guest", rt.http_addr))
+        .header("host", "guest1.mosetta.link")
+        .send();
+
+    let (api_res, ssrf_res, timeout_res) = tokio::join!(api_fut, guest_ssrf_fut, guest_timeout_fut);
+
+    let api_resp = api_res.unwrap();
+    assert_eq!(
+        api_resp.status(),
+        200,
+        "trusted sys:api -> build-broker must handle 6s delay and 17 MiB artifact"
+    );
+    let api_json: JsonValue = serde_json::from_slice(&api_resp.bytes().await.unwrap()).unwrap();
+    assert_eq!(api_json["status"], 200);
+    assert_eq!(api_json["bytes"], artifact_len);
+    assert_eq!(api_json["first"], 0x5A);
+    assert_eq!(api_json["last"], 0x5A);
+
+    let ssrf_resp = ssrf_res.unwrap();
+    assert_eq!(ssrf_resp.status(), 403, "guest palette must NOT reach private BUILDER_URL");
+    let ssrf_json: JsonValue = serde_json::from_slice(&ssrf_resp.bytes().await.unwrap()).unwrap();
+    assert_eq!(ssrf_json["blocked"], true);
+
+    let timeout_resp = timeout_res.unwrap();
+    assert_eq!(
+        timeout_resp.status().as_u16(),
+        546,
+        "guest palette must still be strictly bound by 5s default wall_timeout_ms (HTTP 546)"
+    );
+
+    broker_task.abort();
+    rt.shutdown().await;
+}

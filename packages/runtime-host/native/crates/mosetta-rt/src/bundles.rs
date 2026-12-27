@@ -12,11 +12,14 @@ use mosetta_host_api::{
     ModuleEntry, ModuleGraph,
 };
 use mosetta_host_ops::{EvalDynamicCall, RealHostOps};
-use mosetta_ingress::{DeployModuleEntryInput, DeployModuleRequest, DynamicModuleResolver};
+use mosetta_ingress::{
+    DeployLimitsInput, DeployModuleEntryInput, DeployModuleRequest, DynamicModuleResolver,
+};
 use mosetta_orchestrator::{OrchestratedInvocation, Orchestrator, TenantKey};
-use mosetta_storage::{ObjectStore, ReadOptions};
+use mosetta_storage::{ObjectStore, ReadOptions, bytes_to_hex};
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -25,7 +28,17 @@ const MAX_DYNAMIC_GRAPH_CACHE: usize = 512;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct BundleFileIntegrity {
+    sha256: String,
+    #[serde(default)]
+    bytes: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct BundleManifest {
+    #[serde(default)]
+    files: BTreeMap<String, BundleFileIntegrity>,
     workers: Vec<BundleManifestEntry>,
 }
 
@@ -41,6 +54,73 @@ struct BundleManifestEntry {
     db_namespace: Option<String>,
     #[serde(default)]
     default_bucket: Option<String>,
+    #[serde(default)]
+    sha256: Option<BTreeMap<String, String>>,
+}
+
+/// Configurable limits applied exclusively to trusted `sys:api` (e.g. `build-broker` calls).
+#[derive(Debug, Clone, Copy)]
+pub struct ApiBundleLimits {
+    pub wall_timeout_ms: u64,
+    pub max_response_bytes: usize,
+}
+
+impl Default for ApiBundleLimits {
+    fn default() -> Self {
+        Self {
+            wall_timeout_ms: 600_000,
+            max_response_bytes: 64 * 1024 * 1024,
+        }
+    }
+}
+
+fn verify_file_integrity(
+    rel_path: &str,
+    content: &[u8],
+    manifest_files: &BTreeMap<String, BundleFileIntegrity>,
+    entry_sha256: Option<&BTreeMap<String, String>>,
+    spec: &str,
+) -> Result<()> {
+    let expected = manifest_files
+        .get(rel_path)
+        .map(|f| (f.sha256.as_str(), f.bytes))
+        .or_else(|| {
+            entry_sha256
+                .and_then(|m| m.get(spec).or_else(|| m.get(rel_path)))
+                .map(|s| (s.as_str(), None))
+        });
+
+    if let Some((expected_hex, expected_bytes)) = expected {
+        if let Some(exp_len) = expected_bytes
+            && content.len() as u64 != exp_len
+        {
+            return Err(anyhow!(
+                "bundle size mismatch for '{rel_path}': expected {exp_len} bytes, got {}",
+                content.len()
+            ));
+        }
+        let actual_hex = bytes_to_hex(&Sha256::digest(content));
+        if !actual_hex.eq_ignore_ascii_case(expected_hex) {
+            return Err(anyhow!(
+                "bundle SHA-256 mismatch for '{rel_path}': expected {expected_hex}, got {actual_hex}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn limits_for_tenant(tenant_key: &str, api_limits: ApiBundleLimits) -> Option<DeployLimitsInput> {
+    if tenant_key == "sys:api" {
+        Some(DeployLimitsInput {
+            cpu_time_ms: None,
+            wall_time_ms: Some(api_limits.wall_timeout_ms),
+            memory_mb: None,
+            max_subrequests: None,
+            max_response_bytes: Some(api_limits.max_response_bytes),
+        })
+    } else {
+        None
+    }
 }
 
 fn default_bindings_for_tenant(tenant_key: &str) -> Vec<String> {
@@ -62,9 +142,13 @@ fn default_bindings_for_tenant(tenant_key: &str) -> Vec<String> {
     }
 }
 
-/// Load platform bundles from `bundles_dir` (either `manifest.json` or convention files
-/// `{platform,api,auth,idp,site}.mjs`) and optionally from the `code` bucket into
+/// Load platform bundles from `bundles_dir` (`bundles-manifest.json`, `manifest.json`, or
+/// convention files `{platform,api,auth,idp,site}.mjs`) and optionally from the `code` bucket into
 /// `DynamicModuleResolver` before listeners start accepting traffic.
+///
+/// When `require_core_bundles` is `true` (stage/prod profile), startup fails fast unless all three
+/// core platform roles (`sys:platform`, `sys:api`, `sys:auth`) are loaded and verified.
+#[allow(clippy::too_many_arguments)]
 pub async fn load_startup_bundles(
     bundles_dir: Option<&Path>,
     resolver: &DynamicModuleResolver,
@@ -72,14 +156,25 @@ pub async fn load_startup_bundles(
     code_bucket: &str,
     load_from_code: bool,
     dev_idp_enabled: bool,
+    require_core_bundles: bool,
+    api_limits: ApiBundleLimits,
 ) -> Result<usize> {
     let mut loaded = 0usize;
 
     if let Some(dir) = bundles_dir
         && dir.is_dir()
     {
-        let manifest_path = dir.join("manifest.json");
-        if manifest_path.is_file() {
+        let primary_manifest = dir.join("bundles-manifest.json");
+        let fallback_manifest = dir.join("manifest.json");
+        let manifest_path = if primary_manifest.is_file() {
+            Some(primary_manifest)
+        } else if fallback_manifest.is_file() {
+            Some(fallback_manifest)
+        } else {
+            None
+        };
+
+        if let Some(manifest_path) = manifest_path {
             let raw = std::fs::read_to_string(&manifest_path)
                 .with_context(|| format!("read bundle manifest {}", manifest_path.display()))?;
             let manifest: BundleManifest = serde_json::from_str(&raw)
@@ -99,11 +194,19 @@ pub async fn load_startup_bundles(
                             entry.tenant_key
                         )
                     })?;
+                    verify_file_integrity(
+                        &rel_path,
+                        src.as_bytes(),
+                        &manifest.files,
+                        entry.sha256.as_ref(),
+                        &spec,
+                    )?;
                     modules.insert(spec, DeployModuleEntryInput::Source(src));
                 }
                 let bindings = entry
                     .bindings
                     .or_else(|| Some(default_bindings_for_tenant(&entry.tenant_key)));
+                let limits = limits_for_tenant(&entry.tenant_key, api_limits);
                 resolver
                     .deploy(DeployModuleRequest {
                         tenant_key: entry.tenant_key.clone(),
@@ -113,7 +216,7 @@ pub async fn load_startup_bundles(
                         bindings,
                         db_namespace: entry.db_namespace,
                         default_bucket: entry.default_bucket,
-                        limits: None,
+                        limits,
                     })
                     .map_err(|e| anyhow!("failed deploying startup bundle {}: {e}", entry.tenant_key))?;
                 loaded += 1;
@@ -147,7 +250,7 @@ pub async fn load_startup_bundles(
                         bindings: Some(default_bindings_for_tenant(tenant_key)),
                         db_namespace: None,
                         default_bucket: None,
-                        limits: None,
+                        limits: limits_for_tenant(tenant_key, api_limits),
                     })
                     .map_err(|e| anyhow!("failed deploying startup bundle {tenant_key}: {e}"))?;
                 loaded += 1;
@@ -183,11 +286,24 @@ pub async fn load_startup_bundles(
                         bindings: Some(default_bindings_for_tenant(tenant_key)),
                         db_namespace: None,
                         default_bucket: None,
-                        limits: None,
+                        limits: limits_for_tenant(tenant_key, api_limits),
                     })
                     .map_err(|e| anyhow!("failed deploying code-bucket bundle {tenant_key}: {e}"))?;
                 loaded += 1;
             }
+        }
+    }
+
+    if require_core_bundles {
+        let missing: Vec<&str> = ["sys:platform", "sys:api", "sys:auth"]
+            .into_iter()
+            .filter(|role| resolver.resolve_by_worker_name(role).is_none())
+            .collect();
+        if !missing.is_empty() {
+            return Err(anyhow!(
+                "missing required startup bundles for stage/prod profile: {} (set --bundles-dir with verified bundles-manifest.json or use --profile dev)",
+                missing.join(", ")
+            ));
         }
     }
 
@@ -426,7 +542,7 @@ pub fn wire_eval_dynamic_handler(host_ops: &RealHostOps, orchestrator: Arc<Orche
                 .invoke(inv)
                 .await
                 .map_err(|e| EngineError::HostOpError(e.to_string()))?;
-            let (head, body, _stats) = out.into_buffered().await?;
+            let (head, body) = out.into_buffered_response().await?;
             Ok(HostOpResponse::Http(HttpResponseData {
                 status: head.status,
                 headers: head.headers,

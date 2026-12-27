@@ -481,6 +481,8 @@ pub struct DeployLimitsInput {
     pub wall_time_ms: Option<u64>,
     pub memory_mb: Option<usize>,
     pub max_subrequests: Option<u32>,
+    #[serde(default)]
+    pub max_response_bytes: Option<usize>,
 }
 
 impl From<DeployLimitsInput> for ExecutionLimits {
@@ -491,6 +493,7 @@ impl From<DeployLimitsInput> for ExecutionLimits {
             wall_timeout_ms: v.wall_time_ms.unwrap_or(def.wall_timeout_ms),
             heap_max_mb: v.memory_mb.unwrap_or(def.heap_max_mb),
             max_subrequests: v.max_subrequests.unwrap_or(def.max_subrequests),
+            max_response_bytes: v.max_response_bytes.unwrap_or(def.max_response_bytes),
             ..def
         }
     }

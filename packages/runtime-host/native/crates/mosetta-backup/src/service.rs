@@ -561,7 +561,64 @@ impl BackupService {
         let to_delete = &snapshots[..split_at];
         let to_keep = &snapshots[split_at..];
 
-        // 1. Collect EVERY blob referenced by ANY kept snapshot BEFORE deleting anything!
+        self.delete_snapshots_inner(to_delete, to_keep).await
+    }
+
+    /// Delete a single committed snapshot by ID and safely garbage-collect orphaned blobs under
+    /// `<prefix>blobs/` that are not referenced by ANY remaining committed manifest.
+    pub async fn prune_snapshot(&self, snapshot_id: &str) -> Result<PruneReport, BackupError> {
+        self.delete_snapshots(&[snapshot_id]).await
+    }
+
+    /// Delete specific committed snapshots by ID and safely garbage-collect orphaned blobs under
+    /// `<prefix>blobs/` that are not referenced by ANY remaining committed manifest.
+    pub async fn delete_snapshots(&self, snapshot_ids: &[&str]) -> Result<PruneReport, BackupError> {
+        for &id in snapshot_ids {
+            if id.is_empty() || id.contains('/') || id.contains("..") {
+                return Err(BackupError::InvalidConfig(format!(
+                    "invalid snapshot id '{id}'"
+                )));
+            }
+        }
+
+        let all_snapshots = self.list_snapshots().await?;
+        if snapshot_ids.is_empty() {
+            return Ok(PruneReport {
+                snapshots_kept: all_snapshots.len() as u64,
+                snapshots_deleted: 0,
+                snapshot_objects_deleted: 0,
+                orphan_blobs_deleted: 0,
+            });
+        }
+
+        let existing: HashSet<&str> = all_snapshots.iter().map(String::as_str).collect();
+        let mut delete_set: HashSet<&str> = HashSet::with_capacity(snapshot_ids.len());
+        for &id in snapshot_ids {
+            if !existing.contains(id) {
+                return Err(BackupError::NotFound(self.manifest_key(id)));
+            }
+            delete_set.insert(id);
+        }
+
+        let mut to_delete = Vec::with_capacity(delete_set.len());
+        let mut to_keep = Vec::with_capacity(all_snapshots.len().saturating_sub(delete_set.len()));
+        for id in all_snapshots {
+            if delete_set.contains(id.as_str()) {
+                to_delete.push(id);
+            } else {
+                to_keep.push(id);
+            }
+        }
+
+        self.delete_snapshots_inner(&to_delete, &to_keep).await
+    }
+
+    async fn delete_snapshots_inner(
+        &self,
+        to_delete: &[String],
+        to_keep: &[String],
+    ) -> Result<PruneReport, BackupError> {
+        // 1. Collect EVERY exact `blob_key` referenced by ANY kept snapshot BEFORE deleting anything!
         let mut live_blobs: HashSet<String> = HashSet::new();
         for kept_id in to_keep {
             let manifest = self.load_manifest(kept_id).await?;
@@ -570,7 +627,7 @@ impl BackupService {
             }
         }
 
-        // 2. Delete expired snapshots (delete `manifest.json` FIRST so partial prune is fail-safe)
+        // 2. Delete target snapshots (delete `manifest.json` FIRST so partial prune is fail-safe)
         let mut snapshot_objects_deleted = 0u64;
         for old_id in to_delete {
             let manifest_key = self.manifest_key(old_id);
@@ -588,7 +645,7 @@ impl BackupService {
             }
         }
 
-        // 3. Garbage-collect orphaned blobs not referenced by any kept snapshot
+        // 3. Garbage-collect orphaned blobs not referenced by any kept snapshot (exact key match)
         let blobs_prefix = format!("{}blobs/", self.config.prefix);
         let all_blobs = self.store.list_prefix(&blobs_prefix).await?;
         let mut orphan_blobs_deleted = 0u64;

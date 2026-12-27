@@ -75,8 +75,16 @@ pub struct RealHostOpsConfig {
     /// (e.g. `idp.mosetta.link -> http://pocket-id:1411` to avoid Docker hairpin NAT).
     pub trusted_internal_rewrites: BTreeMap<String, String>,
     /// Explicit private origin prefixes allowed strictly for trusted `sys:*` roles
-    /// (e.g. `http://builder:8080`). Never honored for guest project isolates.
+    /// (e.g. `http://clickhouse:8123`). Never honored for guest project isolates.
     pub trusted_internal_origins: Vec<String>,
+    /// Explicit build-broker origin prefixes allowed strictly for trusted `sys:api` builds
+    /// with extended wall/body limits (`trusted_builder_fetch_timeout`,
+    /// `trusted_builder_max_response_bytes`). Never honored for guest project isolates.
+    pub trusted_builder_origins: Vec<String>,
+    /// Outbound HTTP timeout for trusted `sys:api -> build-broker` requests (default 600 s).
+    pub trusted_builder_fetch_timeout: Duration,
+    /// Maximum response body size for trusted `sys:api -> build-broker` requests (default 64 MiB).
+    pub trusted_builder_max_response_bytes: usize,
 }
 
 impl Default for RealHostOpsConfig {
@@ -94,6 +102,9 @@ impl Default for RealHostOpsConfig {
             projects_bucket: "projects".to_string(),
             trusted_internal_rewrites: BTreeMap::new(),
             trusted_internal_origins: Vec::new(),
+            trusted_builder_origins: Vec::new(),
+            trusted_builder_fetch_timeout: Duration::from_secs(600),
+            trusted_builder_max_response_bytes: 64 * 1024 * 1024,
         }
     }
 }
@@ -143,7 +154,9 @@ pub struct RealHostOps {
     secrets: DashMap<(String, String), String>,
     http_client: reqwest::Client,
     internal_http_client: reqwest::Client,
+    builder_http_client: reqwest::Client,
     max_fetch_response_bytes: usize,
+    trusted_builder_max_response_bytes: usize,
     invoke_handler: Mutex<Option<InvokeWorkerCallback>>,
     eval_dynamic_handler: Mutex<Option<EvalDynamicCallback>>,
     log_sink: Mutex<Option<LogSinkCallback>>,
@@ -171,9 +184,16 @@ impl RealHostOps {
             .connect_timeout(config.fetch_connect_timeout)
             .build()
             .map_err(|e| EngineError::Internal(format!("failed to build internal HTTP client: {e}")))?;
+        let builder_http_client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(config.trusted_builder_fetch_timeout)
+            .connect_timeout(config.fetch_connect_timeout)
+            .build()
+            .map_err(|e| EngineError::Internal(format!("failed to build builder HTTP client: {e}")))?;
 
         let mutable_objects = SqlMutableObjects::new(sql.clone(), &config.registry_namespace);
         let max_fetch_response_bytes = config.max_fetch_response_bytes;
+        let trusted_builder_max_response_bytes = config.trusted_builder_max_response_bytes;
 
         Ok(Arc::new(Self {
             sql,
@@ -183,7 +203,9 @@ impl RealHostOps {
             secrets: DashMap::new(),
             http_client,
             internal_http_client,
+            builder_http_client,
             max_fetch_response_bytes,
+            trusted_builder_max_response_bytes,
             invoke_handler: Mutex::new(None),
             eval_dynamic_handler: Mutex::new(None),
             log_sink: Mutex::new(None),
@@ -249,15 +271,8 @@ impl RealHostOps {
         false
     }
 
-    fn resolve_trusted_internal_fetch(
-        &self,
-        is_system: bool,
-        raw_url: &str,
-    ) -> Option<(String, Option<String>)> {
-        if !is_system {
-            return None;
-        }
-        for origin in &self.config.trusted_internal_origins {
+    fn matches_origin_prefix(origins: &[String], raw_url: &str) -> bool {
+        for origin in origins {
             let trimmed = origin.trim_end_matches('/');
             if !trimmed.is_empty()
                 && (raw_url == trimmed
@@ -265,8 +280,27 @@ impl RealHostOps {
                         .strip_prefix(trimmed)
                         .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?')))
             {
-                return Some((raw_url.to_string(), None));
+                return true;
             }
+        }
+        false
+    }
+
+    fn resolve_trusted_internal_fetch(
+        &self,
+        caller_project_id: &str,
+        raw_url: &str,
+    ) -> Option<(String, Option<String>, bool)> {
+        if !caller_project_id.starts_with("sys:") {
+            return None;
+        }
+        if caller_project_id == "sys:api"
+            && Self::matches_origin_prefix(&self.config.trusted_builder_origins, raw_url)
+        {
+            return Some((raw_url.to_string(), None, true));
+        }
+        if Self::matches_origin_prefix(&self.config.trusted_internal_origins, raw_url) {
+            return Some((raw_url.to_string(), None, false));
         }
         let rest = raw_url
             .strip_prefix("https://")
@@ -282,21 +316,45 @@ impl RealHostOps {
             .to_ascii_lowercase();
         let target_base = self.config.trusted_internal_rewrites.get(&host)?;
         let rewritten = format!("{}{}", target_base.trim_end_matches('/'), path_and_query);
-        Some((rewritten, Some(authority.to_string())))
+        Some((rewritten, Some(authority.to_string()), false))
     }
 
     async fn execute_fetch(
         &self,
         req: HttpRequest,
-        is_system: bool,
+        caller_project_id: &str,
     ) -> Result<HttpResponseData, EngineError> {
-        let (target_url, client, override_host, validation_host) =
-            if let Some((rewritten, host_hdr)) = self.resolve_trusted_internal_fetch(is_system, &req.url) {
-                (rewritten, &self.internal_http_client, host_hdr, String::new())
+        let (target_url, client, max_resp_bytes, override_host, validation_host) =
+            if let Some((rewritten, host_hdr, is_builder)) =
+                self.resolve_trusted_internal_fetch(caller_project_id, &req.url)
+            {
+                if is_builder {
+                    (
+                        rewritten,
+                        &self.builder_http_client,
+                        self.trusted_builder_max_response_bytes,
+                        host_hdr,
+                        String::new(),
+                    )
+                } else {
+                    (
+                        rewritten,
+                        &self.internal_http_client,
+                        self.max_fetch_response_bytes,
+                        host_hdr,
+                        String::new(),
+                    )
+                }
             } else {
                 // 1. Pre-DNS URL & IP-literal validation (`PM-0131`)
                 let validated = validate_outbound_url(&req.url)?;
-                (validated.url, &self.http_client, None, validated.host)
+                (
+                    validated.url,
+                    &self.http_client,
+                    self.max_fetch_response_bytes,
+                    None,
+                    validated.host,
+                )
             };
 
         // 2. Build reqwest request (no auto-redirects, DNS validated by SsrfSafeResolver for public calls)
@@ -362,10 +420,9 @@ impl RealHostOps {
             .await
             .map_err(|e| EngineError::HostOpError(format!("failed reading fetch body: {e}")))?
         {
-            if body.len().saturating_add(chunk.len()) > self.max_fetch_response_bytes {
+            if body.len().saturating_add(chunk.len()) > max_resp_bytes {
                 return Err(EngineError::HostOpError(format!(
-                    "outbound fetch response exceeded {} byte limit",
-                    self.max_fetch_response_bytes
+                    "outbound fetch response exceeded {max_resp_bytes} byte limit"
                 )));
             }
             body.extend_from_slice(&chunk);
@@ -712,7 +769,9 @@ impl HostOps for RealHostOps {
                 }
                 HostOpRequest::Fetch { request, .. } => {
                     grant.consume_subrequest()?;
-                    let resp = self.execute_fetch(request, is_system).await?;
+                    let resp = self
+                        .execute_fetch(request, &grant.spec().project_id)
+                        .await?;
                     Ok(HostOpResponse::Http(resp))
                 }
                 HostOpRequest::Log { level, message } => {

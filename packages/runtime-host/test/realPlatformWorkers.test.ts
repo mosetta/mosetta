@@ -536,12 +536,20 @@ describe('Real production platform bundle helpers and workers (in-process unit c
     );
     expect(cabDisc.status).toBe(200);
 
-    // Production bundle emitter (`manifest.json` + `{platform,api,auth}.mjs`)
+    // Production bundle emitter (`bundles-manifest.json` + `manifest.json` + `{platform,api,auth}.mjs`)
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-prod-bundles-unit-'));
     try {
       const built = await PlatformBundleBuilder.buildProductionBundles(outDir);
-      expect(built.files).toEqual(['manifest.json', 'platform.mjs', 'api.mjs', 'auth.mjs']);
+      expect(built.files).toEqual([
+        'bundles-manifest.json',
+        'manifest.json',
+        'platform.mjs',
+        'api.mjs',
+        'auth.mjs',
+      ]);
+      expect(fs.existsSync(path.join(outDir, 'bundles-manifest.json'))).toBe(true);
       expect(fs.existsSync(path.join(outDir, 'manifest.json'))).toBe(true);
+      expect(built.manifest.files['platform.mjs']?.sha256).toMatch(/^[a-f0-9]{64}$/);
     } finally {
       fs.rmSync(outDir, { recursive: true, force: true });
     }

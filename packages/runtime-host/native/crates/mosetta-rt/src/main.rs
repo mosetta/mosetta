@@ -25,8 +25,8 @@ use mosetta_orchestrator::{
     FairAdmissionConfig, LruConfig, OrchestratedInvocation, Orchestrator, OrchestratorConfig,
 };
 use mosetta_sql::{
-    MtlsPemBundle, PreparedSql, QueryPriority, ReplicaFollower, ReplicationServer, SqlEngine,
-    SqlEngineConfig, SqlValue, SyncMode,
+    MtlsPemBundle, PreparedSql, QueryPriority, ReconnectConfig, ReplicaManager, ReplicationServer,
+    SqlEngine, SqlEngineConfig, SqlValue, SyncMode,
 };
 use mosetta_storage::{
     ObjectStore, ObjectStoreConfig, PutOptions, S3Credentials, S3GatewayConfig, StorageLayout,
@@ -126,6 +126,16 @@ async fn main() -> Result<()> {
                     let default_path = PathBuf::from("/opt/mosetta/bundles");
                     default_path.is_dir().then_some(default_path)
                 });
+            let profile = parse_flag_string(&args, "--profile")
+                .or_else(|| env_nonempty("MOSETTA_PROFILE"))
+                .unwrap_or_else(|| "dev".to_string())
+                .to_ascii_lowercase();
+            let require_bundles = args.iter().any(|a| a == "--require-bundles")
+                || env_nonempty("MOSETTA_REQUIRE_BUNDLES")
+                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                || profile == "stage"
+                || profile == "prod"
+                || profile == "production";
             let upstream_routes = match parse_flag_string(&args, "--upstream-routes")
                 .or_else(|| env_nonempty("MOSETTA_UPSTREAM_ROUTES"))
             {
@@ -142,6 +152,7 @@ async fn main() -> Result<()> {
                 sql_dir,
                 storage_dir,
                 bundles_dir,
+                require_bundles,
                 upstream_routes,
                 platform_domain,
                 projects_domain,
@@ -247,6 +258,7 @@ struct ServeOptions {
     sql_dir: PathBuf,
     storage_dir: PathBuf,
     bundles_dir: Option<PathBuf>,
+    require_bundles: bool,
     upstream_routes: BTreeMap<String, String>,
     platform_domain: String,
     projects_domain: String,
@@ -418,6 +430,11 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     {
         sql_cfg = sql_cfg.with_wal_checkpoint_threshold_bytes(mb.saturating_mul(1024 * 1024));
     }
+    if let Some(mb) =
+        env_nonempty("MOSETTA_SQL_WAL_HISTORY_MB").and_then(|v| v.parse::<usize>().ok())
+    {
+        sql_cfg = sql_cfg.with_wal_history_max_bytes(mb.saturating_mul(1024 * 1024));
+    }
     let sql = if opts.is_primary {
         SqlEngine::open_primary(sql_cfg)?
     } else {
@@ -434,12 +451,26 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         env_nonempty("S3_BUCKET_PROJECTS").unwrap_or_else(|| "projects".to_string());
 
     let mut trusted_internal_origins = Vec::new();
+    let mut trusted_builder_origins = Vec::new();
     if let Some(builder_url) = env_nonempty("BUILDER_URL") {
+        trusted_builder_origins.push(builder_url.clone());
         trusted_internal_origins.push(builder_url);
     }
     if let Some(ch_url) = env_nonempty("CLICKHOUSE_URL") {
         trusted_internal_origins.push(ch_url);
     }
+    let builder_timeout_secs = env_nonempty("MOSETTA_BUILDER_TIMEOUT_SECS")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(600)
+        .clamp(10, 3600);
+    let builder_max_mb = env_nonempty("MOSETTA_BUILDER_MAX_RESPONSE_MB")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(64)
+        .clamp(16, 256);
+    let api_bundle_limits = bundles::ApiBundleLimits {
+        wall_timeout_ms: builder_timeout_secs.saturating_mul(1000),
+        max_response_bytes: builder_max_mb.saturating_mul(1024 * 1024),
+    };
     let host_ops_cfg = RealHostOpsConfig {
         code_bucket: code_bucket.clone(),
         code_private_bucket: code_private_bucket.clone(),
@@ -447,15 +478,18 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         projects_bucket: projects_bucket.clone(),
         trusted_internal_rewrites: opts.upstream_routes.clone(),
         trusted_internal_origins,
+        trusted_builder_origins,
+        trusted_builder_fetch_timeout: Duration::from_secs(builder_timeout_secs),
+        trusted_builder_max_response_bytes: api_bundle_limits.max_response_bytes,
         ..RealHostOpsConfig::default()
     };
     let real_host_ops = RealHostOps::new(sql.clone(), storage.clone(), host_ops_cfg)?;
     let host_ops: Arc<dyn HostOps> = real_host_ops.clone();
 
-    // Optional mTLS WAL replication (primary listener or replica follower for `registry`)
+    // Optional mTLS WAL replication (primary listener or multi-DB reconnecting replica manager)
     let mtls_bundle = load_optional_mtls_from_env()?;
     let mut repl_server: Option<ReplicationServer> = None;
-    let mut repl_follower: Option<ReplicaFollower> = None;
+    let mut repl_manager: Option<ReplicaManager> = None;
     if opts.is_primary {
         if let Some(repl_addr_raw) = env_nonempty("MOSETTA_SQL_REPL_LISTEN") {
             let mtls = mtls_bundle.as_ref().ok_or_else(|| {
@@ -475,9 +509,19 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
             .context("invalid MOSETTA_SQL_REPL_PRIMARY address")?;
         let server_name =
             env_nonempty("MOSETTA_SQL_REPL_SERVER_NAME").unwrap_or_else(|| "sqld".to_string());
-        repl_follower = Some(
-            ReplicaFollower::start(primary_addr, server_name, "registry", sql.clone(), mtls)
-                .await?,
+        let discovery_ms = env_nonempty("MOSETTA_SQL_REPL_DISCOVERY_MS")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(1_000);
+        repl_manager = Some(
+            ReplicaManager::start(
+                primary_addr,
+                server_name,
+                sql.clone(),
+                mtls,
+                Duration::from_millis(discovery_ms),
+                ReconnectConfig::default(),
+            )
+            .await?,
         );
     }
 
@@ -529,6 +573,8 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         &code_bucket,
         load_from_code,
         dev_idp_enabled,
+        opts.require_bundles,
+        api_bundle_limits,
     )
     .await?;
 
@@ -557,7 +603,7 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
                     .invoke(inv)
                     .await
                     .map_err(|e| EngineError::HostOpError(e.to_string()))?;
-                let (head, body, _stats) = out.into_buffered().await?;
+                let (head, body) = out.into_buffered_response().await?;
                 Ok(HttpResponseData {
                     status: head.status,
                     headers: head.headers,
@@ -669,6 +715,27 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         resolver,
         Some(ctrl_ctx),
     );
+    if let Some(ref mgr) = repl_manager {
+        let tracker = mgr.tracker();
+        state.local_node.set_replication_provider(Arc::new(move || {
+            let snap = tracker.health_snapshot();
+            (snap.synced, snap.max_wal_lag_ms, snap.db_lsns)
+        }));
+    } else if opts.is_primary {
+        let sql_pos = sql.clone();
+        state.local_node.set_replication_provider(Arc::new(move || {
+            let lsns: BTreeMap<String, u64> = sql_pos
+                .namespace_positions()
+                .into_iter()
+                .map(|(ns, _, lsn)| (ns, lsn))
+                .collect();
+            (true, 0, lsns)
+        }));
+    } else {
+        // Replica running without an active replication primary cannot claim synced state.
+        state.local_node.set_replication_synced(false);
+        state.local_node.set_wal_lag_ms(u64::MAX);
+    }
     let running = IngressServer::bind(opts.public_bind, opts.internal_bind, state.clone()).await?;
 
     let tls_running = if let Some(https_bind) = opts.https_bind {
@@ -738,8 +805,8 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     if let Some(sched) = backup_scheduler {
         sched.shutdown().await;
     }
-    if let Some(mut follower) = repl_follower {
-        follower.stop().await;
+    if let Some(mgr) = repl_manager {
+        mgr.shutdown().await;
     }
     if let Some(server) = repl_server {
         server.shutdown().await;

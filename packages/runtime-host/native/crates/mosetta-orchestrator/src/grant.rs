@@ -36,7 +36,7 @@ impl GrantIssuer {
 
         let guard = ActiveInvocationGuard {
             grant: grant.clone(),
-            _permit: permit,
+            permit: parking_lot::Mutex::new(Some(permit)),
             _lease: lease,
             metrics: self.metrics.clone(),
             revoked: AtomicBool::new(false),
@@ -46,13 +46,14 @@ impl GrantIssuer {
 }
 
 /// RAII guard holding the live [`InvocationGrant`], [`AdmissionPermit`], and [`ModuleLease`]
-/// for the full duration of the request, streaming body, and `waitUntil` tasks.
+/// for the duration of the request, streaming body, and `waitUntil` tasks.
 ///
-/// Dropping or explicitly revoking this guard immediately revokes the grant and frees the
-/// fair-admission slot and module lease.
+/// The foreground [`AdmissionPermit`] may be released as soon as the HTTP response body is sent
+/// (`release_admission_permit`) so background `waitUntil` work never starves incoming HTTP slots,
+/// while the [`InvocationGrant`] and [`ModuleLease`] remain active until `waitUntil` completes.
 pub struct ActiveInvocationGuard {
     grant: Arc<InvocationGrant>,
-    _permit: AdmissionPermit,
+    permit: parking_lot::Mutex<Option<AdmissionPermit>>,
     _lease: ModuleLease,
     metrics: Arc<OrchestratorMetrics>,
     revoked: AtomicBool,
@@ -63,7 +64,14 @@ impl ActiveInvocationGuard {
         &self.grant
     }
 
+    /// Release the foreground admission slot early (after HTTP response body completion) while
+    /// keeping the capability grant and module lease alive for background `waitUntil` tasks.
+    pub fn release_admission_permit(&self) {
+        let _ = self.permit.lock().take();
+    }
+
     pub fn revoke_now(&self, reason: impl Into<String>) {
+        let _ = self.permit.lock().take();
         if self
             .revoked
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)

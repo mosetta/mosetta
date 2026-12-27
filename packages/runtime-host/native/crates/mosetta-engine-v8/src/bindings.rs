@@ -23,7 +23,7 @@ pub enum LoopCommand {
     CancelTimer { inv_id: u64, id: u64 },
     StartHostOp { inv_id: u64, id: u64, op: Box<HostOpRequest> },
     StreamHead { inv_id: u64, head: HttpResponseHead, is_stream: bool },
-    StreamChunk { inv_id: u64, bytes: Vec<u8> },
+    StreamChunk { inv_id: u64, write_id: u64, bytes: Vec<u8> },
     StreamEnd { inv_id: u64 },
     StreamError { inv_id: u64, msg: String },
     InvocationDone { inv_id: u64, ok: bool, detail: String },
@@ -525,13 +525,16 @@ fn cb_stream_chunk(
 ) {
     let explicit_inv_id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
     let bytes = extract_bytes(scope, args.get(1));
+    let write_id = args.get(2).number_value(scope).unwrap_or(0.0) as u64;
     if let Some(state) = get_state(scope)
         && let Some(inv_id) = state.resolve_inv_id(explicit_inv_id)
         && let Some(active) = state.active.borrow().get(&inv_id)
     {
-        let _ = active
-            .cmd_tx
-            .send(LoopCommand::StreamChunk { inv_id, bytes });
+        let _ = active.cmd_tx.send(LoopCommand::StreamChunk {
+            inv_id,
+            write_id,
+            bytes,
+        });
     }
 }
 

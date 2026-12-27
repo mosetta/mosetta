@@ -1069,3 +1069,492 @@ async fn streaming_wal_replication_preserves_all_batches_across_periodic_passive
     follower.stop().await;
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn binary_chunked_snapshot_replicates_database_larger_than_36_mib() {
+    let primary_dir = TempDir::new().unwrap();
+    let replica_dir = TempDir::new().unwrap();
+
+    let primary = SqlEngine::open_primary(
+        SqlEngineConfig::new(primary_dir.path())
+            .with_sync_mode(SyncMode::Normal)
+            .with_wal_capture(true),
+    )
+    .unwrap();
+    let replica = SqlEngine::open_replica(SqlEngineConfig::new(replica_dir.path())).unwrap();
+
+    let ns = "app_bigsnap";
+    primary
+        .query_prepared(
+            ns,
+            PreparedSql::new(
+                "CREATE TABLE big_blobs (id INTEGER PRIMARY KEY, chunk BLOB NOT NULL)",
+                vec![],
+            ),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+
+    // Populate > 36 MiB of real SQLite pages (38 x 1 MiB rows -> ~39 MiB on disk).
+    // Previously, JSON-serializing a 32+ MiB Vec<u8> inflated to >100 MiB and failed the 64 MiB frame cap!
+    let mut batch = Vec::new();
+    for i in 1..=38i64 {
+        let mut payload = vec![(i as u8).wrapping_mul(7); 1024 * 1024];
+        let last_idx = payload.len() - 1;
+        payload[0] = i as u8;
+        payload[last_idx] = (i ^ 0x5A) as u8;
+        batch.push(PreparedSql::new(
+            "INSERT INTO big_blobs (id, chunk) VALUES (?, ?)",
+            vec![SqlValue::Integer(i), SqlValue::Blob(payload)],
+        ));
+    }
+    primary.batch_prepared(ns, batch).await.unwrap();
+    primary.get_or_open(ns).unwrap().checkpoint_truncate().await.unwrap();
+
+    let disk_size = std::fs::metadata(primary_dir.path().join(format!("{ns}.sqlite")))
+        .unwrap()
+        .len();
+    assert!(
+        disk_size > 36 * 1024 * 1024,
+        "test DB must exceed 36 MiB, got {disk_size} bytes"
+    );
+
+    let (srv_mtls, cli_mtls, _) = generate_mtls_test_bundles();
+    let server = ReplicationServer::bind(
+        "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+        primary.clone(),
+        &srv_mtls,
+    )
+    .await
+    .unwrap();
+
+    let mut follower = ReplicaFollower::start(
+        server.local_addr(),
+        "localhost",
+        ns,
+        replica.clone(),
+        cli_mtls,
+    )
+    .await
+    .unwrap();
+
+    // Verify all 38 MiB rows and integrity arrived intact on replica
+    let stats = replica
+        .query_prepared(
+            ns,
+            PreparedSql::new(
+                "SELECT COUNT(*), SUM(LENGTH(chunk)) FROM big_blobs",
+                vec![],
+            ),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    assert_eq!(stats.rows[0][0], SqlValue::Integer(38));
+    assert_eq!(stats.rows[0][1], SqlValue::Integer(38 * 1024 * 1024));
+
+    let integrity = replica
+        .query_prepared(ns, PreparedSql::new("PRAGMA integrity_check", vec![]), QueryPriority::High)
+        .await
+        .unwrap();
+    assert_eq!(integrity.rows[0][0], SqlValue::Text("ok".into()));
+
+    // Verify live WAL replication continues seamlessly after a >36 MiB chunked snapshot
+    primary
+        .query_prepared(
+            ns,
+            PreparedSql::new(
+                "INSERT INTO big_blobs (id, chunk) VALUES (39, ?)",
+                vec![SqlValue::Blob(vec![0xAB; 4096])],
+            ),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    let target_lsn = primary.get_or_open(ns).unwrap().current_lsn();
+    replica
+        .get_or_open(ns)
+        .unwrap()
+        .wait_for_lsn(target_lsn, Duration::from_secs(5))
+        .await
+        .unwrap();
+    let after = replica
+        .query_prepared(
+            ns,
+            PreparedSql::new("SELECT COUNT(*) FROM big_blobs", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    assert_eq!(after.rows[0][0], SqlValue::Integer(39));
+
+    follower.stop().await;
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn replica_follower_auto_reconnects_after_disconnect_and_catches_up_new_writes() {
+    use mosetta_sql::{ReconnectConfig, ReplicationTracker};
+
+    let primary_dir = TempDir::new().unwrap();
+    let replica_dir = TempDir::new().unwrap();
+
+    let primary = SqlEngine::open_primary(
+        SqlEngineConfig::new(primary_dir.path())
+            .with_sync_mode(SyncMode::Normal)
+            .with_wal_capture(true),
+    )
+    .unwrap();
+    let replica = SqlEngine::open_replica(SqlEngineConfig::new(replica_dir.path())).unwrap();
+
+    primary
+        .query_prepared(
+            "registry",
+            PreparedSql::new("CREATE TABLE events (id INTEGER PRIMARY KEY, label TEXT)", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    primary
+        .query_prepared(
+            "registry",
+            PreparedSql::new("INSERT INTO events VALUES (1, 'before-drop')", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+
+    let (srv_mtls, cli_mtls, _) = generate_mtls_test_bundles();
+    let server1 = ReplicationServer::bind(
+        "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+        primary.clone(),
+        &srv_mtls,
+    )
+    .await
+    .unwrap();
+    let repl_addr = server1.local_addr();
+
+    let tracker = ReplicationTracker::new();
+    let mut follower = ReplicaFollower::start_with_options(
+        repl_addr,
+        "localhost",
+        "registry",
+        replica.clone(),
+        cli_mtls,
+        ReconnectConfig {
+            initial_backoff: Duration::from_millis(40),
+            max_backoff: Duration::from_millis(200),
+        },
+        Some(tracker.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(tracker.health_snapshot().synced);
+
+    // 1. Abruptly shut down primary replication listener -> connection drops!
+    server1.shutdown().await;
+
+    // Wait briefly for replica to notice disconnect and mark tracker unsynced
+    let noticed_disconnect = tokio::time::timeout(Duration::from_secs(3), async {
+        while tracker.health_snapshot().synced {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        noticed_disconnect.is_ok(),
+        "tracker must report disconnected/unsynced after replication server shutdown"
+    );
+
+    // 2. Write new rows on primary WHILE replica is disconnected!
+    for id in 2..=6i64 {
+        primary
+            .query_prepared(
+                "registry",
+                PreparedSql::new(
+                    "INSERT INTO events VALUES (?, ?)",
+                    vec![SqlValue::Integer(id), SqlValue::Text(format!("while-offline-{id}"))],
+                ),
+                QueryPriority::High,
+            )
+            .await
+            .unwrap();
+    }
+
+    // 3. Re-bind ReplicationServer on the same address -> replica auto-reconnects and catches up!
+    let server2 = ReplicationServer::bind(repl_addr, primary.clone(), &srv_mtls)
+        .await
+        .unwrap();
+
+    let target_lsn = primary.get_or_open("registry").unwrap().current_lsn();
+    replica
+        .get_or_open("registry")
+        .unwrap()
+        .wait_for_lsn(target_lsn, Duration::from_secs(5))
+        .await
+        .unwrap();
+
+    // Also write one more live row after reconnect to prove streaming resumed
+    primary
+        .query_prepared(
+            "registry",
+            PreparedSql::new("INSERT INTO events VALUES (7, 'after-reconnect')", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    let final_lsn = primary.get_or_open("registry").unwrap().current_lsn();
+    replica
+        .get_or_open("registry")
+        .unwrap()
+        .wait_for_lsn(final_lsn, Duration::from_secs(5))
+        .await
+        .unwrap();
+
+    let rows = replica
+        .query_prepared(
+            "registry",
+            PreparedSql::new("SELECT COUNT(*), MAX(id) FROM events", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.rows[0][0], SqlValue::Integer(7));
+    assert_eq!(rows.rows[0][1], SqlValue::Integer(7));
+    assert!(tracker.health_snapshot().synced);
+
+    follower.stop().await;
+    server2.shutdown().await;
+}
+
+#[tokio::test]
+async fn replica_manager_replicates_all_db_kinds_including_dynamically_created_databases() {
+    use mosetta_sql::{ReconnectConfig, ReplicaManager};
+
+    let primary_dir = TempDir::new().unwrap();
+    let replica_dir = TempDir::new().unwrap();
+
+    let primary = SqlEngine::open_primary(
+        SqlEngineConfig::new(primary_dir.path())
+            .with_sync_mode(SyncMode::Normal)
+            .with_wal_capture(true),
+    )
+    .unwrap();
+    let replica = SqlEngine::open_replica(SqlEngineConfig::new(replica_dir.path())).unwrap();
+
+    // Seed registry + app_* + internal_* + pal_* BEFORE replica starts
+    for (ns, val) in [
+        ("registry", "reg-v1"),
+        ("app_proj1", "app-v1"),
+        ("internal_proj1", "int-v1"),
+        ("pal_abc123", "pal-v1"),
+    ] {
+        primary
+            .query_prepared(
+                ns,
+                PreparedSql::new("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)", vec![]),
+                QueryPriority::High,
+            )
+            .await
+            .unwrap();
+        primary
+            .query_prepared(
+                ns,
+                PreparedSql::new(
+                    "INSERT INTO kv VALUES ('seed', ?)",
+                    vec![SqlValue::Text(val.into())],
+                ),
+                QueryPriority::High,
+            )
+            .await
+            .unwrap();
+    }
+
+    let (srv_mtls, cli_mtls, _) = generate_mtls_test_bundles();
+    let server = ReplicationServer::bind(
+        "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+        primary.clone(),
+        &srv_mtls,
+    )
+    .await
+    .unwrap();
+
+    let manager = ReplicaManager::start(
+        server.local_addr(),
+        "localhost",
+        replica.clone(),
+        cli_mtls,
+        Duration::from_millis(80),
+        ReconnectConfig {
+            initial_backoff: Duration::from_millis(40),
+            max_backoff: Duration::from_millis(200),
+        },
+    )
+    .await
+    .unwrap();
+
+    // Wait for all 4 initial DBs to replicate
+    for (ns, expected) in [
+        ("registry", "reg-v1"),
+        ("app_proj1", "app-v1"),
+        ("internal_proj1", "int-v1"),
+        ("pal_abc123", "pal-v1"),
+    ] {
+        let p_lsn = primary.get_or_open(ns).unwrap().current_lsn();
+        replica
+            .get_or_open(ns)
+            .unwrap()
+            .wait_for_lsn(p_lsn, Duration::from_secs(5))
+            .await
+            .unwrap();
+        let qr = replica
+            .query_prepared(
+                ns,
+                PreparedSql::new("SELECT v FROM kv WHERE k = 'seed'", vec![]),
+                QueryPriority::High,
+            )
+            .await
+            .unwrap();
+        assert_eq!(qr.rows[0][0], SqlValue::Text(expected.into()));
+    }
+
+    // Dynamically create a brand-new `app_dynamic99` DB AFTER ReplicaManager is already running!
+    primary
+        .query_prepared(
+            "app_dynamic99",
+            PreparedSql::new("CREATE TABLE orders (id INTEGER PRIMARY KEY, item TEXT)", vec![]),
+            QueryPriority::Normal,
+        )
+        .await
+        .unwrap();
+    primary
+        .query_prepared(
+            "app_dynamic99",
+            PreparedSql::new("INSERT INTO orders VALUES (1, 'dynamic-widget')", vec![]),
+            QueryPriority::Normal,
+        )
+        .await
+        .unwrap();
+
+    let dyn_lsn = primary.get_or_open("app_dynamic99").unwrap().current_lsn();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(db) = replica.get_or_open("app_dynamic99")
+                && db.current_lsn() >= dyn_lsn
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("dynamically created app_dynamic99 must be discovered and replicated");
+
+    let dyn_qr = replica
+        .query_prepared(
+            "app_dynamic99",
+            PreparedSql::new("SELECT item FROM orders WHERE id = 1", vec![]),
+            QueryPriority::Normal,
+        )
+        .await
+        .unwrap();
+    assert_eq!(dyn_qr.rows[0][0], SqlValue::Text("dynamic-widget".into()));
+
+    let snap = manager.tracker().health_snapshot();
+    assert!(snap.synced, "expected synced snapshot, got {snap:?}");
+    assert_eq!(snap.max_wal_lag_ms, 0);
+    assert!(snap.db_lsns.contains_key("registry"));
+    assert!(snap.db_lsns.contains_key("app_proj1"));
+    assert!(snap.db_lsns.contains_key("internal_proj1"));
+    assert!(snap.db_lsns.contains_key("pal_abc123"));
+    assert!(snap.db_lsns.contains_key("app_dynamic99"));
+
+    manager.shutdown().await;
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn wal_history_global_byte_budget_prevents_memory_bloat_with_and_without_subscribers() {
+    let dir = TempDir::new().unwrap();
+    let max_budget_bytes = 2 * 1024 * 1024; // 2 MiB strict global cap across all 8 DBs
+    let engine = SqlEngine::open_primary(
+        SqlEngineConfig::new(dir.path())
+            .with_sync_mode(SyncMode::Normal)
+            .with_wal_capture(true)
+            .with_wal_history_max_bytes(max_budget_bytes),
+    )
+    .unwrap();
+
+    // 1. 8 databases x 1024 sequential UPDATEs with ZERO subscribers & NO incremental backup:
+    //    previously accumulated ~32+ MiB in memory (~44 MiB RSS). Must retain 0 bytes!
+    for db_idx in 0..8usize {
+        let ns = format!("app_mem_{db_idx}");
+        engine
+            .query_prepared(
+                &ns,
+                PreparedSql::new("CREATE TABLE ctr (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)", vec![]),
+                QueryPriority::Normal,
+            )
+            .await
+            .unwrap();
+        engine
+            .query_prepared(
+                &ns,
+                PreparedSql::new("INSERT INTO ctr VALUES (1, 0)", vec![]),
+                QueryPriority::Normal,
+            )
+            .await
+            .unwrap();
+        for n in 1..=1024i64 {
+            engine
+                .query_prepared(
+                    &ns,
+                    PreparedSql::new("UPDATE ctr SET n = ? WHERE id = 1", vec![SqlValue::Integer(n)]),
+                    QueryPriority::Normal,
+                )
+                .await
+                .unwrap();
+        }
+        let check = engine
+            .query_prepared(&ns, PreparedSql::new("SELECT n FROM ctr WHERE id = 1", vec![]), QueryPriority::Normal)
+            .await
+            .unwrap();
+        assert_eq!(check.rows[0][0], SqlValue::Integer(1024));
+    }
+
+    assert_eq!(
+        engine.wal_history_bytes(),
+        0,
+        "with 0 subscribers and no incremental backup retention, WAL history must use 0 bytes (not 32+ MiB)"
+    );
+
+    // 2. Now attach active subscribers to all 8 DBs and write enough UPDATEs to exceed 2 MiB:
+    //    total WAL history across ALL 8 DBs MUST stay strictly <= 2 MiB!
+    let mut _subs = Vec::new();
+    for db_idx in 0..8usize {
+        let ns = format!("app_mem_{db_idx}");
+        let db = engine.get_or_open(&ns).unwrap();
+        _subs.push(db.subscribe_wal());
+    }
+    for db_idx in 0..8usize {
+        let ns = format!("app_mem_{db_idx}");
+        for n in 1025..=1200i64 {
+            engine
+                .query_prepared(
+                    &ns,
+                    PreparedSql::new("UPDATE ctr SET n = ? WHERE id = 1", vec![SqlValue::Integer(n)]),
+                    QueryPriority::Normal,
+                )
+                .await
+                .unwrap();
+        }
+    }
+
+    let used_with_subs = engine.wal_history_bytes();
+    assert!(
+        used_with_subs > 0 && used_with_subs <= max_budget_bytes,
+        "WAL history across 8 active DBs must respect global {max_budget_bytes} byte budget, got {used_with_subs}"
+    );
+    assert_eq!(engine.metrics_snapshot().wal_history_bytes, used_with_subs);
+}

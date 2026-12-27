@@ -1,12 +1,45 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Errors } from '@mosetta/core';
 import type * as EsbuildTypes from 'esbuild';
 import { RuntimeHostError } from '../errors/runtimeHostError';
 
 export type TPlatformRoleName = 'idp' | 'auth' | 'api' | 'platform' | 'site';
+
+export interface IBundleFileDigest {
+  readonly sha256: string;
+  readonly bytes: number;
+}
+
+export interface IProductionBundlesManifest {
+  readonly version: number;
+  readonly files: Readonly<Record<string, IBundleFileDigest>>;
+  readonly workers: readonly {
+    readonly tenantKey: string;
+    readonly entry: string;
+    readonly modules: Readonly<Record<string, string>>;
+    readonly sha256: Readonly<Record<string, string>>;
+    readonly bindings: readonly string[];
+    readonly dbNamespace: string;
+  }[];
+}
+
+export interface IProductionBundlesResult {
+  readonly outDir: string;
+  readonly files: readonly string[];
+  readonly manifest: IProductionBundlesManifest;
+}
+
+interface IBuildScriptModule {
+  buildProductionPlatformBundles(opts: {
+    readonly outDir: string;
+    readonly minify?: boolean;
+    readonly repoRoot?: string;
+    readonly quiet?: boolean;
+  }): Promise<IProductionBundlesResult>;
+}
 
 export interface IPlatformBundleSet {
   readonly idp: string;
@@ -91,8 +124,12 @@ export class PlatformBundleBuilder {
         bundle: true,
         format: 'esm',
         platform,
-        ...(platform === 'browser' ? { conditions: ['browser', 'import', 'default'] } : {}),
-        mainFields: ['module', 'main'],
+        ...(platform === 'browser'
+          ? {
+            conditions: ['workerd', 'worker', 'browser', 'import', 'default'],
+            mainFields: ['browser', 'module', 'main'],
+          }
+          : { mainFields: ['module', 'main'] }),
         target: 'es2022',
         minify: options.minify ?? false,
         write: false,
@@ -132,55 +169,33 @@ export class PlatformBundleBuilder {
   }
 
   /**
-   * Builds real production Layer 3 system bundles (`sys:platform`, `sys:api`, `sys:auth`) for
-   * standalone `mosetta-rt serve --bundles-dir <outDir>` and writes `<outDir>/manifest.json`
-   * alongside `{platform,api,auth}.mjs`.
+   * Builds real production Layer 3 system bundles (`sys:platform`, `sys:api`, `sys:auth`) via
+   * the single canonical `scripts/buildPlatformBundles.mjs` pipeline shared with Docker, writing
+   * `bundles-manifest.json` (with SHA-256 digests) and compatibility `manifest.json` alongside
+   * `{platform,api,auth}.mjs`.
    */
   static async buildProductionBundles(
     outDir: string,
     options: IBundleEntryOptions = {},
-  ): Promise<{ readonly outDir: string; readonly files: readonly string[] }> {
-    const realDir = path.join(defaultPackageRoot(), 'src', 'platform', 'real');
-    const bundleOpts: IBundleEntryOptions = { platform: 'browser', ...options };
-    const [platform, api, auth] = await Promise.all([
-      PlatformBundleBuilder.bundleEntry(path.join(realDir, 'realPlatformWorker.ts'), bundleOpts),
-      PlatformBundleBuilder.bundleEntry(path.join(realDir, 'realApiWorker.ts'), bundleOpts),
-      PlatformBundleBuilder.bundleEntry(path.join(realDir, 'realAuthWorker.ts'), bundleOpts),
-    ]);
-    const targetDir = path.resolve(outDir);
-    fs.mkdirSync(targetDir, { recursive: true });
-    fs.writeFileSync(path.join(targetDir, 'platform.mjs'), platform, 'utf8');
-    fs.writeFileSync(path.join(targetDir, 'api.mjs'), api, 'utf8');
-    fs.writeFileSync(path.join(targetDir, 'auth.mjs'), auth, 'utf8');
-    const manifest = {
-      workers: [
-        {
-          tenantKey: 'sys:platform',
-          entry: 'platform.mjs',
-          modules: { 'platform.mjs': 'platform.mjs' },
-          bindings: ['DATABASE', 'STORE', 'SECRETS', 'INVOKE', 'LOADER'],
-          dbNamespace: 'registry',
-        },
-        {
-          tenantKey: 'sys:api',
-          entry: 'api.mjs',
-          modules: { 'api.mjs': 'api.mjs' },
-          bindings: ['DATABASE', 'STORE', 'SECRETS', 'INVOKE', 'LOADER'],
-          dbNamespace: 'registry',
-        },
-        {
-          tenantKey: 'sys:auth',
-          entry: 'auth.mjs',
-          modules: { 'auth.mjs': 'auth.mjs' },
-          bindings: ['DATABASE', 'STORE', 'SECRETS', 'INVOKE'],
-          dbNamespace: 'registry',
-        },
-      ],
-    };
-    fs.writeFileSync(path.join(targetDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
-    return {
-      outDir: targetDir,
-      files: ['manifest.json', 'platform.mjs', 'api.mjs', 'auth.mjs'],
-    };
+  ): Promise<IProductionBundlesResult> {
+    const repoRoot = options.repoRoot ?? defaultRepoRoot();
+    const scriptPath = path.join(defaultPackageRoot(), 'scripts', 'buildPlatformBundles.mjs');
+    try {
+      const mod = (await import(pathToFileURL(scriptPath).href)) as IBuildScriptModule;
+      return await mod.buildProductionPlatformBundles({
+        outDir: path.resolve(outDir),
+        minify: options.minify ?? false,
+        repoRoot,
+        quiet: true,
+      });
+    } catch (caught) {
+      const err = Errors.toError(caught);
+      if (err instanceof RuntimeHostError) throw err;
+      throw new RuntimeHostError(
+        'BUNDLE_BUILD_FAILED',
+        `Failed to build production platform bundles: ${err.message}`,
+        { parentError: err },
+      );
+    }
   }
 }
