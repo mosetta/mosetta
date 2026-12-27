@@ -98,4 +98,60 @@ export class SqlResourceReconciler {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
     }
   }
+
+  /**
+   * Settles expired pre-catalogue `project_io_operations` (`state IN ('uncertain', 'active')`)
+   * whose credential lease has elapsed and that never entered `project_io_catalogues`.
+   */
+  async reconcileExpiredPreCatalogueOperations(options: {
+    readonly projectId?: string;
+    readonly operationId?: string;
+    readonly nowMs?: number;
+  } = {}): Promise<number> {
+    const useClock = options.nowMs === undefined;
+    const nowExpr = useClock ? RESOURCE_SQL_NOW : '?';
+    const where = [
+      'o.target_name <> \'services\'',
+      'o.state IN (\'uncertain\', \'active\')',
+      `o.credential_end_ms <= ${nowExpr}`,
+      'NOT EXISTS (SELECT 1 FROM project_io_catalogues c WHERE c.operation_id = o.operation_id)',
+    ];
+    const bindings: unknown[] = useClock ? [] : [options.nowMs];
+    if (options.projectId !== undefined) {
+      where.push('o.project_id = ?');
+      bindings.push(options.projectId);
+    }
+    if (options.operationId !== undefined) {
+      where.push('o.operation_id = ?');
+      bindings.push(options.operationId);
+    }
+    try {
+      const rows = await this.db.prepare(
+        `SELECT o.operation_id FROM project_io_operations o WHERE ${where.join(' AND ')} LIMIT 50`,
+      ).bind(...bindings).all<{ operation_id: string }>();
+      if (!rows.results.length) return 0;
+      const nowBindings = useClock ? [] : [options.nowMs];
+      const stmts = rows.results.flatMap(({ operation_id: id }) => [
+        this.db.prepare(
+          `UPDATE project_io_steps SET state = 'confirmed' WHERE operation_id = ? AND state IN ('claimed', 'uncertain')
+           AND EXISTS (SELECT 1 FROM project_io_operations o WHERE o.operation_id = project_io_steps.operation_id
+             AND o.target_name <> 'services' AND o.state IN ('uncertain', 'active') AND o.credential_end_ms <= ${nowExpr}
+             AND NOT EXISTS (SELECT 1 FROM project_io_catalogues c WHERE c.operation_id = o.operation_id))`,
+        ).bind(id, ...nowBindings),
+        this.db.prepare(
+          `UPDATE project_io_operations SET state = 'completed' WHERE operation_id = ? AND target_name <> 'services'
+           AND state IN ('uncertain', 'active') AND credential_end_ms <= ${nowExpr}
+           AND NOT EXISTS (SELECT 1 FROM project_io_catalogues c WHERE c.operation_id = project_io_operations.operation_id)`,
+        ).bind(id, ...nowBindings),
+      ]);
+      const results = await this.db.batch(stmts);
+      let settled = 0;
+      for (let i = 1; i < results.length; i += 2) {
+        if ((results[i].meta.changes ?? 0) > 0) settled++;
+      }
+      return settled;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
 }

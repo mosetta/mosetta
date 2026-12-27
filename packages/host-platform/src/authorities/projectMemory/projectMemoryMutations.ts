@@ -114,6 +114,11 @@ export async function createMemoryEntry(
   }
 }
 
+const isOwnershipUnchanged = (latest: IResourceOwnership | null, saved: IResourceOwnership): boolean => Boolean(
+  latest && latest.state === 'live' && latest.incarnation === saved.incarnation
+  && latest.accessVersion === saved.accessVersion && latest.scopeId === saved.scopeId,
+);
+
 export async function saveMemoryEntry(
   services: IMemoryMutationServices,
   options: {
@@ -143,21 +148,28 @@ export async function saveMemoryEntry(
     };
     const held = await services.repository.read(saved.resourceId, saved.incarnation, kind, guard);
     if (!held) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const rev = await services.repository.apply({
-      operationId, commandDigest, resourceId: saved.resourceId, incarnation: saved.incarnation,
-      kind, action: 'save', expectedRev: held.rev, payload: payload(held),
-    }, guard);
-    return { ok: true, target: projectMemoryTargetOf(saved), ...(kind === 'notes' ? { rev } : {}) };
+    const nextPayload = payload(held);
+    try {
+      const rev = await services.repository.apply({
+        operationId, commandDigest, resourceId: saved.resourceId, incarnation: saved.incarnation,
+        kind, action: 'save', expectedRev: held.rev, payload: nextPayload,
+      }, guard);
+      return { ok: true, target: projectMemoryTargetOf(saved), ...(kind === 'notes' ? { rev } : {}) };
+    } catch (caught) {
+      if (caught instanceof IdentityError && caught.code !== 'IDENTITY_UNAVAILABLE') throw caught;
+      // Re-verify authority and inspect live ownership/revision so concurrent CAS races map to CONFLICT, not 503.
+      await services.authority.mutation({ intent, ownership: saved });
+      const latestOwnership = await services.primary.read(saved.projectId, saved.resourceId);
+      if (!isOwnershipUnchanged(latestOwnership, saved)) return memoryConflictResult();
+      const latestDoc = await services.repository.read(saved.resourceId, saved.incarnation, kind, guard);
+      if (!latestDoc || latestDoc.rev !== held.rev) return memoryConflictResult();
+      throw caught;
+    }
   } catch (error) {
     if (error instanceof MemoryConflict) return memoryConflictResult();
     throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
   }
 }
-
-const isOwnershipUnchanged = (latest: IResourceOwnership | null, saved: IResourceOwnership): boolean => Boolean(
-  latest && latest.state === 'live' && latest.incarnation === saved.incarnation
-  && latest.accessVersion === saved.accessVersion && latest.scopeId === saved.scopeId,
-);
 
 export async function moveMemoryEntry(
   services: IMemoryMutationServices,

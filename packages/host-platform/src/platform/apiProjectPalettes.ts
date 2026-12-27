@@ -61,6 +61,25 @@ export function projectPaletteMethodError(route: TMatchedProjectPaletteRoute, me
 
 export type TApiProjectServerVersionsPort = (project: IProjectRecord) => IPaletteServerVersionsHere;
 
+const FORBIDDEN_PROJECT_MESSAGE = 'The requested access is not allowed';
+
+async function authorizeProjectPaletteRoute(
+  host: IApiHost,
+  route: TMatchedProjectPaletteRoute,
+): Promise<{ readonly ok: true; readonly project: IProjectRecord; readonly mayManage: boolean } | { readonly ok: false; readonly response: Response }> {
+  const project = await host.registry!.byId(route.projectId);
+  if (!project || project.status !== 'active' || project.ready !== true) {
+    return { ok: false, response: failResponse(403, 'FORBIDDEN', FORBIDDEN_PROJECT_MESSAGE) };
+  }
+  const resolved = await host.identity.caller(project.id, { fresh: route.kind !== 'server-versions' });
+  const mayManage = new AccessPolicy(project.id, resolved.current.scopeIds).can(resolved.current, 'palettes.manage', '*');
+  const hasProjectAccess = resolved.current.may.some((grant) => grant.projectId === project.id);
+  if (!hasProjectAccess || (route.kind !== 'server-versions' && !mayManage)) {
+    return { ok: false, response: failResponse(403, 'FORBIDDEN', FORBIDDEN_PROJECT_MESSAGE) };
+  }
+  return { ok: true, project, mayManage };
+}
+
 /** Handles `/v1/projects/:id/palettes/:pkg/...` server-versions inspection and Retire/Restore mutations. */
 export async function handleApiProjectPaletteRoute(options: {
   readonly request: Request;
@@ -71,15 +90,9 @@ export async function handleApiProjectPaletteRoute(options: {
   if (!host.registry || (!host.projectServerVersions && !host.forwardProjectServerVersions)) {
     return failResponse(501, 'SERVER_VERSIONS_UNAVAILABLE', 'Server version lifecycle API is unavailable here');
   }
-  const project = await host.registry.byId(route.projectId);
-  if (!project || project.status !== 'active' || project.ready !== true) {
-    return failResponse(404, 'NO_SUCH_PROJECT', `project "${route.projectId}" was not found`);
-  }
-  const resolved = await host.identity.caller(project.id, { fresh: route.kind !== 'server-versions' });
-  const mayManage = new AccessPolicy(project.id, resolved.current.scopeIds).can(resolved.current, 'palettes.manage', '*');
-  if (route.kind !== 'server-versions' && !mayManage) {
-    return failResponse(403, 'FORBIDDEN', 'Only a project owner or palette manager may retire or restore palette versions');
-  }
+  const auth = await authorizeProjectPaletteRoute(host, route);
+  if (!auth.ok) return auth.response;
+  const { project, mayManage } = auth;
   if (host.forwardProjectServerVersions) {
     return host.forwardProjectServerVersions({ project, route, request });
   }

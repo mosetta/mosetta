@@ -8,6 +8,10 @@ type TMemoryCommand = ReturnType<typeof projectMemoryCommandSchema.parse>;
 
 const MAX_MEMORY_BODY_BYTES = 64 * 1024;
 const reply = (body: unknown): Response => Response.json(body, { headers: { 'cache-control': 'no-store' } });
+const fail = (status: number, code: string): Response => Response.json(
+  { error: { code } },
+  { status, headers: { 'cache-control': 'no-store' } },
+);
 
 async function readBoundedMemoryBody(request: Request): Promise<Uint8Array | null> {
   const reader = request.body?.getReader();
@@ -54,22 +58,22 @@ export class RootProjectMemoryController {
   constructor(readonly projectId: string, private readonly open: (projectId: string, originalPass: string) => Promise<IProjectMemory>) {}
 
   async fetch(request: Request): Promise<Response> {
-    if (request.method !== 'POST') return new Response(null, { status: 405 });
-    if (new URL(request.url).search || new URL(request.url).hash) return new Response(null, { status: 400 });
+    if (request.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED');
+    if (new URL(request.url).search || new URL(request.url).hash) return fail(400, 'INVALID_REQUEST');
     const bearer = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(request.headers.get('authorization') ?? '');
-    if (!bearer || bearer[1].length > 16_384) return new Response(null, { status: 401 });
+    if (!bearer || bearer[1].length > 16_384) return fail(401, 'UNAUTHORIZED');
     try {
       const bytes = await readBoundedMemoryBody(request);
-      if (!bytes) return new Response(null, { status: 413 });
+      if (!bytes) return fail(413, 'PAYLOAD_TOO_LARGE');
       const parsed = projectMemoryCommandSchema.safeParse(JSON.parse(new TextDecoder().decode(bytes)));
-      if (!parsed.success) return new Response(null, { status: 400 });
+      if (!parsed.success) return fail(400, 'INVALID_REQUEST');
       const memory = await this.open(this.projectId, bearer[1]);
       return await dispatchMemoryCommand(memory, parsed.data);
     } catch (error) {
       // safe: syntax and identity errors are converted into bounded HTTP responses
-      if (error instanceof SyntaxError) return new Response(null, { status: 400 });
+      if (error instanceof SyntaxError) return fail(400, 'INVALID_REQUEST');
       const safe = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
-      return Response.json({ error: { code: safe.code } }, { status: safe.status, headers: { 'cache-control': 'no-store' } });
+      return fail(safe.status, safe.code);
     }
   }
 }

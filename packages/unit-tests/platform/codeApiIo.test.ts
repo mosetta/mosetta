@@ -45,6 +45,7 @@ async function setup(target = 'palettes/project', withSourcePin = false, retry?:
     interruptPrivate: false,
     interruptTrace: false,
     weakArtifacts: false,
+    weakIndexEtag: false,
     afterArtifact: undefined as ((path: string) => Promise<void>) | undefined,
   };
   async function send(this: unknown, input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
@@ -57,7 +58,7 @@ async function setup(target = 'palettes/project', withSourcePin = false, retry?:
       const headers = new Headers();
       if (path.endsWith('/releases/bindings/contract/v1.json')) headers.set('x-mosetta-release-contract', 'atomic-v1');
       if (!objects.has(path)) return new Response(null, { status: 404, headers });
-      headers.set('etag', '"fixture"');
+      headers.set('etag', control.weakIndexEtag && path.endsWith('/index.json') ? 'W/"fixture"' : '"fixture"');
       return new Response(objects.get(path), { headers });
     }
     if (request.method !== 'PUT') throw new Error('Unexpected physical method');
@@ -543,5 +544,136 @@ describe('actual API code module through private CodeIo and primary SQL', () => 
   it('has no provider/key fallback when the private slot is absent', async () => {
     const response = await code.fetch(await push('asset.txt'), undefined); expect(response.status).toBe(500);
     expect((await response.json()).error.code).toBe('TARGET_NOT_GRANTED');
+  });
+
+  it('reconciles an interrupted push when S3/R2 returns a weak ETag (W/"...") for unchanged index.json', async () => {
+    const f = await setup();
+    const oldIndex = JSON.stringify({ version: 1, palettes: { project: { latest: '0.0.1', versions: ['0.0.1'] } } });
+    f.objects.set('/code/public/index.json', oldIndex);
+    f.objects.set('/code/private/index.json', oldIndex);
+    f.control.weakIndexEtag = true;
+    f.control.interruptPrivate = true;
+
+    const pubBody = new TextEncoder().encode('export default 1;');
+    const privBody = new TextEncoder().encode('export default { fetch() { return new Response("ok"); } };');
+    const pubKey = 'project@1.0.0/asset/asset.component.js';
+    const privKey = 'project@1.0.0/asset/asset.server.mjs';
+    const req = new Request('https://api.test/api/server-action/code/push', {
+      method: 'POST',
+      headers: { [PUBLISH_TARGET_HEADER]: JSON.stringify({ name: 'palettes/project', palette: 'project' }) },
+      body: writeTar([
+        {
+          name: 'release.json',
+          data: new TextEncoder().encode(JSON.stringify({
+            catalogs: {
+              public: [{ id: 'project@1.0.0/asset/component', reference: { type: 'component', namespace: 'project', name: 'asset', version: '1.0.0' }, dependencies: [], assets: [], integrity: await sriOf(pubBody) }],
+              private: [{ id: 'project@1.0.0/asset/server', reference: { type: 'server', namespace: 'project', name: 'asset', version: '1.0.0' }, dependencies: [], assets: [], integrity: await sriOf(privBody) }],
+            },
+            files: {
+              public: [{ key: pubKey, size: pubBody.length, sha256: await hashOf(new TextDecoder().decode(pubBody)) }],
+              private: [{ key: privKey, size: privBody.length, sha256: await hashOf(new TextDecoder().decode(privBody)) }],
+            },
+            provenance: { dirty: false },
+          })),
+        },
+        { name: `public/${pubKey}`, data: pubBody },
+        { name: `private/${privKey}`, data: privBody },
+      ]),
+    });
+
+    const pushed = await code.fetch(req, { CODE_IO: f.port });
+    expect(pushed.ok).toBe(false);
+    expect(f.db.prepare('SELECT state FROM project_io_catalogues').get()?.state).toBe('uncertain');
+    // Public index already updated to 1.0.0, private index still holds 0.0.1 with Weak ETag W/"fixture".
+    expect(f.objects.get('/code/public/index.json')).toContain('"1.0.0"');
+    expect(f.objects.get('/code/private/index.json')).toBe(oldIndex);
+
+    f.db.prepare('UPDATE project_io_catalogues SET deadline_ms=0').run();
+    f.control.interruptPrivate = false;
+    const recovered = await reconcileCatalogue(f.config, f.operation.id, { authorize: vi.fn(async () => {}), send: f.send });
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({ state: 'completed' });
+    expect(f.db.prepare('SELECT state FROM project_io_catalogues').get()?.state).toBe('completed');
+    expect(f.db.prepare('SELECT state FROM project_io_operations').get()?.state).toBe('completed');
+    expect(f.objects.get('/code/private/index.json')).toContain('"1.0.0"');
+  });
+
+  it('reconciles expired pre-catalogue uncertain operations via POST /v1/operator/reconcile and unblocks subsequent releases', async () => {
+    const f = await setup('palettes/project');
+    // 1. Live (unexpired) pre-catalogue uncertain operation must NOT be settled prematurely -> 409 operation_active.
+    f.db.prepare('INSERT INTO project_io_steps VALUES(?,?,?,?,?,?,?)').run(f.operation.id, 'pre-live', 'n1', 'a'.repeat(64), 'confirmed', f.now(), 200);
+    f.db.prepare('UPDATE project_io_operations SET state=\'uncertain\' WHERE operation_id=?').run(f.operation.id);
+    expect(f.db.prepare('SELECT COUNT(*) AS c FROM project_io_catalogues').get()?.c).toBe(0);
+
+    const stillActive = await operatorReconcile(f);
+    expect(stillActive?.status).toBe(409);
+    expect(await stillActive?.json()).toMatchObject({ catalogueOperationId: f.operation.id, state: 'operation_active' });
+
+    // 2. Expired pre-catalogue uncertain operation (like a timed-out push before index.json phase) IS settled safely.
+    const expiredId = 'pre-cat-expired-1';
+    f.db.prepare(`INSERT INTO project_io_operations(operation_id,nonce,capability_hash,project_id,target_name,permission,source_key,source_generation,
+      provider_generation,payload_digest,credential_key,original_proof,source_policy,credential_end_ms,state,created_at_ms)
+      VALUES(?,?,?,?,?,'code.release',?,1,?,?,?,?,NULL,0,'uncertain',0)`)
+      .run(expiredId, 'n2', 'c'.repeat(64), f.projectId, 'palettes/@mosetta/editor', f.operation.target.sourceKey, f.operation.target.providerGeneration, 'a'.repeat(64), 'b'.repeat(64), '{}');
+    f.db.prepare('INSERT INTO project_io_steps VALUES(?,?,?,?,?,?,?)').run(expiredId, 'pre-1', 'n2', 'a'.repeat(64), 'confirmed', 0, 200);
+
+    const callOperator = (body: object) => {
+      const providers = () => f.providers;
+      const roles = new RegistryProjectAuthorization(f.registry, providers, f.permissions, f.now);
+      const operator = new CurrentProjectAccess(f.sessions, f.sessions, roles, f.now);
+      const target = () => ({ cabinetProjectId: f.projectId, operatorPermission: 'code.release', open: () => rpcOf(f.db) });
+      const codeIo = () => ({
+        ...f.config,
+        cabinetProjectId: f.projectId,
+        ttlMs: 10_000,
+        verifier: f.verifier,
+        providers,
+        permissions: f.permissions,
+        sources: { bind: vi.fn(), check: vi.fn() },
+      });
+      return handleApiOperatorRoute(new Request('https://api.test/v1/operator/reconcile', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${f.tokens.accessToken}` },
+        body: JSON.stringify(body),
+      }), {
+        target,
+        codeIo,
+        internalSecret: undefined,
+        platformBinding: () => null,
+        createIdentity: (request) => ({
+          caller: async (id, options) => {
+            const proof = await f.verifier.verify(request.headers.get('authorization')!.slice('Bearer '.length));
+            return { proof, current: await operator.read(proof, id, options), person: f.person };
+          },
+          person: vi.fn(),
+          bindInvocation: vi.fn(),
+          sites: vi.fn(),
+          forward: vi.fn(),
+        }),
+      });
+    };
+
+    const settled = await callOperator({ catalogueOperationId: expiredId });
+    expect(settled?.status).toBe(200);
+    expect(await settled?.json()).toMatchObject({ catalogueOperationId: expiredId, state: 'completed', evidence: 'expired_pre_catalogue' });
+    expect(f.db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get(expiredId)?.state).toBe('completed');
+
+    // Repeat call is idempotent 200 completed.
+    const repeated = await callOperator({ catalogueOperationId: expiredId });
+    expect(repeated?.status).toBe(200);
+    expect(await repeated?.json()).toMatchObject({ catalogueOperationId: expiredId, state: 'completed' });
+
+    // 3. General sweep (without catalogueOperationId) settles expired pre-catalogue active/uncertain rows and leaves live row untouched.
+    const orphanedActiveId = 'pre-cat-expired-active';
+    f.db.prepare(`INSERT INTO project_io_operations(operation_id,nonce,capability_hash,project_id,target_name,permission,source_key,source_generation,
+      provider_generation,payload_digest,credential_key,original_proof,source_policy,credential_end_ms,state,created_at_ms)
+      VALUES(?,?,?,?,?,'code.edit',?,1,?,?,?,?,NULL,0,'active',0)`)
+      .run(orphanedActiveId, 'n3', 'c'.repeat(64), f.projectId, 'palettes/acme', f.operation.target.sourceKey, f.operation.target.providerGeneration, 'a'.repeat(64), 'b'.repeat(64), '{}');
+
+    const sweep = await callOperator({ projectId: f.projectId });
+    expect(sweep?.status).toBe(200);
+    expect(await sweep?.json()).toMatchObject({ ok: true, settledPreCatalogueOperations: 1 });
+    expect(f.db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get(orphanedActiveId)?.state).toBe('completed');
+    expect(f.db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get(f.operation.id)?.state).toBe('uncertain');
   });
 });

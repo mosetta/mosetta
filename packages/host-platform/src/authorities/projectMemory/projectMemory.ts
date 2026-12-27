@@ -224,6 +224,7 @@ export class RootProjectMemory implements IProjectMemory {
       const url = new URL(link.url);
       if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return memoryInvalidResult();
       url.hash = '';
+      if (url.href.length > 2048) return memoryInvalidResult();
       return this.link({ scopeId: parsed.data.scopeId, link: { kind: 'web', url: url.href }, title: url.hostname, href: url.href });
     }
     const lease = await this.input.authority.createScope(parsed.data.scopeId);
@@ -240,13 +241,15 @@ export class RootProjectMemory implements IProjectMemory {
   }
 
   private async link(options: { readonly scopeId: string; readonly link: TProjectResourceLink; readonly title: string; readonly href: string }): Promise<TProjectMemoryResult> {
+    const payload = { link: options.link, title: options.title, href: options.href, addedBy: this.actor(), addedAt: new Date().toISOString() };
+    if (!resourceSchema.safeParse(payload).success) return memoryInvalidResult();
     const key = `resources/${await ProjectCataloguePolicy.hash(JSON.stringify(options.link))}`;
     return createMemoryEntry(this.services, {
       kind: 'resource',
       lookupKey: key,
       scopeId: options.scopeId,
       command: { link: options.link },
-      payload: () => ({ link: options.link, title: options.title, href: options.href, addedBy: this.actor(), addedAt: new Date().toISOString() }),
+      payload: () => payload,
     });
   }
 

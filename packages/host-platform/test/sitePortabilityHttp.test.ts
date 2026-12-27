@@ -1,3 +1,4 @@
+import { gzip } from '@mosetta/tar';
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '@mosetta/core';
 import type { ISqlDatabase } from '@mosetta/tenancy';
@@ -14,6 +15,7 @@ import { platformRoutes } from '../src/platform/project';
 import type { IProjectConfig } from '../src/platform/project';
 import { SiteArchiveObjects } from '../src/portability/siteArchiveObjects';
 import type { ISitePortabilityConfig } from '../src/portability/siteArchive';
+import { SITE_ARCHIVE_MAX_UNCOMPRESSED_BYTES, verifySiteArchive } from '../src/portability/siteArchiveVerification';
 import { boundedHostConfig } from '../src/host/hostHeaders';
 
 describe('sitePortabilityHttp', () => {
@@ -139,5 +141,66 @@ describe('sitePortabilityHttp', () => {
       'content/pages/home/page.json',
     ]);
     expect(fetchedKeys.some((key) => key.includes('/private/'))).toBe(false);
+  });
+
+  it('aborts chunked POST /__mosetta__/site-import streams exceeding SITE_IMPORT_MAX_BYTES without Content-Length', async () => {
+    let chunksProduced = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(1024 * 1024); // 1 MiB
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksProduced += 1;
+        controller.enqueue(chunk);
+        if (chunksProduced > 200) controller.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const importSite = vi.fn();
+    const here: ISitePortabilityHere = {
+      exportSite: vi.fn(),
+      importSite,
+    };
+    const req = new Request(`https://s.example${SITE_IMPORT_PATH}`, {
+      method: 'POST',
+      body: stream,
+      duplex: 'half',
+    } as RequestInit);
+    const res = await handleSiteImport(req, here, true);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ error: { code: 'ARCHIVE_TOO_LARGE' } });
+    expect(cancelled).toBe(true);
+    expect(chunksProduced).toBeLessThanOrEqual(105);
+    expect(importSite).not.toHaveBeenCalled();
+  });
+
+  it('rejects gzip bombs and malformed negative-size tar headers in verifySiteArchive with BackupIntegrityError (422)', async () => {
+    const encoder = new TextEncoder();
+    // 1. Gzip bomb (> SITE_ARCHIVE_MAX_UNCOMPRESSED_BYTES uncompressed, ~100 KiB compressed)
+    const bombBytes = await gzip(new Uint8Array(SITE_ARCHIVE_MAX_UNCOMPRESSED_BYTES + 1024 * 1024));
+    expect(bombBytes.byteLength).toBeLessThan(512 * 1024);
+    await expect(verifySiteArchive(bombBytes, 'site-1', () => true)).rejects.toMatchObject({
+      appErrorType: 'BACKUP_INTEGRITY_ERROR',
+    });
+
+    // 2. Negative tar size inside valid gzip (must reject cleanly without hanging)
+    const block = new Uint8Array(512);
+    block.set(encoder.encode('evil.txt'), 0);
+    block.set(encoder.encode('0000644\0'), 100);
+    block.set(encoder.encode('0000000\0'), 108);
+    block.set(encoder.encode('0000000\0'), 116);
+    block.set(encoder.encode('-1000\0'), 124);
+    block.set(encoder.encode('00000000000\0'), 136);
+    block.set(encoder.encode('        '), 148);
+    block.set(encoder.encode('0'), 156);
+    block.set(encoder.encode('ustar\0' + '00'), 257);
+    let sum = 0;
+    for (const byte of block) sum += byte;
+    block.set(encoder.encode(`${sum.toString(8).padStart(6, '0')}\0 `), 148);
+    const badTarGz = await gzip(block);
+    await expect(verifySiteArchive(badTarGz, 'site-1', () => true)).rejects.toMatchObject({
+      appErrorType: 'BACKUP_INTEGRITY_ERROR',
+    });
   });
 });

@@ -343,7 +343,9 @@ describe('project-scoped code store & three-tier catalog invariants', () => {
     expect(codeIoKeyAllowed('release.push', 'PUT', '@acme/kit-b@1.0.0/card/card.component.js', { palette: '@acme/kit-a', ifNoneMatch: '*' })).toBe(false);
     expect(codeIoKeyAllowed('release.push', 'PUT', 'deps/react@19.2.0/react@19.2.0.js', { palette: '@acme/kit-a' })).toBe(false);
     expect(codeIoKeyAllowed('release.push', 'PUT', 'deps/react@19.2.0/react@19.2.0.js', { palette: '@acme/kit-a', ifNoneMatch: '*' })).toBe(true);
-    expect(codeIoKeyAllowed('release.push', 'PUT', 'deps/index.json', { palette: '@acme/kit-a' })).toBe(true);
+    expect(codeIoKeyAllowed('release.push', 'PUT', 'deps/index.json', { palette: '@acme/kit-a' })).toBe(false);
+    expect(codeIoKeyAllowed('release.push', 'PUT', 'deps/index.json', { palette: '@acme/kit-a', side: 'public', ifMatch: '"etag-1"' })).toBe(true);
+    expect(codeIoKeyAllowed('release.push', 'PUT', 'deps/index.json', { palette: '@acme/kit-a', side: 'private', ifNoneMatch: '*' })).toBe(false);
 
     // Draft isolation under drafts/<pkg>/<draftId>/
     expect(codeIoKeyAllowed('draft.add', 'PUT', 'drafts/@acme/kit-a/pr-1/manifest.json', { palette: '@acme/kit-a' })).toBe(true);

@@ -114,3 +114,36 @@ describe('confirmed legacy catalogue indexes', () => {
     expect(await recovery.read('legacy')).toMatchObject({ state: 'pending', operation_state: 'active' });
   });
 });
+
+describe('pre-catalogue operation reconciliation', () => {
+  it('settles expired pre-catalogue uncertain/active operations while refusing active leases and catalogue-phase rows', async () => {
+    const { db, id, recovery } = await fixture();
+    const { SqlResourceReconciler } = await import('../src/resources/sqlReconciler');
+    const reconciler = new SqlResourceReconciler(d1Like(db));
+    const sourceKey = 'c'.repeat(64);
+    const futureMs = Date.now() + 600_000;
+    const insertOp = db.prepare(`INSERT INTO project_io_operations(operation_id,nonce,capability_hash,project_id,target_name,permission,source_key,source_generation,
+      provider_generation,payload_digest,credential_key,original_proof,source_policy,credential_end_ms,state,created_at_ms)
+      VALUES(?,?,?,?,?,'code.release',?,1,'provider','payload','credential','{}',NULL,?,?,0)`);
+    insertOp.run('pre-expired-uncertain', 'n1', 'cap', id, 'palettes/@mosetta/editor', sourceKey, 1, 'uncertain');
+    insertOp.run('pre-expired-active', 'n2', 'cap', id, 'palettes/acme', sourceKey, 1, 'active');
+    insertOp.run('pre-live-uncertain', 'n3', 'cap', id, 'palettes/live', sourceKey, futureMs, 'uncertain');
+    db.prepare('INSERT INTO project_io_steps VALUES(\'pre-expired-uncertain\',\'s1\',\'n1\',\'req\',\'uncertain\',0,NULL)').run();
+
+    // Live operation cannot be settled via targeted recovery
+    expect(await recovery.settleExpiredPreCatalogueOperation('pre-live-uncertain')).toBe('active');
+    expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('pre-live-uncertain')).toEqual({ state: 'uncertain' });
+
+    // Targeted settlement closes expired pre-catalogue uncertain operation and its steps
+    expect(await recovery.settleExpiredPreCatalogueOperation('pre-expired-uncertain')).toBe('completed');
+    expect(await recovery.settleExpiredPreCatalogueOperation('pre-expired-uncertain')).toBe('completed');
+    expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('pre-expired-uncertain')).toEqual({ state: 'completed' });
+    expect(db.prepare('SELECT state FROM project_io_steps WHERE operation_id=?').get('pre-expired-uncertain')).toEqual({ state: 'confirmed' });
+
+    // Batch sweep settles expired pre-catalogue active row without touching live row or catalogue-phase 'legacy' row
+    expect(await reconciler.reconcileExpiredPreCatalogueOperations({ projectId: id })).toBe(1);
+    expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('pre-expired-active')).toEqual({ state: 'completed' });
+    expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('pre-live-uncertain')).toEqual({ state: 'uncertain' });
+    expect(db.prepare('SELECT state FROM project_io_operations WHERE operation_id=?').get('legacy')).toEqual({ state: 'active' });
+  });
+});

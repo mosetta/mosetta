@@ -1,17 +1,17 @@
 import { IdentityError } from '@mosetta/identity';
+import { mutableCodeIo } from '../authorities/codeIo';
 import type { TCodeIoOperation } from '../authorities/codeIo';
 import { releasedMetadataOf, resolvePaletteLockFiles } from '../palettes/forgeProxy';
 import type { IForgeProxyOptions } from '../palettes/forgeProxy';
 import { forgeAnswerOf, forgeRequestOf, nextVersion, pushBodyOf, versionOf, withVersion } from '../palettes/paletteRelease';
 import type { IForgeReport } from '../palettes/paletteRelease';
 import { filesOf, readHead, readSnapshot, writeSnapshot } from '../palettes/paletteSources';
-import type { ISourceStore } from '../palettes/paletteSources';
 import { bodyOf, failResponse, intoTarget, inwardRequest, jsonResponse, normalizeEnsureOutcome, withLook } from './apiAuth';
 import type { ICallerOf } from './apiAuth';
 import { paletteTargetName } from './apiConfig';
 import type { IApiHost, IPublishTarget } from './apiConfig';
-
-type TWritableSourceStore = ISourceStore & { finish(): Promise<void>; abandon(): Promise<void> };
+import { parseSourcesWriteBody, runWithMutableSourceStore } from './apiSourcesStore';
+import type { TWritableSourceStore } from './apiSourcesStore';
 
 interface ISourceActionContext {
   readonly request: Request;
@@ -91,7 +91,7 @@ async function writeSourcesSnapshot(ctx: ISourceActionContext, body: Record<stri
 }
 
 /** A palette's sources read, or written as a new snapshot. */
-async function serveSources(ctx: ISourceActionContext): Promise<Response> {
+async function serveSources(ctx: ISourceActionContext, prevalidatedBody?: Record<string, unknown>): Promise<Response> {
   if (ctx.request.method === 'GET') {
     const requested = new URL(ctx.request.url).searchParams.get('snapshot');
     const n = Number(requested);
@@ -106,11 +106,9 @@ async function serveSources(ctx: ISourceActionContext): Promise<Response> {
     const template = ctx.host.templateOf ? await ctx.host.templateOf(ctx.target.palette!) : null;
     return jsonResponse(200, { snapshot: null, files: template ?? {} });
   }
-  const body = await bodyOf(ctx.request);
-  if (!body || !(body.base === null || Number.isInteger(body.base))) {
-    return failResponse(400, 'BAD_REQUEST', 'JSON: {"base": <the snapshot read, null for none>, "write": {"<path>": "<text>"}, "remove": ["<path>"]}');
-  }
-  return writeSourcesSnapshot(ctx, body);
+  if (prevalidatedBody) return writeSourcesSnapshot(ctx, prevalidatedBody);
+  const checked = await parseSourcesWriteBody(ctx.request);
+  return checked.ok ? writeSourcesSnapshot(ctx, checked.body) : checked.response;
 }
 
 /** Checks the latest snapshot in the palette's build container without persisting artifacts. */
@@ -167,18 +165,15 @@ async function settleReleaseSnapshot(
 ): Promise<{ readonly ok: true; readonly snapshot: number } | { readonly ok: false; readonly response: Response }> {
   if (!Object.keys(options.settled).length) return { ok: true, snapshot: options.base };
   const settlement = await ctx.host.sourcesOf!(ctx.target, 'release.settle');
-  const written = await writeSnapshot(settlement, {
-    base: options.base,
-    write: options.settled,
-    by: `${options.caller.user.via}:${options.caller.user.login}`.toLowerCase(),
-    note: `release ${options.version}`,
-  }, ctx.target.palette);
-  if (!written.ok) {
-    await settlement.abandon();
-    return { ok: false, response: jsonResponse(409, { error: { code: written.code, message: written.message } }) };
-  }
-  await settlement.finish();
-  return { ok: true, snapshot: written.snapshot.n };
+  return runWithMutableSourceStore(settlement, async (tracked) => {
+    const written = await writeSnapshot(tracked, {
+      base: options.base, write: options.settled,
+      by: `${options.caller.user.via}:${options.caller.user.login}`.toLowerCase(), note: `release ${options.version}`,
+    }, ctx.target.palette);
+    if (!written.ok) return { ok: false as const, response: jsonResponse(409, { error: { code: written.code, message: written.message } }) };
+    await tracked.finish();
+    return { ok: true as const, snapshot: written.snapshot.n };
+  });
 }
 
 /** Builds and publishes the latest snapshot of a palette's sources as the next release. */
@@ -231,19 +226,14 @@ async function draftSources(ctx: ISourceActionContext): Promise<Response> {
 /** Resolves `pnpm-lock.yaml` v9 via pure JS over abbreviated npm metadata without waking the build container. */
 async function lockSources(ctx: ISourceActionContext): Promise<Response> {
   const prepared = await prepareSourceSnapshot(ctx, 'lock');
-  if (!prepared.ok) {
-    await ctx.store.abandon();
-    return prepared.response;
-  }
+  if (!prepared.ok) return prepared.response;
   const resolved = await resolvePaletteLockFiles(prepared.files, { cache: ctx.sharedForgeCache, ...ctx.host.forge });
   if (!resolved.ok) {
-    await ctx.store.abandon();
     return resolved.fallback
       ? jsonResponse(200, { ok: false, fallback: true, reason: resolved.reason, snapshot: prepared.snapshot })
       : jsonResponse(422, { ok: false, fallback: false, error: resolved.error, snapshot: prepared.snapshot });
   }
   if (!resolved.changed) {
-    await ctx.store.abandon();
     return jsonResponse(200, { ok: true, changed: false, snapshot: prepared.snapshot, lockYaml: resolved.lockYaml });
   }
   const written = await writeSnapshot(ctx.store, {
@@ -253,7 +243,6 @@ async function lockSources(ctx: ISourceActionContext): Promise<Response> {
     note: 'resolve lock',
   }, ctx.target.palette);
   if (!written.ok) {
-    await ctx.store.abandon();
     return jsonResponse(written.code === 'BASE_MOVED' ? 409 : 400, { error: { code: written.code, message: written.message } });
   }
   await ctx.store.finish();
@@ -289,10 +278,20 @@ export async function handleSourcesRoute(options: IHandleSourcesRouteOptions): P
   const caller = await intoTarget(host, target, what === 'release' ? 'code.release' : 'code.edit');
   if (what === 'released') return servePaletteReleased(host, target, brand);
   if (!host.sourcesOf) return failResponse(501, 'NO_SOURCES_HERE', 'this API keeps no palette sources');
-  const store = await host.sourcesOf(target, storeOperationOf(what, request.method));
-  const ctx: ISourceActionContext = { request, host, target, store, caller, sharedForgeCache };
-  if (what === 'sources') return serveSources(ctx);
-  if (what === 'lock') return lockSources(ctx);
-  if (what === 'draft') return draftSources(ctx);
-  return what === 'check' ? checkSources(ctx) : releaseSources(ctx);
+  let validatedBody: Record<string, unknown> | undefined;
+  if (what === 'sources' && request.method === 'POST') {
+    const checked = await parseSourcesWriteBody(request);
+    if (!checked.ok) return checked.response;
+    validatedBody = checked.body;
+  }
+  const operation = storeOperationOf(what, request.method);
+  const store = await host.sourcesOf(target, operation);
+  const dispatch = (activeStore: TWritableSourceStore): Promise<Response> => {
+    const ctx: ISourceActionContext = { request, host, target, store: activeStore, caller, sharedForgeCache };
+    if (what === 'sources') return serveSources(ctx, validatedBody);
+    if (what === 'lock') return lockSources(ctx);
+    if (what === 'draft') return draftSources(ctx);
+    return what === 'check' ? checkSources(ctx) : releaseSources(ctx);
+  };
+  return mutableCodeIo(operation) ? runWithMutableSourceStore(store, dispatch) : dispatch(store);
 }
