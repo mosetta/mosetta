@@ -1,8 +1,9 @@
-import type { IContentEntityRecord } from '@mosetta/tenancy';
+import { SqlProjectTemplateSources } from '@mosetta/tenancy';
+import type { IContentEntityRecord, ISqlDatabase } from '@mosetta/tenancy';
 import { describe, expect, it } from 'vitest';
 import { managedPageOffers, readManagedPaletteRelease } from '../src/authorities/content/managedPalettePages';
 import { makeManagedPaletteChanges } from '../src/authorities/content/managedPalettePlan';
-import { workbenchTemplateEntries } from '../src/authorities/platform/platformWorkbenchSeed';
+import { omittedTemplatePageNames, workbenchTemplateEntries } from '../src/authorities/platform/platformWorkbenchSeed';
 
 function page(name: string, pattern: string): IContentEntityRecord {
   return {
@@ -39,6 +40,53 @@ describe('managed Workbench application routes', () => {
       'workbenchTelemetryMetrics', 'workbenchTelemetryCatalog'].map((name) => ({ kind: 'pages' as const, name, locked: true }));
     expect(workbenchTemplateEntries({ configurationId: 'mosetta-template-v1', templateEntities })).toEqual(templateEntities.slice(0, 2));
     expect(workbenchTemplateEntries({ configurationId: 'custom', templateEntities })).toEqual(templateEntities);
+    expect(omittedTemplatePageNames('mosetta-template-v1')).toContain('mcp');
+    expect(omittedTemplatePageNames('mosetta-template-v1')).toContain('workbenchTelemetry');
+    expect(omittedTemplatePageNames('custom')).toBeNull();
+  });
+
+  it('discovers remaining managed template pages dynamically without hardcoded slot lists', async () => {
+    const ownershipRows = [
+      { kind: 'prefabs', lookup_key: 'prefabs/theme', resource_id: 'r-theme' },
+      { kind: 'pages', lookup_key: 'pages/home', resource_id: 'r-home' },
+      { kind: 'pages', lookup_key: 'pages/mcp', resource_id: 'r-mcp' },
+      { kind: 'pages', lookup_key: 'pages/workbench', resource_id: 'r-wb' },
+      { kind: 'pages', lookup_key: 'pages/workbenchDomains', resource_id: 'r-dom' },
+      { kind: 'pages', lookup_key: 'pages/workbenchSecrets', resource_id: 'r-sec' },
+      { kind: 'pages', lookup_key: 'pages/workbenchTelemetry', resource_id: 'r-tel' },
+    ].map((row) => ({
+      project_id: 'tpl-1', incarnation: 'inc-1', scope_id: 'common', access_version: 1, state: 'live', ...row,
+    }));
+    const row = {
+      id: 'tpl-1', subdomain: 'template', namespace: 'template', status: 'active', ready: 1, mode: 'shared',
+      storage_bucket: null, storage_prefix: 'projects/tpl-1', created_at: '2026-12-27T00:00:00Z', public_origin: null,
+      disabled_distributions: '[]', attachments: '[]', source_key: 'src-key', source_generation: 1, revision: 1,
+      ownership_rows: JSON.stringify(ownershipRows),
+      managed_page_names: JSON.stringify(['mcp', 'workbench', 'workbenchDomains', 'workbenchSecrets', 'workbenchTelemetry']),
+    };
+    const db = {
+      prepare: () => ({ bind: () => ({ first: () => Promise.resolve(row) }) }),
+    } as unknown as ISqlDatabase;
+    const baseManifest = [
+      { kind: 'prefabs' as const, name: 'theme' },
+      { kind: 'pages' as const, name: 'home' },
+      { kind: 'pages' as const, name: 'workbench', locked: true },
+    ];
+    const selected = await new SqlProjectTemplateSources(db, (op) => op()).select(
+      'template',
+      baseManifest,
+      { includeManagedPages: { exclude: omittedTemplatePageNames('mosetta-template-v1') ?? [] } },
+    );
+    expect(selected.manifest).toEqual([
+      { kind: 'prefabs', name: 'theme' },
+      { kind: 'pages', name: 'home' },
+      { kind: 'pages', name: 'workbench', locked: true },
+      { kind: 'pages', name: 'workbenchDomains', locked: true },
+      { kind: 'pages', name: 'workbenchSecrets', locked: true },
+    ]);
+    expect(selected.ownership.map((entry) => entry.lookupKey)).toEqual([
+      'prefabs/theme', 'pages/home', 'pages/workbench', 'pages/workbenchDomains', 'pages/workbenchSecrets',
+    ]);
   });
 
   it.each([

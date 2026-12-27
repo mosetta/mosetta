@@ -16,6 +16,11 @@ const OMITTED_TEMPLATE_PAGES = new Set([
   'workbenchTelemetry', 'workbenchTelemetryEvents', 'workbenchTelemetryMetrics', 'workbenchTelemetryCatalog',
 ]);
 
+/** Page names omitted when cloning managed pages from `mosetta-template-v1`, or `null` for custom templates. */
+export function omittedTemplatePageNames(configurationId: string): readonly string[] | null {
+  return configurationId === 'mosetta-template-v1' ? ['mcp', ...OMITTED_TEMPLATE_PAGES] : null;
+}
+
 export function workbenchTemplateEntries(template: IWorkbenchTemplate): readonly IProjectTemplateEntry[] {
   return template.configurationId === 'mosetta-template-v1'
     ? template.templateEntities.filter((entry) => !(

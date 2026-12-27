@@ -10,7 +10,7 @@ import { portableProjectMemoryForPlatformInitialization } from '../projectMemory
 import type { IPortableProjectMemoryRuntime } from '../projectMemory/projectMemoryRuntime';
 import { PlatformActor } from './platformActor';
 import { readProjectTemplate } from './platformTemplate';
-import { workbenchTemplateEntries } from './platformWorkbenchSeed';
+import { omittedTemplatePageNames, workbenchTemplateEntries } from './platformWorkbenchSeed';
 import {
   bootstrapProjectManifest,
   bufferedResponse,
@@ -137,8 +137,13 @@ export class PortableRootProjectCreation {
     const person = (await this.#actor.identity(interactive)).person;
     const previous = await this.#ledger.inspect(wanted.requestId);
     if (previous) return this.revisit(previous, digest);
+    const omitted = omittedTemplatePageNames(this.runtime.configurationId);
     const template = await new SqlProjectTemplateSources(this.runtime.database, (operation) => this.#actor.io(operation, interactive))
-      .select(this.runtime.templateSubdomain, workbenchTemplateEntries(this.runtime));
+      .select(
+        this.runtime.templateSubdomain,
+        workbenchTemplateEntries(this.runtime),
+        omitted ? { includeManagedPages: { exclude: omitted } } : undefined,
+      );
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const templatePalettes = template.source.project.palettes ?? [];
