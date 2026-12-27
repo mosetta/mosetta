@@ -1,7 +1,7 @@
 /**
  * @doc mosetta dev
  *
- * `mosetta dev [--root <dir>] [--port <n>] [--site <url>] [--sandbox | --no-sandbox] [--offline] [--runtime auto|workerd|node] [--write] [--no-typecheck]` — the development server
+ * `mosetta dev [--root <dir>] [--port <n>] [--site <url>] [--sandbox | --no-sandbox] [--offline] [--runtime auto|workerd|node|native] [--write] [--no-typecheck]` — the development server
  * of a tile palette or a site. When `--site <url>` is passed (or `.mosetta/publish.json` links a
  * remote site URL), it launches a safe local twin of that site: remote pre-built palettes
  * (including `@mosetta/editor`) are verified and cached by SHA-256 in `~/.mosetta/cache/` for fast
@@ -31,6 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { startDevBuilder } from './devBuilder.mjs';
 import { devPreflight } from './devPreflight.mjs';
+import { startNativeDev } from './nativeDev.mjs';
 import { DEV_RUNTIME_ENTRY, importServer } from './serverPackage.mjs';
 import { openInBrowser, tokenFor } from './login.mjs';
 import { resolveLinkedSiteTarget } from './siteUrl.mjs';
@@ -100,8 +101,13 @@ export async function startDev({
   // simply forgetting the field.
   if (!Number.isInteger(port)) throw new Error('startDev: an explicit port is required (the CLI default lives in bin/mosetta.mjs)');
   const clog = sectionLog('cli');
+  if (!['auto', 'workerd', 'node', 'native'].includes(requested)) throw new Error('Expected --runtime workerd, node, native or auto');
+  if (requested === 'native') {
+    return startNativeDev({
+      root, port, write, open, typecheck, quiet, fileSystem, engine, frameworkDir, env,
+    });
+  }
   const devRuntime = await loadDevRuntime();
-  if (!['auto', 'workerd', 'node'].includes(requested)) throw new Error('Expected --runtime workerd, node or auto');
   const runtime = devRuntime.resolveDevEngine(requested);
   if (port && await devRuntime.probePort(port)) {
     const stale = await fetch(`http://127.0.0.1:${port}/__mosetta_ping__`, { signal: AbortSignal.timeout(1000), redirect: 'manual' }).then((r) => r.status === 204).catch(() => false);

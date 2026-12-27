@@ -546,7 +546,7 @@ switch (cmd) {
       '      Scaffold a new Mosetta project (project-centric by default; link to a site URL or pass --sandbox for offline CI).',
       '  ci init <github|gitlab> [--branch <name>] [--pm pnpm|npm] [--overwrite]',
       '      Generate GitHub Actions or GitLab CI/CD templates for drafts, version checks, and releases.',
-      '  dev [--root <dir>] [--port <n>] [--site <url>] [--remote-write] [--local-db] [--offline] [--runtime auto|workerd|node] [--sandbox | --no-sandbox] [--open] [--write] [--no-typecheck]',
+      '  dev [--root <dir>] [--port <n>] [--site <url>] [--remote-write] [--local-db] [--offline] [--runtime auto|workerd|node|native] [--sandbox | --no-sandbox] [--open] [--write] [--no-typecheck]',
       '      Start the local dev server over Capabilities HTTP API (*.read safety guard by default; --remote-write for staging; --local-db or --sandbox for local SQLite).',
       '  add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles] [--no-test]',
       '      Generate a new portable tile under tiles/<name>/ with a starter test and register it in package.json#exports.',

@@ -83,13 +83,9 @@ impl ObjectIndex {
 
         let conn = Connection::open(&db_path)?;
         let is_digest = layout == StorageLayout::Digest;
-        if is_digest {
-            conn.execute_batch(
-                "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
-            )?;
-        } else {
-            conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
-        }
+        conn.execute_batch(
+            "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
+        )?;
 
         let origin = if is_digest {
             "digest:v1".to_string()

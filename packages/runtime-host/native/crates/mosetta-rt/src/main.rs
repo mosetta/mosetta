@@ -2,20 +2,23 @@ use anyhow::{Context, Result, anyhow, ensure};
 use http_body_util::{BodyExt, Empty};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use mosetta_backup::{
-    BackupConfig, BackupService, BackupSource, BackupStore, FsBackupStore, S3BackupConfig,
-    S3BackupStore,
+    BackupConfig, BackupScheduler, BackupSchedulerConfig, BackupService, BackupSource, BackupStore,
+    FsBackupStore, S3BackupConfig, S3BackupStore,
 };
 use mosetta_engine_v8::{V8Engine, V8EngineConfig};
 use mosetta_host_api::{
-    ExecutionLimits, HostOps, HttpRequest, InvocationGrant, InvocationRequest, JsEngine,
-    MockEngine, MockHostOps, ModuleEntry, ModuleGraph, ResponseBody,
+    EngineError, ExecutionLimits, HostOps, HttpRequest, HttpResponseData, InvocationGrant,
+    InvocationRequest, JsEngine, LogLevel, MockEngine, MockHostOps, ModuleEntry, ModuleGraph,
+    ResponseBody,
 };
 use mosetta_host_ops::{RealHostOps, RealHostOpsConfig};
 use mosetta_ingress::{
-    EdgeCacheConfig, IngressConfig, IngressServer, IngressState, RateLimitConfig,
-    StaticModuleResolver, SystemRole,
+    ControlEventLog, ControlPlaneContext, DynamicModuleResolver, EdgeCacheConfig, IngressConfig,
+    IngressServer, IngressState, RateLimitConfig, StaticModuleResolver, SystemRole,
 };
-use mosetta_orchestrator::{FairAdmissionConfig, LruConfig, Orchestrator, OrchestratorConfig};
+use mosetta_orchestrator::{
+    FairAdmissionConfig, LruConfig, OrchestratedInvocation, Orchestrator, OrchestratorConfig,
+};
 use mosetta_sql::{PreparedSql, QueryPriority, SqlEngine, SqlEngineConfig, SqlValue, SyncMode};
 use mosetta_storage::{ObjectStore, ObjectStoreConfig, PutOptions, StorageLayout};
 use serde_json::{Value as JsonValue, json};
@@ -62,7 +65,21 @@ async fn main() -> Result<()> {
                 .unwrap_or_else(|| format!("sites.{platform_domain}"));
             let workers = parse_flag_usize(&args, "--workers").unwrap_or(4);
             let force_mock = args.iter().any(|a| a == "--mock");
-            run_serve(
+            let announce_json = args.iter().any(|a| a == "--announce-json");
+            let disable_rate_limit = args.iter().any(|a| a == "--disable-rate-limit");
+            let disable_edge_cache = args.iter().any(|a| a == "--disable-edge-cache");
+            let control_token = parse_flag_string(&args, "--control-token")
+                .or_else(|| {
+                    std::env::var("MOSETTA_RT_CONTROL_TOKEN")
+                        .ok()
+                        .filter(|v| !v.trim().is_empty())
+                })
+                .unwrap_or_else(|| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()));
+            let is_primary = parse_flag_string(&args, "--role")
+                .or_else(|| std::env::var("MOSETTA_ROLE").ok())
+                .map(|r| !r.eq_ignore_ascii_case("replica"))
+                .unwrap_or(true);
+            run_serve(ServeOptions {
                 public_bind,
                 internal_bind,
                 data_dir,
@@ -70,7 +87,12 @@ async fn main() -> Result<()> {
                 projects_domain,
                 workers,
                 force_mock,
-            )
+                announce_json,
+                disable_rate_limit,
+                disable_edge_cache,
+                control_token,
+                is_primary,
+            })
             .await
         }
         Some("bench-stage2") => {
@@ -124,7 +146,7 @@ async fn main() -> Result<()> {
             println!("Usage:");
             println!("  mosetta-rt version");
             println!("  mosetta-rt selftest [--mock]");
-            println!("  mosetta-rt serve [--public 127.0.0.1:9000] [--internal 127.0.0.1:9001] [--data-dir <dir>] [--platform-domain mosetta.local] [--projects-domain sites.mosetta.local] [--workers 4] [--mock]");
+            println!("  mosetta-rt serve [--public 127.0.0.1:9000] [--internal 127.0.0.1:9001] [--data-dir <dir>] [--platform-domain mosetta.local] [--projects-domain sites.mosetta.local] [--workers 4] [--mock] [--announce-json] [--disable-rate-limit] [--disable-edge-cache] [--role primary|replica]");
             println!("  mosetta-rt bench-stage2 [--concurrency 16] [--orders 640] [--reads 2000] [--workers 4] [--repo-root <path>]");
             println!("  mosetta-rt bench-stage3 [--concurrency 16] [--ssr-concurrency 8] [--orders 640] [--reads 2000] [--workers 4] [--repo-root <path>]");
             println!("  mosetta-rt lab-bridge <memory_mb> <cpu_ms> <wall_ms>");
@@ -148,7 +170,7 @@ fn parse_flag_usize(args: &[String], name: &str) -> Option<usize> {
     parse_flag_string(args, name).and_then(|v| v.parse::<usize>().ok())
 }
 
-async fn run_serve(
+struct ServeOptions {
     public_bind: SocketAddr,
     internal_bind: SocketAddr,
     data_dir: PathBuf,
@@ -156,18 +178,28 @@ async fn run_serve(
     projects_domain: String,
     workers: usize,
     force_mock: bool,
-) -> Result<()> {
-    std::fs::create_dir_all(&data_dir)?;
-    let sql = SqlEngine::open_primary(SqlEngineConfig::new(data_dir.join("sql")))?;
-    let storage = ObjectStore::open(
-        ObjectStoreConfig::new(data_dir.join("storage")).with_layout(StorageLayout::Digest),
-    )?;
-    let host_ops: Arc<dyn HostOps> =
-        RealHostOps::new(sql.clone(), storage.clone(), RealHostOpsConfig::default())?;
+    announce_json: bool,
+    disable_rate_limit: bool,
+    disable_edge_cache: bool,
+    control_token: String,
+    is_primary: bool,
+}
 
-    let engine: Arc<dyn JsEngine> = if !force_mock && V8Engine::is_v8_enabled() {
+async fn run_serve(opts: ServeOptions) -> Result<()> {
+    use std::io::Write as _;
+    use tokio_util::sync::CancellationToken;
+
+    std::fs::create_dir_all(&opts.data_dir)?;
+    let sql = SqlEngine::open_primary(SqlEngineConfig::new(opts.data_dir.join("sql")))?;
+    let storage = ObjectStore::open(
+        ObjectStoreConfig::new(opts.data_dir.join("storage")).with_layout(StorageLayout::Digest),
+    )?;
+    let real_host_ops = RealHostOps::new(sql.clone(), storage.clone(), RealHostOpsConfig::default())?;
+    let host_ops: Arc<dyn HostOps> = real_host_ops.clone();
+
+    let engine: Arc<dyn JsEngine> = if !opts.force_mock && V8Engine::is_v8_enabled() {
         Arc::new(V8Engine::new(V8EngineConfig {
-            worker_threads: workers.max(1),
+            worker_threads: opts.workers.max(1),
             max_cached_contexts_per_thread: 32,
             max_concurrent_per_thread: 8,
         })?)
@@ -181,36 +213,237 @@ async fn run_serve(
         OrchestratorConfig {
             admission: FairAdmissionConfig::default(),
             lru: LruConfig {
-                affinity_lanes: workers.max(1),
+                affinity_lanes: opts.workers.max(1),
                 ..LruConfig::default()
             },
             lru_sweep_interval: Some(Duration::from_secs(30)),
         },
     );
 
-    let resolver = StaticModuleResolver::new();
-    let cfg = IngressConfig {
-        platform_domain,
-        projects_domain,
+    let resolver = DynamicModuleResolver::new();
+    let event_log = Arc::new(ControlEventLog::new());
+    let shutdown_trigger = CancellationToken::new();
+
+    // Wire zero-hop inter-worker `env.INVOKE.fetch(...)` callback into `RealHostOps`.
+    {
+        let invoke_orch = orchestrator.clone();
+        let invoke_resolver = resolver.clone();
+        real_host_ops.set_invoke_handler(Arc::new(move |target_worker, _version, req| {
+            let orch = invoke_orch.clone();
+            let res = invoke_resolver.clone();
+            let target = target_worker.to_string();
+            let http_req = req.clone();
+            Box::pin(async move {
+                let Some(resolved) = res.resolve_by_worker_name(&target) else {
+                    return Err(EngineError::HostOpError(format!(
+                        "worker target not deployed: {target}"
+                    )));
+                };
+                let inv = OrchestratedInvocation::new(resolved.tenant, resolved.module, http_req)
+                    .with_grant_spec(resolved.grant_spec)
+                    .with_limits(resolved.limits);
+                let out = orch
+                    .invoke(inv)
+                    .await
+                    .map_err(|e| EngineError::HostOpError(e.to_string()))?;
+                let (head, body, _stats) = out.into_buffered().await?;
+                Ok(HttpResponseData {
+                    status: head.status,
+                    headers: head.headers,
+                    body,
+                })
+            })
+        }));
+    }
+
+    // Forward worker `console.*` logs into the structured Control Plane log stream.
+    {
+        let sink_log = event_log.clone();
+        real_host_ops.set_log_sink(Arc::new(move |project, level, msg| {
+            let lvl = match level {
+                LogLevel::Debug => "debug",
+                LogLevel::Log | LogLevel::Info => "info",
+                LogLevel::Warn => "warn",
+                LogLevel::Error => "error",
+            };
+            sink_log.emit(
+                lvl,
+                "worker.log",
+                msg.to_string(),
+                json!({ "project": project }),
+            );
+        }));
+    }
+
+    // Optional background DR BackupScheduler when BACKUP_S3_* is configured (primary-only).
+    let backup_scheduler: Option<Arc<BackupScheduler>> = start_optional_backup_scheduler(
+        sql.clone(),
+        storage.clone(),
+        opts.is_primary,
+        event_log.clone(),
+    )?;
+
+    let secret_ops = real_host_ops.clone();
+    let backup_metrics_fn: Option<mosetta_ingress::BackupMetricsFn> =
+        backup_scheduler.as_ref().map(|sched| {
+            let s = sched.clone();
+            Arc::new(move || serde_json::to_value(s.metrics()).unwrap_or(JsonValue::Null))
+                as mosetta_ingress::BackupMetricsFn
+        });
+
+    let ctrl_ctx = Arc::new(ControlPlaneContext {
+        control_token: Some(opts.control_token),
+        resolver: resolver.clone(),
+        event_log: event_log.clone(),
+        shutdown_trigger: shutdown_trigger.clone(),
+        public_addr: Default::default(),
+        internal_addr: Default::default(),
+        data_dir: Some(opts.data_dir.display().to_string()),
+        secret_setter: Some(Arc::new(move |project_id, name, value| {
+            secret_ops.set_secret(project_id, name, value);
+        })),
+        backup_metrics: backup_metrics_fn,
+    });
+
+    let mut cfg = IngressConfig {
+        platform_domain: opts.platform_domain,
+        projects_domain: opts.projects_domain,
         ..IngressConfig::default()
     };
-    let state = IngressState::new(cfg, sql.clone(), storage, orchestrator.clone(), resolver);
-    let running = IngressServer::bind(public_bind, internal_bind, state).await?;
+    if opts.disable_rate_limit {
+        cfg.rate_limit.enabled = false;
+    }
+    if opts.disable_edge_cache {
+        cfg.edge_cache.enabled = false;
+    }
 
-    println!(
-        "mosetta-rt serving public=http://{} internal=http://{} (engine={}, workers={})",
-        running.public_addr,
-        running.internal_addr,
-        orchestrator.engine().name(),
-        workers
+    let state = IngressState::new_with_control_plane(
+        cfg,
+        sql.clone(),
+        storage,
+        orchestrator.clone(),
+        resolver,
+        Some(ctrl_ctx),
+    );
+    let running = IngressServer::bind(opts.public_bind, opts.internal_bind, state).await?;
+
+    event_log.emit(
+        "info",
+        "server.started",
+        format!(
+            "mosetta-rt listening public=http://{} internal=http://{}",
+            running.public_addr, running.internal_addr
+        ),
+        json!({
+            "httpAddr": running.public_addr.to_string(),
+            "internalAddr": running.internal_addr.to_string(),
+            "engine": orchestrator.engine().name(),
+            "workers": opts.workers,
+            "isPrimary": opts.is_primary,
+            "backupSchedulerEnabled": backup_scheduler.is_some(),
+        }),
     );
 
-    wait_for_shutdown_signal().await;
-    println!("mosetta-rt shutting down gracefully...");
+    if opts.announce_json {
+        let ready = json!({
+            "event": "ready",
+            "pid": std::process::id(),
+            "httpAddr": running.public_addr.to_string(),
+            "internalAddr": running.internal_addr.to_string(),
+            "engine": orchestrator.engine().name(),
+            "workers": opts.workers,
+            "dataDir": opts.data_dir.display().to_string(),
+            "backupSchedulerEnabled": backup_scheduler.is_some(),
+        });
+        println!("{}", serde_json::to_string(&ready)?);
+        let _ = std::io::stdout().flush();
+    } else {
+        println!(
+            "mosetta-rt serving public=http://{} internal=http://{} (engine={}, workers={})",
+            running.public_addr,
+            running.internal_addr,
+            orchestrator.engine().name(),
+            opts.workers
+        );
+    }
+
+    tokio::select! {
+        _ = wait_for_shutdown_signal() => {}
+        _ = shutdown_trigger.cancelled() => {}
+    }
+
+    if !opts.announce_json {
+        println!("mosetta-rt shutting down gracefully...");
+    }
+    if let Some(sched) = backup_scheduler {
+        sched.shutdown().await;
+    }
     running.shutdown().await;
     orchestrator.shutdown().await;
     sql.shutdown();
     Ok(())
+}
+
+fn start_optional_backup_scheduler(
+    sql: Arc<SqlEngine>,
+    storage: Arc<ObjectStore>,
+    is_primary: bool,
+    event_log: Arc<ControlEventLog>,
+) -> Result<Option<Arc<BackupScheduler>>> {
+    let has_s3 = std::env::var("BACKUP_S3_ENDPOINT")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .is_some()
+        && std::env::var("BACKUP_S3_BUCKET")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .is_some();
+    if !has_s3 {
+        return Ok(None);
+    }
+
+    let service = Arc::new(build_backup_service_from_env(None)?);
+    let source = Arc::new(BackupSource::live(sql, storage));
+
+    let mut sched_cfg = if let Some(cron_expr) = std::env::var("BACKUP_CRON")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    {
+        BackupSchedulerConfig::cron(&cron_expr)?
+    } else {
+        let secs = std::env::var("BACKUP_INTERVAL_SECS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(3600);
+        BackupSchedulerConfig::every(Duration::from_secs(secs.max(10)))
+    };
+    if let Some(keep) = std::env::var("BACKUP_KEEP_SNAPSHOTS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        sched_cfg = sched_cfg.with_keep_snapshots(keep);
+    }
+    if std::env::var("BACKUP_RUN_IMMEDIATELY")
+        .ok()
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        sched_cfg = sched_cfg.with_run_immediately(true);
+    }
+
+    event_log.emit(
+        "info",
+        "backup.scheduler_started",
+        format!("started DR backup scheduler (primary={is_primary})"),
+        json!({ "isPrimary": is_primary }),
+    );
+
+    Ok(Some(BackupScheduler::start(
+        service,
+        source,
+        sched_cfg,
+        move || is_primary,
+    )))
 }
 
 async fn wait_for_shutdown_signal() {

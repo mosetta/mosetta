@@ -2,7 +2,7 @@
   "name": "@mosetta/runtime-host",
   "version": "0.0.1",
   "private": true,
-  "description": "Unified Mosetta runtime host (Rust mosetta-rt binary and V8 engine workspace).",
+  "description": "Unified Mosetta runtime host: TypeScript Control Plane and Rust mosetta-rt native V8 runtime.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -13,7 +13,24 @@
   "engines": {
     "node": ">=22.18"
   },
+  "exports": {
+    ".": "./src/runtime-host.ts",
+    "./platform": "./src/platform.ts",
+    "./dev": "./src/dev.ts"
+  },
+  "dependencies": {
+    "@mosetta/auth-service": "workspace:*",
+    "@mosetta/core": "workspace:*",
+    "@mosetta/host-platform": "workspace:*",
+    "@mosetta/identity": "workspace:*",
+    "@mosetta/server": "workspace:*",
+    "@mosetta/tenancy": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2"
+  },
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "native:test": "cargo test --manifest-path native/Cargo.toml --workspace",
     "native:test:mock": "cargo test --manifest-path native/Cargo.toml --workspace --no-default-features",
     "native:clippy": "cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings",

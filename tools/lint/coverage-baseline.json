@@ -81,6 +81,9 @@
     "packages/runtime": {
       "minLines": 97.5
     },
+    "packages/runtime-host": {
+      "minLines": 88
+    },
     "packages/s3-media": {
       "minLines": 93.5
     },

@@ -1,6 +1,7 @@
 use crate::config::{IngressConfig, normalize_host};
 use dashmap::DashMap;
 use mosetta_sql::{PreparedSql, QueryPriority, SqlEngine, SqlError, SqlValue};
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -60,13 +61,70 @@ struct CachedLookup {
     expires_at: Instant,
 }
 
+/// Summary of a dynamically registered host route in [`HostRegistry`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredRouteInfo {
+    pub host: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
+impl RegisteredRouteInfo {
+    pub fn from_route(host: String, route: &HostRoute) -> Self {
+        match route {
+            HostRoute::CodeStatic => Self {
+                host,
+                kind: "code_static".into(),
+                role: None,
+                project_id: None,
+            },
+            HostRoute::CdnStatic => Self {
+                host,
+                kind: "cdn_static".into(),
+                role: None,
+                project_id: None,
+            },
+            HostRoute::S3Api => Self {
+                host,
+                kind: "s3_api".into(),
+                role: None,
+                project_id: None,
+            },
+            HostRoute::System(role) => Self {
+                host,
+                kind: "system".into(),
+                role: Some(role.as_str().into()),
+                project_id: None,
+            },
+            HostRoute::Project(proj) => Self {
+                host,
+                kind: "project".into(),
+                role: None,
+                project_id: Some(proj.id.clone()),
+            },
+            HostRoute::Unknown => Self {
+                host,
+                kind: "unknown".into(),
+                role: None,
+                project_id: None,
+            },
+        }
+    }
+}
+
 /// Host & TLS-ask resolver backed by `registry.sqlite` (`mosetta-sql`) with an in-memory TTL
-/// cache and instant targeted/global invalidation.
+/// cache, dynamic Control Plane route overrides, and instant targeted/global invalidation.
 pub struct HostRegistry {
     sql: Arc<SqlEngine>,
     config: IngressConfig,
     system_hosts: HashSet<String>,
     cache: DashMap<String, CachedLookup>,
+    dynamic_routes: DashMap<String, HostRoute>,
+    fallback_route: RwLock<Option<HostRoute>>,
 }
 
 impl HostRegistry {
@@ -77,7 +135,46 @@ impl HostRegistry {
             config,
             system_hosts,
             cache: DashMap::new(),
+            dynamic_routes: DashMap::new(),
+            fallback_route: RwLock::new(None),
         }
+    }
+
+    pub fn register_route(&self, raw_host: &str, route: HostRoute) {
+        let trimmed = raw_host.trim();
+        if trimmed == "*" {
+            *self.fallback_route.write() = Some(route);
+            return;
+        }
+        let host = normalize_host(trimmed);
+        if host.is_empty() {
+            return;
+        }
+        self.cache.remove(&host);
+        self.dynamic_routes.insert(host, route);
+    }
+
+    pub fn unregister_route(&self, raw_host: &str) -> bool {
+        let trimmed = raw_host.trim();
+        if trimmed == "*" {
+            return self.fallback_route.write().take().is_some();
+        }
+        let host = normalize_host(trimmed);
+        self.cache.remove(&host);
+        self.dynamic_routes.remove(&host).is_some()
+    }
+
+    pub fn list_routes(&self) -> Vec<RegisteredRouteInfo> {
+        let mut out: Vec<RegisteredRouteInfo> = self
+            .dynamic_routes
+            .iter()
+            .map(|entry| RegisteredRouteInfo::from_route(entry.key().clone(), entry.value()))
+            .collect();
+        if let Some(fb) = self.fallback_route.read().as_ref() {
+            out.push(RegisteredRouteInfo::from_route("*".to_string(), fb));
+        }
+        out.sort_by(|a, b| a.host.cmp(&b.host));
+        out
     }
 
     pub fn config(&self) -> &IngressConfig {
@@ -104,6 +201,10 @@ impl HostRegistry {
             return Ok(HostRoute::Unknown);
         }
 
+        if let Some(dynamic) = self.dynamic_routes.get(&host) {
+            return Ok(dynamic.value().clone());
+        }
+
         if host == self.config.code_host() {
             return Ok(HostRoute::CodeStatic);
         }
@@ -128,7 +229,13 @@ impl HostRegistry {
 
         match self.lookup_project_for_host(&host).await? {
             Some(proj) if proj.is_servable() => Ok(HostRoute::Project(proj)),
-            _ => Ok(HostRoute::Unknown),
+            _ => {
+                if let Some(fb) = self.fallback_route.read().clone() {
+                    Ok(fb)
+                } else {
+                    Ok(HostRoute::Unknown)
+                }
+            }
         }
     }
 
