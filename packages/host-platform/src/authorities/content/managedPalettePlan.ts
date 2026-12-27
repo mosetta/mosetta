@@ -175,7 +175,7 @@ function placementChanges(placement: IPlacement, refs: Parameters<typeof rebindP
 }
 
 function assertFreePlacements(placements: readonly IPlacement[], entities: readonly IContentEntityRecord[], release: IManagedPaletteRelease): void {
-  const updatedResources = new Set(placements.map(({ existing }) => existing?.ownership.resourceId));
+  const updatedResources = new Set(placements.flatMap(({ existing }) => (existing ? [existing.ownership.resourceId] : [])));
   const otherEntities = entities.filter((entity) => !updatedResources.has(entity.ownership.resourceId));
   const occupiedNames = new Set(otherEntities.map(managedEntryKey));
   const routeConflicts = managedRouteConflicts(otherEntities, release);

@@ -83,6 +83,33 @@ function canOccupyManagedShellSlot(
   return first?.kind === 'literal';
 }
 
+function isManagedShellWildcard(
+  entity: IContentEntityRecord,
+  live: string,
+  shells: readonly IManagedShell[],
+): boolean {
+  const parsed = parsePattern(live);
+  if (parsed.query.length > 0 || parsed.segments.length < 2) return false;
+  const [root, ...rest] = parsed.segments;
+  if (root?.kind !== 'literal' || rest.some((segment) => segment.kind === 'literal')) return false;
+  const owner = entity.paletteOrigin?.palette ?? null;
+  return shells.some((shell) => shell.prefix === root.text
+    && shell.palette !== null
+    && (owner === null || owner === shell.palette));
+}
+
+function collectRouteKeys(entity: IContentEntityRecord, live: string | null | undefined, keys: Set<string>): void {
+  for (const pattern of [live, ...entity.drafts.map((draft) => draft.pattern)]) {
+    if (!pattern) continue;
+    try {
+      keys.add(managedRouteKey(pattern));
+    } catch {
+      // fallback: a legacy invalid draft pattern still reserves its exact spelling.
+      keys.add(pattern);
+    }
+  }
+}
+
 export function managedRouteConflicts(
   entities: readonly IContentEntityRecord[],
   release?: { readonly source?: string; readonly palette: string },
@@ -90,28 +117,27 @@ export function managedRouteConflicts(
   const keys = new Set<string>();
   const frozen: string[] = [];
   const shells: IManagedShell[] = [];
+  const lockedPages: { readonly entity: IContentEntityRecord; readonly live: string }[] = [];
   for (const entity of entities) {
     if (entity.kind !== 'pages') continue;
     const live = entity.versions.find((record) => record.rev === entity.liveRev)?.pattern;
-    if (live && entity.locked) {
-      try {
-        const shell = detectManagedShell(entity, live);
-        if (shell) shells.push(shell);
-        else frozen.push(pathOf(live));
-      } catch {
-        // fallback: legacy invalid routes still reserve their original spelling.
-        frozen.push(live);
-      }
+    if (live && entity.locked) lockedPages.push({ entity, live });
+    collectRouteKeys(entity, live, keys);
+  }
+  const nonShellLocked: { readonly entity: IContentEntityRecord; readonly live: string }[] = [];
+  for (const page of lockedPages) {
+    try {
+      const shell = detectManagedShell(page.entity, page.live);
+      if (shell) shells.push(shell);
+      else nonShellLocked.push(page);
+    } catch {
+      // fallback: legacy invalid routes still reserve their original spelling.
+      frozen.push(page.live);
     }
-    for (const pattern of [live, ...entity.drafts.map((draft) => draft.pattern)]) {
-      if (!pattern) continue;
-      try {
-        keys.add(managedRouteKey(pattern));
-      } catch {
-        // fallback: a legacy invalid draft pattern still reserves its exact spelling.
-        keys.add(pattern);
-      }
-    }
+  }
+  for (const page of nonShellLocked) {
+    // Parameterized catch-all routes owned by an existing shell (e.g. /workbench/{kind}) follow the shell's slot policy.
+    if (!isManagedShellWildcard(page.entity, page.live, shells)) frozen.push(pathOf(page.live));
   }
   return (pattern) => keys.has(pattern) || keys.has(managedRouteKey(pattern))
     || frozen.some((route) => underFrozenRoute(pathOf(pattern), route))
