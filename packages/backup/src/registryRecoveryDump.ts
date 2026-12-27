@@ -11,6 +11,12 @@ const INSERT = /^(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\s+(?:(?:main|"main")\
 const SESSIONS = /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[']?identity_sessions\b/i;
 const REVOKE = 'UPDATE identity_sessions SET revoked_at = unixepoch() WHERE revoked_at IS NULL';
 
+function terminateSqlStatement(statement: string): string {
+  const lastLine = statement.slice(statement.lastIndexOf('\n') + 1);
+  // Keep `;` outside a trailing `--` line comment after SqlScriptSplitter trims the newline.
+  return lastLine.includes('--') ? `${statement}\n;` : `${statement};`;
+}
+
 /** Filter complete SQLite dump statements, including multiline literals and trigger bodies. Never rewrite site databases. */
 export function registryRecoveryDump(bytes: Uint8Array): Uint8Array {
   const kept: string[] = [];
@@ -33,5 +39,6 @@ export function registryRecoveryDump(bytes: Uint8Array): Uint8Array {
     kept.push(statement);
   }
   if (revoke) kept.push(REVOKE);
-  return new TextEncoder().encode(`${kept.join(';\n')};\n`);
+  if (kept.length === 0) return new Uint8Array();
+  return new TextEncoder().encode(`${kept.map(terminateSqlStatement).join('\n')}\n`);
 }

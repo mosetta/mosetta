@@ -1,6 +1,7 @@
-import { gunzip, gzip } from '@mosetta/tar';
+import { gzip } from '@mosetta/tar';
 import { pruneOrphanBlobs } from './blobGc';
 import type { IPruneBlobsResult } from './blobGc';
+import { SnapshotArtifacts } from './snapshotArtifacts';
 import { SnapshotObjects } from './snapshotObjects';
 import { registryRecoveryDump } from './registryRecoveryDump';
 import { BackupEnvelopeCrypto } from './crypto';
@@ -40,6 +41,13 @@ export interface IInstanceBackupServiceConfig {
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
 
+function validateKeepSnapshots(keepCount: number): number {
+  if (!Number.isInteger(keepCount) || keepCount < 1) {
+    throw new BackupConfigError(`keepSnapshots must be a positive integer, received ${String(keepCount)}`);
+  }
+  return keepCount;
+}
+
 /**
  * Full VPS instance backup, verification, retention pruning, and disaster-recovery restore service.
  * Reuses unchanged objects through server-side copies and stores independently verifiable snapshots.
@@ -51,6 +59,8 @@ export class InstanceBackupService {
 
   private readonly snapshotObjects: SnapshotObjects;
 
+  private readonly snapshotArtifacts: SnapshotArtifacts;
+
   private readonly now: () => Date;
 
   private readonly idSuffix: () => string;
@@ -60,6 +70,7 @@ export class InstanceBackupService {
     this.cfg = config;
     this.prefix = normalizePrefix(config.backupPrefix);
     this.snapshotObjects = new SnapshotObjects(config, this.prefix);
+    this.snapshotArtifacts = new SnapshotArtifacts(config);
     this.now = config.now ?? (() => new Date());
     this.idSuffix = config.idSuffix ?? (() => crypto.randomUUID());
   }
@@ -69,6 +80,7 @@ export class InstanceBackupService {
     readonly keepSnapshots?: number;
     readonly pruneBlobs?: boolean;
   }): Promise<IBackupRunResult> {
+    const keepSnapshots = options?.keepSnapshots !== undefined ? validateKeepSnapshots(options.keepSnapshots) : undefined;
     const createdAt = this.now();
     const snapshotId = formatSnapshotId(createdAt, this.idSuffix());
     const snapPrefix = `${this.prefix}snapshots/${snapshotId}/`;
@@ -87,7 +99,7 @@ export class InstanceBackupService {
     };
     const manifestBytes = ENCODER.encode(`${JSON.stringify(manifest, null, 2)}\n`);
     await this.cfg.backupS3.putBytes({ bucket: this.cfg.backupBucket, key: `${snapPrefix}manifest.json`, bytes: manifestBytes, contentType: 'application/json' });
-    const prunedSnapshots = options?.keepSnapshots !== undefined ? await this.pruneSnapshots(options.keepSnapshots) : [];
+    const prunedSnapshots = keepSnapshots !== undefined ? await this.pruneSnapshots(keepSnapshots) : [];
     const prunedBlobs = options?.pruneBlobs ? await this.pruneOrphanBlobs() : undefined;
     return {
       snapshotId,
@@ -131,12 +143,8 @@ export class InstanceBackupService {
     const manifest = await this.loadManifest(snapshotId);
     const errors: string[] = [];
     for (const dbRec of manifest.databases) {
-      const obj = await this.cfg.backupS3.getBytes(this.cfg.backupBucket, dbRec.path);
-      if (!obj) {
-        errors.push(`Missing database dump ${dbRec.path}`);
-      } else if (sha256Hex(await gunzip(obj.bytes)) !== dbRec.sha256) {
-        errors.push(`SHA-256 mismatch for database ${dbRec.namespace}`);
-      }
+      const dbError = await this.snapshotArtifacts.verifyDatabase(dbRec);
+      if (dbError) errors.push(dbError);
     }
     for (const record of manifest.objects) {
       try {
@@ -148,17 +156,12 @@ export class InstanceBackupService {
     }
     const warnings = manifest.format === LEGACY_BACKUP_FORMAT && manifest.objects.length
       ? ['Historical objects were checked against their recorded size and S3 ETag. This format has no content SHA-256.'] : undefined;
-    let envVerified = false;
-    if (manifest.env) {
-      const envObj = await this.cfg.backupS3.getBytes(this.cfg.backupBucket, manifest.env.path);
-      if (!envObj) errors.push(`Missing encrypted env ${manifest.env.path}`);
-      else if (sha256Hex(envObj.bytes) !== manifest.env.sha256) errors.push('SHA-256 mismatch for env.enc');
-      else if (this.cfg.encryptionKey) {
-        await BackupEnvelopeCrypto.decrypt(envObj.bytes, this.cfg.encryptionKey);
-        envVerified = true;
-      }
-    }
-    return { ok: errors.length === 0, snapshotId, databasesChecked: manifest.databases.length, objectsChecked: manifest.objects.length, envVerified, warnings, errors };
+    const envCheck = manifest.env ? await this.snapshotArtifacts.verifyEnv(manifest.env) : { verified: false };
+    if (envCheck.error) errors.push(envCheck.error);
+    return {
+      ok: errors.length === 0, snapshotId, databasesChecked: manifest.databases.length,
+      objectsChecked: manifest.objects.length, envVerified: envCheck.verified, warnings, errors,
+    };
   }
 
   async restoreSnapshot(
@@ -166,40 +169,43 @@ export class InstanceBackupService {
     options?: { readonly restoreBuckets?: boolean; readonly restoreDatabases?: boolean },
   ): Promise<IRestoreSnapshotResult> {
     const manifest = await this.loadManifest(snapshotId);
+    const restoreDatabases = options?.restoreDatabases !== false;
+    const restoreBuckets = options?.restoreBuckets !== false;
+
+    // Preflight-verify all selected artifacts before mutating sqld or source S3.
+    const envText = manifest.env && this.cfg.encryptionKey ? await this.snapshotArtifacts.decryptEnv(manifest.env) : undefined;
+    const preparedDatabases = restoreDatabases ? await this.snapshotArtifacts.prepareDatabases(manifest.databases) : [];
+    if (restoreBuckets) {
+      for (const rec of manifest.objects) await this.snapshotObjects.read(manifest, rec);
+    }
+
     const databasesRestored: string[] = [];
-    if (options?.restoreDatabases !== false) {
-      for (const dbRec of manifest.databases) {
-        const obj = await this.cfg.backupS3.getBytes(this.cfg.backupBucket, dbRec.path);
-        if (!obj) throw new BackupIntegrityError(`Missing database dump ${dbRec.path}`);
-        const raw = await gunzip(obj.bytes);
-        if (sha256Hex(raw) !== dbRec.sha256) throw new BackupIntegrityError(`SHA-256 mismatch for database "${dbRec.namespace}"`);
-        await this.cfg.sqld.restoreNamespace(dbRec.namespace, dbRec.namespace === 'default' ? registryRecoveryDump(raw) : raw);
-        databasesRestored.push(dbRec.namespace);
-      }
+    for (const db of preparedDatabases) {
+      await this.cfg.sqld.restoreNamespace(db.namespace, db.sql);
+      databasesRestored.push(db.namespace);
     }
     let objectsRestored = 0;
-    if (options?.restoreBuckets !== false) {
+    if (restoreBuckets) {
       for (const rec of manifest.objects) {
         const downloaded = await this.snapshotObjects.read(manifest, rec);
         await this.cfg.sourceS3.putBytes({ bucket: rec.bucket, key: rec.key, bytes: downloaded.bytes, contentType: rec.contentType ?? downloaded.contentType });
         objectsRestored += 1;
       }
     }
-    let envText: string | undefined;
-    if (manifest.env && this.cfg.encryptionKey) {
-      const envObj = await this.cfg.backupS3.getBytes(this.cfg.backupBucket, manifest.env.path);
-      if (!envObj) throw new BackupIntegrityError(`Missing encrypted env ${manifest.env.path}`);
-      if (sha256Hex(envObj.bytes) !== manifest.env.sha256) throw new BackupIntegrityError('SHA-256 mismatch for env.enc');
-      envText = DECODER.decode(await BackupEnvelopeCrypto.decrypt(envObj.bytes, this.cfg.encryptionKey));
-    }
     return { snapshotId, databasesRestored, objectsRestored, envText };
   }
 
   async pruneSnapshots(keepCount: number): Promise<string[]> {
-    const toRemove = (await this.listSnapshots()).slice(Math.max(1, Math.trunc(keepCount)));
+    const keep = validateKeepSnapshots(keepCount);
+    const toRemove = (await this.listSnapshots()).slice(keep);
     const removedIds: string[] = [];
     for (const snap of toRemove) {
-      for (const obj of await this.cfg.backupS3.listAll(this.cfg.backupBucket, `${this.prefix}snapshots/${snap.snapshotId}/`)) {
+      const snapPrefix = `${this.prefix}snapshots/${snap.snapshotId}/`;
+      const manifestKey = `${snapPrefix}manifest.json`;
+      // Uncommit the snapshot first so an interrupted prune cannot leave a broken committed manifest behind.
+      await this.cfg.backupS3.deleteKey(this.cfg.backupBucket, manifestKey);
+      for (const obj of await this.cfg.backupS3.listAll(this.cfg.backupBucket, snapPrefix)) {
+        if (obj.key === manifestKey) continue;
         await this.cfg.backupS3.deleteKey(this.cfg.backupBucket, obj.key);
       }
       removedIds.push(snap.snapshotId);
