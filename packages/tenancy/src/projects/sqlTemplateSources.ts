@@ -12,11 +12,37 @@ interface ITemplateSourceRow {
   storage_bucket: string | null; storage_prefix: string; created_at: string; public_origin: string | null;
   disabled_distributions: string | null; attachments: string; source_key: string | null; source_generation: number; revision: number;
   ownership_rows: string;
+  managed_page_names?: string | null;
+}
+
+export interface ITemplateSelectOptions {
+  /** Also select live, locked, palette-managed template `pages/*` not already listed in `manifest`, excluding listed page names. */
+  readonly includeManagedPages?: {
+    readonly exclude?: readonly string[];
+  };
 }
 
 /** Selectors come from trusted Root configuration. No R2 inventory or orphan adoption. */
 export class SqlProjectTemplateSources {
   constructor(private readonly db: ISqlDatabase, private readonly io: TPlatformIo) {}
+
+  private static discoverManagedPages(options: {
+    readonly managedPageNames: readonly string[];
+    readonly ownership: readonly ReturnType<typeof SqlResourceOwnership.of>[];
+    readonly existing: readonly IProjectTemplateEntry[];
+    readonly exclude?: readonly string[];
+  }): IProjectTemplateEntry[] {
+    const excluded = new Set(options.exclude ?? []);
+    const seen = new Set(options.existing.filter((one) => one.kind === 'pages').map((one) => one.name));
+    const ownedPages = new Set(options.ownership.filter((one) => one.kind === 'pages').map((one) => one.lookupKey));
+    const discovered: IProjectTemplateEntry[] = [];
+    for (const name of options.managedPageNames) {
+      if (!name || excluded.has(name) || seen.has(name) || !ownedPages.has(`pages/${name}`)) continue;
+      seen.add(name);
+      discovered.push({ kind: 'pages', name, locked: true });
+    }
+    return discovered;
+  }
 
   private static buildSource(row: ITemplateSourceRow): {
     readonly source: IResourceCatalogueSource;
@@ -63,10 +89,25 @@ export class SqlProjectTemplateSources {
     });
   }
 
+  private static isSelectOptions(
+    value: IProjectTemplateEntry | readonly IProjectTemplateEntry[] | ITemplateSelectOptions | undefined,
+  ): value is ITemplateSelectOptions {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value) && 'includeManagedPages' in value);
+  }
+
+  private static parseManagedPageNames(raw: string | null | undefined): string[] {
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || !parsed.every((one: unknown) => typeof one === 'string')) {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+    return parsed;
+  }
+
   async select(
     subdomain: string,
     manifest?: readonly IProjectTemplateEntry[],
-    optional?: IProjectTemplateEntry | readonly IProjectTemplateEntry[],
+    optional?: IProjectTemplateEntry | readonly IProjectTemplateEntry[] | ITemplateSelectOptions,
   ): Promise<IProjectTemplateSource> {
     const row = await this.io(() => this.db.prepare(
       'SELECT p.*, c.source_key, c.source_generation, c.revision, '
@@ -79,13 +120,20 @@ export class SqlProjectTemplateSources {
       + '\'state\', state)) FROM '
       + '(SELECT project_id, resource_id, kind, lookup_key, incarnation, scope_id, access_version, state '
       + 'FROM resource_ownership WHERE project_id = p.id AND kind IN (\'pages\',\'prefabs\') '
-      + 'AND state = \'live\' AND scope_id IS NOT NULL ORDER BY kind, lookup_key, resource_id)) AS ownership_rows '
+      + 'AND state = \'live\' AND scope_id IS NOT NULL ORDER BY kind, lookup_key, resource_id)) AS ownership_rows, '
+      + '(SELECT json_group_array(name) FROM '
+      + '(SELECT e.name FROM project_content_entities e '
+      + 'JOIN resource_ownership r ON r.project_id = e.project_id AND r.resource_id = e.resource_id '
+      + 'WHERE e.project_id = p.id AND e.kind = \'pages\' AND e.locked = 1 AND e.deleted = 0 '
+      + 'AND e.live_rev IS NOT NULL AND e.palette_origin_json IS NOT NULL '
+      + 'AND r.state = \'live\' AND r.scope_id IS NOT NULL ORDER BY e.name)) AS managed_page_names '
       + 'FROM projects p JOIN project_resource_catalogues c ON c.project_id = p.id WHERE p.subdomain = ?',
     ).bind(subdomain).first<ITemplateSourceRow>());
     if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
     const built = SqlProjectTemplateSources.buildSource(row);
+    const selectOptions = SqlProjectTemplateSources.isSelectOptions(optional) ? optional : undefined;
     // New managed slots may be absent until the template itself has been upgraded.
-    const optionals: readonly IProjectTemplateEntry[] = optional
+    const optionals: readonly IProjectTemplateEntry[] = optional && !selectOptions
       ? (Array.isArray(optional) ? optional as readonly IProjectTemplateEntry[] : [optional as IProjectTemplateEntry])
       : [];
     let resolved = manifest;
@@ -94,6 +142,15 @@ export class SqlProjectTemplateSources {
       const additions = optionals.filter((entry) => !existing.some((one) => one.kind === entry.kind && one.name === entry.name)
         && built.ownership.some((one) => one.lookupKey === entry.kind + '/' + entry.name));
       if (additions.length) resolved = [...existing, ...additions];
+    }
+    if (resolved && selectOptions?.includeManagedPages) {
+      const discovered = SqlProjectTemplateSources.discoverManagedPages({
+        managedPageNames: SqlProjectTemplateSources.parseManagedPageNames(row.managed_page_names),
+        ownership: built.ownership,
+        existing: resolved,
+        exclude: selectOptions.includeManagedPages.exclude,
+      });
+      if (discovered.length) resolved = [...resolved, ...discovered];
     }
     const ownership = resolved ? SqlProjectTemplateSources.selectManifestOwnership(built.ownership, resolved) : built.ownership;
     return { source: built.source, ownership, ...(resolved ? { manifest: structuredClone(resolved) } : {}) };
