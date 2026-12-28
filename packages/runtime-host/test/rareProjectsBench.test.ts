@@ -29,9 +29,11 @@ import {
   STANDARD_PHASES,
 } from '../scripts/rareProjectsWorkload.mjs';
 import { generateReportFromFiles } from '../scripts/reportRareProjectsBench.mjs';
+import { replayFiles } from '../scripts/replayRuntimeLimits.mjs';
 import {
   buildIsolatedRuntimeEnv,
   identifyRuntimeBinary,
+  normalizeSystemThreads,
   resolveNativeRuntimeBinary,
   runRareProjectsBenchmark,
   RUNTIME_ENV_WHITELIST,
@@ -242,6 +244,16 @@ describe('PM-0186 environment isolation, binary identity, and strict resolution'
     const validFile = path.join(dir, 'fake-rt');
     fs.writeFileSync(validFile, 'fake-binary-bytes', 'utf8');
     expect(resolveNativeRuntimeBinary(validFile, {})).toBe(path.resolve(validFile));
+
+    expect(normalizeSystemThreads(undefined, 4)).toBe('auto');
+    expect(normalizeSystemThreads('auto', 4)).toBe('auto');
+    expect(normalizeSystemThreads('dynamic', 4)).toBe('dynamic');
+    expect(normalizeSystemThreads('2', 4)).toBe(2);
+    expect(normalizeSystemThreads(1, 2)).toBe(1);
+    expect(() => normalizeSystemThreads(0, 4)).toThrow(/systemThreads/);
+    expect(() => normalizeSystemThreads(4, 4)).toThrow(/systemThreads/);
+    expect(() => normalizeSystemThreads('1.5', 4)).toThrow(/systemThreads/);
+    expect(() => normalizeSystemThreads('bogus', 4)).toThrow(/systemThreads/);
   });
 
   it('computes binary sha256 without exposing paths and strips storage.root from health snapshots', async () => {
@@ -580,10 +592,21 @@ describe.skipIf(!NATIVE_BIN)('PM-0186 short real native smoke (10 projects, zero
     const ndjsonRaw = fs.readFileSync(ndjsonPath, 'utf8');
     const ndjsonLines = ndjsonRaw.trim().split('\n');
     expect(ndjsonLines).toHaveLength(STANDARD_PHASES.length);
+    for (const line of ndjsonLines) {
+      expect((JSON.parse(line) as { systemThreads?: unknown }).systemThreads).toBe('auto');
+    }
     expect(ndjsonRaw).toContain(result.binary.sha256);
     expect(ndjsonRaw).not.toContain(NATIVE_BIN!);
     expect(ndjsonRaw).not.toContain(tempRoot);
     expect(ndjsonRaw).not.toContain('mosetta-pm0186-');
+
+    const replay = await replayFiles([ndjsonPath], {
+      projectConcurrency: { fixed: 64, min: 16, max: 96, step: 4 },
+      cacheContextsPerThread: { fixed: 32, min: 16, max: 64, step: 4 },
+      rssLimitMiB: 256,
+    });
+    expect(replay.aggregates.windows).toBe(STANDARD_PHASES.length);
+    expect(replay.aggregates.restartsDetected).toBe(0);
 
     for (const summary of result.summaries) {
       expect(summary.binarySha256).toBe(result.binary.sha256);

@@ -117,6 +117,21 @@ export async function identifyRuntimeBinary(binaryPath) {
   };
 }
 
+/** Validate `systemThreads` (`auto`, `dynamic`, or integer `1 <= n < workers`). */
+export function normalizeSystemThreads(raw, workers) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return 'auto';
+  const text = String(raw).trim();
+  if (text === 'auto' || text === 'dynamic') return text;
+  if (!/^\d+$/.test(text)) {
+    throw new Error(`Invalid systemThreads: ${String(raw)} (expected auto, dynamic, or integer 1..${workers - 1})`);
+  }
+  const value = Number(text);
+  if (!Number.isInteger(value) || value < 1 || value >= workers) {
+    throw new Error(`Invalid systemThreads: ${String(raw)} (expected integer 1..${workers - 1} for workers=${workers})`);
+  }
+  return value;
+}
+
 /**
  * Build a minimal whitelisted environment for `mosetta-rt` so ambient backups, S3 credentials,
  * proxies, cluster peers, or stray `MOSETTA_*` settings can never leak into a benchmark run.
@@ -591,6 +606,7 @@ async function executePhase(params) {
     phase,
     config,
     workers,
+    systemThreads,
     contextMode,
     maxInFlight,
     projectStates,
@@ -736,6 +752,7 @@ async function executePhase(params) {
       moduleMode: config.moduleMode,
       sqlMode: config.sqlMode,
       workers,
+      systemThreads,
       contextMode,
       targetRps: phase.targetRps,
       scheduledDurationMs: phase.durationMs,
@@ -774,6 +791,7 @@ export async function runRareProjectsBenchmark(options = {}) {
   if (!Number.isInteger(workers) || workers < 1 || workers > 32) {
     throw new Error(`Invalid workers: ${String(options.workers)}`);
   }
+  const systemThreads = normalizeSystemThreads(options.systemThreads, workers);
   if (!Number.isInteger(maxInFlight) || maxInFlight < 1 || maxInFlight > 4096) {
     throw new Error(`Invalid maxInFlight: ${String(options.maxInFlight)}`);
   }
@@ -789,7 +807,7 @@ export async function runRareProjectsBenchmark(options = {}) {
     syncMode,
     contextMode: options.contextMode,
     contextPolicy: options.contextPolicy,
-    systemThreads: options.systemThreads,
+    systemThreads: options.systemThreads === undefined ? undefined : systemThreads,
     tempRoot: options.tempRoot,
   });
 
@@ -805,6 +823,7 @@ export async function runRareProjectsBenchmark(options = {}) {
         phase,
         config: plan.config,
         workers,
+        systemThreads,
         contextMode,
         maxInFlight,
         projectStates,
@@ -937,6 +956,7 @@ function printUsage() {
     '  --sync-mode <mode>         normal | full | fullfsync (default: normal)',
     '  --context-mode <mode>      Optional MOSETTA_RT_CONTEXT_MODE override',
     '  --context-policy <policy>  Optional MOSETTA_RT_PROJECT_CONTEXT_POLICY override',
+    '  --system-threads <mode>    auto | dynamic | integer 1..workers-1 (default: auto)',
   ].join('\n'));
 }
 
