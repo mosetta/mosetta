@@ -87,6 +87,10 @@ each invocation. The latter reuses V8 compilation data local to one isolate and
 evaluates modules again. No application initialization or request state is snapshotted.
 Unset both experimental options and restart to restore the default scheduling and reuse policy.
 
+Native platform bundles protect `/workbench` by default, including when
+`EDIT_PAGES` is unset or empty. A custom comma-separated list replaces the
+default. Include every editor path in it.
+
 ## Choosing JS state lifetime
 
 Choose `contextPolicy` on a native deployment, a startup manifest worker, or the

@@ -540,7 +540,7 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
           OIDC_CLIENT_ID: 'mosetta-stage',
           OIDC_CLIENT_SECRET: 'mosetta-stage-secret',
           CABINET_PROJECT: 'proj-platform',
-          EDIT_PAGES: '/workbench',
+          EDIT_PAGES: '', // A standalone deployment must still require sign-in for the editor.
           S3_BUCKET_CODE: 'code',
           S3_BUCKET_CODE_PRIVATE: 'code-private',
           S3_BUCKET_CDN: 'cdn',

@@ -212,6 +212,13 @@ async function createMockRealEnv(extraSecrets: Record<string, string> = {}): Pro
 }
 
 describe('Real production platform bundle helpers and workers (in-process unit coverage)', () => {
+  it('protects the default editor on an unconfigured host and respects custom paths', async () => {
+    const blank = await createMockRealEnv({ EDIT_PAGES: '   ' });
+    expect((await loadNativeRealConfig(blank.SECRETS)).raw.EDIT_PAGES).toBe('/workbench');
+    const custom = await createMockRealEnv({ EDIT_PAGES: '/private,/studio' });
+    expect((await loadNativeRealConfig(custom.SECRETS)).raw.EDIT_PAGES).toBe('/private,/studio');
+  });
+
   it('covers nativeTypes config loading, DB RPC, client IP, hostname normalization, and discovery', async () => {
     const env = await createMockRealEnv({ ALLOW_INSECURE_ENDPOINTS: '1', PUBLIC_SCHEME: 'http' });
     const cfg = await loadNativeRealConfig(env.SECRETS);

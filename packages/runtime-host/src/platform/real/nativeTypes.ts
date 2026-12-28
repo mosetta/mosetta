@@ -123,7 +123,8 @@ export function normalizeHostname(raw: string | undefined, fallback: string): st
 
 export async function loadNativeRealConfig(secrets: INativeSecretsBinding): Promise<INativeRealConfig> {
   const values = await Promise.all(CONFIG_SECRET_KEYS.map((key) => secrets.get(key)));
-  const raw: Record<string, string | undefined> = {};
+  // Match the native deployment default even on standalone hosts without EDIT_PAGES.
+  const raw: Record<string, string | undefined> = { EDIT_PAGES: '/workbench' };
   for (let i = 0; i < CONFIG_SECRET_KEYS.length; i += 1) {
     const val = values[i]?.trim();
     if (val) raw[CONFIG_SECRET_KEYS[i]] = val;
