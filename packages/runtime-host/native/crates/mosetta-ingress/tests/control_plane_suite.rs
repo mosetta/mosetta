@@ -100,6 +100,7 @@ async fn control_plane_auth_perimeter_deploy_routes_cache_logs_and_shutdown() {
             secret_ops.set_secret(project_id, name, value);
         })),
         backup_metrics: None,
+        project_weight_setter: None,
     });
 
     let cfg = IngressConfig {
@@ -266,6 +267,7 @@ async fn control_plane_auth_perimeter_deploy_routes_cache_logs_and_shutdown() {
     assert_eq!(public.status(), 403);
     let (code, report) = get_json(&client, resources, None, Some(token)).await;
     assert_eq!(code, 200);
+    assert_eq!(report["fairSchedulingEnabled"], false);
     assert_eq!(report["accounting"]["projects"][0]["project_id"], "dev-site");
     assert!(report["accounting"]["total"]["root_invocations_total"].as_u64().unwrap() >= 2);
     assert!(report["connections"]["bodyBytes"].is_u64());
@@ -370,6 +372,209 @@ async fn control_plane_auth_perimeter_deploy_routes_cache_logs_and_shutdown() {
     tokio::time::timeout(std::time::Duration::from_secs(1), shutdown_trigger.cancelled())
         .await
         .expect("shutdown_trigger should be cancelled by POST /shutdown");
+
+    // When fair scheduling is not enabled (default), POST /project-weight fails explicitly (no false success).
+    let (unavail_code, unavail) = post_json(
+        &client,
+        format!("{int_base}/__mosetta_rt_control__/project-weight"),
+        token,
+        json!({ "projectId": "dev-site", "weight": 4 }),
+    )
+    .await;
+    assert_eq!(unavail_code, 503);
+    assert_eq!(unavail["ok"], false);
+
+    server.shutdown().await;
+    orch.shutdown().await;
+    sql.shutdown();
+}
+
+#[tokio::test]
+async fn control_plane_project_weight_auth_validation_set_reset_and_resources_flag() {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    let dir = TempDir::new().unwrap();
+    let sql = SqlEngine::open_primary(SqlEngineConfig::new(dir.path().join("sql"))).unwrap();
+    let storage = ObjectStore::open(ObjectStoreConfig::new(dir.path().join("storage"))).unwrap();
+    let orch = Orchestrator::new(
+        Arc::new(MockEngine::new()),
+        MockHostOps::new(),
+        OrchestratorConfig {
+            lru_sweep_interval: None,
+            ..OrchestratorConfig::default()
+        },
+    );
+    let resolver = DynamicModuleResolver::new();
+    let event_log = Arc::new(ControlEventLog::new());
+    let shutdown_trigger = CancellationToken::new();
+
+    // Process-local weight map backing the capability callback (zero V8 dependency).
+    let weights = Arc::new(Mutex::new(HashMap::<String, u32>::new()));
+    let weights_cb = weights.clone();
+    let ctrl_ctx = Arc::new(ControlPlaneContext {
+        control_token: Some("weight-secret-token".into()),
+        resolver: resolver.clone(),
+        event_log: event_log.clone(),
+        shutdown_trigger: shutdown_trigger.clone(),
+        public_addr: Default::default(),
+        internal_addr: Default::default(),
+        data_dir: None,
+        secret_setter: None,
+        backup_metrics: None,
+        project_weight_setter: Some(Arc::new(move |project_id, weight| {
+            let mut map = weights_cb.lock().unwrap();
+            if weight == 1 {
+                map.remove(project_id);
+            } else {
+                map.insert(project_id.to_string(), weight);
+            }
+            Ok(())
+        })),
+    });
+
+    let state = IngressState::new_with_control_plane(
+        IngressConfig {
+            platform_domain: "mosetta.local".into(),
+            projects_domain: "sites.mosetta.local".into(),
+            rate_limit: RateLimitConfig {
+                enabled: false,
+                ..RateLimitConfig::default()
+            },
+            ..IngressConfig::default()
+        },
+        sql.clone(),
+        storage,
+        orch.clone(),
+        resolver,
+        Some(ctrl_ctx),
+    );
+    let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let server = IngressServer::bind(bind, bind, state).await.unwrap();
+    let pub_base = format!("http://{}", server.public_addr);
+    let int_base = format!("http://{}", server.internal_addr);
+    let endpoint = format!("{int_base}/__mosetta_rt_control__/project-weight");
+    let client = reqwest::Client::new();
+    let token = "weight-secret-token";
+
+    // 1. /resources reports fairSchedulingEnabled = true when capability is wired.
+    let (res_code, resources) = get_json(
+        &client,
+        format!("{int_base}/__mosetta_rt_control__/resources"),
+        None,
+        Some(token),
+    )
+    .await;
+    assert_eq!(res_code, 200);
+    assert_eq!(resources["fairSchedulingEnabled"], true);
+
+    // 2. Public perimeter blocks /project-weight; internal requires Bearer token and forbids forwarding.
+    let valid_body = r#"{"projectId":"proj-a","weight":3}"#;
+    let pub_resp = client
+        .post(format!("{pub_base}/__mosetta_rt_control__/project-weight"))
+        .header("host", "api.mosetta.local")
+        .header("content-type", "application/json")
+        .bearer_auth(token)
+        .body(valid_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(pub_resp.status(), 403);
+
+    let no_token = client
+        .post(&endpoint)
+        .header("content-type", "application/json")
+        .body(valid_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(no_token.status(), 401);
+
+    let (wrong_code, _) = post_json(
+        &client,
+        endpoint.clone(),
+        "wrong-token",
+        json!({ "projectId": "proj-a", "weight": 3 }),
+    )
+    .await;
+    assert_eq!(wrong_code, 401);
+
+    for fwd_hdr in ["x-forwarded-for", "x-real-ip", "forwarded"] {
+        let fwd_resp = client
+            .post(&endpoint)
+            .bearer_auth(token)
+            .header("content-type", "application/json")
+            .header(fwd_hdr, "10.0.0.1")
+            .body(valid_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(fwd_resp.status(), 403, "expected 403 for {fwd_hdr}");
+    }
+
+    // 3. Body size cap (4 KiB), unknown fields, non-canonical projectId, and invalid weight rejected.
+    let oversized = format!(
+        r#"{{"projectId":"proj-a","weight":2,"pad":"{}"}}"#,
+        "a".repeat(4100)
+    );
+    let big_resp = client
+        .post(&endpoint)
+        .bearer_auth(token)
+        .header("content-type", "application/json")
+        .body(oversized)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(big_resp.status(), 413);
+
+    for bad_payload in [
+        json!({ "projectId": "proj-a", "weight": 2, "extra": true }),
+        json!({ "projectId": "", "weight": 2 }),
+        json!({ "projectId": " proj-a ", "weight": 2 }),
+        json!({ "projectId": "*", "weight": 2 }),
+        json!({ "projectId": "prj:proj-a:main", "weight": 2 }),
+        json!({ "projectId": "sys:api", "weight": 2 }),
+        json!({ "projectId": "alpha.mosetta.dev", "weight": 2 }),
+        json!({ "projectId": "../escape", "weight": 2 }),
+        json!({ "projectId": "a".repeat(129), "weight": 2 }),
+        json!({ "projectId": "proj-a", "weight": 0 }),
+        json!({ "projectId": "proj-a", "weight": 10001 }),
+        json!({ "projectId": "proj-a", "weight": -1 }),
+    ] {
+        let (code, body) = post_json(&client, endpoint.clone(), token, bad_payload.clone()).await;
+        assert_eq!(code, 400, "expected 400 for {bad_payload}: {body}");
+        assert_eq!(body["ok"], false);
+    }
+    assert!(weights.lock().unwrap().is_empty());
+
+    // 4. Valid set and reset (weight == 1).
+    let (set_code, set_body) = post_json(
+        &client,
+        endpoint.clone(),
+        token,
+        json!({ "projectId": "proj_alpha-1", "weight": 4 }),
+    )
+    .await;
+    assert_eq!(set_code, 200);
+    assert_eq!(set_body["ok"], true);
+    assert_eq!(set_body["projectId"], "proj_alpha-1");
+    assert_eq!(set_body["weight"], 4);
+    assert_eq!(set_body["reset"], false);
+    assert_eq!(set_body["scope"], "process_local");
+    assert_eq!(weights.lock().unwrap().get("proj_alpha-1"), Some(&4));
+
+    let (reset_code, reset_body) = post_json(
+        &client,
+        endpoint,
+        token,
+        json!({ "projectId": "proj_alpha-1", "weight": 1 }),
+    )
+    .await;
+    assert_eq!(reset_code, 200);
+    assert_eq!(reset_body["ok"], true);
+    assert_eq!(reset_body["weight"], 1);
+    assert_eq!(reset_body["reset"], true);
+    assert!(!weights.lock().unwrap().contains_key("proj_alpha-1"));
 
     server.shutdown().await;
     orch.shutdown().await;

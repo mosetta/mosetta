@@ -103,9 +103,18 @@ async fn main() -> Result<()> {
                 "normal" => SyncMode::Normal,
                 _ => SyncMode::Full,
             };
-            let control_token = parse_flag_string(&args, "--control-token")
-                .or_else(|| env_nonempty("MOSETTA_RT_CONTROL_TOKEN"))
-                .unwrap_or_else(|| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()));
+            let explicit_control_token = match parse_flag_string(&args, "--control-token") {
+                Some(raw) => Some(raw.trim().to_string()),
+                None => env_nonempty("MOSETTA_RT_CONTROL_TOKEN"),
+            };
+            let has_explicit_control_token = explicit_control_token
+                .as_deref()
+                .is_some_and(|s| !s.is_empty());
+            let control_token = explicit_control_token
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+                });
             let is_primary = parse_flag_string(&args, "--role")
                 .or_else(|| env_nonempty("MOSETTA_ROLE"))
                 .map(|r| !r.eq_ignore_ascii_case("replica") && !r.eq_ignore_ascii_case("worker"))
@@ -165,6 +174,7 @@ async fn main() -> Result<()> {
                 disable_edge_cache,
                 sync_mode,
                 control_token,
+                has_explicit_control_token,
                 is_primary,
             })
             .await
@@ -271,7 +281,58 @@ struct ServeOptions {
     disable_edge_cache: bool,
     sync_mode: SyncMode,
     control_token: String,
+    has_explicit_control_token: bool,
     is_primary: bool,
+}
+
+/// Resolve and validate opt-in `MOSETTA_RT_FAIR_SCHEDULING` for `serve`.
+///
+/// Project CPU weights applied via `POST /__mosetta_rt_control__/project-weight`
+/// are local to this process until restart and must be re-supplied by the trusted host.
+fn resolve_fair_scheduling(
+    raw_env: Option<String>,
+    force_mock: bool,
+    v8_enabled: bool,
+    requested_workers: usize,
+    system_threads: Option<usize>,
+    has_control_token: bool,
+) -> Result<bool> {
+    let enabled = match raw_env.as_deref() {
+        None => false,
+        Some(raw) => match raw.to_ascii_lowercase().as_str() {
+            "1" | "true" | "on" | "yes" => true,
+            "0" | "false" | "off" | "no" => false,
+            _ => {
+                return Err(anyhow!(
+                    "MOSETTA_RT_FAIR_SCHEDULING must be true/false/1/0/on/off"
+                ));
+            }
+        },
+    };
+    if !enabled {
+        return Ok(false);
+    }
+    ensure!(
+        !force_mock,
+        "MOSETTA_RT_FAIR_SCHEDULING=1 cannot be used with --mock"
+    );
+    ensure!(
+        v8_enabled,
+        "MOSETTA_RT_FAIR_SCHEDULING=1 requires the v8 engine feature"
+    );
+    ensure!(
+        requested_workers >= 2,
+        "MOSETTA_RT_FAIR_SCHEDULING=1 requires at least 2 worker threads"
+    );
+    ensure!(
+        system_threads != Some(0),
+        "MOSETTA_RT_FAIR_SCHEDULING=1 is incompatible with MOSETTA_RT_SYSTEM_THREADS=dynamic"
+    );
+    ensure!(
+        has_control_token,
+        "MOSETTA_RT_FAIR_SCHEDULING=1 requires a non-empty control token (--control-token or MOSETTA_RT_CONTROL_TOKEN)"
+    );
+    Ok(true)
 }
 
 fn load_optional_mtls_from_env() -> Result<Option<MtlsPemBundle>> {
@@ -442,6 +503,14 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     );
     let worker_threads = opts.workers.max(2);
     let policy = policy::RuntimePolicy::read(worker_threads, env_nonempty)?;
+    let fair_scheduling = resolve_fair_scheduling(
+        env_nonempty("MOSETTA_RT_FAIR_SCHEDULING"),
+        opts.force_mock,
+        V8Engine::is_v8_enabled(),
+        opts.workers,
+        policy.engine.system_threads,
+        opts.has_explicit_control_token && !opts.control_token.trim().is_empty(),
+    )?;
     let memory_pressure_cfg = memory_pressure::MemoryPressureConfig::from_env(env_nonempty)?;
     std::fs::create_dir_all(&opts.data_dir)?;
     std::fs::create_dir_all(&opts.sql_dir)?;
@@ -561,17 +630,54 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         );
     }
 
-    let engine: Arc<dyn JsEngine> = if !opts.force_mock && V8Engine::is_v8_enabled() {
-        Arc::new(V8Engine::with_options(
-            V8EngineConfig {
-                worker_threads,
-                max_cached_contexts_per_thread: 32,
-                max_concurrent_per_thread: 16,
-            },
-            policy.engine,
-        )?)
+    let (engine, project_weight_setter): (
+        Arc<dyn JsEngine>,
+        Option<mosetta_ingress::control::ProjectWeightSetterFn>,
+    ) = if !opts.force_mock && V8Engine::is_v8_enabled() {
+        let v8_cfg = V8EngineConfig {
+            worker_threads,
+            max_cached_contexts_per_thread: 32,
+            max_concurrent_per_thread: 16,
+        };
+        #[cfg(feature = "v8")]
+        {
+            let v8_engine = if fair_scheduling {
+                Arc::new(V8Engine::with_fair_scheduling(
+                    v8_cfg,
+                    policy.engine,
+                    mosetta_engine_v8::FairQueueConfig::default(),
+                )?)
+            } else {
+                Arc::new(V8Engine::with_options(v8_cfg, policy.engine)?)
+            };
+            let setter: Option<mosetta_ingress::control::ProjectWeightSetterFn> =
+                if fair_scheduling {
+                    // Weights are local to this process until restart and must be re-supplied
+                    // by the trusted host after restart. Use Weak to avoid strong cycles.
+                    let weak_engine = Arc::downgrade(&v8_engine);
+                    Some(Arc::new(move |project_id, weight| {
+                        let Some(eng) = weak_engine.upgrade() else {
+                            return Err("V8 engine is shutting down".to_string());
+                        };
+                        eng.set_project_weight(project_id, weight)
+                            .map_err(|e| e.to_string())
+                    }))
+                } else {
+                    None
+                };
+            (v8_engine, setter)
+        }
+        #[cfg(not(feature = "v8"))]
+        {
+            let _ = fair_scheduling;
+            (
+                Arc::new(V8Engine::with_options(v8_cfg, policy.engine)?),
+                None,
+            )
+        }
     } else {
-        Arc::new(MockEngine::new())
+        let _ = fair_scheduling;
+        (Arc::new(MockEngine::new()), None)
     };
 
     let orchestrator = Orchestrator::new(
@@ -704,6 +810,7 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
             secret_ops.set_secret(project_id, name, value);
         })),
         backup_metrics: backup_metrics_fn,
+        project_weight_setter,
     });
 
     let cluster_cfg = cluster_bus_config_from_env(opts.is_primary);
@@ -2476,4 +2583,32 @@ async fn run_backup_prune_cli(args: &[String]) -> Result<()> {
     let report = service.prune(keep).await?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
+}
+
+#[cfg(test)]
+mod fair_scheduling_tests {
+    use super::resolve_fair_scheduling;
+
+    #[test]
+    fn fair_scheduling_flag_defaults_off_and_validates_prerequisites() {
+        // Default is off even with mock / no v8 / 1 worker / dynamic / no token.
+        assert!(!resolve_fair_scheduling(None, true, false, 1, Some(0), false).unwrap());
+        assert!(!resolve_fair_scheduling(Some("0".into()), true, false, 1, Some(0), false).unwrap());
+        assert!(!resolve_fair_scheduling(Some("false".into()), false, true, 4, None, true).unwrap());
+
+        // Valid opt-in configuration.
+        assert!(resolve_fair_scheduling(Some("1".into()), false, true, 4, None, true).unwrap());
+        assert!(resolve_fair_scheduling(Some("true".into()), false, true, 2, Some(1), true).unwrap());
+
+        // Invalid values rejected.
+        assert!(resolve_fair_scheduling(Some("2".into()), false, true, 4, None, true).is_err());
+        assert!(resolve_fair_scheduling(Some("maybe".into()), false, true, 4, None, true).is_err());
+
+        // Incompatible runtime prerequisites rejected when enabled.
+        assert!(resolve_fair_scheduling(Some("1".into()), true, true, 4, None, true).is_err()); // --mock
+        assert!(resolve_fair_scheduling(Some("1".into()), false, false, 4, None, true).is_err()); // no v8
+        assert!(resolve_fair_scheduling(Some("1".into()), false, true, 1, None, true).is_err()); // <2 workers
+        assert!(resolve_fair_scheduling(Some("1".into()), false, true, 4, Some(0), true).is_err()); // dynamic
+        assert!(resolve_fair_scheduling(Some("1".into()), false, true, 4, None, false).is_err()); // no token
+    }
 }

@@ -1058,3 +1058,174 @@ fn shared_js_sources_require_integrity_of_each_copy_even_when_loaded() {
         "{message}"
     );
 }
+
+#[tokio::test]
+async fn pm0182_resources_endpoint_e2e_v8_sql_initiator_isolation_and_auth() {
+    use mosetta_host_api::{MockEngine, MockHostOps};
+    use mosetta_ingress::{
+        ControlEventLog, ControlPlaneContext, DynamicModuleResolver, IngressConfig, IngressServer,
+        IngressState,
+    };
+    use mosetta_orchestrator::{Orchestrator, OrchestratorConfig};
+    use mosetta_sql::{SqlEngine, SqlEngineConfig};
+    use mosetta_storage::{ObjectStore, ObjectStoreConfig};
+    use serde_json::json;
+    use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
+
+    let tmp = TempDir::new().unwrap();
+    let bundles_dir = tmp.path().join("bundles");
+    let platform_js = r#"
+const burn = k => { let s = 0; for (let i = 0; i < 150000; i++) s += (i * k) & 255; return s; };
+const childSrc = `export default { async fetch(req, env) {
+  let s = 0; for (let i = 0; i < 150000; i++) s += (i * 5) & 255;
+  await env.DATABASE.query('CREATE TABLE IF NOT EXISTS kv(v TEXT)');
+  await env.DATABASE.query('INSERT INTO kv VALUES (?)', ['SECRET_SQL_PAYLOAD_777']);
+  await env.DATABASE.query('SELECT count(*) FROM kv');
+  const auth = await env.INVOKE.fetch('https://auth.internal/verify', { headers: { 'x-mosetta-target-worker': 'sys:auth' } });
+  return Response.json({ s, auth: await auth.json() });
+}};`;
+export default { async fetch(req, env) {
+  const p = burn(3);
+  const res = await env.LOADER.eval({
+    workerName: 'prj:palette-db-owner:main', projectId: 'palette-db-owner',
+    dbNamespace: 'app_palette-db-owner', invokeTargets: ['sys:auth'],
+    entry: 'index.js', modules: { 'index.js': { kind: 'esm', source: childSrc } },
+  }, req);
+  return Response.json({ p, body: await res.json() });
+}};"#;
+    let auth_js = r#"export default { async fetch(_req, env) {
+  let s = 0; for (let i = 0; i < 150000; i++) s += (i * 7) & 255;
+  await env.DATABASE.query('SELECT 1');
+  return Response.json({ s, ok: (await env.SECRETS.get('AUTH_SECRET')) === 'TOP_SECRET_AUTH_999' });
+}};"#;
+    let api_js = r#"export default { async fetch(_req, env) {
+  let s = 0; for (let i = 0; i < 150000; i++) s += (i * 11) & 255;
+  await env.DATABASE.query('SELECT 2');
+  return Response.json({ s, sys: true });
+}};"#;
+    write_verified_bundle_set(&bundles_dir, platform_js, api_js, auth_js);
+    let rt = SpawnedRt::spawn(&tmp.path().join("data"), &["--bundles-dir", bundles_dir.to_str().unwrap()], &[]);
+    let client = reqwest::Client::new();
+    let bearer = format!("Bearer {}", rt.control_token);
+    let post_ctrl = |path: &str, body: JsonValue| {
+        let req = client.post(format!("http://{}/__mosetta_rt_control__{path}", rt.internal_addr))
+            .header("authorization", &bearer).header("content-type", "application/json")
+            .body(serde_json::to_vec(&body).unwrap());
+        async move { assert_eq!(req.send().await.unwrap().status(), 200); }
+    };
+    for (host, pid) in [("alpha.mosetta.link", "proj-alpha"), ("alpha-alias.example", "proj-alpha"), ("beta.mosetta.link", "proj-beta")] {
+        post_ctrl("/routes/register", json!({ "host": host, "target": { "kind": "project", "projectId": pid } })).await;
+    }
+    post_ctrl("/secrets/set", json!({ "projectId": "sys:auth", "name": "AUTH_SECRET", "value": "TOP_SECRET_AUTH_999" })).await;
+
+    let hit = |host: &str| {
+        let req = client.get(format!("http://{}/page", rt.http_addr))
+            .header("host", host).header("authorization", "Bearer SECRET_HEADER_888");
+        async move {
+            let r = req.send().await.unwrap();
+            let st = r.status();
+            let txt = r.text().await.unwrap();
+            assert_eq!(st, 200, "{txt}");
+            serde_json::from_str::<JsonValue>(&txt).unwrap()
+        }
+    };
+    let resources = || async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let r = client.get(format!("http://{}/__mosetta_rt_control__/resources", rt.internal_addr))
+                    .header("authorization", &bearer).send().await.unwrap();
+                assert_eq!(r.status(), 200);
+                let txt = r.text().await.unwrap();
+                let v: JsonValue = serde_json::from_str(&txt).unwrap();
+                if v["accounting"]["total"]["active_invocations"].as_u64() == Some(0) {
+                    return (v, txt);
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap()
+    };
+    let proj = |v: &JsonValue, id: &str| -> JsonValue {
+        v["accounting"]["projects"].as_array().unwrap().iter()
+            .find(|p| p["project_id"].as_str() == Some(id))
+            .unwrap_or_else(|| panic!("missing {id} in {v}"))["usage"].clone()
+    };
+
+    // 1. Guest proj-alpha via sys:platform -> LOADER(app_palette-db-owner) -> sys:auth(registry)
+    assert_eq!(hit("alpha.mosetta.link").await["body"]["auth"]["ok"], true);
+    let (s1, _) = resources().await;
+    assert_eq!(s1["accounting"]["tracked_projects"], 1);
+    assert_eq!(s1["accounting"]["node"]["root_invocations_total"], 0);
+    let a1 = proj(&s1, "proj-alpha");
+    assert_eq!((&a1["root_invocations_total"], &a1["nested_invocations_total"], &a1["sql"]["ops"]), (&json!(1), &json!(2), &json!(4)));
+    assert!(a1["cpu"]["project_executor_us"].as_u64().unwrap() > 0 && a1["cpu"]["system_executor_us"].as_u64().unwrap() > 0);
+    assert_eq!(a1["cpu"]["total_us"].as_u64().unwrap(), a1["cpu"]["project_executor_us"].as_u64().unwrap() + a1["cpu"]["system_executor_us"].as_u64().unwrap());
+
+    // 2. Alias -> same proj-alpha; 3. proj-beta -> independent; 4. sys:api -> node only
+    assert_eq!(hit("alpha-alias.example").await["body"]["auth"]["ok"], true);
+    let (s2, _) = resources().await;
+    assert_eq!(s2["accounting"]["tracked_projects"], 1);
+    let a2 = proj(&s2, "proj-alpha");
+    assert_eq!((&a2["root_invocations_total"], &a2["nested_invocations_total"], &a2["sql"]["ops"]), (&json!(2), &json!(4), &json!(8)));
+    assert!(a2["cpu"]["project_executor_us"].as_u64().unwrap() > a1["cpu"]["project_executor_us"].as_u64().unwrap());
+    assert!(a2["cpu"]["system_executor_us"].as_u64().unwrap() > a1["cpu"]["system_executor_us"].as_u64().unwrap());
+
+    assert_eq!(hit("beta.mosetta.link").await["body"]["auth"]["ok"], true);
+    let (s3, _) = resources().await;
+    assert_eq!(proj(&s3, "proj-alpha"), a2);
+    let b3 = proj(&s3, "proj-beta");
+    assert_eq!((&b3["root_invocations_total"], &b3["nested_invocations_total"], &b3["sql"]["ops"]), (&json!(1), &json!(2), &json!(4)));
+    assert!(b3["cpu"]["project_executor_us"].as_u64().unwrap() > 0 && b3["cpu"]["system_executor_us"].as_u64().unwrap() > 0);
+
+    assert_eq!(hit("api.mosetta.link").await["sys"], true);
+    let (s4, raw_res) = resources().await;
+    assert_eq!((proj(&s4, "proj-alpha"), proj(&s4, "proj-beta"), &s4["accounting"]["tracked_projects"]), (a2, b3, &json!(2)));
+    let node = &s4["accounting"]["node"];
+    assert_eq!((&node["root_invocations_total"], &node["nested_invocations_total"], &node["sql"]["ops"], &node["cpu"]["project_executor_us"]), (&json!(1), &json!(0), &json!(1), &json!(0)));
+    assert!(node["cpu"]["system_executor_us"].as_u64().unwrap() > 0 && s4["connections"]["active"].is_u64());
+
+    // Exact sum conservation without double counting across projects + overflow + node == total.
+    let acc = &s4["accounting"];
+    for g in [
+        (|u: &JsonValue| u["cpu"]["total_us"].as_u64().unwrap()) as fn(&JsonValue) -> u64,
+        |u| u["cpu"]["project_executor_us"].as_u64().unwrap(),
+        |u| u["cpu"]["system_executor_us"].as_u64().unwrap(),
+        |u| u["cpu"]["turns_total"].as_u64().unwrap(),
+        |u| u["sql"]["ops"].as_u64().unwrap(),
+        |u| u["root_invocations_total"].as_u64().unwrap(),
+        |u| u["nested_invocations_total"].as_u64().unwrap(),
+    ] {
+        let sum: u64 = acc["projects"].as_array().unwrap().iter().map(|p| g(&p["usage"])).sum::<u64>() + g(&acc["overflow"]) + g(&acc["node"]);
+        assert_eq!(sum, g(&acc["total"]));
+    }
+
+    // No secret/SQL/DB-owner leakage and strict access control (public, unauth, forwarded, tokenless).
+    let health_txt = client.get(format!("http://{}/__mosetta_vps_health__", rt.internal_addr)).send().await.unwrap().text().await.unwrap();
+    for forbidden in ["TOP_SECRET_AUTH_999", "SECRET_SQL_PAYLOAD_777", "SECRET_HEADER_888", "AUTH_SECRET", "INSERT INTO", "palette-db-owner"] {
+        assert!(!raw_res.contains(forbidden) && !health_txt.contains(forbidden), "leaked {forbidden}");
+    }
+    assert!(!health_txt.contains("proj-alpha"));
+    assert!(!client.get(format!("http://{}/__mosetta_rt_control__/resources", rt.http_addr)).header("host", "platform.mosetta.link").header("authorization", &bearer).send().await.unwrap().text().await.unwrap().contains("\"accounting\""));
+    assert_eq!(client.get(format!("http://{}/__mosetta_rt_control__/resources", rt.internal_addr)).send().await.unwrap().status(), 401);
+    assert_eq!(client.get(format!("http://{}/__mosetta_rt_control__/resources", rt.internal_addr)).header("authorization", "Bearer wrong").send().await.unwrap().status(), 401);
+    assert_eq!(client.get(format!("http://{}/__mosetta_rt_control__/resources", rt.internal_addr)).header("authorization", &bearer).header("x-forwarded-for", "1.2.3.4").send().await.unwrap().status(), 403);
+    rt.shutdown().await;
+
+    let d2 = tmp.path().join("tokenless");
+    let resolver = DynamicModuleResolver::new();
+    let ctrl = Arc::new(ControlPlaneContext {
+        control_token: None, resolver: resolver.clone(), event_log: Arc::new(ControlEventLog::new()),
+        shutdown_trigger: CancellationToken::new(), public_addr: Default::default(), internal_addr: Default::default(),
+        data_dir: None, secret_setter: None, backup_metrics: None, project_weight_setter: None,
+    });
+    let state = IngressState::new_with_control_plane(
+        IngressConfig::default(), SqlEngine::open_primary(SqlEngineConfig::new(d2.join("sql"))).unwrap(),
+        ObjectStore::open(ObjectStoreConfig::new(d2.join("store"))).unwrap(),
+        Orchestrator::new(Arc::new(MockEngine::new()), MockHostOps::new(), OrchestratorConfig { lru_sweep_interval: None, ..Default::default() }),
+        resolver, Some(ctrl),
+    );
+    let srv = IngressServer::bind("127.0.0.1:0".parse().unwrap(), "127.0.0.1:0".parse().unwrap(), state).await.unwrap();
+    assert_eq!(client.get(format!("http://{}/__mosetta_rt_control__/status", srv.internal_addr)).send().await.unwrap().status(), 200);
+    assert_eq!(client.get(format!("http://{}/__mosetta_rt_control__/resources", srv.internal_addr)).send().await.unwrap().status(), 404);
+    srv.shutdown().await;
+}

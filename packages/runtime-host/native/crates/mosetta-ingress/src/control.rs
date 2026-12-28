@@ -37,6 +37,10 @@ use tokio_util::sync::CancellationToken;
 pub const CONTROL_API_PREFIX: &str = "/__mosetta_rt_control__";
 
 const MAX_CONTROL_BODY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_PROJECT_WEIGHT_BODY_BYTES: usize = 4 * 1024;
+const MIN_PROJECT_WEIGHT: u32 = 1;
+const MAX_PROJECT_WEIGHT: u32 = 10_000;
+const MAX_PROJECT_ID_LEN: usize = 128;
 const MAX_LOG_HISTORY: usize = 512;
 
 /// Structured, secret-free runtime event emitted to `GET /__mosetta_rt_control__/logs`.
@@ -704,6 +708,12 @@ pub type SecretSetterFn = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 /// Optional callback providing secret-free backup scheduler metrics in `GET /status`.
 pub type BackupMetricsFn = Arc<dyn Fn() -> JsonValue + Send + Sync>;
 
+/// Optional capability callback invoked by `POST /__mosetta_rt_control__/project-weight`.
+///
+/// Weights are strictly local to the running process until restart and must be
+/// re-supplied by the trusted host after process restart.
+pub type ProjectWeightSetterFn = Arc<dyn Fn(&str, u32) -> Result<(), String> + Send + Sync>;
+
 /// Runtime Control Plane context attached to [`IngressState`].
 pub struct ControlPlaneContext {
     pub control_token: Option<String>,
@@ -715,6 +725,8 @@ pub struct ControlPlaneContext {
     pub data_dir: Option<String>,
     pub secret_setter: Option<SecretSetterFn>,
     pub backup_metrics: Option<BackupMetricsFn>,
+    /// Present only when opt-in weighted fair CPU scheduling is active in this process.
+    pub project_weight_setter: Option<ProjectWeightSetterFn>,
 }
 
 impl ControlPlaneContext {
@@ -734,6 +746,7 @@ impl ControlPlaneContext {
             data_dir: None,
             secret_setter: None,
             backup_metrics: None,
+            project_weight_setter: None,
         })
     }
 
@@ -938,6 +951,13 @@ struct SqlMigrateRequest {
     migrations: Vec<SqlMigration>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProjectWeightRequest {
+    project_id: String,
+    weight: u32,
+}
+
 // ---------------------------------------------------------------------------
 // HTTP Dispatcher
 // ---------------------------------------------------------------------------
@@ -986,10 +1006,12 @@ pub async fn handle_control_request(
         {
             let orchestrator = state.orchestrator.clone();
             let connections = state.slow_client.metrics();
+            let fair_scheduling_enabled = ctrl.project_weight_setter.is_some();
             // Keep histogram aggregation and serialization off the HTTP executor.
             match tokio::task::spawn_blocking(move || {
                 control_json(StatusCode::OK, json!({
                     "ok": true,
+                    "fairSchedulingEnabled": fair_scheduling_enabled,
                     "accounting": orchestrator.project_accounting_snapshot_top(20),
                     "connections": {
                         "active": connections.active_connections,
@@ -1009,6 +1031,7 @@ pub async fn handle_control_request(
                 Err(_) => control_json(StatusCode::SERVICE_UNAVAILABLE, json!({ "ok": false })),
             }
         }
+        (Method::POST, "/project-weight") => handle_project_weight(ctrl, req).await,
         (Method::POST, "/modules/deploy") => handle_deploy_module(&state, ctrl, req).await,
         (Method::POST, "/modules/evict") => handle_evict_module(&state, ctrl, req).await,
         (Method::POST, "/routes/register") => handle_register_route(&state, ctrl, req).await,
@@ -1343,6 +1366,113 @@ async fn handle_set_secret(
         StatusCode::OK,
         json!({ "ok": true, "projectId": body.project_id, "name": body.name }),
     )
+}
+
+/// Update or reset (`weight == 1`) a project's process-local CPU scheduling weight.
+///
+/// Weights live only in this process until restart and must be re-supplied by the
+/// trusted host after restart.
+async fn handle_project_weight(
+    ctrl: &ControlPlaneContext,
+    req: Request<Incoming>,
+) -> Response<IngressBody> {
+    if ctrl
+        .control_token
+        .as_deref()
+        .is_none_or(|t| t.trim().is_empty())
+    {
+        return control_json(
+            StatusCode::UNAUTHORIZED,
+            json!({ "ok": false, "error": "Control token is required" }),
+        );
+    }
+    if req.headers().contains_key("forwarded") {
+        return control_json(
+            StatusCode::FORBIDDEN,
+            json!({ "ok": false, "error": "Forwarded control requests are forbidden" }),
+        );
+    }
+    let Some(ref setter) = ctrl.project_weight_setter else {
+        return control_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "ok": false, "error": "Fair CPU scheduling is not enabled" }),
+        );
+    };
+
+    let body = match read_json_body_limited::<ProjectWeightRequest>(
+        req,
+        MAX_PROJECT_WEIGHT_BODY_BYTES,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(resp) => return *resp,
+    };
+
+    if !is_canonical_project_id(&body.project_id) {
+        return control_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "ok": false,
+                "error": "projectId must be a canonical project ID (1..=128 ASCII [A-Za-z0-9_-], starting with alphanumeric)"
+            }),
+        );
+    }
+    if !(MIN_PROJECT_WEIGHT..=MAX_PROJECT_WEIGHT).contains(&body.weight) {
+        return control_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "ok": false,
+                "error": format!("weight must be within {MIN_PROJECT_WEIGHT}..={MAX_PROJECT_WEIGHT} (1 resets to default)")
+            }),
+        );
+    }
+
+    match setter(&body.project_id, body.weight) {
+        Ok(()) => {
+            let reset = body.weight == MIN_PROJECT_WEIGHT;
+            ctrl.event_log.emit(
+                "info",
+                "scheduler.project_weight",
+                format!(
+                    "updated process-local CPU weight for {} to {} (reset={})",
+                    body.project_id, body.weight, reset
+                ),
+                json!({
+                    "projectId": body.project_id,
+                    "weight": body.weight,
+                    "reset": reset,
+                    "scope": "process_local",
+                }),
+            );
+            control_json(
+                StatusCode::OK,
+                json!({
+                    "ok": true,
+                    "projectId": body.project_id,
+                    "weight": body.weight,
+                    "reset": reset,
+                    "scope": "process_local",
+                }),
+            )
+        }
+        Err(msg) => control_json(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": msg }),
+        ),
+    }
+}
+
+fn is_canonical_project_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > MAX_PROJECT_ID_LEN || id.trim() != id {
+        return false;
+    }
+    let mut bytes = id.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    first.is_ascii_alphanumeric()
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 async fn handle_storage_put(
@@ -1706,6 +1836,13 @@ fn append_encoded_log_event(buf: &mut Vec<u8>, ev: &ControlLogEvent, use_sse: bo
 async fn read_json_body<T: serde::de::DeserializeOwned>(
     req: Request<Incoming>,
 ) -> Result<T, Box<Response<IngressBody>>> {
+    read_json_body_limited(req, MAX_CONTROL_BODY_BYTES).await
+}
+
+async fn read_json_body_limited<T: serde::de::DeserializeOwned>(
+    req: Request<Incoming>,
+    max_bytes: usize,
+) -> Result<T, Box<Response<IngressBody>>> {
     let mut body = req.into_body();
     let mut out = Vec::new();
     while let Some(frame_res) = body.frame().await {
@@ -1716,7 +1853,7 @@ async fn read_json_body<T: serde::de::DeserializeOwned>(
             ))
         })?;
         if let Ok(data) = frame.into_data() {
-            if out.len().saturating_add(data.len()) > MAX_CONTROL_BODY_BYTES {
+            if out.len().saturating_add(data.len()) > max_bytes {
                 return Err(Box::new(control_json(
                     StatusCode::PAYLOAD_TOO_LARGE,
                     json!({ "ok": false, "error": "Control payload too large" }),

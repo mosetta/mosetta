@@ -14,6 +14,10 @@ mod crypto;
 #[cfg(feature = "v8")]
 mod encoding;
 #[cfg(feature = "v8")]
+mod fair_pool;
+#[cfg(feature = "v8")]
+mod fair_queue;
+#[cfg(feature = "v8")]
 mod host_budget;
 #[cfg(feature = "v8")]
 mod native_resources;
@@ -32,6 +36,10 @@ mod wasm_cache;
 #[cfg(feature = "v8")]
 mod worker;
 
+#[cfg(feature = "v8")]
+pub use fair_queue::{
+    DEFAULT_WEIGHT, FairQueueConfig, FairQueueError, MAX_WEIGHT, MIN_WEIGHT,
+};
 use mosetta_host_api::{
     BoxFuture, EngineError, EngineStats, HostOps, InvocationRequest, InvocationResponse, JsEngine,
 };
@@ -115,6 +123,39 @@ impl V8Engine {
                 "mosetta-engine-v8 was compiled without the `v8` feature".to_string(),
             ))
         }
+    }
+
+    /// Opt-in constructor enabling experimental weighted CPU fair scheduling
+    /// across the fixed project-lane partition.
+    ///
+    /// Rejects dynamic shared-lane mode (`options.system_threads == Some(0)`).
+    #[cfg(feature = "v8")]
+    pub fn with_fair_scheduling(
+        config: V8EngineConfig,
+        options: V8EngineOptions,
+        fair_config: FairQueueConfig,
+    ) -> Result<Self, EngineError> {
+        Ok(Self {
+            inner: worker::V8EngineInner::start_with_fair(config, options, Some(fair_config))?,
+        })
+    }
+
+    /// Update the trusted host CPU scheduling weight for a canonical initiator
+    /// project ID without restarting the engine. No-op validation when fair
+    /// scheduling is disabled still rejects invalid IDs/weights.
+    #[cfg(feature = "v8")]
+    pub fn set_project_weight(
+        &self,
+        project_id: &str,
+        weight: u32,
+    ) -> Result<(), FairQueueError> {
+        self.inner.set_project_weight(project_id, weight)
+    }
+
+    /// Reset a project's CPU scheduling weight back to [`DEFAULT_WEIGHT`] (`1`).
+    #[cfg(feature = "v8")]
+    pub fn reset_project_weight(&self, project_id: &str) {
+        self.inner.reset_project_weight(project_id);
     }
 
     /// For a quiescent one-lane test engine. No production requests trigger a forced GC.
