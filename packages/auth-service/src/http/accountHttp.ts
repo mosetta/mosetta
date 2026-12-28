@@ -23,8 +23,11 @@ interface IAccountPostContext {
   readonly request: Request;
   readonly pathname: string;
   readonly token: string;
+  readonly personId: string;
   readonly currentSessionId: string;
 }
+
+type TAccountSignIn = Pick<IdentitySignIn, 'access' | 'accountBrowser'> & Partial<Pick<IdentitySignIn, 'revokeAccountSession'>>;
 
 function readFamilyForm(fields: Record<string, string>): { id: string; kind: 'session' | 'program' } {
   if (fields.id === undefined || Object.keys(fields).some((key) => key !== 'id' && key !== 'view')
@@ -45,7 +48,7 @@ export class IdentityAccountHttp {
 
   private readonly home: string;
 
-  private readonly signIn: Pick<IdentitySignIn, 'access' | 'accountBrowser'>;
+  private readonly signIn: TAccountSignIn;
 
   private readonly account: IdentityAccountManager;
 
@@ -57,7 +60,7 @@ export class IdentityAccountHttp {
     ...args: [
       origin: string,
       home: string,
-      signIn: Pick<IdentitySignIn, 'access' | 'accountBrowser'>,
+      signIn: TAccountSignIn,
       account: IdentityAccountManager,
       accounts: Pick<SqlIdentityAccount, 'list'>,
       authorization?: IdentityAuthorizationService,
@@ -158,8 +161,23 @@ export class IdentityAccountHttp {
     return this.showEdit(token, url.searchParams);
   }
 
+  private async revokeFamily(context: IAccountPostContext, fields: Record<string, string>): Promise<Response> {
+    const { id, kind } = readFamilyForm(fields);
+    if (!await this.account.revoke(context.token, id)) throw new IdentityError('FORBIDDEN');
+    const isSelf = id === context.currentSessionId;
+    if (isSelf) {
+      if (this.signIn.revokeAccountSession) {
+        await this.signIn.revokeAccountSession(context.request, context.personId);
+      } else {
+        const browser = await this.signIn.accountBrowser(context.request).catch(() => null);
+        await browser?.revoke?.().catch(() => undefined);
+      }
+    }
+    return IdentityAccountHttp.redirect(this.origin + (isSelf ? '/signed-out' : AccountViews.path(kind)), isSelf);
+  }
+
   private async handlePost(context: IAccountPostContext): Promise<Response> {
-    const { request, pathname, token, currentSessionId } = context;
+    const { request, pathname, token } = context;
     const fields = await IdentityBodies.form(request, pathname === '/account/program/edit' ? 16_384 : 4096);
     if (pathname === '/account/theme') {
       const theme = parsePlatformTheme(fields.theme);
@@ -171,12 +189,7 @@ export class IdentityAccountHttp {
         cookies: [platformThemeCookie(theme, origin.hostname, origin.protocol === 'https:')],
       });
     }
-    if (pathname === '/account/revoke') {
-      const { id, kind } = readFamilyForm(fields);
-      if (!await this.account.revoke(token, id)) throw new IdentityError('FORBIDDEN');
-      const isSelf = id === currentSessionId;
-      return IdentityAccountHttp.redirect(this.origin + (isSelf ? '/signed-out' : AccountViews.path(kind)), isSelf);
-    }
+    if (pathname === '/account/revoke') return this.revokeFamily(context, fields);
     if (pathname === '/account/delete') {
       const { id, kind } = readFamilyForm(fields);
       if (!await this.account.dismiss(token, id)) throw new IdentityError('FORBIDDEN');
@@ -213,7 +226,13 @@ export class IdentityAccountHttp {
       const actor = await this.account.actor(token);
       if (!isPost) return await this.handleGet(request, url, token);
       if (url.search) throw new IdentityError('INVALID_REQUEST');
-      return await this.handlePost({ request, pathname: url.pathname, token, currentSessionId: actor.proof.sessionId });
+      return await this.handlePost({
+        request,
+        pathname: url.pathname,
+        token,
+        personId: actor.person.id,
+        currentSessionId: actor.proof.sessionId,
+      });
     } catch (error) {
       const failure = AuthErrorBoundary.toFailure(Errors.toError(error));
       return AccountProgramViews.renderErrorPage(failure.message, failure.status);

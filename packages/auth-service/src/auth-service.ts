@@ -72,6 +72,7 @@ export type {
   IBrowserLoginRow,
   IBrowserSessionBinding,
   IBrowserSessionControllerOptions,
+  IBrowserSessionRevokeResult,
   IBrowserSessionRow,
   IBrowserSessionSlotStorage,
   IBrowserSessionStore,

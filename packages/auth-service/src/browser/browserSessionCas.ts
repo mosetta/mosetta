@@ -24,6 +24,28 @@ export class BrowserSessionCas {
     return Math.min(current * 2, MAX_POLL_INTERVAL_MS);
   }
 
+  static safeReturnPath(origin: string, candidate: string | null): string | null {
+    if (!candidate || candidate.length > 4096 || /[\\\r\n]/.test(candidate)) return null;
+    try {
+      const back = new URL(candidate, origin);
+      if (
+        back.origin !== origin
+        || !back.pathname.startsWith('/')
+        || back.pathname.startsWith('//')
+        || back.pathname.startsWith('/__mosetta__/identity/')
+      ) {
+        return null;
+      }
+      const relative = back.pathname + back.search + back.hash;
+      const reparsed = new URL(relative, origin);
+      if (reparsed.origin !== origin || reparsed.pathname.startsWith('//')) return null;
+      return relative;
+    } catch {
+      // safe: malformed return URL is rejected by the caller or falls back to default landing
+      return null;
+    }
+  }
+
   static validateLoginReturnPath(input: IBrowserLoginInput): string {
     if (
       !input
@@ -33,15 +55,12 @@ export class BrowserSessionCas {
       || !IdentityRedirects.valid(input.origin)
       || new URL(input.origin).origin !== input.origin
       || typeof input.returnTo !== 'string'
-      || input.returnTo.length > 4096
     ) {
       throw new IdentityError('INVALID_REQUEST');
     }
-    const back = new URL(input.returnTo, input.origin);
-    if (back.origin !== input.origin || back.pathname.startsWith('/__mosetta__/identity/')) {
-      throw new IdentityError('INVALID_REQUEST');
-    }
-    return back.pathname + back.search + back.hash;
+    const safePath = BrowserSessionCas.safeReturnPath(input.origin, input.returnTo);
+    if (!safePath) throw new IdentityError('INVALID_REQUEST');
+    return safePath;
   }
 
   static async verifySessionTokens(

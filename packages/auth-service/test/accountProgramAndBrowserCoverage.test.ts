@@ -19,6 +19,7 @@ import {
 import { BROWSER_SESSION_COOKIE, IDENTITY_COOKIE_PREFIX, IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import { SqlRegistry } from '../../tenancy/src/tenancy';
 import { d1Like, migrated } from '../../unit-tests/tenancy/sqlite';
+import { BrowserSessionCas } from '../src/browser/browserSessionCas';
 import {
   AUTH_INTERNAL_PREFIX,
   AuthHttpClient,
@@ -33,6 +34,7 @@ import {
   MemoryAccountAttemptStorage,
   MemoryBrowserSessionSlotStorage,
   MemoryBrowserSessionStore,
+  SqlBrowserSessionStore,
   SqlAccountAttemptStorage,
   SyncSqlAccountAttemptStorage,
   WorkosUserIdentities,
@@ -584,7 +586,44 @@ describe('IdentityBrowserHttp BFF routes and cookie recovery', () => {
     await browser.handle(new Request(`https://site.example${BROWSER_IDENTITY_PATH}/start?return=https%3A%2F%2Fevil.example%2Fp`));
     await browser.handle(new Request(`https://site.example${BROWSER_IDENTITY_PATH}/start?return=${encodeURIComponent(BROWSER_IDENTITY_PATH + '/logout')}`));
     await browser.handle(new Request(`https://site.example${BROWSER_IDENTITY_PATH}/start?return=${'a'.repeat(4100)}`));
-    expect(prepareCalls).toEqual(['/docs?a=1', '/workbench', '/workbench', '/workbench']);
+    await browser.handle(new Request(`https://site.example${BROWSER_IDENTITY_PATH}/start?return=${encodeURIComponent('https://site.example//evil.com/phish')}`));
+    await browser.handle(new Request(`https://site.example${BROWSER_IDENTITY_PATH}/start?return=${encodeURIComponent('https://site.example//__mosetta__/identity/logout')}`));
+    await browser.handle(new Request(`https://site.example${BROWSER_IDENTITY_PATH}/start?return=${encodeURIComponent('https://site.example/\\evil.com')}`));
+    expect(prepareCalls).toEqual(['/docs?a=1', '/workbench', '/workbench', '/workbench', '/workbench', '/workbench', '/workbench']);
+
+    // Direct BrowserSessionCas validation rejects protocol-relative, backslash, and double-slash identity paths
+    for (const badReturn of [
+      'https://site.example//evil.com/phish',
+      'https://site.example///evil.com/phish',
+      '//evil.com/phish',
+      'https://site.example//__mosetta__/identity/logout',
+      'https://site.example/\\evil.com',
+      '/\\evil.com',
+      '',
+    ]) {
+      expect(() => BrowserSessionCas.validateLoginReturnPath({ origin: 'https://site.example', returnTo: badReturn }))
+        .toThrow(IdentityError);
+    }
+    expect(BrowserSessionCas.validateLoginReturnPath({
+      origin: 'https://site.example',
+      returnTo: 'https://site.example/editor?tab=1#top',
+    })).toBe('/editor?tab=1#top');
+
+    // Callback defense-in-depth: unsafe returnTo in completeBrowser falls back to /workbench instead of redirecting off-origin
+    const unsafeReturnBrowser = new IdentityBrowserHttp({
+      origin: 'https://site.example',
+      authority: mockAuthority({
+        completeBrowser: () => Promise.resolve({
+          ok: true,
+          value: { returnTo: '//evil.com/phish', sessionExpiresAt: Math.floor(Date.now() / 1000) + 60 },
+        }),
+      }),
+    });
+    const safeCb = await unsafeReturnBrowser.handle(new Request(`https://site.example${BROWSER_IDENTITY_PATH}/callback?state=${validState}&code=${validCode}`, {
+      headers: { cookie: `${IDENTITY_COOKIE_PREFIX}login-${validState}=${validToken}` },
+    }));
+    expect(safeCb?.status).toBe(302);
+    expect(safeCb?.headers.get('location')).toBe('/workbench');
 
     // Callback: invalid query keys / tokens -> 401 HTML page
     const badCb1 = await browser.handle(new Request(`https://site.example${BROWSER_IDENTITY_PATH}/callback?state=${validState}&code=${validCode}&extra=1`));
@@ -1037,11 +1076,13 @@ describe('runtime.ts and AuthInternalHttp validation and error paths', () => {
 
   it('exercises AuthInternalHttp method, body, token, delegate, redeem-browser, and revokeUpstream paths', async () => {
     const s = await createTestStack();
+    const runtime = s.runtimeOf();
+    const sqlSessions = new SqlBrowserSessionStore(s.db, () => runtime, () => s.issuer);
     const revokedPeople: string[] = [];
     const internal = new AuthInternalHttp({
       origin: s.issuer,
-      runtime: s.runtimeOf,
-      sessions: () => s.sessions,
+      runtime: () => runtime,
+      sessions: () => sqlSessions,
       invitations: (token) => createInvitationRuntime(s.config, token, 60_000),
       revokeUpstream: (personId) => {
         revokedPeople.push(personId);
@@ -1088,7 +1129,6 @@ describe('runtime.ts and AuthInternalHttp validation and error paths', () => {
     })))?.status).toBe(400);
 
     // /delegate happy path
-    const runtime = s.runtimeOf();
     const session = await runtime.manager.open({ personId: s.owner.id, kind: 'session', label: 'Test' });
     const delegateRes = await internal.handle(new Request(`${s.issuer}${AUTH_INTERNAL_PREFIX}/delegate`, {
       method: 'POST',
@@ -1102,9 +1142,10 @@ describe('runtime.ts and AuthInternalHttp validation and error paths', () => {
     const delegated = await delegateRes!.json() as IIdentityDelegatedAccess;
     expect(delegated.accessToken).toBeTruthy();
 
-    // /browser/revoke triggers personIdOf + revokeUpstream when session is active
+    // /browser/revoke triggers revokeUpstream directly from slot owner on active, expired-access, and uncertain slots without refresh
+    const refreshSpy = vi.spyOn(runtime.service, 'refresh');
     const cookie = IdentitySecrets.random();
-    const held = await BrowserSessionLocator.open(s.sessions, 'https://shop.mosetta.app', cookie);
+    const held = await BrowserSessionLocator.open(sqlSessions, 'https://shop.mosetta.app', cookie);
     await held.install(session);
     const revokeRes = await internal.handle(new Request(`${s.issuer}${AUTH_INTERNAL_PREFIX}/browser/revoke`, {
       method: 'POST',
@@ -1113,6 +1154,37 @@ describe('runtime.ts and AuthInternalHttp validation and error paths', () => {
     }));
     expect(revokeRes?.status).toBe(200);
     expect(revokedPeople).toEqual([s.owner.id]);
+
+    const expiredSession = await runtime.manager.open({ personId: s.owner.id, kind: 'session', label: 'Idle' });
+    const idleCookie = IdentitySecrets.random();
+    const idleHeld = await BrowserSessionLocator.open(sqlSessions, 'https://shop.mosetta.app', idleCookie);
+    await idleHeld.install(expiredSession);
+    const idleSlotId = await IdentitySecrets.hash(JSON.stringify(['https://shop.mosetta.app', idleCookie]));
+    s.raw.prepare('UPDATE browser_session SET access_expires = 0 WHERE slot_id = ?').run(idleSlotId);
+    const idleRevoke = await internal.handle(new Request(`${s.issuer}${AUTH_INTERNAL_PREFIX}/browser/revoke`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ origin: 'https://shop.mosetta.app', cookie: idleCookie }),
+    }));
+    expect(idleRevoke?.status).toBe(200);
+    expect(await idleRevoke?.json()).toEqual({ revoked: true });
+
+    const uncertainSession = await runtime.manager.open({ personId: s.owner.id, kind: 'session', label: 'Uncertain' });
+    const uncertainCookie = IdentitySecrets.random();
+    const uncertainHeld = await BrowserSessionLocator.open(sqlSessions, 'https://shop.mosetta.app', uncertainCookie);
+    await uncertainHeld.install(uncertainSession);
+    const uncertainSlotId = await IdentitySecrets.hash(JSON.stringify(['https://shop.mosetta.app', uncertainCookie]));
+    s.raw.prepare('UPDATE browser_session SET status = \'uncertain\', claim_token = NULL, claim_expires_at = NULL WHERE slot_id = ?')
+      .run(uncertainSlotId);
+    const uncertainRevoke = await internal.handle(new Request(`${s.issuer}${AUTH_INTERNAL_PREFIX}/browser/revoke`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ origin: 'https://shop.mosetta.app', cookie: uncertainCookie }),
+    }));
+    expect(uncertainRevoke?.status).toBe(200);
+    expect(await uncertainRevoke?.json()).toEqual({ revoked: true });
+    expect(revokedPeople).toEqual([s.owner.id, s.owner.id, s.owner.id]);
+    expect(refreshSpy).not.toHaveBeenCalled();
 
     // /redeem-browser with invalid code returns 401 JSON
     const verifier = IdentitySecrets.random();

@@ -14,7 +14,7 @@ import { signedOutPage, signInFailedPage } from '../ui/identityPage';
 import { AuthHttpProtocol } from './httpProtocol';
 import type { IIdentityRuntime } from './runtime';
 import { E2eHttp } from './e2eHttp';
-import { resolveE2eSignInConfig } from './signInPolicy';
+import { invokeUpstreamRevoke, resolveE2eSignInConfig } from './signInPolicy';
 import type { IE2eSignInConfig } from './signInPolicy';
 
 export { resolveE2eSignInConfig };
@@ -69,6 +69,7 @@ export class IdentitySignIn {
       const allowed = url.origin === this.config.origin && (
         url.pathname === '/authorize'
         || url.pathname === '/account'
+        || url.pathname === '/account/program/edit'
         || (url.pathname === '/invite' && !url.search && !url.hash)
       );
       return allowed ? url.href : this.config.home;
@@ -131,6 +132,13 @@ export class IdentitySignIn {
     return selected?.binding ?? null;
   }
 
+  /** Clears the active browser session slot and revokes upstream after self-revoke in /account. */
+  async revokeAccountSession(request: Request, personId: string): Promise<void> {
+    const selected = await this.select(request).catch(() => null);
+    if (selected?.binding) await selected.binding.revoke().catch(() => undefined);
+    await invokeUpstreamRevoke(this.config.revokeUpstream, personId);
+  }
+
   private async start(url: URL): Promise<Response> {
     if (!this.config.provider) throw new IdentityError('INVALID_CONFIG');
     const started = await this.config.provider.begin(this.config.origin + '/callback/oidc', this.returnTo(url.searchParams.get('return')));
@@ -191,7 +199,7 @@ export class IdentitySignIn {
       const signed = await this.config.provider.finish(url.searchParams, browserToken ?? '');
       if (this.config.oidcSignInAllowlist) {
         phase = 'allowlist';
-        const email = signed.identity.email?.trim().toLowerCase();
+        const email = signed.identity.emailVerified === true ? signed.identity.email?.trim().toLowerCase() : undefined;
         if (!email || !this.config.oidcSignInAllowlist.has(email)) {
           console.warn('Sign-in callback rejected', {
             phase,
@@ -245,18 +253,18 @@ export class IdentitySignIn {
       await this.select(request);
       throw new IdentityError('FORBIDDEN');
     }
-    for (const cookie of AuthCookies.values(request, BROWSER_SESSION_COOKIE)) {
+    const revokedPeople = new Set<string>();
+    for (const cookie of new Set(AuthCookies.values(request, BROWSER_SESSION_COOKIE))) {
       if (!AuthHttpProtocol.isOpaqueToken(cookie)) continue;
       const binding = await BrowserSessionLocator.open(this.config.sessions, this.config.origin, cookie);
-      let personId: string | undefined;
-      if (this.config.revokeUpstream) {
-        const access = await binding.access().catch(() => null);
-        if (access?.ok) personId = (await this.config.runtime.verifier.verify(access.value).catch(() => null))?.personId;
-      }
-      // The slot owns its family even when the previous refresh has an unknown outcome.
-      if (!IdentityReplies.value(await binding.revoke())) continue;
-      if (personId) await this.config.revokeUpstream!(personId).catch(() => undefined);
-      break;
+      const outcome = await BrowserSessionLocator.revoke(
+        binding,
+        this.config.revokeUpstream ? this.config.runtime.verifier : undefined,
+      );
+      if (outcome.revoked && outcome.personId) revokedPeople.add(outcome.personId);
+    }
+    for (const personId of revokedPeople) {
+      await invokeUpstreamRevoke(this.config.revokeUpstream, personId);
     }
     return IdentitySignIn.redirect(this.config.origin + '/signed-out', [AuthCookies.header(BROWSER_SESSION_COOKIE, '', { maxAge: 0 })]);
   }

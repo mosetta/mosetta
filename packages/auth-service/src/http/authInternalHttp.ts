@@ -4,13 +4,14 @@ import type { IIdentityCodeExchange, IIdentityDelegationRequest } from '@mosetta
 import { InternalSecretGuard } from '@mosetta/host-platform';
 import type { SqlProjectInvitations } from '@mosetta/tenancy';
 import { BrowserSessionLocator } from '../browser/browserSessionStore';
-import type { IBrowserSessionBinding, IBrowserSessionStore } from '../browser/browserSessionStore';
+import type { IBrowserSessionStore } from '../browser/browserSessionStore';
 import { AuthErrorBoundary } from '../errors';
 import { AUTH_INTERNAL_PREFIX, IdentityReplies } from '../transport/transport';
 import type { IBrowserLoginInput, IIdentityBrowserCallback } from '../transport/transport';
 import { AuthHttpProtocol } from './httpProtocol';
 import { InvitationCommands } from './invitationCommands';
 import type { IIdentityRuntime } from './runtime';
+import { invokeUpstreamRevoke } from './signInPolicy';
 
 export interface IAuthInternalDependencies {
   readonly origin: string;
@@ -54,18 +55,6 @@ export class AuthInternalHttp {
     internalSecret: string | undefined,
   ) {
     this.guard = new InternalSecretGuard(internalSecret);
-  }
-
-  private async personIdOf(held: IBrowserSessionBinding): Promise<string | null> {
-    try {
-      const accessReply = await held.access();
-      if (!accessReply.ok) return null;
-      const proof = await this.deps.runtime().verifier.verify(accessReply.value);
-      return proof.personId;
-    } catch {
-      // safe: best-effort upstream revocation skips lookup when session is already invalid or unreadable
-      return null;
-    }
   }
 
   private async handleTokenRoute(sub: string, input: Record<string, unknown>): Promise<Response | null> {
@@ -120,12 +109,12 @@ export class AuthInternalHttp {
     if (sub === '/browser/revoke') {
       const { origin, cookie } = requireOriginAndCookie(input);
       const held = await BrowserSessionLocator.open(this.deps.sessions(), origin, cookie);
-      const personId = this.deps.revokeUpstream ? await this.personIdOf(held) : null;
-      const revoked = IdentityReplies.value(await held.revoke());
-      if (personId && this.deps.revokeUpstream) {
-        await this.deps.revokeUpstream(personId).catch(() => undefined);
-      }
-      return AuthHttpProtocol.json(200, { revoked });
+      const outcome = await BrowserSessionLocator.revoke(
+        held,
+        this.deps.revokeUpstream ? this.deps.runtime().verifier : undefined,
+      );
+      await invokeUpstreamRevoke(this.deps.revokeUpstream, outcome.personId);
+      return AuthHttpProtocol.json(200, { revoked: outcome.revoked });
     }
     return null;
   }

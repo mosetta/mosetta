@@ -2,10 +2,16 @@ import type { IIdentityTokens } from '@mosetta/identity';
 import type { IBrowserLoginComplete, IBrowserLoginInput, IBrowserLoginPrepared, TIdentityReply } from '../transport/transport';
 import type { IAccountAttemptStorage, TAccountProgramResult } from './accountProgram';
 
+export interface IBrowserSessionRevokeResult {
+  readonly revoked: boolean;
+  readonly personId: string | null;
+}
+
 export interface IBrowserSessionBinding {
   install(tokens: IIdentityTokens): Promise<TIdentityReply<void>>;
   access(): Promise<TIdentityReply<string>>;
   revoke(): Promise<TIdentityReply<boolean>>;
+  revokeWithOwner?(): Promise<TIdentityReply<IBrowserSessionRevokeResult>>;
   prepare(input: IBrowserLoginInput): Promise<TIdentityReply<IBrowserLoginPrepared>>;
   complete(state: string, code: string): Promise<TIdentityReply<IBrowserLoginComplete>>;
   prepareProgram?(label: string, actorAccess: string): Promise<TIdentityReply<{ authorizationUrl: string }>>;

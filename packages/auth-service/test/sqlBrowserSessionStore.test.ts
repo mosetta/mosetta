@@ -10,6 +10,7 @@ import {
 } from '../../identity/src/identity';
 import {
   BrowserSessionLocator,
+  IdentityAccountHttp,
   IdentityReplies,
   SqlBrowserSessionStore,
   createIdentityRuntime,
@@ -249,15 +250,93 @@ describe('SqlBrowserSessionStore stateless SQL CAS controller', () => {
     const row = f.raw.prepare('SELECT status, claim_token, claim_expires_at FROM browser_session WHERE slot_id = ?').get(slotId);
     expect(row).toEqual({ status: 'uncertain', claim_token: null, claim_expires_at: null });
     const neighbor = await f.runtime.manager.open({ personId: f.person.id, kind: 'session', label: 'Another browser' });
+    const revokeUpstream = vi.fn(() => Promise.resolve());
     const signIn = new IdentitySignIn({ origin: f.issuer, home: f.issuer, sessions: f.store, runtime: f.runtime,
-      provider: {} as IIdentitySignInConfig['provider'], people: f.runtime.people, revokeUpstream: vi.fn() });
+      provider: {} as IIdentitySignInConfig['provider'], people: f.runtime.people, revokeUpstream });
     const result = await signIn.handle(new Request(f.issuer + '/logout', { method: 'POST',
       headers: { origin: f.issuer, cookie: BROWSER_SESSION_COOKIE + '=' + cookie } }));
     expect(result?.status).toBe(302);
     expect(result?.headers.get('set-cookie')).toContain('Max-Age=0');
     expect(refreshCalls).toBe(1);
+    expect(revokeUpstream).toHaveBeenCalledTimes(1);
+    expect(revokeUpstream).toHaveBeenCalledWith(f.person.id);
     await expect(f.runtime.identity.read(await f.runtime.verifier.verify(f.rootTokens.accessToken))).rejects.toMatchObject({ code: 'INVALID_PASS' });
     await expect(f.runtime.identity.read(await f.runtime.verifier.verify(neighbor.accessToken))).resolves.toBeTruthy();
+  });
+
+  it('revokes idle sessions without CAS refresh, revokes all duplicate cookies on /logout, and cleans up slot + upstream on self /account/revoke', async () => {
+    const f = await setup({});
+    const refreshSpy = vi.spyOn(f.runtime.service, 'refresh');
+    const revokeUpstream = vi.fn(() => Promise.resolve());
+    const signIn = new IdentitySignIn({
+      origin: f.issuer,
+      home: f.issuer + '/',
+      sessions: f.store,
+      runtime: f.runtime,
+      provider: {} as IIdentitySignInConfig['provider'],
+      people: f.runtime.people,
+      revokeUpstream,
+    });
+
+    // Install two cookies: one idle (expired access token) and one active; POST /logout revokes both without refreshing.
+    const cookie1 = 'd'.repeat(43);
+    const cookie2 = 'e'.repeat(43);
+    const secondTokens = await f.runtime.manager.open({ personId: f.person.id, kind: 'session', label: 'Duplicate cookie' });
+    const slot1 = await BrowserSessionLocator.open(f.store, f.issuer, cookie1);
+    const slot2 = await BrowserSessionLocator.open(f.store, f.issuer, cookie2);
+    IdentityReplies.value(await slot1.install(f.rootTokens));
+    IdentityReplies.value(await slot2.install(secondTokens));
+    const slotId1 = await IdentitySecrets.hash(JSON.stringify([f.issuer, cookie1]));
+    const slotId2 = await IdentitySecrets.hash(JSON.stringify([f.issuer, cookie2]));
+    f.raw.prepare('UPDATE browser_session SET access_expires = 0 WHERE slot_id = ?').run(slotId1);
+
+    const logoutRes = await signIn.handle(new Request(f.issuer + '/logout', {
+      method: 'POST',
+      headers: {
+        origin: f.issuer,
+        cookie: `${BROWSER_SESSION_COOKIE}=${cookie1}; ${BROWSER_SESSION_COOKIE}=${cookie2}`,
+      },
+    }));
+    expect(logoutRes?.status).toBe(302);
+    expect(refreshSpy).not.toHaveBeenCalled();
+    expect(revokeUpstream).toHaveBeenCalledTimes(1);
+    expect(revokeUpstream).toHaveBeenCalledWith(f.person.id);
+    expect(f.raw.prepare('SELECT * FROM browser_session WHERE slot_id = ?').get(slotId1)).toBeUndefined();
+    expect(f.raw.prepare('SELECT * FROM browser_session WHERE slot_id = ?').get(slotId2)).toBeUndefined();
+    await expect(f.runtime.identity.read(await f.runtime.verifier.verify(f.rootTokens.accessToken))).rejects.toMatchObject({ code: 'INVALID_PASS' });
+    await expect(f.runtime.identity.read(await f.runtime.verifier.verify(secondTokens.accessToken))).rejects.toMatchObject({ code: 'INVALID_PASS' });
+
+    // POST /account/revoke for the current session deletes browser_session and calls revokeUpstream.
+    revokeUpstream.mockClear();
+    const selfTokens = await f.runtime.manager.open({ personId: f.person.id, kind: 'session', label: 'Account Browser' });
+    const selfCookie = 's'.repeat(43);
+    const selfSlot = await BrowserSessionLocator.open(f.store, f.issuer, selfCookie);
+    IdentityReplies.value(await selfSlot.install(selfTokens));
+    const selfSlotId = await IdentitySecrets.hash(JSON.stringify([f.issuer, selfCookie]));
+
+    const accountHttp = new IdentityAccountHttp(
+      f.issuer,
+      f.issuer + '/',
+      signIn,
+      f.runtime.account,
+      f.runtime.accountRecords,
+      f.runtime.authorization,
+    );
+    const selfRevoke = await accountHttp.handle(new Request(f.issuer + '/account/revoke', {
+      method: 'POST',
+      headers: {
+        origin: f.issuer,
+        cookie: `${BROWSER_SESSION_COOKIE}=${selfCookie}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ id: selfTokens.sessionId, view: 'session' }),
+    }));
+    expect(selfRevoke?.status).toBe(303);
+    expect(selfRevoke?.headers.get('location')).toBe(f.issuer + '/signed-out');
+    expect(selfRevoke?.headers.get('set-cookie')).toContain('Max-Age=0');
+    expect(f.raw.prepare('SELECT * FROM browser_session WHERE slot_id = ?').get(selfSlotId)).toBeUndefined();
+    expect(revokeUpstream).toHaveBeenCalledTimes(1);
+    expect(revokeUpstream).toHaveBeenCalledWith(f.person.id);
   });
 
   it('fetches project names only for grants on the current account page', async () => {
