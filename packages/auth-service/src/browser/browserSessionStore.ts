@@ -2,6 +2,7 @@ import { IdentityError, IdentityRedirects, IdentitySecrets } from '@mosetta/iden
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { AuthHttpProtocol } from '../http/httpProtocol';
 import type { IIdentityRuntime } from '../http/runtime';
+import { IdentityReplies } from '../transport/transport';
 import { MemoryAccountAttemptStorage, SqlAccountAttemptStorage } from './accountProgram';
 import { BrowserSessionController } from './browserSessionController';
 import { MemoryBrowserSessionSlotStorage } from './browserSessionMemorySlot';
@@ -11,6 +12,7 @@ import type {
   IBrowserLoginRow,
   IBrowserSessionBinding,
   IBrowserSessionControllerOptions,
+  IBrowserSessionRevokeResult,
   IBrowserSessionRow,
   IBrowserSessionSlotStorage,
   IBrowserSessionStore,
@@ -26,6 +28,7 @@ export type {
   IBrowserLoginRow,
   IBrowserSessionBinding,
   IBrowserSessionControllerOptions,
+  IBrowserSessionRevokeResult,
   IBrowserSessionRow,
   IBrowserSessionSlotStorage,
   IBrowserSessionStore,
@@ -122,5 +125,26 @@ export class BrowserSessionLocator {
     }
     const slotId = await IdentitySecrets.hash(JSON.stringify([new URL(origin).origin, cookie]));
     return store.open(slotId);
+  }
+
+  /** Revokes a browser session slot and returns its owner without triggering access refresh when supported. */
+  static async revoke(
+    binding: IBrowserSessionBinding,
+    verifier?: { verify(token: string): Promise<{ readonly personId: string }> },
+  ): Promise<IBrowserSessionRevokeResult> {
+    if (binding.revokeWithOwner) {
+      return IdentityReplies.value(await binding.revokeWithOwner());
+    }
+    let personId: string | null = null;
+    if (verifier) {
+      try {
+        const access = await binding.access();
+        if (access.ok) personId = (await verifier.verify(access.value)).personId;
+      } catch {
+        // safe: best-effort upstream revocation skips lookup when legacy binding is unreadable
+      }
+    }
+    const revoked = IdentityReplies.value(await binding.revoke());
+    return { revoked, personId };
   }
 }

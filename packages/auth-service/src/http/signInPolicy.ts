@@ -68,3 +68,16 @@ export async function parseE2eBody(request: Request): Promise<Record<string, unk
     return null;
   }
 }
+
+/** Invokes optional upstream session revocation best-effort without breaking local logout. */
+export async function invokeUpstreamRevoke(
+  revokeUpstream: ((personId: string) => Promise<void>) | undefined,
+  personId: string | null | undefined,
+): Promise<void> {
+  if (!revokeUpstream || !personId) return;
+  try {
+    await revokeUpstream(personId);
+  } catch {
+    // safe: upstream revocation is best-effort after local session revocation succeeds
+  }
+}

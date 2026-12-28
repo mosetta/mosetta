@@ -11,6 +11,7 @@ import type {
   IBrowserLoginRow,
   IBrowserSessionBinding,
   IBrowserSessionControllerOptions,
+  IBrowserSessionRevokeResult,
   IBrowserSessionRow,
   IBrowserSessionSlotStorage,
 } from './browserSessionTypes';
@@ -273,13 +274,19 @@ export class BrowserSessionController implements IBrowserSessionBinding {
     });
   }
 
+  private async revokeRow(): Promise<IBrowserSessionRevokeResult> {
+    const row = await this.slot.readSession();
+    if (!row) return { revoked: false, personId: null };
+    const revoked = await this.runtimeOf().manager.revoke(row.session_id, row.person_id);
+    await this.slot.deleteSessionAndLogin();
+    return { revoked, personId: row.person_id };
+  }
+
+  revokeWithOwner(): Promise<TIdentityReply<IBrowserSessionRevokeResult>> {
+    return IdentityReplies.capture(() => this.revokeRow());
+  }
+
   revoke(): Promise<TIdentityReply<boolean>> {
-    return IdentityReplies.capture(async () => {
-      const row = await this.slot.readSession();
-      if (!row) return false;
-      const revoked = await this.runtimeOf().manager.revoke(row.session_id, row.person_id);
-      await this.slot.deleteSessionAndLogin();
-      return revoked;
-    });
+    return IdentityReplies.capture(async () => (await this.revokeRow()).revoked);
   }
 }

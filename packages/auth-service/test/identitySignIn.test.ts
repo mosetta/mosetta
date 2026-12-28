@@ -123,4 +123,45 @@ describe('safe failure-only Root sign-in callback diagnostics', () => {
     expect(f.revoke).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
   });
+
+  it('preserves /account/program/edit return URLs through /start and /callback/oidc', async () => {
+    const editReturn = `${origin}/account/program/edit?id=fam-1`;
+    const begin = vi.fn((_redirectUri: string, returnTo: string) => Promise.resolve({
+      url: 'https://provider.test/oauth/authorize',
+      state,
+      browserToken,
+      expiresAt: Math.floor(Date.now() / 1000) + 300,
+      returnTo,
+    }));
+    const finish = vi.fn(() => Promise.resolve({
+      identity: { issuer: 'https://provider.test', subject: 'sub-1', email: 'person@example.test', emailVerified: true },
+      returnTo: editReturn,
+    }));
+    const tokens = {
+      accessToken: 'access-1',
+      refreshToken: 'refresh-1',
+      sessionId: 'session-1',
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+      sessionExpiresAt: Math.floor(Date.now() / 1000) + 3600,
+    };
+    const flow = new IdentitySignIn({
+      origin,
+      home: 'https://platform.test/',
+      provider: { begin, finish },
+      people: { signIn: vi.fn(() => Promise.resolve({ id: 'person-1' })) },
+      runtime: { manager: { open: vi.fn(() => Promise.resolve(tokens)), revoke: vi.fn(() => Promise.resolve(true)) } },
+      sessions: { open: () => ({ install: vi.fn(() => Promise.resolve({ ok: true, value: undefined })) }) },
+    } as unknown as IIdentitySignInConfig);
+
+    const startRes = await flow.handle(new Request(`${origin}/start?return=${encodeURIComponent(editReturn)}`));
+    expect(startRes?.status).toBe(302);
+    expect(begin).toHaveBeenCalledWith(origin + '/callback/oidc', editReturn);
+
+    const finishRes = await flow.handle(new Request(
+      `${origin}/callback/oidc?state=${state}&code=code-1`,
+      { headers: { cookie: `__Host-mosetta-oidc-${state}=${browserToken}` } },
+    ));
+    expect(finishRes?.status).toBe(302);
+    expect(finishRes?.headers.get('location')).toBe(editReturn);
+  });
 });

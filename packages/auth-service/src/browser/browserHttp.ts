@@ -7,6 +7,7 @@ import { AuthHttpProtocol } from '../http/httpProtocol';
 import { IdentityReplies } from '../transport/transport';
 import type { IIdentityServiceBinding } from '../transport/transport';
 import { signedOutPage, signInFailedPage } from '../ui/identityPage';
+import { BrowserSessionCas } from './browserSessionCas';
 
 export const BROWSER_IDENTITY_PATH = '/__mosetta__/identity';
 const CALLBACK_QUERY_KEYS = new Set(['code', 'state']);
@@ -33,16 +34,7 @@ export class IdentityBrowserHttp {
   }
 
   private safeReturn(value: string | null): string | null {
-    if (!value || value.length > 4096) return null;
-    try {
-      const back = new URL(value, this.config.origin);
-      return back.origin === this.config.origin && !back.pathname.startsWith(BROWSER_IDENTITY_PATH + '/')
-        ? back.pathname + back.search + back.hash
-        : null;
-    } catch {
-      // safe: malformed return URL falls back to the default workbench landing path
-      return null;
-    }
+    return BrowserSessionCas.safeReturnPath(this.config.origin, value);
   }
 
   private returnTo(value: string | null): string {
@@ -80,7 +72,7 @@ export class IdentityBrowserHttp {
           code,
         }));
         const maxAge = Math.max(0, complete.sessionExpiresAt - Math.floor(Date.now() / 1000));
-        return AuthHttpProtocol.redirect(complete.returnTo, {
+        return AuthHttpProtocol.redirect(this.returnTo(complete.returnTo), {
           cookies: [
             AuthCookies.header(BROWSER_SESSION_COOKIE, cookie, { maxAge }),
             AuthCookies.header(loginCookie(state), '', { maxAge: 0 }),

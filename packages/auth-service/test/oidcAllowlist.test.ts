@@ -9,7 +9,7 @@ const browserToken = 'B'.repeat(43);
 
 afterEach(() => vi.restoreAllMocks());
 
-function makeSignIn(options: { email?: string; allowlist?: string }) {
+function makeSignIn(options: { email?: string; emailVerified?: boolean; allowlist?: string }) {
   const tokens = {
     accessToken: 'access-tok',
     refreshToken: 'refresh-tok',
@@ -21,7 +21,7 @@ function makeSignIn(options: { email?: string; allowlist?: string }) {
     identity: {
       issuer: 'https://provider.test',
       subject: 'sub-1',
-      emailVerified: true,
+      ...('emailVerified' in options ? (options.emailVerified !== undefined ? { emailVerified: options.emailVerified } : {}) : { emailVerified: true }),
       ...(options.email !== undefined ? { email: options.email } : {}),
     },
     returnTo: '/account',
@@ -81,6 +81,23 @@ describe('OIDC_SIGN_IN_ALLOWLIST enforcement', () => {
     expect(res?.status).toBe(403);
     expect(f.signIn).not.toHaveBeenCalled();
     expect(f.open).not.toHaveBeenCalled();
+  });
+
+  it('rejects allowlisted email when emailVerified is false or missing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (const emailVerified of [false, undefined] as const) {
+      const f = makeSignIn({ email: 'owner@mosetta.dev', emailVerified, allowlist: 'owner@mosetta.dev' });
+      const res = await f.flow.handle(f.request);
+      expect(res?.status).toBe(403);
+      expect(await res?.text()).toContain('restricted to invited users');
+      expect(res?.headers.get('set-cookie')).toContain(`__Host-mosetta-oidc-${state}=`);
+      expect(res?.headers.get('set-cookie')).not.toContain('__Host-mosetta-session=');
+      expect(f.signIn).not.toHaveBeenCalled();
+      expect(f.open).not.toHaveBeenCalled();
+      expect(f.install).not.toHaveBeenCalled();
+    }
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith('Sign-in callback rejected', expect.objectContaining({ phase: 'allowlist', code: 'FORBIDDEN' }));
   });
 
   it('allows matching email case-insensitively with trimmed whitespace', async () => {
