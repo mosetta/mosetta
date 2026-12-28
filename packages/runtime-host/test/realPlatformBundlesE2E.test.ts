@@ -11,7 +11,7 @@ import { REGISTRY_MIGRATIONS } from '@mosetta/tenancy';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PlatformBundleBuilder } from '../src/platform/platformBundles';
 
-import { measureRuntime } from './runtimeLoad';
+import { runRuntimeLoad } from './runtimeLoad';
 
 const loadFile = process.env.MOSETTA_BENCH_OUT;
 const rounds = loadFile ? Number(process.env.MOSETTA_BENCH_ROUNDS ?? 1) : 1;
@@ -615,7 +615,7 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
           sessions.set(host, await login(httpsPort, signInSecret, host));
         }
       }
-      const probe: Parameters<typeof measureRuntime>[0] = {
+      const probe: Parameters<typeof runRuntimeLoad>[0] = {
         pid: rtProc.pid,
         health: async () => JSON.parse((await httpRequest(intPort, '127.0.0.1', '/__mosetta_vps_health__')).text),
         fetch: async (host, route, post) => {
@@ -626,12 +626,11 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
           return { ...res, ttfb: res.ttfb ?? 0 };
         },
       };
-      for (let round = 0; round < rounds; round++) {
+      await runRuntimeLoad(probe, loadFile, rounds, async (round) => {
         if (round > 0 && sessions.size > 0 && round % 10 === 0) {
           for (const host of sessions.keys()) sessions.set(host, await login(httpsPort, signInSecret, host));
         }
-        await measureRuntime(probe, loadFile, round);
-      }
+      });
       return;
     }
 
