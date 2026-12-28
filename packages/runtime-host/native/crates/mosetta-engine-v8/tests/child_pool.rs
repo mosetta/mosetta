@@ -441,17 +441,16 @@ async fn two_projects_are_isolated_in_shared_pool_with_per_project_limit() {
         const buf = new ArrayBuffer(Number(url.searchParams.get('bytes') || '10000'));
         const r = await reserve(env, buf.byteLength);
         if (r.status !== 200) return new Response(`${r.status}:${r.text}:detached=${buf.detached}`);
-        const res = await run(env, r.id, new Uint8Array(buf.transfer()), { 'x-child-mode': url.searchParams.get('mode') || 'slow' });
+        const res = await run(env, r.id, new Uint8Array(buf.transfer()));
         return new Response(await res.text(), { status: res.status });
       },
     };
     "#;
     const PROJ_A_CHILD_JS: &str = r#"
     export default {
-      async fetch(req) {
+      async fetch() {
         const clean = globalThis.tenantSecret === undefined;
         globalThis.tenantSecret = 'proj-a-secret';
-        if (req.headers.get('x-child-mode') === 'slow') await new Promise((r) => setTimeout(r, 400));
         return new Response(`proj-a-ok:clean=${clean}`);
       },
     };
@@ -460,15 +459,23 @@ async fn two_projects_are_isolated_in_shared_pool_with_per_project_limit() {
     let (graph_b, target_b) = verified_graph("prj:b", 1, RESIZE_PARENT_JS, RESIZE_CHILD_JS);
     let iso = ContextPolicy::Isolated;
 
-    let (p_bg, app_bg, pool_bg) = (parents.clone(), app_a.clone(), pool.clone());
+    // Time spent scheduling the other parents varies across CI hosts. Keep A's
+    // bytes reserved until both rejections and B's successful resize are observed.
+    let host_a = pool.host_ops_for_parent(app_a.1.clone(), "inv-a1");
+    let release_a = host_a.pause_next_reply();
+    let (p_bg, graph_a) = (parents.clone(), app_a.0.clone());
     let task_a1 = tokio::spawn(async move {
-        get_text(&p_bg, &app_bg, &pool_bg, "proj-a", "inv-a1", "https://a.invalid/?mode=slow", iso).await.unwrap().0
+        let grant = parent_grant("proj-a", "inv-a1", Some(Instant::now() + Duration::from_secs(3)));
+        let (_, body, _) = invoke_buf(
+            &p_bg, &graph_a, HttpRequest::get("https://a.invalid/"), grant, host_a, iso, None,
+        ).await.unwrap();
+        String::from_utf8(body).unwrap()
     });
     pool.wait_until_running(1, Duration::from_secs(2)).await;
     assert_eq!(pool.active_for_project("proj-a"), 1);
 
-    assert_eq!(get_text(&parents, &app_a, &pool, "proj-a", "inv-a2", "https://a.invalid/?mode=fast", iso).await.unwrap().0, "429:project_child_limit:detached=false");
-    assert_eq!(get_text(&parents, &app_a, &pool, "proj-c", "inv-c1", "https://c.invalid/?mode=fast&bytes=20000", iso).await.unwrap().0, "503:pool_bytes_saturated:detached=false");
+    assert_eq!(get_text(&parents, &app_a, &pool, "proj-a", "inv-a2", "https://a.invalid/", iso).await.unwrap().0, "429:project_child_limit:detached=false");
+    assert_eq!(get_text(&parents, &app_a, &pool, "proj-c", "inv-c1", "https://c.invalid/?bytes=20000", iso).await.unwrap().0, "503:pool_bytes_saturated:detached=false");
 
     let (head_b, body_b, _) = invoke_buf(
         &parents, &graph_b,
@@ -480,8 +487,9 @@ async fn two_projects_are_isolated_in_shared_pool_with_per_project_limit() {
     assert_eq!(sha256_hex(&body_b), EXPECTED_RESIZE_SHA256);
     assert_eq!(pool.active_for_project("proj-a"), 1);
 
+    release_a.send(()).unwrap();
     assert_eq!(task_a1.await.unwrap(), "proj-a-ok:clean=true");
-    assert_eq!(get_text(&parents, &app_a, &pool, "proj-a", "inv-a3", "https://a.invalid/?mode=fast", iso).await.unwrap().0, "proj-a-ok:clean=true");
+    assert_eq!(get_text(&parents, &app_a, &pool, "proj-a", "inv-a3", "https://a.invalid/", iso).await.unwrap().0, "proj-a-ok:clean=true");
 
     pool.wait_until_drained(Duration::from_secs(2)).await;
     assert_eq!((pool.active_for_project("proj-a"), pool.active_for_project("proj-b")), (0, 0));

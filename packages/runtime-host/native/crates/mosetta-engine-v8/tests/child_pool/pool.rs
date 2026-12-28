@@ -184,6 +184,7 @@ impl ChildPool {
             target,
             parent_inv_id: parent_inv_id.into(),
             child_cpu_us: AtomicU64::new(0),
+            reply_gate: Mutex::new(None),
         })
     }
 
@@ -425,9 +426,17 @@ pub struct ParentChildHostOps {
     target: VerifiedChildTarget,
     parent_inv_id: String,
     child_cpu_us: AtomicU64,
+    reply_gate: Mutex<Option<oneshot::Receiver<()>>>,
 }
 
 impl ParentChildHostOps {
+    /// Hold the next reply and its slot until the test finishes checking admission.
+    pub fn pause_next_reply(&self) -> oneshot::Sender<()> {
+        let (tx, rx) = oneshot::channel();
+        *self.reply_gate.lock() = Some(rx);
+        tx
+    }
+
     pub fn child_cpu_us(&self) -> u64 {
         self.child_cpu_us.load(Ordering::Acquire)
     }
@@ -577,6 +586,7 @@ impl HostOps for ParentChildHostOps {
                     let parent_cancel = grant.cancel_token();
                     let child_grant_bg = child_grant.clone();
                     let child_cancel_bg = child_cancel.clone();
+                    let reply_gate = self.reply_gate.lock().take();
 
                     tokio::spawn(async move {
                         let _slot = slot;
@@ -601,6 +611,9 @@ impl HostOps for ParentChildHostOps {
                         }
                         .await;
 
+                        if let Some(release) = reply_gate {
+                            let _ = release.await;
+                        }
                         let deadline_passed = child_grant_bg
                             .deadline()
                             .is_some_and(|d| Instant::now() >= d);
