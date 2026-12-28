@@ -1075,10 +1075,32 @@ async fn pm0182_resources_endpoint_e2e_v8_sql_initiator_isolation_and_auth() {
 
     let tmp = TempDir::new().unwrap();
     let bundles_dir = tmp.path().join("bundles");
+    // Keep each JS role comfortably above Windows' 15.6 ms GetThreadTimes tick even after V8 JIT
+    // warmup, cap per-round dt so OS preemptions cannot end the loop early, and stay well under
+    // the child worker's 500 ms CPU / 5000 ms wall limits.
+    const BURN_JS: &str = r#"
+function burn(seed) {
+  let x = (seed ^ 0x9e3779b9) >>> 0;
+  let active = 0;
+  const start = performance.now();
+  for (let round = 0; round < 20000 && active < 60; round++) {
+    const t0 = performance.now();
+    if (t0 - start >= 1500) break;
+    for (let i = 0; i < 16384; i++) {
+      x = (Math.imul(x ^ (x >>> 15), 2246822519) + i) >>> 0;
+      x = Math.imul(x ^ (x >>> 13), 3266489917) >>> 0;
+    }
+    active += Math.min(1.5, performance.now() - t0);
+  }
+  return x;
+}
+"#;
     let platform_js = r#"
-const burn = k => { let s = 0; for (let i = 0; i < 150000; i++) s += (i * k) & 255; return s; };
-const childSrc = `export default { async fetch(req, env) {
-  let s = 0; for (let i = 0; i < 150000; i++) s += (i * 5) & 255;
+__BURN_JS__
+const childSrc = `
+__BURN_JS__
+export default { async fetch(req, env) {
+  const s = burn(req.url.length + 5);
   await env.DATABASE.query('CREATE TABLE IF NOT EXISTS kv(v TEXT)');
   await env.DATABASE.query('INSERT INTO kv VALUES (?)', ['SECRET_SQL_PAYLOAD_777']);
   await env.DATABASE.query('SELECT count(*) FROM kv');
@@ -1086,25 +1108,30 @@ const childSrc = `export default { async fetch(req, env) {
   return Response.json({ s, auth: await auth.json() });
 }};`;
 export default { async fetch(req, env) {
-  const p = burn(3);
+  const p = burn(req.url.length + 3);
   const res = await env.LOADER.eval({
     workerName: 'prj:palette-db-owner:main', projectId: 'palette-db-owner',
     dbNamespace: 'app_palette-db-owner', invokeTargets: ['sys:auth'],
     entry: 'index.js', modules: { 'index.js': { kind: 'esm', source: childSrc } },
   }, req);
   return Response.json({ p, body: await res.json() });
-}};"#;
-    let auth_js = r#"export default { async fetch(_req, env) {
-  let s = 0; for (let i = 0; i < 150000; i++) s += (i * 7) & 255;
+}};"#
+    .replace("__BURN_JS__", BURN_JS);
+    let auth_js = r#"__BURN_JS__
+export default { async fetch(req, env) {
+  const s = burn(req.url.length + 7);
   await env.DATABASE.query('SELECT 1');
   return Response.json({ s, ok: (await env.SECRETS.get('AUTH_SECRET')) === 'TOP_SECRET_AUTH_999' });
-}};"#;
-    let api_js = r#"export default { async fetch(_req, env) {
-  let s = 0; for (let i = 0; i < 150000; i++) s += (i * 11) & 255;
+}};"#
+    .replace("__BURN_JS__", BURN_JS);
+    let api_js = r#"__BURN_JS__
+export default { async fetch(req, env) {
+  const s = burn(req.url.length + 11);
   await env.DATABASE.query('SELECT 2');
   return Response.json({ s, sys: true });
-}};"#;
-    write_verified_bundle_set(&bundles_dir, platform_js, api_js, auth_js);
+}};"#
+    .replace("__BURN_JS__", BURN_JS);
+    write_verified_bundle_set(&bundles_dir, &platform_js, &api_js, &auth_js);
     let rt = SpawnedRt::spawn(&tmp.path().join("data"), &["--bundles-dir", bundles_dir.to_str().unwrap()], &[]);
     let client = reqwest::Client::new();
     let bearer = format!("Bearer {}", rt.control_token);
