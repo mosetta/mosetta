@@ -50,6 +50,23 @@ describe('private catalog', () => {
     }
   });
 
+  it('keeps private maps addressable by artifact path without stamping tile names into the JS', () => {
+    const defaults = [];
+    for (const d of catalog) {
+      const key = artifactKeyOf(d.id);
+      const js = state.fs.get(`private/${key}`);
+      expect(js.includes('//# sourceMappingURL='), d.id).toBe(false);
+      expect(d.assets, d.id).toContain(path.posix.basename(key) + '.map');
+      const map = JSON.parse(state.fs.get(`private/${key}.map`));
+      expect(map.version).toBe(3);
+      expect(map.mappings.length).toBeGreaterThan(0);
+      if (d.reference.type === 'ssr' && ['main', 'hello'].includes(d.reference.name)) defaults.push(d);
+    }
+    expect(defaults).toHaveLength(2);
+    expect(defaults[0].id).not.toBe(defaults[1].id);
+    expect(defaults[0].integrity).toBe(defaults[1].integrity);
+  });
+
   it('ships no router: neither a well-known alias nor a descriptor pointing at one', () => {
     expect(state.fs.get('private/defaultRouter.js'), 'no alias').toBeFalsy();
     expect(catalog.some((d) => d.wellKnown), 'no well-known pointer').toBe(false);

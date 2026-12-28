@@ -174,13 +174,10 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     ? (key, produce, filesOf) => cache.memo(key, produce, filesOf)
     : (key, produce) => produce();
 
-  // Sourcemap rule: a JS artifact's map lives in the PRIVATE counterpart of its store
-  // at the same relative path (public/ → private/, content-public/ → content-private/); the public
-  // js carries NO sourceMappingURL — the pairing is convention, the dev server surfaces it via the
-  // SourceMap response header. Artifacts already in a private zone keep the map NEXT to them, with
-  // the co-located comment (nothing leaks — the whole zone is behind the trust boundary).
+  // Pair every map by artifact path in the private store. In particular, identical SSR
+  // modules must not acquire different source text just because their map filenames differ.
   const MAP_ZONES = [['public/', 'private/'], ['content-public/', 'content-private/']];
-  // the bundlers stamp their own chunk-named comment — normalize it away, writeJs owns the linkage
+  // Bundlers may stamp their own chunk-named comment before emission.
   const stripMapComment = (code) => code.replace(/\n?\/\/# sourceMappingURL=\S*\s*$/, '\n');
   const writeJs = (rel, code, map) => {
     if (!map) {
@@ -188,17 +185,12 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       return;
     }
     const zone = MAP_ZONES.find(([pub]) => rel.startsWith(pub));
-    if (zone) {
-      out.set(rel, stripMapComment(code));
-      out.set(`${zone[1]}${rel.slice(zone[0].length)}.map`, map);
-    } else {
-      out.set(rel, `${stripMapComment(code)}//# sourceMappingURL=${path.basename(rel)}.map\n`);
-      out.set(`${rel}.map`, map);
-    }
+    const mapBase = zone ? zone[1] + rel.slice(zone[0].length) : rel;
+    out.set(rel, stripMapComment(code));
+    out.set(`${mapBase}.map`, map);
   };
 
-  // SRI hash of the artifact's SERVED bytes: computed after emission (writeJs strips the map
-  // comment for the public zone — we hash exactly what goes over the wire)
+  // SRI covers the exact served bytes, after removing the map comment.
   const sriOf = (rel) => `sha256-${crypto.createHash('sha256').update(out.get(rel)).digest('base64')}`;
 
   // 1) distributive roots (app + auto-discovered mosetta dependencies; devDependencies outside production) -> modules

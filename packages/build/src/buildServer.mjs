@@ -80,7 +80,7 @@ function wasmAssetsPlugin(resolver, frameworkDir, collected) {
 }
 
 // server artifacts get EXTERNAL maps in every mode: they live in a private store, so
-// the map sits right next to them (writeJs appends the co-located sourceMappingURL). esbuild with
+// the map sits next to the module under its artifact path plus .map. esbuild with
 // write:false emits two virtual files — pick them apart. `outdir` only shapes the virtual paths.
 const SOURCEMAP = { sourcemap: 'external', outdir: '.' };
 const pickOutputs = (result) => ({
