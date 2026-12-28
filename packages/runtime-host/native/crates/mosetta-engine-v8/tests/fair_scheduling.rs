@@ -12,6 +12,7 @@ use mosetta_host_api::{
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+use tokio::sync::Barrier;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
@@ -117,12 +118,14 @@ async fn calibrate_iters(engine: &V8Engine, module: &Arc<ModuleGraph>, target_us
         .await
         .unwrap();
     }
-    // Grow the probe until one synchronous turn exceeds Windows GetThreadTimes (~15.6 ms)
-    // tick granularity so independent/short probes cannot quantize to 0 or 1 tick.
-    const MIN_PROBE_CPU_US: u64 = 20_000;
-    const MAX_PROBE_WALL_US: u64 = 150_000;
+    // Grow the probe until one synchronous turn spans multiple Windows GetThreadTimes
+    // (~15.6 ms) ticks so probes cannot quantize to 0 or 1 tick, and avoid stopping
+    // growth early on a single wall-clock preemption spike while CPU still reads 0.
+    const MIN_PROBE_CPU_US: u64 = 45_000;
+    const MAX_PROBE_WALL_US: u64 = 250_000;
     const MAX_PROBE_ITERS: u64 = 64_000_000;
     let mut probe = 250_000u64;
+    let mut wall_breaches = 0u8;
     loop {
         let (_, st) = invoke_ok(
             engine,
@@ -134,18 +137,23 @@ async fn calibrate_iters(engine: &V8Engine, module: &Arc<ModuleGraph>, target_us
         )
         .await
         .unwrap();
-        if st.cpu_time_us >= MIN_PROBE_CPU_US
-            || st.wall_time_us >= MAX_PROBE_WALL_US
-            || probe >= MAX_PROBE_ITERS
-        {
+        if st.cpu_time_us >= MIN_PROBE_CPU_US || probe >= MAX_PROBE_ITERS {
             break;
         }
+        if st.wall_time_us >= MAX_PROBE_WALL_US {
+            wall_breaches += 1;
+            if st.cpu_time_us > 0 || wall_breaches >= 2 {
+                break;
+            }
+            continue;
+        }
+        wall_breaches = 0;
         probe = probe.saturating_mul(2).min(MAX_PROBE_ITERS);
     }
-    let samples = 3u64;
+    let samples = 5u64;
     let mut total_cpu = 0u64;
-    let mut total_wall = 0u64;
-    for _ in 0..samples {
+    let mut walls = [0u64; 5];
+    for slot in &mut walls {
         let (_, st) = invoke_ok(
             engine,
             module,
@@ -157,12 +165,14 @@ async fn calibrate_iters(engine: &V8Engine, module: &Arc<ModuleGraph>, target_us
         .await
         .unwrap();
         total_cpu = total_cpu.saturating_add(st.cpu_time_us);
-        total_wall = total_wall.saturating_add(st.wall_time_us);
+        *slot = st.wall_time_us;
     }
+    walls.sort_unstable();
+    let median_wall_total = walls[walls.len() / 2].saturating_mul(samples);
     let measured_total_us = if total_cpu >= MIN_PROBE_CPU_US {
         total_cpu
     } else {
-        total_wall.max(1)
+        median_wall_total.max(1)
     };
     let total_iters = u128::from(probe) * u128::from(samples);
     let scaled = (total_iters * u128::from(target_us)) / u128::from(measured_total_us);
@@ -254,7 +264,7 @@ async fn rejects_dynamic_split_and_validates_host_weights() {
     fair.shutdown().await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn single_project_lane_1_to_1_expensive_vs_cheap_real_v8_cpu() {
     // 1 dedicated System lane + 1 dedicated Project lane.
     let engine = Arc::new(
@@ -297,28 +307,44 @@ async fn single_project_lane_1_to_1_expensive_vs_cheap_real_v8_cpu() {
         .unwrap();
     }
 
+    const TASKS_PER_PROJECT: usize = 10;
+    let start = Arc::new(Barrier::new(TASKS_PER_PROJECT * 2 + 1));
     let stop = Arc::new(AtomicBool::new(false));
     let heavy_cpu = Arc::new(AtomicU64::new(0));
     let cheap_cpu = Arc::new(AtomicU64::new(0));
     let heavy_turns = Arc::new(AtomicU64::new(0));
     let cheap_turns = Arc::new(AtomicU64::new(0));
 
-    let mut handles = Vec::new();
+    let mut handles = Vec::with_capacity(TASKS_PER_PROJECT * 2);
     for (m, pid, iters, cpu_acc, turns_acc) in [
-        (heavy_mod, "heavy", heavy_iters, heavy_cpu.clone(), heavy_turns.clone()),
-        (cheap_mod, "cheap", cheap_iters, cheap_cpu.clone(), cheap_turns.clone()),
+        (
+            heavy_mod,
+            "heavy",
+            heavy_iters,
+            heavy_cpu.clone(),
+            heavy_turns.clone(),
+        ),
+        (
+            cheap_mod,
+            "cheap",
+            cheap_iters,
+            cheap_cpu.clone(),
+            cheap_turns.clone(),
+        ),
     ] {
-        for _ in 0..3 {
+        for _ in 0..TASKS_PER_PROJECT {
             let eng = engine.clone();
             let m = m.clone();
+            let start = start.clone();
             let stop = stop.clone();
             let cpu_acc = cpu_acc.clone();
             let turns_acc = turns_acc.clone();
             let host = host.clone();
             handles.push(tokio::spawn(async move {
                 let url = format!("https://{pid}.invalid/?iters={iters}");
+                start.wait().await;
                 while !stop.load(Ordering::Relaxed) {
-                    if let Ok((_, st)) = invoke_ok(
+                    let (_, st) = invoke_ok(
                         &eng,
                         &m,
                         &url,
@@ -327,7 +353,11 @@ async fn single_project_lane_1_to_1_expensive_vs_cheap_real_v8_cpu() {
                         host.clone(),
                     )
                     .await
-                    {
+                    .unwrap_or_else(|e| {
+                        stop.store(true, Ordering::Relaxed);
+                        panic!("{pid} invocation failed in 1:1 fair window: {e:?}");
+                    });
+                    if !stop.load(Ordering::Relaxed) {
                         cpu_acc.fetch_add(st.cpu_time_us, Ordering::Relaxed);
                         turns_acc.fetch_add(1, Ordering::Relaxed);
                     }
@@ -336,34 +366,48 @@ async fn single_project_lane_1_to_1_expensive_vs_cheap_real_v8_cpu() {
         }
     }
 
+    start.wait().await;
+    let window_start = Instant::now();
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     stop.store(true, Ordering::Relaxed);
+    let window_ms = window_start.elapsed().as_millis();
     for h in handles {
         h.await.unwrap();
     }
+    let drain_ms = window_start.elapsed().as_millis().saturating_sub(window_ms);
 
     let h_cpu = heavy_cpu.load(Ordering::Relaxed);
     let c_cpu = cheap_cpu.load(Ordering::Relaxed);
     let h_turns = heavy_turns.load(Ordering::Relaxed);
     let c_turns = cheap_turns.load(Ordering::Relaxed);
+    let h_avg = h_cpu / h_turns.max(1);
+    let c_avg = c_cpu / c_turns.max(1);
     let total = (h_cpu + c_cpu) as f64;
-    assert!(total > 200_000.0, "expected real CPU load, got {total} us");
+    let diag = format!(
+        "heavy=({h_cpu}us, {h_turns} turns, avg={h_avg}us, iters={heavy_iters}) \
+         cheap=({c_cpu}us, {c_turns} turns, avg={c_avg}us, iters={cheap_iters}) \
+         window={window_ms}ms drain={drain_ms}ms"
+    );
+    assert!(
+        total > 200_000.0,
+        "expected real CPU load, got {total} us; {diag}"
+    );
     let heavy_share = h_cpu as f64 / total;
     let cheap_share = c_cpu as f64 / total;
     // Without weighted CPU fairness, 5x cost ratio gives heavy ~83% / cheap ~17%.
     assert!(
         (0.35..=0.65).contains(&heavy_share),
-        "1:1 CPU share out of CI band: heavy={heavy_share:.3} ({h_cpu}us, {h_turns} turns, iters={heavy_iters}) cheap={cheap_share:.3} ({c_cpu}us, {c_turns} turns, iters={cheap_iters})",
+        "1:1 CPU share out of CI band: heavy={heavy_share:.3} cheap={cheap_share:.3}; {diag}",
     );
     assert!(
         c_turns > h_turns * 2,
-        "cheap neighbor should complete far more turns for equal CPU share: heavy={heavy_share:.3} ({h_cpu}us, {h_turns} turns, iters={heavy_iters}) cheap={cheap_share:.3} ({c_cpu}us, {c_turns} turns, iters={cheap_iters})",
+        "cheap neighbor should complete far more turns for equal CPU share: heavy={heavy_share:.3} cheap={cheap_share:.3}; {diag}",
     );
 
     engine.shutdown().await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn multi_lane_weights_1_to_2_and_live_weight_switch() {
     // 1 dedicated System lane + 2 dedicated Project lanes.
     let engine = Arc::new(
@@ -384,15 +428,17 @@ async fn multi_lane_weights_1_to_2_and_live_weight_switch() {
 
     let mod_a = esm("prj:alpha:main", CPU_SPIN_JS);
     let mod_b = esm("prj:beta:main", CPU_SPIN_JS);
-    let iters_a = calibrate_iters(&engine, &mod_a, 8_000).await;
+    // Single calibration base so alpha (~8 ms) and beta (~3 ms) preserve an exact 8:3 ratio
+    // without independent Windows GetThreadTimes quantization drift.
     let iters_b = calibrate_iters(&engine, &mod_b, 3_000).await;
+    let iters_a = (iters_b.saturating_mul(8) / 3).max(iters_b.saturating_add(1));
     let host = MockHostOps::new();
 
     // Warm up both contexts across both project lanes.
     let url_a = format!("https://alpha.invalid/?iters={iters_a}");
     let url_b = format!("https://beta.invalid/?iters={iters_b}");
     for _ in 0..4 {
-        let _ = tokio::join!(
+        let (ra, rb) = tokio::join!(
             invoke_ok(
                 &engine,
                 &mod_a,
@@ -410,6 +456,35 @@ async fn multi_lane_weights_1_to_2_and_live_weight_switch() {
                 host.clone(),
             ),
         );
+        ra.unwrap();
+        rb.unwrap();
+    }
+
+    struct WindowStats {
+        alpha_cpu_us: u64,
+        beta_cpu_us: u64,
+        alpha_turns: u64,
+        beta_turns: u64,
+        window_ms: u128,
+        drain_ms: u128,
+    }
+
+    impl WindowStats {
+        fn diag(&self, iters_a: u64, iters_b: u64) -> String {
+            let a_avg = self.alpha_cpu_us / self.alpha_turns.max(1);
+            let b_avg = self.beta_cpu_us / self.beta_turns.max(1);
+            format!(
+                "alpha={}us/{}t(avg={}us,iters={iters_a}) beta={}us/{}t(avg={}us,iters={iters_b}) window={}ms drain={}ms",
+                self.alpha_cpu_us,
+                self.alpha_turns,
+                a_avg,
+                self.beta_cpu_us,
+                self.beta_turns,
+                b_avg,
+                self.window_ms,
+                self.drain_ms,
+            )
+        }
     }
 
     async fn run_window(
@@ -419,26 +494,47 @@ async fn multi_lane_weights_1_to_2_and_live_weight_switch() {
         iters_a: u64,
         iters_b: u64,
         dur: Duration,
-    ) -> (u64, u64) {
+    ) -> WindowStats {
+        // 16 tasks per project (< max_queued_new_per_project=32) keeps ~14 queued beta turns
+        // (~21 ms across 2 lanes) buffered across ~15.6 ms Windows scheduler quanta.
+        const TASKS_PER_PROJECT: usize = 16;
         let host = MockHostOps::new();
+        let start = Arc::new(Barrier::new(TASKS_PER_PROJECT * 2 + 1));
         let stop = Arc::new(AtomicBool::new(false));
         let cpu_a = Arc::new(AtomicU64::new(0));
         let cpu_b = Arc::new(AtomicU64::new(0));
-        let mut handles = Vec::new();
-        for (m, pid, iters, acc) in [
-            (mod_a.clone(), "alpha", iters_a, cpu_a.clone()),
-            (mod_b.clone(), "beta", iters_b, cpu_b.clone()),
+        let turns_a = Arc::new(AtomicU64::new(0));
+        let turns_b = Arc::new(AtomicU64::new(0));
+        let mut handles = Vec::with_capacity(TASKS_PER_PROJECT * 2);
+        for (m, pid, iters, acc, turns) in [
+            (
+                mod_a.clone(),
+                "alpha",
+                iters_a,
+                cpu_a.clone(),
+                turns_a.clone(),
+            ),
+            (
+                mod_b.clone(),
+                "beta",
+                iters_b,
+                cpu_b.clone(),
+                turns_b.clone(),
+            ),
         ] {
-            for _ in 0..4 {
+            for _ in 0..TASKS_PER_PROJECT {
                 let eng = engine.clone();
                 let m = m.clone();
+                let start = start.clone();
                 let stop = stop.clone();
                 let acc = acc.clone();
+                let turns = turns.clone();
                 let host = host.clone();
                 handles.push(tokio::spawn(async move {
                     let url = format!("https://{pid}.invalid/?iters={iters}");
+                    start.wait().await;
                     while !stop.load(Ordering::Relaxed) {
-                        if let Ok((_, st)) = invoke_ok(
+                        let (_, st) = invoke_ok(
                             &eng,
                             &m,
                             &url,
@@ -447,24 +543,40 @@ async fn multi_lane_weights_1_to_2_and_live_weight_switch() {
                             host.clone(),
                         )
                         .await
-                        {
+                        .unwrap_or_else(|e| {
+                            stop.store(true, Ordering::Relaxed);
+                            panic!("{pid} invocation failed in multi-lane fair window: {e:?}");
+                        });
+                        if !stop.load(Ordering::Relaxed) {
                             acc.fetch_add(st.cpu_time_us, Ordering::Relaxed);
+                            turns.fetch_add(1, Ordering::Relaxed);
                         }
                     }
                 }));
             }
         }
+        start.wait().await;
+        let started = Instant::now();
         tokio::time::sleep(dur).await;
         stop.store(true, Ordering::Relaxed);
+        let window_ms = started.elapsed().as_millis();
         for h in handles {
             h.await.unwrap();
         }
-        (cpu_a.load(Ordering::Relaxed), cpu_b.load(Ordering::Relaxed))
+        let drain_ms = started.elapsed().as_millis().saturating_sub(window_ms);
+        WindowStats {
+            alpha_cpu_us: cpu_a.load(Ordering::Relaxed),
+            beta_cpu_us: cpu_b.load(Ordering::Relaxed),
+            alpha_turns: turns_a.load(Ordering::Relaxed),
+            beta_turns: turns_b.load(Ordering::Relaxed),
+            window_ms,
+            drain_ms,
+        }
     }
 
     // Window 1: alpha=1, beta=2 -> target beta ~66.7%.
     engine.set_project_weight("beta", 2).unwrap();
-    let (a1, b1) = run_window(
+    let w1 = run_window(
         &engine,
         &mod_a,
         &mod_b,
@@ -473,16 +585,21 @@ async fn multi_lane_weights_1_to_2_and_live_weight_switch() {
         Duration::from_millis(1_500),
     )
     .await;
-    let b1_share = b1 as f64 / (a1 + b1).max(1) as f64;
+    let d1 = w1.diag(iters_a, iters_b);
+    assert!(
+        w1.alpha_cpu_us + w1.beta_cpu_us > 200_000 && w1.alpha_turns > 0 && w1.beta_turns > 0,
+        "1:2 phase had insufficient work: {d1}"
+    );
+    let b1_share = w1.beta_cpu_us as f64 / (w1.alpha_cpu_us + w1.beta_cpu_us).max(1) as f64;
     assert!(
         (0.52..=0.82).contains(&b1_share),
-        "1:2 phase failed: beta_share={b1_share:.3} (alpha={a1}us, beta={b1}us)"
+        "1:2 phase failed: beta_share={b1_share:.3} ({d1})"
     );
 
     // Live weight flip without restart: alpha=2, beta=1 -> target alpha ~66.7%.
     engine.set_project_weight("alpha", 2).unwrap();
     engine.reset_project_weight("beta");
-    let (a2, b2) = run_window(
+    let w2 = run_window(
         &engine,
         &mod_a,
         &mod_b,
@@ -491,10 +608,15 @@ async fn multi_lane_weights_1_to_2_and_live_weight_switch() {
         Duration::from_millis(1_500),
     )
     .await;
-    let a2_share = a2 as f64 / (a2 + b2).max(1) as f64;
+    let d2 = w2.diag(iters_a, iters_b);
+    assert!(
+        w2.alpha_cpu_us + w2.beta_cpu_us > 200_000 && w2.alpha_turns > 0 && w2.beta_turns > 0,
+        "2:1 flipped phase had insufficient work: {d2}"
+    );
+    let a2_share = w2.alpha_cpu_us as f64 / (w2.alpha_cpu_us + w2.beta_cpu_us).max(1) as f64;
     assert!(
         (0.52..=0.82).contains(&a2_share),
-        "2:1 flipped phase failed: alpha_share={a2_share:.3} (alpha={a2}us, beta={b2}us)"
+        "2:1 flipped phase failed: alpha_share={a2_share:.3} ({d2})"
     );
 
     engine.shutdown().await;
@@ -651,8 +773,8 @@ async fn cancellation_deadlines_neighbors_nested_and_system_reserve() {
     let spin_mod = esm("prj:hog:main", CPU_SPIN_JS);
     let sys_mod = esm("sys:auth", CPU_SPIN_JS);
     let block_mod = esm("prj:parent:main", BLOCK_ON_HOST_JS);
-    let hog_iters = calibrate_iters(&engine, &spin_mod, 15_000).await;
     let light_iters = calibrate_iters(&engine, &spin_mod, 1_500).await;
+    let hog_iters = light_iters.saturating_mul(10);
 
     // 1. Saturate the single Project lane with `hog`, verify System reserve + small neighbor + cancel/deadline.
     let stop_hog = Arc::new(AtomicBool::new(false));
@@ -664,7 +786,7 @@ async fn cancellation_deadlines_neighbors_nested_and_system_reserve() {
         hog_tasks.push(tokio::spawn(async move {
             let url = format!("https://hog.invalid/?iters={hog_iters}");
             while !stop.load(Ordering::Relaxed) {
-                let _ = invoke_ok(
+                invoke_ok(
                     &eng,
                     &m,
                     &url,
@@ -672,7 +794,11 @@ async fn cancellation_deadlines_neighbors_nested_and_system_reserve() {
                     Priority::Normal,
                     MockHostOps::new(),
                 )
-                .await;
+                .await
+                .unwrap_or_else(|e| {
+                    stop.store(true, Ordering::Relaxed);
+                    panic!("hog load invocation failed: {e:?}");
+                });
             }
         }));
     }
@@ -843,7 +969,7 @@ async fn background_priority_ages_without_starvation_under_normal_load() {
         normal_tasks.push(tokio::spawn(async move {
             let url = format!("https://norm.invalid/?iters={iters}");
             while !stop.load(Ordering::Relaxed) {
-                let _ = invoke_ok(
+                invoke_ok(
                     &eng,
                     &m,
                     &url,
@@ -851,7 +977,11 @@ async fn background_priority_ages_without_starvation_under_normal_load() {
                     Priority::Normal,
                     MockHostOps::new(),
                 )
-                .await;
+                .await
+                .unwrap_or_else(|e| {
+                    stop.store(true, Ordering::Relaxed);
+                    panic!("normal load invocation failed: {e:?}");
+                });
             }
         }));
     }
@@ -1171,18 +1301,34 @@ export default {
 
     // Start 4 continuous CPU saturation loops so FairPool stays non-empty on the project lane.
     let stop = Arc::new(AtomicBool::new(false));
+    let shutting_down = Arc::new(AtomicBool::new(false));
     let mut load_tasks = Vec::new();
     for i in 0..4 {
         let e = engine.clone();
         let m = load_mod.clone();
         let h = host.clone();
         let st = stop.clone();
+        let sd = shutting_down.clone();
         load_tasks.push(tokio::spawn(async move {
             let pid = format!("sat-{i}");
             let url = format!("https://sat-{i}.invalid/?iters={load_iters}");
             while !st.load(Ordering::Acquire) {
-                let _ = invoke_ok(&e, &m, &url, project_grant(&pid), Priority::Normal, h.clone())
-                    .await;
+                if let Err(err) = invoke_ok(
+                    &e,
+                    &m,
+                    &url,
+                    project_grant(&pid),
+                    Priority::Normal,
+                    h.clone(),
+                )
+                .await
+                {
+                    assert!(
+                        sd.load(Ordering::Acquire),
+                        "saturation task {pid} failed before shutdown: {err:?}"
+                    );
+                    break;
+                }
             }
         }));
     }
@@ -1255,12 +1401,16 @@ export default {
         .expect("losing Promise.race HostOp was not cleaned up on InvocationDone");
 
     // 4. Shutdown while load is still actively hammering the fair pool MUST complete promptly.
+    shutting_down.store(true, Ordering::Release);
     timeout(Duration::from_secs(2), engine.shutdown())
         .await
         .expect("shutdown starved under continuous FairPool CPU load");
     stop.store(true, Ordering::Release);
     for t in load_tasks {
-        let _ = timeout(Duration::from_secs(2), t).await;
+        timeout(Duration::from_secs(2), t)
+            .await
+            .expect("load task did not exit after shutdown")
+            .unwrap();
     }
 }
 
