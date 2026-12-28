@@ -18,6 +18,7 @@ import type { ISqlDatabase, ISqlStatement } from './sql/database';
 import { PROJECT_COLUMNS, PROJECT_LOOKUPS, SqlRegistryMappers } from './sql/mappers';
 import type { IProjectRow, IProjectSnapshotRow } from './sql/mappers';
 import { SqlExternalTileHostsStore } from './externalTileHosts';
+import { SqlProjectRuntimeContexts } from './runtimeContexts';
 import { SqlProjectMcpOverridesStore } from './mcpOverrides';
 import { SqlPaletteCapabilityStore } from './paletteCapabilities';
 import { SqlPaletteExtensionStore } from './paletteExtensions';
@@ -50,6 +51,8 @@ export class SqlRegistry implements IProjectRegistry {
 
   readonly paletteExtensions: SqlPaletteExtensionStore;
 
+  readonly runtimeContexts: SqlProjectRuntimeContexts;
+
   readonly mcpOverrides: SqlProjectMcpOverridesStore;
 
   readonly domains: SqlProjectDomainsStore;
@@ -61,6 +64,7 @@ export class SqlRegistry implements IProjectRegistry {
     this.externalTileHosts = new SqlExternalTileHostsStore(this.db, this.now, this.newId);
     this.paletteCapabilities = new SqlPaletteCapabilityStore(this.db);
     this.paletteExtensions = new SqlPaletteExtensionStore(this.db, this.now);
+    this.runtimeContexts = new SqlProjectRuntimeContexts(this.db);
     this.mcpOverrides = new SqlProjectMcpOverridesStore(this.db, this.now);
     this.domains = new SqlProjectDomainsStore(this.db, this.now, this.newId);
     this.paletteStore = new SqlPaletteStore({ db: this.db, now: this.now, newId: this.newId, byId: (id) => this.byId(id), byNamespace: (namespace) => this.byNamespace(namespace) });
@@ -117,6 +121,7 @@ export class SqlRegistry implements IProjectRegistry {
           id, input.subdomain, input.namespace ?? input.subdomain, input.status ?? 'provisioning', input.mode ?? 'shared',
           storage.bucket, storage.prefix, createdAt, owner, input.subdomain, owner, owner, newcomer,
         ),
+        this.db.prepare('INSERT INTO project_runtime_contexts (project_id, policy) SELECT id, \'isolated\' FROM projects WHERE id = ?').bind(id),
         this.db.prepare('INSERT INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) SELECT id, \'common\', \'Common\', \'common\', \'\', 1, created_at FROM projects WHERE id = ?')
           .bind(id),
         ...SqlProjectRoleStore.seed(this.db, id, owner, new PermissionCatalogue().initialRoles(id)),

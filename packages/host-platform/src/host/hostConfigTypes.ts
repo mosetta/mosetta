@@ -11,7 +11,7 @@ import type { ProjectSecrets } from '@mosetta/server/secrets';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ITelemetrySink } from '@mosetta/telemetry-core';
-import type { IProjectMcpOverride } from '@mosetta/tenancy';
+import type { IProjectMcpOverride, IProjectRuntimeContext } from '@mosetta/tenancy';
 import { HostPlatformError } from '../errors';
 import type { IHostPreview } from '../bridges/hostPreview';
 import type { IResourceReadAuthorityBinding } from '../bridges/hostResourceStore';
@@ -127,6 +127,11 @@ export interface IHostConfig {
   readonly resourceScopes?: IResourceScopes;
   /** Optional operator-configured edit paths; empty by default (tiles declare `private: true` and redirect via `HTTP_RESPONSE_TOKEN`). */
   readonly editPages?: readonly string[];
+  /** Host authority scoped to this project. No runtime selection is accepted from a visitor. */
+  readonly runtimeContext?: {
+    read(): Promise<IProjectRuntimeContext>;
+    set(actorId: string, policy: IProjectRuntimeContext['policy']): Promise<boolean>;
+  };
   readonly loader: IWorkerLoader | null;
   /** the translator behind `/__mosetta__/translate`; null when the host has none */
   readonly translator: ITranslator | null;

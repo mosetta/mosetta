@@ -24,6 +24,7 @@ use mosetta_storage::{PutOptions, WriteMutableObject};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -133,12 +134,36 @@ pub struct DeployedModuleSummary {
 struct DeployedEntry {
     tenant_key: String,
     resolved: ResolvedModule,
+    fingerprint: [u8; 32],
+}
+
+/// Hash sources exactly once at deployment. Never publish raw bindings, project IDs
+/// or code in the routing revision, and never walk module bytes on a request.
+fn entry_fingerprint(resolved: &ResolvedModule) -> [u8; 32] {
+    let module = &resolved.module;
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(&(
+        &module.id,
+        module.version,
+        &module.entry,
+        &module.bindings,
+        &resolved.grant_spec,
+        &resolved.limits,
+    )).expect("serializable deployment metadata"));
+    for (name, entry) in &module.modules {
+        hash.update(serde_json::to_vec(&(name, entry.format, entry.source.len()))
+            .expect("serializable module metadata"));
+        hash.update(&entry.source);
+    }
+    hash.finalize().into()
 }
 
 /// Thread-safe dynamic [`ModuleResolver`] supporting hot-reloading system roles and project
 /// workers over the Control Plane API without restarting `mosetta-rt`.
 #[derive(Default)]
 pub struct DynamicModuleResolver {
+    // Serialize publication/eviction with the revision advertised by the balancer.
+    revision: RwLock<Option<String>>,
     isolated_projects: HashSet<String>,
     disable_response_cache: bool,
     system_limits: ExecutionLimits,
@@ -191,6 +216,29 @@ impl DynamicModuleResolver {
         Arc::new(Self::default())
     }
 
+    fn deployment_revision(&self) -> String {
+        // Include both named entries and the active route for each project. Two
+        // palettes may have the same versions but a different last publication.
+        let mut isolated: Vec<_> = self.isolated_projects.iter().collect();
+        isolated.sort_unstable();
+        let mut hash = Sha256::new();
+        hash.update(b"mosetta-routing-v1");
+        hash.update(serde_json::to_vec(&(
+            &self.system_limits, &self.project_limits, self.disable_response_cache, isolated,
+        )).expect("serializable runtime policy"));
+        let mut entries = Vec::new();
+        entries.extend(self.by_tenant.read().values().map(|e| (0u8, e.fingerprint)));
+        entries.extend(self.projects.read().values().map(|e| (1u8, e.fingerprint)));
+        entries.extend(self.system.read().values().map(|e| (2u8, e.fingerprint)));
+        entries.extend(self.default_project.read().iter().map(|e| (3u8, e.fingerprint)));
+        entries.sort_unstable();
+        for (route, digest) in entries {
+            hash.update([route]);
+            hash.update(digest);
+        }
+        format!("{:x}", hash.finalize())
+    }
+
     /// Deploy or hot-reload a [`ModuleGraph`] for a `TenantKey` (`sys:*` or `prj:<id>[:<palette>]`).
     /// Returns `(summary, previous_module_id_to_evict)`.
     pub fn deploy(
@@ -203,6 +251,7 @@ impl DynamicModuleResolver {
         }
 
         let target = parse_tenant_target(&tenant_key)?;
+        let mut revision = self.revision.write();
         let prev_version = self
             .by_tenant
             .read()
@@ -308,6 +357,7 @@ impl DynamicModuleResolver {
             limits,
         };
         let entry = DeployedEntry {
+            fingerprint: entry_fingerprint(&resolved),
             tenant_key: tenant_key.clone(),
             resolved,
         };
@@ -325,6 +375,7 @@ impl DynamicModuleResolver {
             }
         }
         self.by_tenant.write().insert(tenant_key.clone(), entry);
+        *revision = Some(self.deployment_revision());
 
         let summary = DeployedModuleSummary {
             context_policy,
@@ -342,6 +393,7 @@ impl DynamicModuleResolver {
 
     /// Remove a module by `tenantKey` or `projectId` and return evicted module IDs.
     pub fn evict(&self, tenant_key: Option<&str>, project_id: Option<&str>) -> Vec<String> {
+        let mut revision = self.revision.write();
         let mut evicted = Vec::new();
         if let Some(tk) = tenant_key {
             let tk = tk.trim();
@@ -370,6 +422,7 @@ impl DynamicModuleResolver {
                 self.by_tenant.write().remove(&removed.tenant_key);
             }
         }
+        *revision = Some(self.deployment_revision());
         evicted.sort();
         evicted.dedup();
         evicted
@@ -415,6 +468,14 @@ impl DynamicModuleResolver {
 }
 
 impl ModuleResolver for DynamicModuleResolver {
+    fn routing_revision(&self) -> Option<String> {
+        self.revision.read().clone()
+    }
+
+    fn requires_project_isolation(&self, owner: &str) -> bool {
+        self.project_limits.context_policy == ContextPolicy::Isolated || self.isolated_projects.contains(owner)
+    }
+
     fn resolve_system(&self, role: SystemRole) -> Option<ResolvedModule> {
         self.system.read().get(&role).map(|e| e.resolved.clone())
     }

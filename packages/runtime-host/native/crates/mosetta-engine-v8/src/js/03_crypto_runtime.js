@@ -710,6 +710,7 @@
 
     if (allowed.has('LOADER')) {
       bindings.LOADER = {
+        supportsContextPolicy: true,
         async eval(opts, input, init) {
           const contextPolicy = opts.contextPolicy;
           if (contextPolicy !== undefined && contextPolicy !== 'reusable' && contextPolicy !== 'isolated') {

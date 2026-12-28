@@ -15,17 +15,19 @@ interface IRoleSnapshotRow {
 }
 
 /** Universal ownership through included roles, regardless of a display title or role ID. */
-export const OWNED_PROJECT_COUNT = `(WITH RECURSIVE held(project_id, role_id) AS (
+export const OWNED_PROJECT_IDS = `(WITH RECURSIVE held(project_id, role_id) AS (
   SELECT project_id, role_id FROM grants WHERE user_id = ?
   UNION
   SELECT h.project_id, j.value FROM held h
     JOIN project_roles r ON r.project_id = h.project_id AND r.id = h.role_id
     JOIN json_each(r.includes) j
 )
-SELECT COUNT(DISTINCT h.project_id) FROM held h
+SELECT DISTINCT h.project_id FROM held h
   JOIN project_roles r ON r.project_id = h.project_id AND r.id = h.role_id
   JOIN json_each(r.allowances) a
 WHERE NOT EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id=h.project_id) AND json_extract(a.value, '$.permission') = '*' AND json_extract(a.value, '$.scopeId') = '*')`;
+
+export const OWNED_PROJECT_COUNT = `(SELECT COUNT(*) FROM ${OWNED_PROJECT_IDS})`;
 
 /** Normalized role storage; all reads in an authorization decision share one SQLite snapshot. */
 export class SqlProjectRoleStore implements IProjectRoleStore {

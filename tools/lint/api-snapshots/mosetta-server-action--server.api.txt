@@ -1,5 +1,5 @@
 // Author SDK API Snapshot — @mosetta/server-action/server
-// Frozen public surface (50 public exports; 48 @internal excluded)
+// Frozen public surface (53 public exports; 48 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export declare const ACTION_CAPABILITIES: readonly TActionCapability[];
 export declare const BLOCK_TOKEN: SingleDiToken<IBlock | null>;
@@ -101,6 +101,12 @@ export interface IPreparedStatement {
   raw<T = TDatabaseValue[]>(options?: { columnNames?: boolean; }): Promise<T[]>;
   run(): Promise<{ success: true; meta: IDatabaseMeta; }>;
 }
+export interface IPublicCache {
+  delete(key: string): Promise<boolean>;
+  get(key: string): Promise<TPublicCacheValue | undefined>;
+  getOrCompute<T extends TPublicCacheValue>(key: string, ttlSeconds: number, compute: () => Promise<T>): Promise<T>;
+  set(key: string, value: TPublicCacheValue, ttlSeconds: number): Promise<boolean>;
+}
 export interface ISecrets {
   get(name: string): Promise<string | null>;
 }
@@ -181,6 +187,7 @@ export interface ITelemetry {
   metric(name: string, value: number, attrs?: Record<string, unknown>): void;
   readonly traceId: string;
 }
+export declare const PUBLIC_CACHE_TOKEN: SingleDiToken<IPublicCache>;
 export declare const REQUEST_TOKEN: SingleDiToken<Request>;
 export declare const SECRETS_TOKEN: SingleDiToken<ISecrets>;
 export declare abstract class ServerAction<TIn, TOut> {
@@ -212,4 +219,5 @@ export declare const SITE_TOKEN: SingleDiToken<ISiteOfCall>;
 export type TActionCapability = | 'content.read' | 'content.write' | 'media.read' | 'media.write' | 'previews.share' | 'code.read' | 'code.manage' | 'repositories.read' | 'database.read' | 'database.write' | 'actions.invoke' | 'admin.api' | 'block.settings' | 'secrets';
 export type TDatabaseValue = string | number | boolean | null | ArrayBuffer;
 export declare const TELEMETRY_TOKEN: SingleDiToken<ITelemetry>;
+export type TPublicCacheValue = null | boolean | number | string | readonly TPublicCacheValue[] | { readonly [key: string]: TPublicCacheValue };
 export type TServerActionCache = 'none' | IServerActionCacheConfig;

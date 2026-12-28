@@ -3,11 +3,9 @@
 import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
 import { asAllowedRedirectOrigins, asDisabledDistributions, asPublicOrigin, asRetiredPaletteVersions, limitOf, OWNER, projectPrefix, subdomainIssue } from './model';
-import {
-  IIdentity, IMember, IMembership, IPaletteRecord, IPerson, IProjectRecord,
-  IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus,
-} from './model';
+import type { IIdentity, IMember, IMembership, IPaletteRecord, IPerson, IProjectRecord, IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus } from './model';
 import { MemoryExternalTileHostsStore } from './externalTileHosts';
+import { MemoryProjectRuntimeContexts } from './runtimeContexts';
 import { MemoryProjectMcpOverridesStore } from './mcpOverrides';
 import { MemoryPaletteCapabilityStore } from './paletteCapabilities';
 import { MemoryPaletteExtensionStore } from './paletteExtensions';
@@ -57,6 +55,8 @@ export class MemoryRegistry implements IProjectRegistry {
   readonly paletteCapabilities = new MemoryPaletteCapabilityStore((id) => this.projects.get(id)?.status === 'active');
 
   readonly paletteExtensions: MemoryPaletteExtensionStore;
+
+  readonly runtimeContexts = new MemoryProjectRuntimeContexts(this.projects, (id, actor) => this.ownsProject(id, actor));
 
   readonly mcpOverrides: MemoryProjectMcpOverridesStore;
 
@@ -156,6 +156,7 @@ export class MemoryRegistry implements IProjectRegistry {
 
   remove(id: string): Promise<boolean> {
     if (!this.projects.delete(id)) return Promise.resolve(false);
+    this.runtimeContexts.clearProject(id);
     this.memberships.delete(id);
     this.ownRoles.delete(id);
     this.roleRevisions.delete(id);

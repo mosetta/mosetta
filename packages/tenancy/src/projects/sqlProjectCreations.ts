@@ -101,8 +101,7 @@ export class SqlProjectCreations {
     const nonce = crypto.randomUUID(); const p = intent.project;
     const own = 'EXISTS(SELECT 1 FROM project_creations c WHERE c.id=? AND c.nonce=? AND c.state=\'running\')';
     const ownerRole = { projectId: p.id, id: 'owner', title: 'Owner', allowances: [{ permission: '*', scopeId: '*' }], includes: [] };
-    const actorSql = this.actorGuardSql;
-    const actorVals = this.actorGuardValues(actor);
+    const actorSql = this.actorGuardSql; const actorVals = this.actorGuardValues(actor);
     const guard = `${actorSql} AND ${TEMPLATE_SOURCE_GUARD}
       AND ${QUOTA_COUNT}<COALESCE((SELECT project_limit FROM users WHERE id=?),?)
       AND NOT EXISTS(SELECT 1 FROM projects WHERE subdomain=? OR namespace=?)
@@ -116,6 +115,7 @@ export class SqlProjectCreations {
             JSON.stringify(actor.proof), JSON.stringify(actor.sourcePolicy), nonce, ...actorVals, ...templateSourceValues(intent.template), actor.proof.personId, actor.proof.personId, actor.proof.personId, intent.newcomerLimit, p.subdomain, p.namespace, p.subdomain),
         this.db.prepare(`INSERT INTO projects(id,subdomain,namespace,status,ready,mode,storage_bucket,storage_prefix,created_at) SELECT ?,?,?,'active',0,'shared',?,?,? WHERE ${own}`)
           .bind(p.id, p.subdomain, p.namespace, p.storage.bucket, p.storage.prefix, p.createdAt, ...ownValues),
+        this.db.prepare(`INSERT INTO project_runtime_contexts(project_id,policy) SELECT ?,'isolated' WHERE ${own}`).bind(p.id, ...ownValues),
         this.db.prepare(`INSERT INTO project_scopes(project_id,id,title,title_key,description,revision,created_at) SELECT ?,'common','Common','common','',1,? WHERE ${own}`)
           .bind(p.id, p.createdAt, ...ownValues),
         this.db.prepare(`INSERT INTO project_access_versions(project_id,revision) SELECT ?,1 WHERE ${own}`).bind(p.id, ...ownValues),

@@ -179,3 +179,26 @@ all four. Set `MOSETTA_BENCH_SSO=1` to establish site sessions via the local tes
 record route, site, status, correctness, elapsed and first-byte microseconds from
 scheduled arrival. CPU and RSS sampling requires Unix `ps`. RSS is sampled at
 phase boundaries. Reported successful throughput includes the time to drain each phase.
+
+### Verifying a rollout
+
+For the project preference and registry migration, see the [owner endpoint](../host-platform/README.md).
+Use compatible bundles and runtimes, and verify the policy on both a cold and a warm loader.
+Routing compares the deployment revision, live peer data and reported database positions before
+preferring a warm reader. A policy first discovered during dynamic rendering is enforced by the loader.
+Replicating SQL does not replicate object files. Do not add a reader to the pool until it can read
+the correct private code and site content. Verify with a real rendered page on each node.
+
+The engine retains at most 64 compiled Wasm modules (16 MiB of input) and at most eight per
+quota owner (4 MiB). Modules over the owner limit work uncached. The engine shares compiled
+code between isolates. Instances, globals and memory are created by the application in its context.
+Monitor `wasm_cache_hits`, `wasm_cache_misses`, `wasm_cache_evictions`,
+`wasm_cache_entries` and `wasm_cache_wire_bytes` together with RSS. Compiled machine code
+and active instances consume additional memory.
+
+Use `MOSETTA_BENCH_SPLIT=1` to set isolated contexts on five of the ten synthetic sites.
+`MOSETTA_BENCH_ROUNDS` repeats all selected phases on the same process. For a 24-hour
+minimum, use the mixed profile, 1440 rounds, 10000 ms per phase, 18 requests per second
+and SSO. Save to a new private NDJSON file. Use
+`node packages/runtime-host/scripts/reportRuntimeLoad.mjs --phases <path>` to stream
+per-phase CSV, including descriptor counts on Linux. The aggregate mode is for short runs.

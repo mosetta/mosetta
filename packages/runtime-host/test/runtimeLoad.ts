@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readdirSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 interface IProbe {
@@ -24,7 +24,8 @@ const profiles: Record<string, readonly TRoute[]> = {
 
 function usage(pid: number) {
   const [rss, time] = execFileSync('ps', ['-o', 'rss=,time=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/);
-  return { rssKiB: Number(rss), cpuMs: Math.round(time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) * 1000) };
+  const descriptors = process.platform === 'linux' ? readdirSync('/proc/' + pid + '/fd').length : null;
+  return { descriptors, rssKiB: Number(rss), cpuMs: Math.round(time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) * 1000) };
 }
 
 async function check(probe: IProbe, route: TRoute, project: number) {
@@ -44,13 +45,16 @@ async function check(probe: IProbe, route: TRoute, project: number) {
 // Open-loop arrival times include any delay in the load generator. A saturated
 // client records a drop rather than silently extending the interval or sampling
 // only the requests the server completed quickly.
-export async function measureRuntime(probe: IProbe, file: string): Promise<void> {
+export async function measureRuntime(probe: IProbe, file: string, round = 0): Promise<void> {
   const rate = Number(process.env.MOSETTA_BENCH_RPS || '400');
   const ms = Number(process.env.MOSETTA_BENCH_MS || '1000');
-  const trial = Number(process.env.MOSETTA_BENCH_TRIAL || '0');
+  const trial = Number(process.env.MOSETTA_BENCH_TRIAL || '0') + round;
   const profile = process.env.MOSETTA_BENCH_PROFILE;
   const system = process.env.MOSETTA_RT_SYSTEM_THREADS ?? 'auto';
-  const context = process.env.MOSETTA_RT_CONTEXT_MODE ?? 'warm';
+  const globalMode = process.env.MOSETTA_RT_CONTEXT_MODE ?? 'warm';
+  const projects = process.env.MOSETTA_RT_PROJECT_CONTEXT_POLICY === 'isolated' ? 'isolated'
+    : process.env.MOSETTA_BENCH_SPLIT === '1' ? 'split' : 'reusable';
+  const context = globalMode === 'warm' && projects !== 'reusable' ? 'warm-' + projects : globalMode;
   if (!(rate > 0 && rate <= 10000 && ms >= 100 && ms <= 60000)) throw new Error('Invalid workload');
   if (profile && !profiles[profile]) throw new Error('Unknown load profile');
   let failures = 0;
@@ -69,9 +73,10 @@ export async function measureRuntime(probe: IProbe, file: string): Promise<void>
       const start = usage(probe.pid);
       const epoch = performance.now();
       const run = async (route: TRoute, id: number, due: number) => {
-        const lag = performance.now() - due;
+        const sent = performance.now();
+        const lag = Math.max(0, sent - due);
         const result = pending.size >= 96 ? null : await check(probe, route, id).catch(() => null);
-        const latency = Math.round((performance.now() - due) * 1000);
+        const latency = Math.round((performance.now() - sent + lag) * 1000);
         if (!result?.ok) failures++;
         samples.push([route, id, result?.status ?? 0, result?.ok ? 1 : 0, latency, Math.round((lag + (result?.ttfb ?? 0)) * 1000)]);
       };
@@ -103,7 +108,7 @@ export async function measureRuntime(probe: IProbe, file: string): Promise<void>
       const duration = Math.max(ms, performance.now() - epoch);
       const finish = usage(probe.pid);
       const after = await probe.health();
-      appendFileSync(file, JSON.stringify({ kind, active, trial, system, context, rate, ms, duration, slo, sso: process.env.MOSETTA_BENCH_SSO === '1',
+      appendFileSync(file, JSON.stringify({ at: Date.now(), kind, active, trial, system, context, rate, ms, duration, slo, sso: process.env.MOSETTA_BENCH_SSO === '1',
         before, after, start, finish, samples }) + '\n');
     }
   }

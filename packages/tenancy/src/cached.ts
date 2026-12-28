@@ -14,7 +14,7 @@ import type { IPaletteCapabilityStore } from './paletteCapabilities';
 import type { IPaletteExtensionStore } from './paletteExtensions';
 import type { IProjectDomainsStore } from './projectDomains';
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectStatus } from './model';
-import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
+import type { ICreateProjectInput, IProjectRegistry, IProjectRuntimeContexts, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import { ScopeFields } from './scopes';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
 import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
@@ -53,6 +53,8 @@ export class CachedRegistry implements IProjectRegistry {
 
   readonly paletteExtensions: IPaletteExtensionStore;
 
+  readonly runtimeContexts: IProjectRuntimeContexts;
+
   readonly mcpOverrides: IProjectMcpOverridesStore;
 
   readonly domains: IProjectDomainsStore;
@@ -69,6 +71,7 @@ export class CachedRegistry implements IProjectRegistry {
     this.externalTileHosts = subStores.externalTileHosts;
     this.paletteCapabilities = subStores.paletteCapabilities;
     this.paletteExtensions = subStores.paletteExtensions;
+    this.runtimeContexts = this.inner.runtimeContexts;
     this.mcpOverrides = subStores.mcpOverrides;
     this.domains = subStores.domains;
   }

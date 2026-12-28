@@ -8,7 +8,7 @@ import type { ICapabilityGrant, IStoreConnector, TCapabilityGrant } from '@moset
 import type { ITelemetryEvent } from '@mosetta/telemetry-core';
 import { jsonErrorResponse, readCapped, sriOf, textResponse, toBase64, withSlash } from '../internal/httpHelpers';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
-import type { IPrivateCaller, IRedirectPolicyEnv } from '../types';
+import type { IPrivateCaller, IRedirectPolicyEnv, IRenderEnv } from '../types';
 import { engineOf, isLiveSite, isSiteIsolate, modeOfIsolate } from './boundaryHeaders';
 
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
@@ -180,6 +180,7 @@ export interface IGrants {
   readonly personal?: ICallerFetch | null;
   readonly platform?: ICallerFetch | null;
   readonly code?: ICallerFetch | null;
+  readonly runtimeContext?: IRenderEnv['runtimeContext'];
   readonly redirectPolicy?: IRedirectPolicyEnv | null;
   readonly privateIdentity?: (() => Promise<IPrivateCaller | null>) | null;
   readonly privateCaller?: IPrivateCaller | null;
@@ -240,7 +241,7 @@ export function buildRequestGrants(options: {
   readonly defaultActions: readonly IStoreConnector[];
   readonly telemetryGrant: TTelemetryGrant | null;
   readonly onWorkerDecision?: (reason: string) => void;
-  readonly env?: { readonly redirectPolicy?: IRedirectPolicyEnv | null; readonly privateIdentity?: (() => Promise<IPrivateCaller | null>) | null };
+  readonly env?: IRenderEnv;
   readonly grant?: TRequestStoreGrant;
   readonly secrets?: TSecretsGrant;
   readonly actionGrants?: readonly IStoreConnector[];
@@ -259,6 +260,7 @@ export function buildRequestGrants(options: {
     actionsKey: actionGrants ? actionGrants.map((g) => g.name).sort().join(',') : null,
     outbound: outbound ?? null,
     callerOutbound: null,
+    runtimeContext: env?.runtimeContext,
     redirectPolicy: env?.redirectPolicy ?? null,
     privateIdentity: env?.privateIdentity ?? null,
   };

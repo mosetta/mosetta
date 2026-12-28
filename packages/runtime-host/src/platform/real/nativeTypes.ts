@@ -32,6 +32,7 @@ export interface INativeLoaderEvalOptions {
 }
 
 export interface INativeLoaderBinding {
+  readonly supportsContextPolicy?: boolean;
   eval(
     opts: INativeLoaderEvalOptions,
     input: RequestInfo | URL,

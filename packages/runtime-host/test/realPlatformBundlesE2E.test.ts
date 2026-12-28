@@ -14,6 +14,8 @@ import { PlatformBundleBuilder } from '../src/platform/platformBundles';
 import { measureRuntime } from './runtimeLoad';
 
 const loadFile = process.env.MOSETTA_BENCH_OUT;
+const rounds = loadFile ? Number(process.env.MOSETTA_BENCH_ROUNDS ?? 1) : 1;
+if (!Number.isInteger(rounds) || rounds < 1 || rounds > 14400) throw new Error('Invalid benchmark round count');
 
 function sriOf(code: string): string {
   return `sha256-${crypto.createHash('sha256').update(code, 'utf8').digest('base64')}`;
@@ -75,6 +77,7 @@ function httpsRequest(
         });
       },
     );
+    req.setTimeout(35_000, () => req.destroy(new Error('HTTPS response timeout')));
     req.on('error', reject);
     req.end(typeof post === 'string' ? post : post ? '{}' : undefined);
   });
@@ -199,10 +202,14 @@ function seedRegistryAndAppDb(sqlDir: string): void {
   insert.run('proj-platform', 'platform', 'projects/proj-platform/', now);
   insert.run('proj-landing', 'landing', 'projects/proj-landing/', now);
   insert.run('proj-docs', 'docs', 'projects/proj-docs/', now);
+  regDb.prepare('INSERT INTO project_runtime_contexts(project_id,policy) VALUES (?,?)').run('proj-docs', 'isolated');
   if (loadFile) {
     for (let i = 0; i < 10; i++) {
       const name = 'load' + i;
       insert.run('proj-' + name, name, 'projects/proj-' + name + '/', now);
+      if (process.env.MOSETTA_BENCH_SPLIT === '1' && i % 2 === 0) {
+        regDb.prepare('INSERT INTO project_runtime_contexts(project_id,policy) VALUES (?,?)').run('proj-' + name, 'isolated');
+      }
       seedActionDatabase(sqlDir, 'proj-' + name, name);
     }
   }
@@ -235,9 +242,11 @@ async function seedRealPlatformSite(
 
   const ssrId = `@mosetta/editor@${ver}/page/ssr`;
   // SSR has content access, but only the explicitly granted action can use SQL.
-  const ssrCode = `export default {
+  const ssrCode = `let seen = 0; export default {
     async fetch(req, env) {
       const u = new URL(req.url);
+      if (u.hostname === 'docs.mosetta.link' && (seen++ || Object.prototype.used)) throw Error('SSR state leaked');
+      if (u.hostname === 'docs.mosetta.link') Object.prototype.used = true;
       let title = 'unknown';
       const contentStore = env.STORE_2 || env.STORE_0;
       if (contentStore && typeof contentStore.get === 'function') {
@@ -261,12 +270,14 @@ async function seedRealPlatformSite(
   };`;
 
   const actionFile = `@mosetta/editor@${ver}/articles/articles.server.mjs`;
-  const actionCode = `export default {
+  const actionCode = `let seen = 0; export default {
     async fetch(req, env) {
       if (!env.DATABASE) return Response.json({ error: 'missing database' }, { status: 403 });
       const data = await env.DATABASE.query('SELECT title FROM docs_articles WHERE id = ?', [1]);
       let denied = false;
       if (req.headers.get('x-check-policy')) {
+        if (seen++ || globalThis.previous) throw Error('Action state leaked');
+        globalThis.previous = true;
         try { await env.DATABASE.query("UPDATE docs_articles SET title='wrong'"); }
         catch { denied = true; }
       }
@@ -541,7 +552,7 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
 
     let stderr = '';
     rtProc.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
+      stderr = (stderr + chunk.toString('utf8')).slice(-32768);
     });
 
     const ready = await new Promise<{
@@ -604,7 +615,7 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
           sessions.set(host, await login(httpsPort, signInSecret, host));
         }
       }
-      await measureRuntime({
+      const probe: Parameters<typeof measureRuntime>[0] = {
         pid: rtProc.pid,
         health: async () => JSON.parse((await httpRequest(intPort, '127.0.0.1', '/__mosetta_vps_health__')).text),
         fetch: async (host, route, post) => {
@@ -614,7 +625,13 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
           }, post);
           return { ...res, ttfb: res.ttfb ?? 0 };
         },
-      }, loadFile);
+      };
+      for (let round = 0; round < rounds; round++) {
+        if (round > 0 && sessions.size > 0 && round % 10 === 0) {
+          for (const host of sessions.keys()) sessions.set(host, await login(httpsPort, signInSecret, host));
+        }
+        await measureRuntime(probe, loadFile, round);
+      }
       return;
     }
 
@@ -670,7 +687,19 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     expect(article.status, article.text + stderr.slice(-1400)).toBe(200);
     expect(JSON.parse(article.text)).toEqual({ title: 'Zero-Caddy Mosetta Runtime', denied: true });
 
-    // Warm-path hit on the same FactoryGate isolate (`modules: null`)
+    // Independent state even when the loader knows the graph and requests overlap.
+    for (let wave = 0; wave < 2; wave++) {
+      await Promise.all(Array.from({ length: 4 }, async (_, i) => {
+        const headers = { cookie: session, 'x-check-policy': '1', 'cache-control': 'no-cache' };
+        const page = await httpsRequest(httpsPort, 'docs.mosetta.link', '/?request=' + (wave * 4 + i), headers);
+        expect(page.status, page.text).toBe(200);
+        expect(page.text).toContain('<h1>Mosetta Docs</h1>');
+        const action = await httpsRequest(httpsPort, 'docs.mosetta.link', '/api/server-action/@mosetta/editor@1.0.0/articles/server/read', headers, true);
+        expect(action.status, action.text).toBe(200);
+        expect(JSON.parse(action.text)).toEqual({ title: 'Zero-Caddy Mosetta Runtime', denied: true });
+      }));
+    }
+    // Warm graph hits must still use independent project state.
     const docsWarmRes = await httpsRequest(httpsPort, 'docs.mosetta.link', '/');
     expect(docsWarmRes.status, `docs.mosetta.link/ warm failed: ${docsWarmRes.text}`).toBe(200);
     expect(docsWarmRes.text).toContain('<h1>Mosetta Docs</h1>');
@@ -689,5 +718,5 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     const cabRes = await httpsRequest(httpsPort, 'platform.mosetta.link', '/');
     expect(cabRes.status, `platform.mosetta.link/ failed: ${cabRes.text}`).toBe(200);
     expect(cabRes.text).toContain('<h1>Mosetta Cabinet</h1>');
-  }, loadFile ? 1_800_000 : 60_000);
+  }, loadFile ? (rounds > 1 ? 172_800_000 : 1_800_000) : 60_000);
 });

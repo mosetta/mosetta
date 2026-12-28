@@ -27,6 +27,8 @@ export interface IWorkerStub {
   getEntrypoint(name?: string, options?: { readonly props: Record<string, unknown> }): { fetch(request: Request): Promise<Response> };
 }
 export interface IWorkerLoader {
+  /** True only when the host enforces the requested lifetime; false for legacy native loaders. */
+  readonly supportsContextPolicy?: boolean;
   /** Optional host diagnostic, read once after dispatch. Never supplied by guest headers. */
   takeAdmission?(request: Request): string | undefined;
   get(name: string, factory: () => IWorkerCode | Promise<IWorkerCode>): IWorkerStub;
@@ -53,6 +55,8 @@ export interface IPrivateCaller {
 }
 
 export interface IRenderEnv {
+  /** Trusted lazy lookup. Never copied from a visitor's headers, route, props or module. */
+  readonly runtimeContext?: () => Promise<{ readonly policy: 'isolated' | 'reusable'; readonly revision: number }>;
   /** Trusted host input. Both are used only for routes declaring variants. */
   readonly VARIANT_SECRET?: string;
   readonly variantSubject?: () => Promise<string | undefined>;

@@ -23,6 +23,7 @@ import { personOf } from '../tokens/tokens';
 import type { IFrontDoor, ISiteFront } from './frontDoor';
 import { DOMAINS_PATH, handleProjectDomains, MANAGE_DOMAINS_PERMISSION } from './projectDomainsHttp';
 import type { IProjectDomainsHere } from './projectDomainsHttp';
+import { handleProjectRuntimeContext, RUNTIME_CONTEXT_PATH } from './projectRuntimeContextHttp';
 import { handleProjectRedirectOrigins, REDIRECT_ORIGINS_PATH } from './projectRedirectOriginsHttp';
 import type { IProjectRedirectOriginsHere } from './projectRedirectOriginsHttp';
 import { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './externalTileHostsHttp';
@@ -197,6 +198,10 @@ const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
     owner: ownsHere(config, session.sub),
     canManage: mayHere(config, session.sub, MANAGE_DOMAINS_PERMISSION),
   })),
+  [RUNTIME_CONTEXT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectRuntimeContext(
+    request, config.loader?.supportsContextPolicy ? config.runtimeContext : undefined,
+    ownsHere(config, session.sub) ? session.sub : null,
+  )),
   [REDIRECT_ORIGINS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectRedirectOrigins(
     request,
     config.redirectOrigins,

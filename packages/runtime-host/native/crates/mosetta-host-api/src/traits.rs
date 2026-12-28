@@ -169,6 +169,12 @@ pub struct EngineStats {
     pub code_cache_misses: u64,
     /// Bytes of serialized compilation data currently retained by all isolates.
     pub code_cache_bytes: usize,
+    pub wasm_cache_hits: u64,
+    pub wasm_cache_misses: u64,
+    pub wasm_cache_evictions: u64,
+    pub wasm_cache_entries: usize,
+    /// Retained wire bytes only. Machine code and live instances are accounted for by process RSS.
+    pub wasm_cache_wire_bytes: usize,
 }
 
 /// Abstract JavaScript execution engine.

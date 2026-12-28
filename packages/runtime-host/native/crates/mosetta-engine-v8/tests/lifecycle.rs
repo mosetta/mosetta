@@ -939,3 +939,169 @@ async fn private_callbacks_are_removed_before_module_evaluation_and_cannot_be_re
     }
     engine.shutdown().await;
 }
+
+fn wasm_request(
+    id: &str,
+    version: u64,
+    owner: &str,
+    value: u8,
+    padding: usize,
+) -> InvocationRequest {
+    // A one-page memory and a mutable i32 global. Signed LEB constants fit one byte here.
+    let mut bytes = vec![
+        0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 0, 1, 6, 6, 1, 127, 1, 65, value, 11, 7, 11, 2, 3,
+        b'm', b'e', b'm', 2, 0, 1, b'g', 3, 0,
+    ];
+    if padding != 0 {
+        // An empty-name custom section with inert payload.
+        let mut len = padding + 1;
+        bytes.push(0);
+        while len >= 128 {
+            bytes.push((len as u8 & 127) | 128);
+            len >>= 7;
+        }
+        bytes.push(len as u8);
+        bytes.resize(bytes.len() + 1 + padding, 0);
+    }
+    let mut graph = ModuleGraph::single_esm(
+        id,
+        version,
+        "index.mjs",
+        r#"
+        import module from './state.wasm';
+        const {mem, g} = new WebAssembly.Instance(module).exports;
+        const view = new Uint8Array(mem.buffer);
+        export default { fetch(){
+            const state = [view[0], g.value, module.previous ?? 0];
+            view[0] = 17;
+            g.value = 99;
+            module.previous = 1;
+            return Response.json(state);
+        } };
+    "#,
+    );
+    graph
+        .modules
+        .insert("state.wasm".into(), ModuleEntry::wasm(bytes));
+    let mut req = request(&Arc::new(graph), "").with_grant(InvocationGrant::scoped(
+        GrantSpec {
+            project_id: "shared-palette".into(),
+            ..Default::default()
+        },
+        CallScope {
+            quota: Some(owner.into()),
+            ..Default::default()
+        },
+    ));
+    req.limits.context_policy = ContextPolicy::Isolated;
+    req
+}
+
+#[tokio::test]
+async fn wasm_cache_resets_js_and_memory_checks_bytes_owner_version_and_revocation() {
+    let engine = engine(1, 4, 4, Default::default());
+    let get = |version, owner, value| run(&engine, wasm_request("entry", version, owner, value, 0));
+    for _ in 0..3 {
+        assert_eq!(get(1, "a", 7).await.unwrap().0, "[0,7,0]");
+    }
+    assert_eq!(engine.stats().wasm_cache_hits, 2);
+    assert_eq!(engine.stats().wasm_cache_misses, 1);
+    assert_eq!(get(1, "b", 7).await.unwrap().0, "[0,7,0]");
+    assert_eq!(engine.stats().wasm_cache_entries, 2);
+    assert_eq!(get(1, "a", 8).await.unwrap().0, "[0,8,0]");
+    assert_eq!(get(2, "a", 8).await.unwrap().0, "[0,8,0]");
+    assert_eq!(get(1, "a", 7).await.unwrap().0, "[0,7,0]");
+    let stats = engine.stats();
+    assert_eq!(stats.wasm_cache_hits, 2);
+    assert_eq!(stats.wasm_cache_misses, 5);
+    assert_eq!(stats.wasm_cache_entries, 2);
+    assert_eq!(stats.wasm_cache_evictions, 3);
+    assert_eq!(stats.cached_contexts, 0);
+    engine.evict_module("entry", Some(2));
+    assert_eq!(engine.stats().wasm_cache_entries, 2);
+    engine.evict_module("entry", Some(1));
+    assert_eq!(engine.stats().wasm_cache_wire_bytes, 0);
+    assert_eq!(engine.stats().wasm_cache_entries, 0);
+    assert_eq!(get(1, "a", 7).await.unwrap().0, "[0,7,0]");
+    assert_eq!(engine.stats().wasm_cache_misses, 6);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn wasm_cache_limits_lru_per_owner_and_per_engine_and_skips_oversize() {
+    let engine = engine(1, 4, 4, Default::default());
+    let get = |id: &str, owner: &str, padding| run(&engine, wasm_request(id, 1, owner, 7, padding));
+    for i in 0..8 {
+        get(&i.to_string(), "a", 0).await.unwrap();
+    }
+    get("0", "a", 0).await.unwrap();
+    get("8", "a", 0).await.unwrap();
+    get("0", "a", 0).await.unwrap();
+    get("1", "a", 0).await.unwrap();
+    assert_eq!(engine.stats().wasm_cache_entries, 8);
+    assert_eq!(engine.stats().wasm_cache_evictions, 2);
+    assert_eq!(engine.stats().wasm_cache_hits, 2);
+    for i in 0..57 {
+        get("x", &i.to_string(), 0).await.unwrap();
+    }
+    assert_eq!(engine.stats().wasm_cache_entries, 64);
+    assert_eq!(engine.stats().wasm_cache_evictions, 3);
+    let before = engine.stats().wasm_cache_wire_bytes;
+    assert_eq!(get("big", "a", 4 << 20).await.unwrap().0, "[0,7,0]");
+    assert_eq!(engine.stats().wasm_cache_wire_bytes, before);
+    get("first", "b", 2 << 20).await.unwrap();
+    get("second", "b", 2 << 20).await.unwrap();
+    assert_eq!(engine.stats().wasm_cache_entries, 64);
+    assert!(engine.stats().wasm_cache_wire_bytes < 4 << 20);
+    for i in 0..8 {
+        get("heavy", &i.to_string(), 2 << 20).await.unwrap();
+    }
+    assert_eq!(engine.stats().wasm_cache_entries, 7);
+    assert!(engine.stats().wasm_cache_wire_bytes <= 16 << 20);
+    engine.shutdown().await;
+    assert_eq!(engine.stats().wasm_cache_entries, 0);
+    assert_eq!(engine.stats().wasm_cache_wire_bytes, 0);
+}
+
+#[tokio::test]
+async fn wasm_cache_does_not_publish_failed_modules_or_reuse_the_stale_version() {
+    let engine = engine(1, 4, 4, Default::default());
+    run(&engine, wasm_request("m", 1, "owner", 7, 0))
+        .await
+        .unwrap();
+    let mut req = wasm_request("m", 1, "owner", 7, 0);
+    Arc::make_mut(&mut req.module)
+        .modules
+        .get_mut("state.wasm")
+        .unwrap()
+        .source[0] = 1;
+    assert!(matches!(
+        run(&engine, req).await,
+        Err(EngineError::ModuleLoadError(_))
+    ));
+    assert_eq!(engine.stats().wasm_cache_entries, 1);
+    assert_eq!(engine.stats().wasm_cache_hits, 0);
+    assert_eq!(
+        run(&engine, wasm_request("m", 1, "owner", 7, 0))
+            .await
+            .unwrap()
+            .0,
+        "[0,7,0]"
+    );
+    assert_eq!(engine.stats().wasm_cache_hits, 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn wasm_cache_outlives_producing_isolate_but_never_carries_live_objects() {
+    let engine = engine(1, 4, 4, Default::default());
+    for heap_mb in [128, 96, 128] {
+        // Changing the heap limit replaces the isolate on the same lane.
+        let mut req = wasm_request("m", 1, "owner", 7, 0);
+        req.limits.heap_max_mb = heap_mb;
+        assert_eq!(run(&engine, req).await.unwrap().0, "[0,7,0]");
+    }
+    assert_eq!(engine.stats().wasm_cache_hits, 2);
+    assert_eq!(engine.stats().wasm_cache_misses, 1);
+    engine.shutdown().await;
+}

@@ -122,3 +122,14 @@ pictures (`{ type: 'image', data, mimeType }`).
 
 An action runs in an isolated line of the factory: its privileges are handed in, never assumed —
 no store key and no secret value sits in its environment.
+
+## Caching public results
+
+Inject `PUBLIC_CACHE_TOKEN` from `@mosetta/server-action/server` to receive an
+`IPublicCache`. For example, use `await cache.getOrCompute('categories:' + revision, 60, loadPublicCategories)`
+for a JSON list shared by everyone with the same module scope. The TTL is in seconds.
+Use a separate key for every data revision and shape. Never store personal data,
+tokens, credentials or authorization decisions. A cache entry may be lost at any time.
+The native host can coalesce concurrent misses within one process. When the host
+provides no cache, reads miss, writes and deletes return false, and `getOrCompute`
+runs the computation every time. Keep this computation free of side effects.

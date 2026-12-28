@@ -1,7 +1,8 @@
 use crate::acme::AcmeManager;
 use crate::balancer::{
-    CLUSTER_STATE_PATH, ClusterBalancer, HEADER_NODE_STATE, HEADER_PROXY_HOP, LocalNodeTracker,
-    NodeRole, NodeState, classify_request_intent,
+    CLUSTER_STATE_PATH, ClusterBalancer, HEADER_NODE_STATE, HEADER_PROXY_HOP, HEADER_ROUTE_DECLINED,
+    HEADER_ROUTE_REVISION, LocalNodeTracker,
+    NodeRole, NodeState, RequestIntent, classify_request_intent, route_revision,
 };
 use crate::body::IngressBody;
 use crate::cluster::{CLUSTER_EVENTS_PATH, ClusterAuthError, ClusterEvent, ClusterEventBus};
@@ -29,7 +30,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
 use mosetta_host_api::{
-    ExecutionLimits, GrantSpec, HttpRequest, ModuleGraph, Priority, ResponseBody,
+    ContextPolicy, ExecutionLimits, GrantSpec, HttpRequest, ModuleGraph, Priority, ResponseBody,
 };
 use mosetta_orchestrator::{OrchestratedInvocation, Orchestrator, PoolClass, TenantKey};
 use mosetta_sql::SqlEngine;
@@ -62,6 +63,18 @@ pub struct ResolvedModule {
 pub trait ModuleResolver: Send + Sync + 'static {
     fn resolve_system(&self, role: SystemRole) -> Option<ResolvedModule>;
     fn resolve_project(&self, project: &ProjectRecord) -> Option<ResolvedModule>;
+
+    /// Native deployments advertise a stable revision. Static test resolvers can
+    /// opt out when no runtime publication mechanism exists.
+    fn routing_revision(&self) -> Option<String> {
+        None
+    }
+
+    /// A site can enter through a reusable platform worker while its application
+    /// always gets a new context. An invocation can further tighten this later.
+    fn requires_project_isolation(&self, _owner: &str) -> bool {
+        false
+    }
 }
 
 /// In-memory [`ModuleResolver`] for tests, benchmarks, and static deployments.
@@ -264,7 +277,9 @@ impl IngressState {
     /// Snapshot this node's live [`NodeState`] (capacity, inflight, EWMA p95, warm tenants, WAL lag).
     pub fn local_node_state(&self) -> NodeState {
         let warm = self.orchestrator.warm_tenant_keys(256);
-        self.local_node.snapshot(warm)
+        let mut snapshot = self.local_node.snapshot(warm);
+        snapshot.routing_revision = self.resolver.routing_revision();
+        snapshot
     }
 
     /// Apply a cluster invalidation event locally (and optionally called directly by the origin node).
@@ -347,6 +362,14 @@ impl IngressServer {
             ctrl.set_bound_addrs(public_addr, internal_addr);
         }
         let shutdown = CancellationToken::new();
+
+        // An edge has no local execution fallback. Complete its first bounded
+        // health check before accepting requests, including long-lived streams.
+        if let Some(balancer) = &state.balancer
+            && balancer.config().local_role == NodeRole::Edge
+        {
+            balancer.poll_heartbeats_once().await;
+        }
 
         let pub_state = state.clone();
         let pub_shutdown = shutdown.clone();
@@ -529,12 +552,14 @@ async fn handle_public(
             .await
         }
         HostRoute::System(role) => {
+            let revision = state.resolver.routing_revision();
             let Some(resolved) = state.resolver.resolve_system(role) else {
                 return plain_response(StatusCode::NOT_FOUND, "System role not configured", true);
             };
-            handle_dynamic_host(&state, req, &host, &client_ip, None, resolved).await
+            handle_dynamic_host(&state, req, &host, &client_ip, None, resolved, revision).await
         }
         HostRoute::Project(project) => {
+            let revision = state.resolver.routing_revision();
             let Some(resolved) = state.resolver.resolve_project(&project) else {
                 return plain_response(StatusCode::NOT_FOUND, "Project bundle not found", true);
             };
@@ -545,6 +570,7 @@ async fn handle_public(
                 &client_ip,
                 Some(project.id.clone()),
                 resolved,
+                revision,
             )
             .await
         }
@@ -1327,6 +1353,7 @@ async fn handle_dynamic_host(
     client_ip: &str,
     project_id: Option<String>,
     resolved: ResolvedModule,
+    revision: Option<String>,
 ) -> Response<IngressBody> {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
@@ -1336,7 +1363,33 @@ async fn handle_dynamic_host(
         .path_and_query()
         .map(|pq| pq.as_str().to_string())
         .unwrap_or_else(|| "/".to_string());
+    // A request may race with a control-plane publication. Never tag a route
+    // resolved from the old version with the revision of the new one.
+    if revision != state.resolver.routing_revision() {
+        return plain_response(StatusCode::SERVICE_UNAVAILABLE, "Deployment changed", true);
+    }
     let is_proxied_hop = req.headers().contains_key(HEADER_PROXY_HOP);
+    if is_proxied_hop {
+        // A rolling publication or a disconnected replica can invalidate the
+        // last heartbeat. Reject before looking up HTML or invoking JS.
+        let expected = revision.as_deref().map(|r| {
+            route_revision(r, &resolved.tenant.canonical_key(), project_id.as_deref())
+        });
+        let incoming = req.headers().get(HEADER_ROUTE_REVISION).and_then(|v| v.to_str().ok());
+        let local = state.local_node_state();
+        let max_lag = state.config.balancer.as_ref().map_or(2_000, |cfg| cfg.max_wal_lag_ms);
+        if revision != local.routing_revision
+            || incoming != expected.as_deref()
+            || local.role == NodeRole::Edge
+            || (local.role == NodeRole::Worker && (!local.replication_synced
+                || local.wal_lag_ms > max_lag
+                || classify_request_intent(&method, &path, req.headers()) == RequestIntent::Write))
+        {
+            let mut unavailable = plain_response(StatusCode::SERVICE_UNAVAILABLE, "Route no longer available", true);
+            insert_header(unavailable.headers_mut(), HEADER_ROUTE_DECLINED, "1");
+            return unavailable;
+        }
+    }
     let accept_encoding = negotiate_encoding(req.headers());
     let has_range = req.headers().contains_key(http::header::RANGE);
     let if_none_match = header_str(req.headers(), http::header::IF_NONE_MATCH);
@@ -1344,7 +1397,12 @@ async fn handle_dynamic_host(
     let request_cacheable =
         resolved.tenant.pool == PoolClass::Project && state.edge_cache.is_request_cacheable(&method, req.headers());
     let cache_key = if request_cacheable {
-        Some(EdgeHtmlCache::cache_key(host, &path, query.as_deref()))
+        let key = EdgeHtmlCache::cache_key(host, &path, query.as_deref());
+        // Late responses from an evicted deployment may populate only its own key.
+        Some(match &revision {
+            Some(r) => format!("{r}:{}:{key}", resolved.tenant.canonical_key()),
+            None => key,
+        })
     } else {
         None
     };
@@ -1502,10 +1560,19 @@ async fn handle_dynamic_host(
     {
         let intent = classify_request_intent(&method, &path, &req_headers_map);
         let local_state = state.local_node_state();
+        if local_state.routing_revision != revision {
+            return plain_response(StatusCode::SERVICE_UNAVAILABLE, "Deployment changed", true);
+        }
         let tenant_key = resolved.tenant.canonical_key();
+        let policy = if project_id.as_deref().is_some_and(|id| state.resolver.requires_project_isolation(id)) {
+            ContextPolicy::Isolated
+        } else {
+            resolved.limits.context_policy
+        };
         if let Some(proxied_resp) = balancer
             .try_route_to_peer(
                 intent,
+                policy,
                 &tenant_key,
                 project_id.as_deref(),
                 &local_state,
@@ -1587,7 +1654,8 @@ async fn handle_dynamic_host(
     };
 
     let status = StatusCode::from_u16(orchestrated.head.status).unwrap_or(StatusCode::OK);
-    let resp_headers = orchestrated.head.headers;
+    let mut resp_headers = orchestrated.head.headers;
+    resp_headers.retain(|(name, _)| !is_routing_header(name));
 
     let mut resp = match orchestrated.body {
         // Zero-buffer streaming response (SSE / ReadableStream)
@@ -1979,10 +2047,17 @@ fn extract_client_ip(headers: &HeaderMap, peer_addr: SocketAddr, trust_proxy: bo
     peer_addr.ip().to_string()
 }
 
+fn is_routing_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case(HEADER_PROXY_HOP)
+        || name.eq_ignore_ascii_case(HEADER_ROUTE_DECLINED)
+        || name.eq_ignore_ascii_case(HEADER_ROUTE_REVISION)
+        || name.eq_ignore_ascii_case(HEADER_NODE_STATE)
+}
+
 fn headers_to_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
     let mut out = Vec::with_capacity(headers.len());
     for (k, v) in headers {
-        if let Ok(val) = v.to_str() {
+        if !is_routing_header(k.as_str()) && let Ok(val) = v.to_str() {
             out.push((k.as_str().to_string(), val.to_string()));
         }
     }

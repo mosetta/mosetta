@@ -60,6 +60,8 @@ export interface IServerActionIsolateEnv {
   readonly TILE_HOSTS?: unknown;
   /** the host's secrets capability for this module (see SECRETS_TOKEN) */
   readonly SECRETS?: unknown;
+  /** Optional public JSON cache granted to this action. */
+  readonly CACHE?: unknown;
   /** the host's database capability for this project (see DATABASE_TOKEN) */
   readonly DATABASE?: unknown;
   /** Optional host telemetry sink for structured logs, metrics, and events emitted by actions. */

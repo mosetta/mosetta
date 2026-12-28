@@ -13,6 +13,7 @@ import { ADMIN_API_TOKEN } from '../admin';
 import { CallerFetchError } from '../core/callerFetch';
 import { ServerActionInvariantError } from '../errors';
 import { PersonalMemoryClient, PersonalMemoryError, PERSONAL_MEMORY_TOKEN } from '../core/personalMemory';
+import { PUBLIC_CACHE_TOKEN, publicCacheOf } from './publicCache';
 import { DATABASE_TOKEN, databaseOf } from './database';
 import {
   __createSyntheticServerActionToken, __createSyntheticServerEndpointToken,
@@ -129,6 +130,7 @@ export class ServerRequestScope {
     di.registerValueOfToken(PROVIDERS_TOKEN, parseStoreConnectors(cfg.PROVIDERS, env as Record<string, unknown> | undefined));
     di.registerValueOfToken(TILE_HOSTS_TOKEN, tileHostBasesOf(cfg.TILE_HOSTS, cfg.PROVIDER_ORIGIN));
     di.registerValueOfToken(SECRETS_TOKEN, SecretsAdapter.of(cfg.SECRETS));
+    di.registerValueOfToken(PUBLIC_CACHE_TOKEN, publicCacheOf(cfg.CACHE));
     di.registerValueOfToken(DATABASE_TOKEN, databaseOf(cfg.DATABASE));
     di.registerValueOfToken(PLATFORM_TOKEN, platformOf(cfg.PLATFORM));
     di.registerValueOfToken(REQUEST_TOKEN, request);

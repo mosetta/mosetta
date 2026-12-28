@@ -195,6 +195,7 @@ async function createMockRealEnv(extraSecrets: Record<string, string> = {}): Pro
       },
     },
     LOADER: {
+      supportsContextPolicy: true,
       eval(opts, input) {
         if (opts.modules === null) return Promise.resolve({ cacheMiss: true });
         return Promise.resolve(Response.json({
@@ -253,9 +254,21 @@ describe('Real production platform bundle helpers and workers (in-process unit c
     expect(batchRes[1].rows).toEqual([[1, 'hello']]);
   });
 
+  it('rejects isolation on legacy native loaders even on warm hits', async () => {
+    const evaluate = vi.fn(() => Promise.resolve(new Response('ok')));
+    const loader = new NativeWorkerLoader({ eval: evaluate });
+    const stub = loader.get('prj:a:legacy', () => ({ mainModule: 'index.js', modules: { 'index.js': 'export default {}' } }));
+    const invoke = (contextPolicy: string) => stub.getEntrypoint(undefined, { props: { contextPolicy } }).fetch(new Request('https://a.test'));
+    await expect(invoke('isolated')).rejects.toThrow('does not support isolated');
+    await expect(invoke('reusable')).resolves.toBeInstanceOf(Response);
+    await expect(invoke('isolated')).rejects.toThrow('does not support isolated');
+    expect(evaluate).toHaveBeenCalledTimes(1);
+  });
+
   it('passes per-call context policy independently of the code cache and strips it from guest props', async () => {
     const observed: Array<string | undefined> = [];
     const loader = new NativeWorkerLoader({
+      supportsContextPolicy: true,
       eval(opts) {
         observed.push(opts.contextPolicy);
         expect(JSON.parse(opts.propsJson ?? '{}')).not.toHaveProperty('contextPolicy');

@@ -34,11 +34,12 @@ class ChangingResolver extends StoreResolver {
   }
 }
 
-function world(cache: IResponseCache | null = null) {
+function world(cache: IResponseCache | null = null, supportsContextPolicy = true) {
   const resolver = new ChangingResolver();
   const materialized = new Map<string, Promise<IWorkerCode>>();
   const created: string[] = [];
   const loaded: IWorkerCode[] = [];
+  const policies: unknown[] = [];
   const deliveries: Record<string, unknown>[] = [];
   const stub = (selected: Promise<IWorkerCode>): ReturnType<IWorkerLoader['get']> => ({
     getEntrypoint(_name, options) {
@@ -47,6 +48,7 @@ function world(cache: IResponseCache | null = null) {
         const bindings = options?.props.bindings;
         if (!bindings || typeof bindings !== 'object') throw new Error('Expected invocation bindings');
         const copied = { ...bindings };
+        policies.push(options?.props.contextPolicy);
         deliveries.push(copied);
         return Response.json({ source: built.modules[ISOLATE_ENTRY_MODULE], cachedPersonal: built.env?.[PERSONAL_MEMORY_BINDING],
           cachedPlatform: built.env?.[PLATFORM_BINDING] });
@@ -54,6 +56,7 @@ function world(cache: IResponseCache | null = null) {
     },
   });
   const loader: IWorkerLoader = {
+    supportsContextPolicy,
     get(name, factory) {
       let code = materialized.get(name);
       if (!code) {
@@ -72,10 +75,34 @@ function world(cache: IResponseCache | null = null) {
     [ISOLATE_ENTRY_MODULE]: { store: 'provider-private', path: 'memory.js', ...(integrity ? { integrity } : {}) },
   }, data: { [PERSONAL_MEMORY_BINDING]: 'forged static personal', [PLATFORM_BINDING]: 'forged static platform' } });
   const run = (iso: ILineInstruction, own = grants) => runner.runLine(iso, request(), resolver, 'fixed', 'same-epoch', [], own);
-  return { resolver, runner, created, loaded, deliveries, grants, instruction, run };
+  return { resolver, runner, created, loaded, policies, deliveries, grants, instruction, run };
 }
 
 describe('source identity and pinned artifact materialization', () => {
+  it('applies the invocation policy to cached code and retires earlier generations', async () => {
+    const f = world();
+    const iso = f.instruction(await sriOf(CODE_A));
+    const invoke = (policy: 'isolated' | 'reusable', revision: number) => f.run(iso, {
+      ...f.grants, runtimeContext: () => Promise.resolve({ policy, revision }),
+    });
+    for (const [policy, rev] of [['reusable', 0], ['isolated', 1], ['isolated', 1], ['reusable', 2]] as const) {
+      expect((await invoke(policy, rev)).status).toBe(200);
+    }
+    expect(f.created).toHaveLength(3);
+    expect(f.policies).toEqual(['reusable', 'isolated', 'isolated', 'reusable']);
+    for (const bindings of f.deliveries) expect(bindings).not.toHaveProperty('contextPolicy');
+  });
+
+  it('fails before dispatch if policy lookup or requested isolation is unavailable', async () => {
+    const f = world(null, false);
+    const denied = await f.run(f.instruction(), { ...f.grants, runtimeContext: () => Promise.resolve({ policy: 'isolated', revision: 1 }) });
+    expect(denied.status).toBe(503);
+    const unavailable = await f.run(f.instruction(), { ...f.grants, runtimeContext: () => Promise.reject(new Error('database details')) });
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.text()).not.toContain('database details');
+    expect(f.created).toHaveLength(0);
+  });
+
   it('never reuses an unverified origin artifact under a later SRI requirement at the same URL/epoch', async () => {
     const f = world();
     const located = () => ({ url: URL_A, read: f.resolver.reads });

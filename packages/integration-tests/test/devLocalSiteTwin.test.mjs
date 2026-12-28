@@ -18,7 +18,8 @@ import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
 
-const integrationRoot = fileURLToPath(new URL('../', import.meta.url));
+// Keep ephemeral manifests with fixtures while the repository-wide package audit runs.
+const integrationRoot = fileURLToPath(new URL('./fixtures/', import.meta.url));
 const sharedModules = fileURLToPath(new URL('../node_modules', import.meta.url));
 const tempDirs = [];
 

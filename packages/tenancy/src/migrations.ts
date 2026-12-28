@@ -20,6 +20,7 @@ import { CATALOGUE_RECOVERY_SQL } from './migrations/catalogueRecovery';
 import { PROJECT_RETIREMENT_GUARD_SQL } from './migrations/projectRetirementGuard';
 import { SERVICE_TECHNICAL_RECONCILE_SQL } from './migrations/serviceTechnicalReconcile';
 import { PROJECT_MCP_OVERRIDES_SQL } from './migrations/projectMcpOverrides';
+import { PROJECT_PREFERENCE_MIGRATIONS } from './migrations/projectPreferences';
 import type { IMigration } from './migrations/types';
 
 export type { IMigration };
@@ -293,7 +294,5 @@ CREATE INDEX project_io_catalogue_pending ON project_io_catalogues (brand, opera
   WHERE state <> 'completed';
 ` },
   { name: '0023_project_mcp_overrides', sql: PROJECT_MCP_OVERRIDES_SQL },
-  { name: '0024_allowed_redirect_origins', sql: `-- Project-level allowlist of external HTTPS redirect origins (exact origins and https://*.domain wildcards).
-ALTER TABLE projects ADD COLUMN allowed_redirect_origins TEXT;
-` },
+  ...PROJECT_PREFERENCE_MIGRATIONS,
 ];

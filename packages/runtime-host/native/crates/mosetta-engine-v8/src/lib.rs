@@ -26,6 +26,8 @@ mod platform;
 #[cfg(feature = "v8")]
 mod structured_clone;
 #[cfg(feature = "v8")]
+mod wasm_cache;
+#[cfg(feature = "v8")]
 mod worker;
 
 use mosetta_host_api::{

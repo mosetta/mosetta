@@ -79,7 +79,7 @@ export type {
   TAddProjectDomainResult,
   TProjectDomainStatus,
 } from './projectDomains';
-export type { ICreateProjectInput, IProjectRegistry, IRegistryClock, TCreateProjectResult, TEnsurePaletteResult } from './registry';
+export type { ICreateProjectInput, IProjectRegistry, IProjectRuntimeContext, IProjectRuntimeContexts, IRegistryClock, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 export { ScopeFields } from './scopes';
 export type { IProjectScope, IScopeFields, TScopeDeleteResult, TScopeWriteResult, IProjectScopesRegistry } from './scopes';
 export { ProjectScopeRegistry } from './scopeRegistry';

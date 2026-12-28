@@ -22,6 +22,7 @@ import { buildInvocationBindings, computeRuntimeIdentity, extraModulesSuffix, pa
 import { ARTIFACT_LRU, RECOMPOSE_REFS_MAX_BYTES, isLiveSite, isSiteIsolate, msg, readCapped, siteOf, text } from './shared';
 import type { IGrants, ILocated, IPrivateDescriptor, StoreResolver } from './shared';
 import type { SiteKnowledge } from './siteKnowledge';
+import { dispatchLine } from './dispatchLine';
 import { instructionSourceIdentity } from './sourceIdentity';
 
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
@@ -254,13 +255,12 @@ export class LineRunner {
     const prepared = await this.compositions.prepare(compositionKey, context);
     if (prepared instanceof Response) return prepared;
     const workerCode = this.compositions.createWorkerCodeFactory(compositionKey, { ...context, ...prepared });
-    const isolate = this.loader!.get(prepared.workerName, workerCode);
     try {
       const bindings = buildInvocationBindings({
         iso, request, registry, grants, assets: prepared.assets,
         actionTarget: prepared.isBundled ? actionBundle?.targetId : null,
       });
-      const run = () => isolate.getEntrypoint(undefined, { props: { bindings } }).fetch(request);
+      const run = () => dispatchLine({ loader: this.loader!, workerName: prepared.workerName, workerCode, grants, request, bindings });
       const response = await (timing ? timing.measure('render', run) : run());
       this.reportAdmission(request, grants);
       return response;

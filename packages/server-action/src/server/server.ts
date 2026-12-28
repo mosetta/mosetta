@@ -223,6 +223,8 @@ export type { IPlatformOperations, IPlatformAccount, IPlatformProject, IPlatform
 export { createPlatformStartSchemas } from './platformStart';
 /** @internal */
 export type { IPlatformStartSchemas, TPlatformStartCommand, TPlatformStartInput } from './platformStart';
+export { PUBLIC_CACHE_TOKEN } from './publicCache';
+export type { IPublicCache, TPublicCacheValue } from './publicCache';
 export { DATABASE_TOKEN } from './database';
 /** @internal */
 export { databaseOf, parameterOf } from './database';

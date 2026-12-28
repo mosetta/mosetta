@@ -253,7 +253,7 @@ async function serveHostRequest<C extends IHostConfig>(input: IServeHostContext<
     return limitActionGrants(await override(request, target), admission);
   };
   const run = async (inward: Request, executionOverride?: TRequestExecution): Promise<Response> => input.runner.fetch(
-    inward, undefined, hostGrantThrough(input.ctx, undefined, await input.config.preview?.held() ?? undefined), waitUntil,
+    inward, input.config.runtimeContext ? { runtimeContext: input.config.runtimeContext.read } : undefined, hostGrantThrough(input.ctx, undefined, await input.config.preview?.held() ?? undefined), waitUntil,
     secretsThrough(input.ctx, input.config.projectId), undefined, undefined, input.config.projectId ? input.config.databaseGrant?.(input.config.projectId, input.ctx) : undefined,
     executionOverride ? withPolicy(executionOverride) : execution,
   );

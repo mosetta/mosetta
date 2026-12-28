@@ -11,6 +11,7 @@ use crate::limits::{
 use crate::load::{LaneTicket, PoolLoad};
 use crate::modules::{ModuleRegistry, dynamic_import_callback, format_tc_error, load_entrypoint};
 use crate::platform::ensure_v8_initialized;
+use crate::wasm_cache::{WasmCache, WasmScope};
 use crate::{V8EngineConfig, V8EngineOptions};
 use mosetta_host_api::{
     AgingConfig, AgingPriorityQueue, BodyStream, BoxFuture, ContextPolicy, EngineError, EngineStats,
@@ -224,6 +225,7 @@ struct SharedEngineMetrics {
     cached_contexts: AtomicUsize,
     eviction_epoch: AtomicU64,
     code: Arc<CacheMetrics>,
+    wasm: Arc<WasmCache>,
     load: Arc<Mutex<PoolLoad>>,
 }
 
@@ -261,6 +263,7 @@ impl V8EngineInner {
             cached_contexts: AtomicUsize::new(0),
             eviction_epoch: AtomicU64::new(0),
             code: Arc::default(),
+            wasm: Arc::default(),
             load: Arc::new(Mutex::new(PoolLoad::new(worker_threads))),
         });
 
@@ -468,6 +471,7 @@ impl JsEngine for V8EngineInner {
     }
 
     fn evict_module(&self, module_id: &str, version: Option<u64>) {
+        self.metrics.wasm.evict(module_id, version);
         for lane in &self.lanes {
             if lane
                 .tx
@@ -499,6 +503,7 @@ impl JsEngine for V8EngineInner {
             code_cache_bytes: self.metrics.code.bytes.load(Ordering::Relaxed),
             ..Default::default()
         };
+        self.metrics.wasm.snapshot(&mut stats);
         self.metrics.load.lock().snapshot(&mut stats);
         stats
     }
@@ -508,6 +513,7 @@ impl JsEngine for V8EngineInner {
             for lane in &self.lanes {
                 let _ = lane.tx.send(WorkerMessage::Shutdown).await;
             }
+            self.metrics.wasm.shutdown();
         })
     }
 }
@@ -1153,6 +1159,14 @@ fn start_invocation(
         let load_res = {
             v8::scope!(let handle_scope, &mut m.isolate);
             let ctx = v8::Context::new(handle_scope, Default::default());
+            if req
+                .module
+                .modules
+                .values()
+                .any(|m| m.format == mosetta_host_api::ModuleFormat::Wasm)
+            {
+                ctx.set_slot(Rc::new(WasmScope::new(metrics.wasm.clone(), &grant)));
+            }
             let scope = &mut v8::ContextScope::new(handle_scope, ctx);
             match install_web_api(scope) {
                 Ok((state, callbacks)) => match load_entrypoint(scope, req.module.clone()) {

@@ -9,6 +9,7 @@ import type { IMembersHere } from '../doors/members';
 import type { IHostConfig } from '../host/hostConfigTypes';
 import type { TPeople } from '../host/people';
 import { renderDisabledOf } from '../palettes/installedServices';
+import { runtimeContextFor } from '../platform/projectRuntimeContextHttp';
 import { projectPermissions } from '../permissions/projectPermissions';
 import { catalogDiscoveryForProject } from '../platform/catalogDiscovery';
 import type { IPalettesHere } from '../platform/palettesSwitch';
@@ -230,6 +231,7 @@ export function projectConfigFor(
     forgeAssetFetch: ports.catalogFetch,
     publicOrigin,
     canonicalOrigin,
+    runtimeContext: runtimeContextFor(platform, project.id),
     allowedRedirectOrigins: project.allowedRedirectOrigins ?? [],
     sessionSecret: platform.sessionSecret,
     authOrigin: platform.authOrigin,

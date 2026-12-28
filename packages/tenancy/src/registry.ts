@@ -11,6 +11,18 @@ import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, I
 import type { IProjectScopesRegistry } from './scopes';
 import type { IProjectRolesRegistry } from './roleRegistry';
 
+export interface IProjectRuntimeContext {
+  readonly policy: 'isolated' | 'reusable';
+  /** Changes cut off previously cached JS state, including on a return to reusable. */
+  readonly revision: number;
+}
+
+export interface IProjectRuntimeContexts {
+  read(id: string): Promise<IProjectRuntimeContext>;
+  /** Requires current ownership at admission and in the mutation itself. */
+  set(id: string, actorId: string, policy: IProjectRuntimeContext['policy']): Promise<boolean>;
+}
+
 export interface IRegistryClock {
   /** ISO time of a record's creation */
   readonly now?: () => string;
@@ -52,6 +64,8 @@ export type TEnsurePaletteResult
   };
 
 export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesRegistry {
+  /** Independent of the public project TTL. */
+  readonly runtimeContexts: IProjectRuntimeContexts;
   /** the project at `<subdomain>.<platform domain>`, or null */
   bySubdomain(subdomain: string): Promise<IProjectRecord | null>;
   /** the project bound to a verified custom domain (e.g. `shop.example.com`), or null */

@@ -7,9 +7,11 @@ use http::{HeaderMap, Method, Request, Response, StatusCode, Version};
 use http_body_util::Full;
 use hyper::client::conn::http2;
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use mosetta_host_api::ContextPolicy;
 use parking_lot::{Mutex, RwLock};
 use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -24,8 +26,19 @@ pub const CLUSTER_STATE_PATH: &str = "/__mosetta_vps_cluster__/state";
 pub const HEADER_NODE_STATE: &str = "x-mosetta-node-state";
 /// Internal loop-prevention header set by the entry balancer when forwarding to a peer.
 pub const HEADER_PROXY_HOP: &str = "x-mosetta-proxy-hop";
-/// Optional client/caller hint (`"read"` | `"write"`) for POST `ServerAction` intent.
+/// Internal compatibility check for a peer that may have changed since its heartbeat.
+pub(crate) const HEADER_ROUTE_REVISION: &str = "x-mosetta-route-revision";
+/// Issued only before guest execution, stripped from guest headers in both directions.
+pub(crate) const HEADER_ROUTE_DECLINED: &str = "x-mosetta-route-declined";
+/// Callers may opt in to primary routing. A hint never downgrades a write to a read.
 pub const HEADER_ACTION_INTENT: &str = "x-mosetta-action-intent";
+
+/// Detect two hosts that map the same public domain to different projects
+/// despite sharing a deployment. This check provides consistency, not authentication.
+pub(crate) fn route_revision(revision: &str, tenant: &str, project: Option<&str>) -> String {
+    let metadata = serde_json::to_vec(&(revision, tenant, project)).expect("serializable route");
+    format!("{:x}", Sha256::digest(metadata))
+}
 
 /// Cluster role of a `mosetta-rt` node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -55,10 +68,6 @@ impl NodeRole {
     }
 }
 
-fn default_true() -> bool {
-    true
-}
-
 /// Passive telemetry state exchanged between cluster nodes via heartbeat and `X-Mosetta-Node-State`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,8 +81,11 @@ pub struct NodeState {
     pub ewma_p95_ms: f64,
     pub warm_tenants: Vec<String>,
     pub wal_lag_ms: u64,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub replication_synced: bool,
+    /// Fingerprint of the native resolver's deployments, grants and context policies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_revision: Option<String>,
     #[serde(default)]
     pub db_lsns: BTreeMap<String, u64>,
     pub backup_active: bool,
@@ -86,12 +98,9 @@ impl NodeState {
     }
 
     pub fn has_warm_tenant(&self, tenant_key: &str, project_id: Option<&str>) -> bool {
-        self.warm_tenants.iter().any(|k| {
-            k == tenant_key
-                || project_id
-                    .map(|pid| k == pid || k.starts_with(&format!("prj:{pid}:")))
-                    .unwrap_or(false)
-        })
+        // Canonical keys include the palette and version. Do not match every
+        // previous version just because it belonged to the same project.
+        self.warm_tenants.iter().any(|k| k == tenant_key || Some(k.as_str()) == project_id)
     }
 
     pub fn encode_header(&self) -> Option<String> {
@@ -277,6 +286,7 @@ impl LocalNodeTracker {
             warm_tenants,
             wal_lag_ms,
             replication_synced,
+            routing_revision: None,
             db_lsns,
             backup_active: self.backup_active.load(Ordering::Relaxed),
             timestamp_ms: epoch_millis(),
@@ -367,27 +377,14 @@ pub enum RequestIntent {
 }
 
 /// Classify whether a dynamic request should prefer `Primary` (write) or can load-balance (read).
-pub fn classify_request_intent(method: &Method, path: &str, headers: &HeaderMap) -> RequestIntent {
-    if let Some(intent) = headers
+pub fn classify_request_intent(method: &Method, _path: &str, headers: &HeaderMap) -> RequestIntent {
+    let force_primary = headers
         .get(HEADER_ACTION_INTENT)
-        .and_then(|v| v.to_str().ok())
-    {
-        if intent.eq_ignore_ascii_case("read") {
-            return RequestIntent::Read;
-        }
-        if intent.eq_ignore_ascii_case("write") {
-            return RequestIntent::Write;
-        }
-    }
-    match *method {
-        Method::GET | Method::HEAD | Method::OPTIONS => RequestIntent::Read,
-        Method::PUT | Method::PATCH | Method::DELETE => RequestIntent::Write,
-        Method::POST => {
-            // `POST /v1/...` and mutating POST actions route preferentially to primary
-            let _ = path;
-            RequestIntent::Write
-        }
-        _ => RequestIntent::Write,
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"write"));
+    if !force_primary && matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        RequestIntent::Read
+    } else {
+        RequestIntent::Write
     }
 }
 
@@ -432,13 +429,11 @@ struct PeerHealth {
     circuit: CircuitState,
     consecutive_failures: u32,
     recovered_at: Option<Instant>,
-    last_heartbeat_ok: Option<Instant>,
 }
 
 struct PeerEntry {
     config: PeerNodeConfig,
-    state: RwLock<NodeState>,
-    state_observed: AtomicBool,
+    state: RwLock<(NodeState, Option<Instant>)>,
     predicted_inflight: AtomicU32,
     health: Mutex<PeerHealth>,
     h2_conn: tokio::sync::Mutex<Option<http2::SendRequest<Full<Bytes>>>>,
@@ -464,20 +459,19 @@ impl PeerEntry {
                 u64::MAX
             },
             replication_synced: config.role == NodeRole::Primary,
+            routing_revision: None,
             db_lsns: BTreeMap::new(),
             backup_active: false,
             timestamp_ms: epoch_millis(),
         };
         Self {
             config,
-            state: RwLock::new(initial),
-            state_observed: AtomicBool::new(false),
+            state: RwLock::new((initial, None)),
             predicted_inflight: AtomicU32::new(0),
             health: Mutex::new(PeerHealth {
                 circuit: CircuitState::Closed,
                 consecutive_failures: 0,
                 recovered_at: None,
-                last_heartbeat_ok: None,
             }),
             h2_conn: tokio::sync::Mutex::new(None),
             routed_requests: AtomicU64::new(0),
@@ -520,7 +514,6 @@ impl PeerEntry {
         let was_degraded = !matches!(h.circuit, CircuitState::Closed);
         h.circuit = CircuitState::Closed;
         h.consecutive_failures = 0;
-        h.last_heartbeat_ok = Some(now);
         if was_degraded {
             h.recovered_at = Some(now);
         }
@@ -536,13 +529,24 @@ impl PeerEntry {
         }
     }
 
-    fn update_state(&self, next: NodeState) {
-        *self.state.write() = next;
-        self.state_observed.store(true, Ordering::Release);
+    fn update_state(&self, next: NodeState) -> bool {
+        let mut state = self.state.write();
+        if next.node_id != self.config.node_id || next.role != self.config.role || next.effective_cap == 0 {
+            state.1 = None;
+            return false;
+        }
+        // A late proxy response must not replace a newer heartbeat.
+        if state.1.is_some() && next.timestamp_ms < state.0.timestamp_ms {
+            return false;
+        }
+        *state = (next, Some(Instant::now()));
+        true
     }
 
-    fn is_state_observed(&self) -> bool {
-        self.state_observed.load(Ordering::Acquire)
+    fn current_state(&self, now: Instant, ttl: Duration) -> Option<NodeState> {
+        let state = self.state.read();
+        // Use elapsed time on this machine. Cluster clocks need not be synchronized.
+        (now.saturating_duration_since(state.1?) <= ttl).then(|| state.0.clone())
     }
 
     async fn drop_connection(&self) {
@@ -735,7 +739,9 @@ pub struct PeerBalancerStatus {
 }
 
 /// Selection outcome produced by [`ClusterBalancer::choose_target`].
+#[derive(Debug, PartialEq, Eq)]
 pub enum RouteDecision {
+    Unavailable,
     Local,
     Peer(String),
 }
@@ -805,7 +811,7 @@ impl ClusterBalancer {
                 healthy: p.is_available(now),
                 routed_requests: p.routed_requests.load(Ordering::Relaxed),
                 failed_requests: p.failed_requests.load(Ordering::Relaxed),
-                state: p.state.read().clone(),
+                state: p.state.read().0.clone(),
             })
             .collect()
     }
@@ -820,31 +826,27 @@ impl ClusterBalancer {
 
     /// Run one passive heartbeat round across all peers, refreshing `NodeState` and circuit state.
     pub async fn poll_heartbeats_once(&self) {
-        let now = Instant::now();
-        for peer in &self.peers {
+        futures::future::join_all(self.peers.iter().map(|peer| async move {
             let url = format!(
                 "{}{}",
                 peer.config.internal_url.trim_end_matches('/'),
                 CLUSTER_STATE_PATH
             );
-            match self.heartbeat_client.get(&url).send().await {
-                Ok(resp) if resp.status().is_success() => {
-                    if let Ok(bytes) = resp.bytes().await
-                        && let Ok(state) = serde_json::from_slice::<NodeState>(&bytes)
-                    {
-                        peer.update_state(state);
-                        peer.record_success(now);
-                    }
-                }
-                _ => {
-                    peer.record_failure(
-                        now,
-                        self.config.cb_failure_threshold,
-                        self.config.cb_open_duration,
-                    );
-                }
+            if let Ok(resp) = self.heartbeat_client.get(&url).send().await
+                && resp.status().is_success()
+                && let Ok(bytes) = resp.bytes().await
+                && let Ok(state) = serde_json::from_slice::<NodeState>(&bytes)
+                && peer.update_state(state)
+            {
+                peer.record_success(Instant::now());
+            } else {
+                peer.record_failure(
+                    Instant::now(),
+                    self.config.cb_failure_threshold,
+                    self.config.cb_open_duration,
+                );
             }
-        }
+        })).await;
     }
 
     /// Spawn the background passive heartbeat loop (every `250-500ms` by default) until `shutdown`.
@@ -871,112 +873,81 @@ impl ClusterBalancer {
         })
     }
 
-    /// Select the optimal target node (`Local` or `Peer(node_id)`) for a dynamic request.
+    /// Select a compatible target, or fail closed when no valid writer or reader is available.
     pub fn choose_target(
         &self,
         intent: RequestIntent,
+        policy: ContextPolicy,
         tenant_key: &str,
         project_id: Option<&str>,
         local_state: &NodeState,
         excluded_peers: &[String],
     ) -> RouteDecision {
         let now = Instant::now();
-        if self.peers.is_empty() {
-            return RouteDecision::Local;
-        }
-
-        // Collect all healthy candidates: `(is_local, node_id, role, state, predicted_inflight, slow_start, observed)`
-        let mut candidates: Vec<(bool, String, NodeRole, NodeState, u32, f64, bool)> = Vec::new();
+        let ttl = self.config.heartbeat_interval.saturating_mul(3)
+            .saturating_add(self.config.heartbeat_timeout);
+        // Never promote a worker to a writer when the primary is unhealthy. The
+        // same filters apply on retries, including when only one peer remains.
+        let mut candidates = Vec::with_capacity(self.peers.len() + 1);
         if self.config.local_role != NodeRole::Edge {
-            candidates.push((
-                true,
-                local_state.node_id.clone(),
-                local_state.role,
-                local_state.clone(),
-                local_state.inflight,
-                1.0,
-                true,
-            ));
+            candidates.push((true, local_state.clone(), local_state.inflight, 1.0));
         }
-
         for peer in &self.peers {
-            if excluded_peers.iter().any(|ex| ex == &peer.config.node_id) {
+            if peer.config.role == NodeRole::Edge
+                || excluded_peers.contains(&peer.config.node_id)
+                || !peer.is_available(now)
+            {
                 continue;
             }
-            if !peer.is_available(now) {
+            let Some(st) = peer.current_state(now, ttl) else {
+                continue;
+            };
+            if st.routing_revision != local_state.routing_revision {
                 continue;
             }
-            let st = peer.state.read().clone();
             let pred = peer.predicted_inflight.load(Ordering::Acquire);
             let ss = peer.slow_start_weight(now, self.config.slow_start_duration);
-            candidates.push((
-                false,
-                peer.config.node_id.clone(),
-                peer.config.role,
-                st,
-                pred,
-                ss,
-                peer.is_state_observed(),
-            ));
+            candidates.push((false, st, pred, ss));
         }
 
+        // Compare positions, not just the presence of nonzero journal entries.
+        // An independent edge can also see primary positions via its heartbeat.
+        let primary = candidates.iter().find(|(_, st, _, _)| st.role == NodeRole::Primary);
+        if primary.is_none() && self.peers.iter().any(|p| p.config.role == NodeRole::Primary) {
+            // An edge configured to follow a primary cannot validate a read
+            // against an expired or excluded writer's replication positions.
+            return RouteDecision::Unavailable;
+        }
+        let app_ns = project_id.map(|pid| format!("app_{pid}"));
+        let required = |name: &str| {
+            primary.and_then(|(_, st, _, _)| st.db_lsns.get(name).copied()).unwrap_or(0)
+        };
+        let registry_lsn = required("registry");
+        let app_lsn = app_ns.as_deref().map(required).unwrap_or(0);
+        candidates.retain(|(_, st, _, _)| {
+            st.role == NodeRole::Primary || (
+                intent == RequestIntent::Read
+                && st.replication_synced
+                && st.wal_lag_ms <= self.config.max_wal_lag_ms
+                && st.db_lsns.get("registry").copied().unwrap_or(0) >= registry_lsn
+                && app_ns.as_ref().is_none_or(|ns| st.db_lsns.get(ns).copied().unwrap_or(0) >= app_lsn)
+            )
+        });
         if candidates.is_empty() {
-            return RouteDecision::Local;
-        }
-
-        // 1. Write-to-primary affinity: SQL writes / mutating actions always prefer Primary
-        if intent == RequestIntent::Write {
-            let mut primary_candidates: Vec<_> = candidates
-                .iter()
-                .filter(|(_, _, role, _, _, _, _)| *role == NodeRole::Primary)
-                .collect();
-            if !primary_candidates.is_empty() {
-                primary_candidates.sort_by(|a, b| {
-                    let sa = self.score_candidate(&a.3, a.4, a.5);
-                    let sb = self.score_candidate(&b.3, b.4, b.5);
-                    sb.total_cmp(&sa)
-                });
-                let winner = primary_candidates[0];
-                return if winner.0 {
-                    RouteDecision::Local
-                } else {
-                    RouteDecision::Peer(winner.1.clone())
-                };
-            }
-        }
-
-        // 1b. Fail-safe replica freshness guard: when a Primary candidate exists, NEVER route reads
-        //     to a Worker/Replica whose replication state is unknown, unsynced, lagging above
-        //     `max_wal_lag_ms`, or missing the required DB journal position!
-        let has_primary = candidates
-            .iter()
-            .any(|(_, _, role, _, _, _, _)| *role == NodeRole::Primary);
-        if has_primary {
-            let eligible: Vec<_> = candidates
-                .iter()
-                .filter(|(is_local, _, role, st, _, _, observed)| {
-                    *is_local
-                        || *role == NodeRole::Primary
-                        || self.is_replica_fresh_for_read(*observed, st, local_state, project_id)
-                })
-                .cloned()
-                .collect();
-            if !eligible.is_empty() {
-                candidates = eligible;
-            }
+            return RouteDecision::Unavailable;
         }
 
         // Compute best baseline p95 across healthy candidates
         let best_p95 = candidates
             .iter()
-            .map(|(_, _, _, st, _, _, _)| st.ewma_p95_ms.max(0.5))
+            .map(|(_, st, _, _)| st.ewma_p95_ms.max(0.5))
             .fold(f64::INFINITY, f64::min)
             .max(1.0);
 
         // 2. Warm-isolate sticky affinity for Reads/SSR (if load < 75%, healthy WAL lag, and not write-stalled)
         let mut best_warm: Option<(bool, String, f64)> = None;
-        for (is_local, node_id, _, st, pred, ss, _) in &candidates {
-            if !st.has_warm_tenant(tenant_key, project_id) {
+        for (is_local, st, pred, ss) in &candidates {
+            if policy == ContextPolicy::Isolated || !st.has_warm_tenant(tenant_key, project_id) {
                 continue;
             }
             let eff_inflight = st.inflight.max(*pred) as f64;
@@ -996,7 +967,7 @@ impl ClusterBalancer {
                     Some((_, _, best_sc)) => sc > *best_sc,
                 };
                 if replace {
-                    best_warm = Some((*is_local, node_id.clone(), sc));
+                    best_warm = Some((*is_local, st.node_id.clone(), sc));
                 }
             }
         }
@@ -1010,60 +981,20 @@ impl ClusterBalancer {
 
         // 3. Adaptive Weighted Least-Loaded across all healthy candidates
         let mut best: Option<(bool, String, f64)> = None;
-        for (is_local, node_id, _, st, pred, ss, _) in &candidates {
+        for (is_local, st, pred, ss) in &candidates {
             let sc = self.score_candidate(st, *pred, *ss);
             let replace = match &best {
                 None => true,
                 Some((_, _, best_sc)) => sc > *best_sc,
             };
             if replace {
-                best = Some((*is_local, node_id.clone(), sc));
+                best = Some((*is_local, st.node_id.clone(), sc));
             }
         }
         match best {
             Some((true, _, _)) | None => RouteDecision::Local,
             Some((false, node_id, _)) => RouteDecision::Peer(node_id),
         }
-    }
-
-    fn is_replica_fresh_for_read(
-        &self,
-        observed: bool,
-        peer_state: &NodeState,
-        local_state: &NodeState,
-        project_id: Option<&str>,
-    ) -> bool {
-        if !observed || !peer_state.replication_synced || peer_state.wal_lag_ms > self.config.max_wal_lag_ms {
-            return false;
-        }
-        if local_state.role == NodeRole::Primary && !local_state.db_lsns.is_empty() {
-            // Check `registry` journal position first
-            if let Some(&primary_reg_lsn) = local_state.db_lsns.get("registry")
-                && primary_reg_lsn > 0
-            {
-                let Some(&replica_reg_lsn) = peer_state.db_lsns.get("registry") else {
-                    return false;
-                };
-                if replica_reg_lsn == 0 {
-                    return false;
-                }
-            }
-            // If this read targets a specific project, verify the replica has synced its app DB!
-            if let Some(pid) = project_id {
-                let app_ns = format!("app_{pid}");
-                if let Some(&primary_app_lsn) = local_state.db_lsns.get(&app_ns)
-                    && primary_app_lsn > 0
-                {
-                    let Some(&replica_app_lsn) = peer_state.db_lsns.get(&app_ns) else {
-                        return false;
-                    };
-                    if replica_app_lsn == 0 {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
     }
 
     fn score_candidate(&self, state: &NodeState, predicted_inflight: u32, slow_start: f64) -> f64 {
@@ -1097,6 +1028,7 @@ impl ClusterBalancer {
     pub async fn try_route_to_peer(
         &self,
         intent: RequestIntent,
+        policy: ContextPolicy,
         tenant_key: &str,
         project_id: Option<&str>,
         local_state: &NodeState,
@@ -1114,8 +1046,9 @@ impl ClusterBalancer {
 
         for attempt in 0..max_attempts {
             let decision =
-                self.choose_target(intent, tenant_key, project_id, local_state, &excluded);
+                self.choose_target(intent, policy, tenant_key, project_id, local_state, &excluded);
             let peer_id = match decision {
+                RouteDecision::Unavailable => return Some(bad_gateway_response()),
                 RouteDecision::Local => {
                     self.record_local_dispatch();
                     return None;
@@ -1124,8 +1057,7 @@ impl ClusterBalancer {
             };
 
             let Some(peer) = self.peers.iter().find(|p| p.config.node_id == peer_id) else {
-                self.record_local_dispatch();
-                return None;
+                return Some(bad_gateway_response());
             };
 
             // Reserve predicted inflight immediately to prevent herding across concurrent arrivals
@@ -1143,13 +1075,15 @@ impl ClusterBalancer {
                 client_ip,
                 trace_id,
                 &self.config.local_node_id,
+                local_state.routing_revision.as_deref()
+                    .map(|r| route_revision(r, tenant_key, project_id))
+                    .as_deref(),
                 body.clone(),
             ) {
                 Ok(r) => r,
                 Err(_) => {
                     drop(guard);
-                    self.record_local_dispatch();
-                    return None;
+                    return Some(bad_gateway_response());
                 }
             };
 
@@ -1175,6 +1109,17 @@ impl ClusterBalancer {
                         && let Some(parsed_state) = NodeState::decode_header(&raw_state)
                     {
                         peer.update_state(parsed_state);
+                    }
+                    // Only a pre-dispatch refusal is eligible. A real application
+                    // 503 is passed through. This path never retries a mutation.
+                    if parts.headers.remove(HEADER_ROUTE_DECLINED).is_some()
+                        && parts.status == StatusCode::SERVICE_UNAVAILABLE
+                        && intent == RequestIntent::Read
+                        && matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+                    {
+                        self.failover_count.fetch_add(1, Ordering::Relaxed);
+                        excluded.push(peer_id);
+                        continue;
                     }
                     // Strip hop-by-hop headers before returning to external client
                     parts.headers.remove(http::header::CONNECTION);
@@ -1220,9 +1165,8 @@ impl ClusterBalancer {
             }
         }
 
-        // All peers failed -> fail over locally so client observes 0 errors!
-        self.record_local_dispatch();
-        None
+        // Local execution is permitted only by the selection above.
+        Some(bad_gateway_response())
     }
 }
 
@@ -1235,6 +1179,7 @@ fn build_proxy_request(
     client_ip: &str,
     trace_id: &str,
     from_node_id: &str,
+    revision: Option<&str>,
     body: Bytes,
 ) -> Result<Request<Full<Bytes>>, http::Error> {
     let uri = format!("http://{host}{path_and_query}");
@@ -1253,6 +1198,9 @@ fn build_proxy_request(
                 || name.as_str().eq_ignore_ascii_case("keep-alive")
                 || name.as_str().eq_ignore_ascii_case("proxy-connection")
                 || name.as_str().eq_ignore_ascii_case(HEADER_PROXY_HOP)
+                || name.as_str().eq_ignore_ascii_case(HEADER_ROUTE_DECLINED)
+                || name.as_str().eq_ignore_ascii_case(HEADER_ROUTE_REVISION)
+                || name.as_str().eq_ignore_ascii_case(HEADER_NODE_STATE)
             {
                 continue;
             }
@@ -1263,6 +1211,9 @@ fn build_proxy_request(
         }
         if let Ok(v) = HeaderValue::from_str(trace_id) {
             headers.insert(HeaderName::from_static("x-mosetta-trace-id"), v);
+        }
+        if let Some(revision) = revision {
+            headers.insert(HEADER_ROUTE_REVISION, HeaderValue::from_str(revision)?);
         }
         if let Ok(v) = HeaderValue::from_str(from_node_id) {
             headers.insert(HeaderName::from_static(HEADER_PROXY_HOP), v);

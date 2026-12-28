@@ -8,6 +8,7 @@ describe('Primary project allocation and retained bootstrap claims', ()=>{
     const f = await creationFixture(); f.db.prepare('DELETE FROM grants WHERE user_id=?').run(f.person.id);
     const intent = await f.intent('fresh'); const allocated = await f.ledger().allocate(intent); expect(allocated.ok).toBe(true);
     expect(await f.registry.byId(intent.project.id)).toMatchObject({ status: 'active', ready: false });
+    expect(await f.registry.runtimeContexts.read(intent.project.id)).toEqual({ policy: 'isolated', revision: 1 });
     expect(f.db.prepare('SELECT id FROM project_scopes WHERE project_id=?').all(intent.project.id)).toEqual([{ id: 'common' }]);
     expect(f.db.prepare('SELECT user_id,role_id FROM grants WHERE project_id=?').get(intent.project.id)).toEqual({ user_id: f.person.id, role_id: 'owner' });
     expect(await f.catalogue.source(intent.project.id)).toMatchObject({ sourceKey: intent.sourceKey, sourceGeneration: 2 });

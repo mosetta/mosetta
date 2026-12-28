@@ -112,6 +112,8 @@ function serializeModules(code: IWorkerCode): Record<string, INativeDynamicModul
  * Uses a warm cache-hit fast path (`modules: null`) and materializes modules only on cache miss.
  */
 export class NativeWorkerLoader implements IWorkerLoader {
+  readonly supportsContextPolicy: boolean;
+
   private readonly loader: INativeLoaderBinding;
 
   private readonly knownStaticMeta = new Map<string, {
@@ -121,6 +123,7 @@ export class NativeWorkerLoader implements IWorkerLoader {
   }>();
 
   constructor(loader: INativeLoaderBinding) {
+    this.supportsContextPolicy = loader.supportsContextPolicy === true;
     this.loader = loader;
   }
 
@@ -129,6 +132,9 @@ export class NativeWorkerLoader implements IWorkerLoader {
       getEntrypoint: (_entrypoint?: string, options?: { readonly props: Record<string, unknown> }) => ({
         fetch: async (request: Request): Promise<Response> => {
           const grant = serializeProps(options?.props);
+          if (grant.contextPolicy === 'isolated' && !this.supportsContextPolicy) {
+            throw new RuntimeHostError('CAPABILITY_FORBIDDEN', 'Native host does not support isolated JS contexts');
+          }
           const cached = this.knownStaticMeta.get(name);
           const hasBody = request.method !== 'GET' && request.method !== 'HEAD' && request.body !== null;
           const backupReq = cached && hasBody ? request.clone() : null;

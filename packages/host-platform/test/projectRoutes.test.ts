@@ -60,3 +60,59 @@ describe('platformRoutes optional githubRoutes extension', () => {
     expect(res).toBeNull();
   });
 });
+
+describe('owner project runtime preference', () => {
+  const path = 'https://site.example.test/__mosetta__/runtime-context';
+  function fixture(permission = '*') {
+    const writes: [string, string][] = [];
+    const may = [{ projectId: 'p', permission, scopeId: '*' }];
+    const config = stubConfig({
+      projectId: 'p', people: new Map([['person', may]]),
+      identity: {
+        caller: () => Promise.resolve({ person: { id: 'person' }, current: { may }, proof: { via: [] } }),
+      } as unknown as IProjectConfig['identity'],
+      loader: { supportsContextPolicy: true, get: () => {
+        throw new Error('unexpected dispatch');
+      } },
+      runtimeContext: {
+        read: () => Promise.resolve({ policy: 'isolated', revision: 4 }),
+        set: (actor, policy) => {
+          writes.push([actor, policy]);
+          return Promise.resolve(true);
+        },
+      },
+    });
+    const put = (body: unknown, origin = 'https://site.example.test') => platformRoutes.serve(new Request(path, {
+      method: 'PUT', body: JSON.stringify(body), headers: { origin, 'content-type': 'application/json' },
+    }), config);
+    return { config, writes, put };
+  }
+
+  it('requires the current project ownership ceiling, matching origin and a supported host', async () => {
+    const { config, put, writes } = fixture();
+    const body = { contextPolicy: 'reusable' };
+    const read = await platformRoutes.serve(new Request(path), config);
+    expect(await read?.json()).toEqual({ contextPolicy: 'isolated', revision: 4 });
+    expect(read?.headers.get('cache-control')).toContain('no-store');
+    expect((await platformRoutes.serve(new Request(path), stubConfig()))?.status).toBe(401);
+    expect((await platformRoutes.serve(new Request(path), { ...config, loader: null }))?.status).toBe(501);
+    expect((await fixture('content.edit').put(body))?.status).toBe(403);
+    expect((await put(body, 'https://other.example.test'))?.status).toBe(403);
+    for (const invalid of [{ ...body, projectId: 'x' }, { contextPolicy: 'prepared' }, 'x'.repeat(2048), null]) {
+      expect((await put(invalid))?.status).toBe(400);
+    }
+    expect(writes).toEqual([]);
+    expect((await put(body))?.status).toBe(200);
+    expect(writes).toEqual([['person', 'reusable']]);
+  });
+
+  it('fails closed on authorization loss or storage failure', async () => {
+    const { config } = fixture();
+    const failed = { read: () => Promise.reject(new Error('database details')), set: () => Promise.resolve(false) };
+    const get = await platformRoutes.serve(new Request(path), { ...config, runtimeContext: failed });
+    expect(get?.status).toBe(503);
+    expect(await get?.text()).not.toContain('database details');
+    const req = new Request(path, { method: 'PUT', body: '{"contextPolicy":"isolated"}' });
+    expect((await platformRoutes.serve(req, { ...config, runtimeContext: failed }))?.status).toBe(403);
+  });
+});

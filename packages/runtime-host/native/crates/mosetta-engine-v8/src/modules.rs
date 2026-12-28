@@ -1,4 +1,5 @@
 use crate::code_cache::CodeCache;
+use crate::wasm_cache::WasmScope;
 use base64::Engine as _;
 use mosetta_host_api::{EngineError, ModuleEntry, ModuleFormat, ModuleGraph};
 use std::cell::RefCell;
@@ -148,24 +149,16 @@ fn compile_entry_module<'s>(
             create_default_synthetic_module(scope, registry, specifier, u8a.into())
         }
         ModuleFormat::Wasm => {
-            let store = v8::ArrayBuffer::new_backing_store_from_vec(entry.source.clone()).make_shared();
-            let ab = v8::ArrayBuffer::with_backing_store(scope, &store);
-            let u8a = v8::Uint8Array::new(scope, ab, 0, entry.source.len())
-                .ok_or_else(|| "Failed to create Wasm Uint8Array".to_string())?;
-            let global = scope.get_current_context().global(scope);
-            let wasm_key = v8::String::new(scope, "WebAssembly").unwrap();
-            let wasm_obj: v8::Local<v8::Object> = global
-                .get(scope, wasm_key.into())
-                .ok_or_else(|| "WebAssembly global missing".to_string())?
-                .cast();
-            let mod_key = v8::String::new(scope, "Module").unwrap();
-            let mod_ctor: v8::Local<v8::Function> = wasm_obj
-                .get(scope, mod_key.into())
-                .ok_or_else(|| "WebAssembly.Module missing".to_string())?
-                .cast();
-            let wasm_mod = mod_ctor
-                .new_instance(scope, &[u8a.into()])
-                .ok_or_else(|| format!("Failed to compile WebAssembly module '{specifier}'"))?;
+            let wasm_mod = {
+                v8::tc_scope!(let tc, scope);
+                let module = match tc.get_current_context().get_slot::<WasmScope>() {
+                    Some(cache) => cache.load(tc, &registry.graph, specifier, &entry.source),
+                    None => v8::WasmModuleObject::compile(tc, &entry.source),
+                };
+                module.ok_or_else(|| {
+                    format_tc_error(tc, &format!("Failed to compile WebAssembly module '{specifier}'"))
+                })?
+            };
             create_default_synthetic_module(scope, registry, specifier, wasm_mod.into())
         }
         ModuleFormat::Classic => {

@@ -52,6 +52,7 @@ export interface INativeInvokeBinding {
 }
 
 export interface INativeWorkerEnv {
+  readonly CACHE?: import('@mosetta/server-action/server').IPublicCache;
   readonly DATABASE: INativeDatabaseBinding;
   readonly STORE: INativeStoreBinding;
   readonly SECRETS: INativeSecretsBinding;

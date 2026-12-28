@@ -211,6 +211,7 @@ export async function visitorBounds(request: Request, config: IHostConfig): Prom
 /** Builds trusted per-request `IRenderEnv` with redirect allowlist and lazy private SSR identity. */
 export function renderEnvOf(config: IHostConfig): IRenderEnv {
   return {
+    runtimeContext: config.runtimeContext?.read,
     VARIANT_SECRET: config.sessionSecret ?? undefined,
     variantSubject: async () => (await config.identity?.caller())?.person.id,
     redirectPolicy: {
