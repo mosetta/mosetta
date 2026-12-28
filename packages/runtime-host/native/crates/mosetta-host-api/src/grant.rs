@@ -1,8 +1,11 @@
-use crate::EngineError;
+use crate::{
+    CacheOpUsage, CpuTurnKind, EngineError, ExecutorKind, FetchOpUsage, ResourceUsageSink,
+    SqlOpUsage, StorageOpUsage,
+};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -18,6 +21,12 @@ pub struct CallScope {
     pub system: bool,
     pub builder: bool,
     pub quota: Option<String>,
+    /// Trusted stable project ID of the root initiator (`None` for pure node/system work).
+    /// Propagated across all nested invocations (including `sys:*`) without changing permissions,
+    /// admission quota, or concurrency slots.
+    pub initiator_project_id: Option<Arc<str>>,
+    /// Optional host-only accounting sink bound to the initiator's bounded usage bucket.
+    pub usage_sink: Option<Arc<dyn ResourceUsageSink>>,
     pub depth: u8,
     /// A project lane is already held by an ancestor of this call.
     pub has_project_ancestor: bool,
@@ -38,6 +47,8 @@ impl Default for CallScope {
             system: false,
             builder: false,
             quota: None,
+            initiator_project_id: None,
+            usage_sink: None,
             depth: 0,
             has_project_ancestor: false,
             deadline: None,
@@ -94,6 +105,8 @@ pub struct InvocationGrant {
     stop: CancellationToken,
     active: AtomicBool,
     subrequests_used: AtomicU32,
+    turn_cpu_recorded: AtomicBool,
+    turn_cpu_us: AtomicU64,
     revoked_reason: RwLock<Option<String>>,
 }
 
@@ -121,6 +134,62 @@ impl InvocationGrant {
     pub fn is_nested(&self) -> bool {
         self.scope.depth != 0
     }
+    /// Trusted stable initiator project ID (`None` for pure node/system-initiated calls).
+    pub fn initiator_project_id(&self) -> Option<&str> {
+        self.scope.initiator_project_id.as_deref()
+    }
+    /// Executor pool class for this specific invocation (`System` vs `Project`).
+    pub fn executor_kind(&self) -> ExecutorKind {
+        if self.scope.system {
+            ExecutorKind::System
+        } else {
+            ExecutorKind::Project
+        }
+    }
+    /// Record an actually executed engine CPU turn (startup, dispatch, timer, I/O continuation).
+    /// Marks the grant as having per-turn CPU accounting so completion stats will not double-count.
+    pub fn record_cpu_turn(&self, kind: CpuTurnKind, cpu_us: u64) {
+        self.turn_cpu_recorded.store(true, Ordering::Release);
+        self.turn_cpu_us.fetch_add(cpu_us, Ordering::Relaxed);
+        if let Some(sink) = &self.scope.usage_sink {
+            sink.record_cpu_turn(self.executor_kind(), kind, cpu_us);
+        }
+    }
+    /// Returns `true` if the engine already reported CPU via per-turn hooks on this grant.
+    pub fn has_turn_cpu_accounting(&self) -> bool {
+        self.turn_cpu_recorded.load(Ordering::Acquire)
+    }
+    /// Cumulative CPU microseconds reported via per-turn hooks on this grant.
+    pub fn turn_cpu_us(&self) -> u64 {
+        self.turn_cpu_us.load(Ordering::Acquire)
+    }
+    pub fn record_sql_op(&self, usage: SqlOpUsage) {
+        if let Some(sink) = &self.scope.usage_sink {
+            sink.record_sql_op(self.executor_kind(), usage);
+        }
+    }
+    pub fn record_storage_op(&self, usage: StorageOpUsage) {
+        if let Some(sink) = &self.scope.usage_sink {
+            sink.record_storage_op(self.executor_kind(), usage);
+        }
+    }
+    pub fn record_fetch_op(&self, usage: FetchOpUsage) {
+        if let Some(sink) = &self.scope.usage_sink {
+            sink.record_fetch_op(self.executor_kind(), usage);
+        }
+    }
+    pub fn record_cache_op(&self, usage: CacheOpUsage) {
+        if let Some(sink) = &self.scope.usage_sink {
+            sink.record_cache_op(self.executor_kind(), usage);
+        }
+    }
+    pub fn record_buffer_bytes(&self, bytes: u64) {
+        if bytes > 0
+            && let Some(sink) = &self.scope.usage_sink
+        {
+            sink.record_buffer_bytes(bytes);
+        }
+    }
     pub fn cancel_token(&self) -> CancellationToken {
         self.stop.clone()
     }
@@ -135,6 +204,8 @@ impl InvocationGrant {
             scope,
             active: AtomicBool::new(true),
             subrequests_used: AtomicU32::new(0),
+            turn_cpu_recorded: AtomicBool::new(false),
+            turn_cpu_us: AtomicU64::new(0),
             revoked_reason: RwLock::new(None),
         })
     }
@@ -142,13 +213,20 @@ impl InvocationGrant {
     pub fn for_project(project_id: impl Into<String>, max_subrequests: u32) -> Arc<Self> {
         let project_id = project_id.into();
         let db_namespace = format!("app_{project_id}");
-        Self::new(GrantSpec {
-            invocation_id: format!("inv-{project_id}"),
-            project_id,
-            db_namespace,
-            max_subrequests,
-            ..GrantSpec::default()
-        })
+        let initiator: Arc<str> = Arc::from(project_id.as_str());
+        Self::scoped(
+            GrantSpec {
+                invocation_id: format!("inv-{project_id}"),
+                project_id,
+                db_namespace,
+                max_subrequests,
+                ..GrantSpec::default()
+            },
+            CallScope {
+                initiator_project_id: Some(initiator),
+                ..Default::default()
+            },
+        )
     }
 
     pub fn spec(&self) -> &GrantSpec {
@@ -226,5 +304,99 @@ impl InvocationGrant {
 
     pub fn subrequests_used(&self) -> u32 {
         self.subrequests_used.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CacheOpUsage, FetchOpUsage, SqlOpOutcome, SqlOpUsage, StorageOpUsage};
+    use parking_lot::Mutex;
+
+    #[derive(Debug, Default)]
+    struct SpySink {
+        turns: Mutex<Vec<(ExecutorKind, CpuTurnKind, u64)>>,
+        sql_ops: Mutex<u64>,
+        storage_ops: Mutex<u64>,
+        fetch_ops: Mutex<u64>,
+        cache_ops: Mutex<u64>,
+        buffer_bytes: Mutex<u64>,
+    }
+
+    impl ResourceUsageSink for SpySink {
+        fn record_cpu_turn(&self, executor: ExecutorKind, kind: CpuTurnKind, cpu_us: u64) {
+            self.turns.lock().push((executor, kind, cpu_us));
+        }
+        fn record_sql_op(&self, _executor: ExecutorKind, _usage: SqlOpUsage) {
+            *self.sql_ops.lock() += 1;
+        }
+        fn record_storage_op(&self, _executor: ExecutorKind, _usage: StorageOpUsage) {
+            *self.storage_ops.lock() += 1;
+        }
+        fn record_fetch_op(&self, _executor: ExecutorKind, _usage: FetchOpUsage) {
+            *self.fetch_ops.lock() += 1;
+        }
+        fn record_cache_op(&self, _executor: ExecutorKind, _usage: CacheOpUsage) {
+            *self.cache_ops.lock() += 1;
+        }
+        fn record_buffer_bytes(&self, bytes: u64) {
+            *self.buffer_bytes.lock() += bytes;
+        }
+    }
+
+    #[test]
+    fn grant_preserves_trusted_initiator_and_forwards_usage_to_sink() {
+        let sink = Arc::new(SpySink::default());
+        let sys_for_project = InvocationGrant::scoped(
+            GrantSpec {
+                project_id: "sys:auth".into(),
+                ..Default::default()
+            },
+            CallScope {
+                system: true,
+                initiator_project_id: Some(Arc::from("proj-origin")),
+                usage_sink: Some(sink.clone()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(sys_for_project.initiator_project_id(), Some("proj-origin"));
+        assert_eq!(sys_for_project.executor_kind(), ExecutorKind::System);
+        assert!(!sys_for_project.has_turn_cpu_accounting());
+
+        sys_for_project.record_cpu_turn(CpuTurnKind::Startup, 40);
+        sys_for_project.record_cpu_turn(CpuTurnKind::Turn, 60);
+        assert!(sys_for_project.has_turn_cpu_accounting());
+        assert_eq!(sys_for_project.turn_cpu_us(), 100);
+
+        sys_for_project.record_sql_op(SqlOpUsage {
+            statements: 1,
+            outcome: SqlOpOutcome::Ok,
+            ..Default::default()
+        });
+        sys_for_project.record_storage_op(StorageOpUsage::default());
+        sys_for_project.record_fetch_op(FetchOpUsage::default());
+        sys_for_project.record_cache_op(CacheOpUsage::default());
+        sys_for_project.record_buffer_bytes(512);
+
+        assert_eq!(
+            *sink.turns.lock(),
+            vec![
+                (ExecutorKind::System, CpuTurnKind::Startup, 40),
+                (ExecutorKind::System, CpuTurnKind::Turn, 60),
+            ]
+        );
+        assert_eq!(*sink.sql_ops.lock(), 1);
+        assert_eq!(*sink.storage_ops.lock(), 1);
+        assert_eq!(*sink.fetch_ops.lock(), 1);
+        assert_eq!(*sink.cache_ops.lock(), 1);
+        assert_eq!(*sink.buffer_bytes.lock(), 512);
+
+        let pure_sys = InvocationGrant::new_system(GrantSpec::default());
+        assert_eq!(pure_sys.initiator_project_id(), None);
+        assert_eq!(pure_sys.executor_kind(), ExecutorKind::System);
+
+        let prj = InvocationGrant::for_project("proj-direct", 5);
+        assert_eq!(prj.initiator_project_id(), Some("proj-direct"));
+        assert_eq!(prj.executor_kind(), ExecutorKind::Project);
     }
 }

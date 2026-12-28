@@ -4,6 +4,7 @@
 //! Strictly **zero** dependencies on `v8`; interacts with any JS runtime exclusively via
 //! [`mosetta_host_api::JsEngine`] and [`mosetta_host_api::HostOps`].
 
+pub mod accounting;
 pub mod admission;
 pub mod error;
 pub mod grant;
@@ -11,6 +12,11 @@ pub mod key;
 pub mod lru;
 pub mod metrics;
 
+pub use accounting::{
+    CpuUsageSnapshot, FailureBreakdown, FailureKind, IoAndBufferSnapshot, LatencySummary,
+    ProjectAccounting, ProjectAccountingConfig, ProjectAccountingSnapshot, ProjectUsageEntry,
+    ResourceUsageSnapshot, SqlUsageSnapshot,
+};
 pub use admission::{AdmissionPermit, FairAdmission, FairAdmissionConfig};
 pub use error::OrchestratorError;
 pub use grant::{ActiveInvocationGuard, GrantIssuer};
@@ -19,15 +25,17 @@ pub use lru::{LruConfig, ModuleLease, ModuleLruTracker};
 pub use metrics::{OrchestratorMetrics, OrchestratorMetricsSnapshot};
 pub use mosetta_host_api::{AgingConfig, Priority};
 
+use accounting::{InvocationAccountingGuard, UsageHandle};
 use mosetta_host_api::{
-    BodyStream, CallScope, EngineError, EngineStats, ExecutionLimits, GrantSpec, HostOps,
-    HttpRequest, HttpResponseHead, InvocationGrant, InvocationRequest, InvocationResponse,
+    BodyStream, CallScope, EngineError, EngineStats, ExecutionLimits, ExecutorKind, GrantSpec,
+    HostOps, HttpRequest, HttpResponseHead, InvocationGrant, InvocationRequest, InvocationResponse,
     InvocationStats, JsEngine, ModuleGraph, ResponseBody,
 };
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 /// Configuration for [`Orchestrator`].
 #[derive(Debug, Clone)]
@@ -55,6 +63,7 @@ pub struct OrchestratedInvocation {
     /// handled by `sys:platform` fallback is charged against its `PoolClass::Project` quota rather
     /// than consuming a `PoolClass::System` slot needed by nested `sys:auth` / `sys:api` calls).
     pub admission_tenant: Option<TenantKey>,
+    initiator_project_id: Option<String>,
     parent: Option<CallScope>,
     pub delegations: mosetta_host_api::Delegations,
     pub module: Arc<ModuleGraph>,
@@ -86,6 +95,7 @@ impl OrchestratedInvocation {
         Self {
             tenant,
             admission_tenant: None,
+            initiator_project_id: None,
             parent: None,
             delegations: Arc::default(),
             module,
@@ -108,6 +118,14 @@ impl OrchestratedInvocation {
 
     pub fn with_admission_tenant(mut self, admission_tenant: TenantKey) -> Self {
         self.admission_tenant = Some(admission_tenant);
+        self
+    }
+
+    /// Explicitly set the trusted stable project ID of the root initiator for resource accounting.
+    /// Ignored on nested calls where the parent already carries an initiator project ID, and never
+    /// alters permissions, admission quota, or concurrency slots.
+    pub fn with_initiator_project_id(mut self, project_id: impl Into<String>) -> Self {
+        self.initiator_project_id = Some(project_id.into());
         self
     }
 
@@ -221,7 +239,9 @@ pub struct Orchestrator {
     lru: Arc<ModuleLruTracker>,
     grants: GrantIssuer,
     metrics: Arc<OrchestratorMetrics>,
+    accounting: Arc<ProjectAccounting>,
     shutdown_token: CancellationToken,
+    completions: TaskTracker,
 }
 
 impl Orchestrator {
@@ -230,10 +250,25 @@ impl Orchestrator {
         host_ops: Arc<dyn HostOps>,
         config: OrchestratorConfig,
     ) -> Arc<Self> {
+        Self::with_accounting(
+            engine,
+            host_ops,
+            config,
+            ProjectAccountingConfig::default(),
+        )
+    }
+
+    pub fn with_accounting(
+        engine: Arc<dyn JsEngine>,
+        host_ops: Arc<dyn HostOps>,
+        config: OrchestratorConfig,
+        accounting_config: ProjectAccountingConfig,
+    ) -> Arc<Self> {
         let metrics = Arc::new(OrchestratorMetrics::default());
         let admission = FairAdmission::new(config.admission, metrics.clone());
         let lru = ModuleLruTracker::new(config.lru, metrics.clone());
         let grants = GrantIssuer::new(metrics.clone());
+        let accounting = Arc::new(ProjectAccounting::new(accounting_config));
         let shutdown_token = CancellationToken::new();
 
         let orch = Arc::new(Self {
@@ -243,7 +278,9 @@ impl Orchestrator {
             lru,
             grants,
             metrics,
+            accounting,
             shutdown_token: shutdown_token.clone(),
+            completions: TaskTracker::new(),
         });
 
         if let Some(interval) = config.lru_sweep_interval
@@ -289,6 +326,17 @@ impl Orchestrator {
         self.metrics.snapshot(self.lru.warm_count())
     }
 
+    /// Operator snapshot of bounded-cardinality per-project and node-level resource consumption.
+    pub fn project_accounting_snapshot(&self) -> ProjectAccountingSnapshot {
+        self.accounting.snapshot()
+    }
+
+    /// Operator snapshot capped to at most `limit` top tracked projects, folding any additional
+    /// tracked projects into the snapshot's `overflow` bucket so totals remain conserved.
+    pub fn project_accounting_snapshot_top(&self, limit: usize) -> ProjectAccountingSnapshot {
+        self.accounting.snapshot_top(Some(limit))
+    }
+
     pub fn warm_tenant_keys(&self, limit: usize) -> Vec<String> {
         self.lru.warm_tenant_keys(limit)
     }
@@ -326,10 +374,45 @@ impl Orchestrator {
         let quota_tenant = inv.admission_tenant.as_ref().unwrap_or(&inv.tenant);
         let quota =
             (quota_tenant.pool == PoolClass::Project).then(|| quota_tenant.project_id.clone());
+        let own_initiator: Option<Arc<str>> = inv
+            .initiator_project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(Arc::from)
+            .or_else(|| {
+                (quota_tenant.pool == PoolClass::Project)
+                    .then(|| Arc::from(quota_tenant.project_id.as_str()))
+            });
+        let is_root = inv.parent.is_none();
+        let initiator_project_id: Option<Arc<str>> = inv
+            .parent
+            .as_ref()
+            .and_then(|p| p.initiator_project_id.clone())
+            .or(own_initiator);
+        let usage_handle = self.accounting.acquire(initiator_project_id.as_deref());
+        usage_handle.counters().record_invocation_started(is_root);
+        let executor_kind = match inv.tenant.pool {
+            PoolClass::System => ExecutorKind::System,
+            PoolClass::Project => ExecutorKind::Project,
+        };
         let now = std::time::Instant::now();
-        let own_deadline = now
-            .checked_add(Duration::from_millis(inv.limits.wall_timeout_ms))
-            .ok_or_else(|| EngineError::Internal("invalid invocation timeout".into()))?;
+        let record_pre_engine_failure = |handle: &UsageHandle, kind: FailureKind| {
+            handle.counters().record_failure(kind);
+            if is_root {
+                handle
+                    .counters()
+                    .record_root_latency_us(now.elapsed().as_micros() as u64);
+            }
+        };
+        let own_deadline = match now.checked_add(Duration::from_millis(inv.limits.wall_timeout_ms))
+        {
+            Some(d) => d,
+            None => {
+                record_pre_engine_failure(&usage_handle, FailureKind::Internal);
+                return Err(EngineError::Internal("invalid invocation timeout".into()).into());
+            }
+        };
         let deadline = inv
             .parent
             .as_ref()
@@ -339,6 +422,7 @@ impl Orchestrator {
             limit_ms: inv.limits.wall_timeout_ms,
         };
         if now >= deadline {
+            record_pre_engine_failure(&usage_handle, FailureKind::WallTimeout);
             return Err(timeout().into());
         }
         let mut scope = CallScope {
@@ -372,6 +456,8 @@ impl Orchestrator {
             cancel: inv.cancel.clone(),
             deadline: Some(deadline),
             quota,
+            initiator_project_id,
+            usage_sink: Some(usage_handle.clone()),
             max_response_bytes: inv.limits.max_response_bytes,
             buffer_budget: Arc::new(std::sync::atomic::AtomicUsize::new(
                 inv.limits.max_response_bytes,
@@ -382,6 +468,7 @@ impl Orchestrator {
         let mut shares_slot = false;
         if let Some(parent) = inv.parent {
             if parent.depth >= 8 {
+                record_pre_engine_failure(&usage_handle, FailureKind::HostOpError);
                 return Err(EngineError::HostOpError("invocation depth exceeded".into()).into());
             }
             scope.depth = parent.depth + 1;
@@ -392,31 +479,124 @@ impl Orchestrator {
             shares_slot = scope.quota == parent.quota
                 && parent.foreground.load(std::sync::atomic::Ordering::Acquire);
             // Never wait behind a sibling while holding its parent's slot.
-            nested =
-                Some(scope.children.clone().try_acquire_owned().map_err(|_| {
-                    EngineError::HostOpError("nested invocation limit reached".into())
-                })?);
+            nested = Some(match scope.children.clone().try_acquire_owned() {
+                Ok(p) => p,
+                Err(_) => {
+                    record_pre_engine_failure(&usage_handle, FailureKind::HostOpError);
+                    return Err(
+                        EngineError::HostOpError("nested invocation limit reached".into()).into(),
+                    );
+                }
+            });
         }
         let permit = if shares_slot {
             None
         } else {
-            tokio::select! {
-                biased;
-                _ = inv.cancel.cancelled() => return Err(EngineError::Cancelled.into()),
-                result = self.admission.acquire_with_priority(quota_tenant, inv.priority) => Some(result?),
-                _ = tokio::time::sleep_until(deadline.into()) => return Err(timeout().into()),
+            struct AdmissionAbortGuard {
+                handle: Arc<UsageHandle>,
+                started_at: std::time::Instant,
+                wait_start: std::time::Instant,
+                is_root: bool,
+                armed: bool,
             }
+            impl Drop for AdmissionAbortGuard {
+                fn drop(&mut self) {
+                    if self.armed {
+                        self.handle
+                            .counters()
+                            .record_queue_wait_us(self.wait_start.elapsed().as_micros() as u64);
+                        self.handle.counters().record_failure(FailureKind::Cancelled);
+                        if self.is_root {
+                            self.handle
+                                .counters()
+                                .record_root_latency_us(self.started_at.elapsed().as_micros() as u64);
+                        }
+                    }
+                }
+            }
+            let wait_start = std::time::Instant::now();
+            let mut wait_guard = AdmissionAbortGuard {
+                handle: usage_handle.clone(),
+                started_at: now,
+                wait_start,
+                is_root,
+                armed: true,
+            };
+            let queued_counter = &usage_handle.counters().queued_invocations;
+            let acquired = tokio::select! {
+                biased;
+                _ = inv.cancel.cancelled() => {
+                    wait_guard.armed = false;
+                    usage_handle
+                        .counters()
+                        .record_queue_wait_us(wait_start.elapsed().as_micros() as u64);
+                    record_pre_engine_failure(&usage_handle, FailureKind::Cancelled);
+                    return Err(EngineError::Cancelled.into());
+                }
+                result = self.admission.acquire_with_priority_tracked(
+                    quota_tenant,
+                    inv.priority,
+                    Some(queued_counter),
+                ) => {
+                    wait_guard.armed = false;
+                    match result {
+                        Ok((permit, waited_us)) => {
+                            usage_handle.counters().record_queue_wait_us(waited_us);
+                            permit
+                        }
+                        Err(err) => {
+                            let waited_us = match &err {
+                                OrchestratorError::QueueTimeout { waited_ms, .. }
+                                    if *waited_ms == 0 =>
+                                {
+                                    0
+                                }
+                                OrchestratorError::ShuttingDown => 0,
+                                _ => wait_start.elapsed().as_micros() as u64,
+                            };
+                            usage_handle.counters().record_queue_wait_us(waited_us);
+                            record_pre_engine_failure(
+                                &usage_handle,
+                                FailureKind::from_orchestrator_error(&err),
+                            );
+                            return Err(err);
+                        }
+                    }
+                }
+                _ = tokio::time::sleep_until(deadline.into()) => {
+                    wait_guard.armed = false;
+                    usage_handle
+                        .counters()
+                        .record_queue_wait_us(wait_start.elapsed().as_micros() as u64);
+                    record_pre_engine_failure(&usage_handle, FailureKind::WallTimeout);
+                    return Err(timeout().into());
+                }
+            };
+            Some(acquired)
         };
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
+            record_pre_engine_failure(&usage_handle, FailureKind::WallTimeout);
             return Err(timeout().into());
         }
         inv.limits.wall_timeout_ms = remaining.as_millis().max(1) as u64;
         if inv.cancel.is_cancelled() {
+            record_pre_engine_failure(&usage_handle, FailureKind::Cancelled);
             return Err(EngineError::Cancelled.into());
         }
         // Dropping the service future before headers must terminate outstanding engine work.
         let abort = inv.cancel.clone().drop_guard();
+
+        let req_body_bytes = inv.request.body.len() as u64;
+        if is_root {
+            usage_handle
+                .counters()
+                .record_ingress_request_bytes(req_body_bytes);
+        } else {
+            usage_handle
+                .counters()
+                .record_internal_buffer_bytes(req_body_bytes);
+        }
 
         // 2. Synchronous warm-module lease + LRU tracking (approximate graph size in bytes)
         let approx_bytes: usize = inv
@@ -431,9 +611,16 @@ impl Orchestrator {
             .reserve(&inv.tenant, &inv.module.id, approx_bytes, self.engine.as_ref());
 
         // 3. Issue deterministic per-invocation grant bound to RAII lifecycle guard
-        let (grant, guard) = self
-            .grants
-            .issue(inv.grant_spec, permit, nested, scope, lease);
+        let accounting_guard =
+            InvocationAccountingGuard::new(usage_handle, executor_kind, is_root, now);
+        let (grant, guard) = self.grants.issue_with_accounting(
+            inv.grant_spec,
+            permit,
+            nested,
+            scope,
+            lease,
+            Some(accounting_guard),
+        );
 
         let engine_req = InvocationRequest::new(inv.module, inv.request)
             .with_grant(grant.clone())
@@ -448,6 +635,7 @@ impl Orchestrator {
             match self.engine.invoke(engine_req, self.host_ops.clone()).await {
                 Ok(r) => r,
                 Err(e) => {
+                    guard.record_failure(FailureKind::from_engine_error(&e));
                     guard.revoke_now(format!("engine invoke error: {e}"));
                     return Err(OrchestratorError::Engine(e));
                 }
@@ -469,13 +657,14 @@ impl Orchestrator {
                 let cancel_watch = client_cancel.clone();
                 let guard_stream = guard.clone();
 
-                tokio::spawn(async move {
+                self.track_completion(guard, async move {
                     loop {
                         tokio::select! {
                             biased;
                             _ = cancel_watch.cancelled() => {
                                 // Client disconnected or dropped stream: revoke grant immediately
                                 // and propagate cancellation to the producer isolate.
+                                guard_stream.record_failure(FailureKind::Cancelled);
                                 guard_stream.grant().scope().cancel.cancel();
                                 guard_stream.revoke_now("client cancelled stream");
                                 inner_stream.cancel();
@@ -484,14 +673,19 @@ impl Orchestrator {
                             maybe_chunk = inner_stream.next_chunk() => {
                                 match maybe_chunk {
                                     Some(Ok(chunk)) => {
+                                        let chunk_len = chunk.len() as u64;
                                         if chunk_tx.send(Ok(chunk)).await.is_err() {
+                                            guard_stream.record_failure(FailureKind::Cancelled);
                                             guard_stream.grant().scope().cancel.cancel();
                                             guard_stream.revoke_now("stream receiver dropped");
                                             inner_stream.cancel();
                                             break;
                                         }
+                                        guard_stream.record_response_bytes(chunk_len);
                                     }
                                     Some(Err(e)) => {
+                                        guard_stream
+                                            .record_failure(FailureKind::from_engine_error(&e));
                                         let _ = chunk_tx.send(Err(e)).await;
                                         guard_stream.revoke_now("stream error");
                                         break;
@@ -509,6 +703,7 @@ impl Orchestrator {
                         Ok(r) => r,
                         Err(_) => Ok(InvocationStats::default()),
                     };
+                    guard_stream.record_completion(&res);
                     guard_stream.revoke_now("stream completed");
                     let _ = comp_tx.send(res);
                 });
@@ -516,15 +711,19 @@ impl Orchestrator {
                 ResponseBody::Stream(BodyStream::new(chunk_rx, client_cancel))
             }
             other => {
+                if let ResponseBody::Bytes(ref b) = other {
+                    guard.record_response_bytes(b.len() as u64);
+                }
                 // Full response body is already materialized: release the foreground admission
                 // permit immediately while keeping the grant & module lease alive until `waitUntil` finishes.
                 guard.release_admission_permit();
                 let guard_comp = guard.clone();
-                tokio::spawn(async move {
+                self.track_completion(guard, async move {
                     let res = match raw_completion.await {
                         Ok(r) => r,
                         Err(_) => Ok(InvocationStats::default()),
                     };
+                    guard_comp.record_completion(&res);
                     guard_comp.revoke_now("completed");
                     let _ = comp_tx.send(res);
                 });
@@ -540,9 +739,37 @@ impl Orchestrator {
         })
     }
 
+    // Completion futures can outlive their sockets. On forced shutdown drop
+    // even a blocked stream send or an unresolved waitUntil, and revoke its grant.
+    fn track_completion(
+        &self,
+        guard: Arc<ActiveInvocationGuard>,
+        completion: impl Future<Output = ()> + Send + 'static,
+    ) {
+        let shutdown = self.shutdown_token.clone();
+        self.completions.spawn(async move {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => {
+                    guard.grant().scope().cancel.cancel();
+                    guard.revoke_now("runtime shutdown");
+                }
+                _ = completion => {}
+            }
+        });
+    }
+
+    /// Wait for response and waitUntil tasks after all ingress services have
+    /// stopped accepting calls. Nested work may still finish during this wait.
+    pub async fn wait_for_completions(&self) {
+        self.completions.close();
+        self.completions.wait().await;
+    }
+
     pub async fn shutdown(&self) {
         self.admission.mark_shutting_down();
         self.shutdown_token.cancel();
+        self.wait_for_completions().await;
         self.engine.shutdown().await;
     }
 }

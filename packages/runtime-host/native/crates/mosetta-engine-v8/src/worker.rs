@@ -14,9 +14,9 @@ use crate::platform::ensure_v8_initialized;
 use crate::wasm_cache::{WasmCache, WasmScope};
 use crate::{V8EngineConfig, V8EngineOptions};
 use mosetta_host_api::{
-    AgingConfig, AgingPriorityQueue, BodyStream, BoxFuture, ContextPolicy, EngineError, EngineStats,
-    ExecutionLimits, HostOps, HttpResponseHead, InvocationGrant, InvocationRequest,
-    InvocationResponse, InvocationStats, JsEngine, Priority, ResponseBody,
+    AgingConfig, AgingPriorityQueue, BodyStream, BoxFuture, ContextPolicy, CpuTurnKind,
+    EngineError, EngineStats, ExecutionLimits, HostOps, HttpResponseHead, InvocationGrant,
+    InvocationRequest, InvocationResponse, InvocationStats, JsEngine, Priority, ResponseBody,
 };
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
@@ -995,7 +995,11 @@ fn worker_thread_main(
                             scope.perform_microtask_checkpoint();
                         }
                         inv.realm.state.current_inv.set(None);
-                        inv.cpu_used_us = inv.cpu_used_us.saturating_add(wd.disarm());
+                        let used_us = wd.disarm();
+                        inv.cpu_used_us = inv.cpu_used_us.saturating_add(used_us);
+                        if used_us > 0 {
+                            inv.grant.record_cpu_turn(CpuTurnKind::Turn, used_us);
+                        }
                         check_after_slice(inv_id, &mut managed, &mut active, &in_flight,
                             &active_project, &metrics, &mut cmd_rx, &evt_tx);
                     }
@@ -1189,6 +1193,7 @@ fn start_invocation(
             }
         };
         let used_us = wd.disarm();
+        grant.record_cpu_turn(CpuTurnKind::Startup, used_us);
         tracing::debug!(
             startup_cpu_us = used_us,
             startup_wall_us = wall_start.elapsed().as_micros() as u64,
@@ -1382,6 +1387,7 @@ fn start_invocation(
     while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
     let used_us = wd.disarm();
     live.cpu_used_us = live.cpu_used_us.saturating_add(used_us);
+    live.grant.record_cpu_turn(CpuTurnKind::Turn, used_us);
 
     let term = m.limit_state.termination();
     let oom = m.limit_state.oom_triggered.load(Ordering::Acquire);
@@ -1483,6 +1489,7 @@ fn handle_async_event(
             while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
             let used_us = wd.disarm();
             inv.cpu_used_us = inv.cpu_used_us.saturating_add(used_us);
+            inv.grant.record_cpu_turn(CpuTurnKind::Turn, used_us);
             inv.grant.revoke("response stream cancelled");
             check_after_slice(
                 inv_id,
@@ -1532,6 +1539,7 @@ fn handle_async_event(
             while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
             let used_us = wd.disarm();
             inv.cpu_used_us = inv.cpu_used_us.saturating_add(used_us);
+            inv.grant.record_cpu_turn(CpuTurnKind::Turn, used_us);
             check_after_slice(
                 inv_id,
                 managed,
@@ -1606,6 +1614,7 @@ fn handle_async_event(
             while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
             let used_us = wd.disarm();
             inv.cpu_used_us = inv.cpu_used_us.saturating_add(used_us);
+            inv.grant.record_cpu_turn(CpuTurnKind::Turn, used_us);
             check_after_slice(
                 inv_id,
                 managed,
@@ -1653,6 +1662,7 @@ fn handle_async_event(
             while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
             let used_us = wd.disarm();
             inv.cpu_used_us = inv.cpu_used_us.saturating_add(used_us);
+            inv.grant.record_cpu_turn(CpuTurnKind::Turn, used_us);
             check_after_slice(
                 inv_id,
                 managed,
@@ -2008,5 +2018,226 @@ fn poison_and_drain(
             .cached_contexts
             .fetch_sub(old.contexts.len(), Ordering::Relaxed);
         drop(old);
+    }
+}
+
+#[cfg(test)]
+mod cpu_accounting_tests {
+    use super::*;
+    use mosetta_host_api::{
+        CacheOpUsage, CallScope, ExecutorKind, FetchOpUsage, GrantSpec, HttpRequest, MockHostOps,
+        ModuleGraph, ResourceUsageSink, SqlOpUsage, StorageOpUsage,
+    };
+
+    #[derive(Debug, Default)]
+    struct CpuTurnSpy {
+        turns: Mutex<Vec<(ExecutorKind, CpuTurnKind, u64)>>,
+    }
+
+    impl ResourceUsageSink for CpuTurnSpy {
+        fn record_cpu_turn(&self, executor: ExecutorKind, kind: CpuTurnKind, cpu_us: u64) {
+            self.turns.lock().push((executor, kind, cpu_us));
+        }
+        fn record_sql_op(&self, _executor: ExecutorKind, _usage: SqlOpUsage) {}
+        fn record_storage_op(&self, _executor: ExecutorKind, _usage: StorageOpUsage) {}
+        fn record_fetch_op(&self, _executor: ExecutorKind, _usage: FetchOpUsage) {}
+        fn record_cache_op(&self, _executor: ExecutorKind, _usage: CacheOpUsage) {}
+        fn record_buffer_bytes(&self, _bytes: u64) {}
+    }
+
+    #[tokio::test]
+    async fn v8_reports_startup_dispatch_async_and_terminated_cpu_turns() {
+        let engine = V8EngineInner::start(
+            V8EngineConfig {
+                worker_threads: 2,
+                max_cached_contexts_per_thread: 4,
+                max_concurrent_per_thread: 4,
+            },
+            V8EngineOptions::default(),
+        )
+        .unwrap();
+        let host = MockHostOps::new();
+
+        // 1. Cold module with async timer turn (startup + dispatch + timer continuation)
+        let module = Arc::new(ModuleGraph::single_esm(
+            "prj:acct:async",
+            1,
+            "index.mjs",
+            r#"
+            let startupSum = 0;
+            for (let i = 0; i < 2000; i++) startupSum += i;
+            export default {
+                async fetch() {
+                    let s = startupSum;
+                    for (let i = 0; i < 2000; i++) s += i;
+                    await new Promise((r) => setTimeout(r, 5));
+                    for (let i = 0; i < 2000; i++) s += i;
+                    return new Response(String(s));
+                }
+            };
+            "#,
+        ));
+
+        let spy = Arc::new(CpuTurnSpy::default());
+        let grant_cold = InvocationGrant::scoped(
+            GrantSpec {
+                project_id: "acct".into(),
+                ..Default::default()
+            },
+            CallScope {
+                initiator_project_id: Some(Arc::from("acct")),
+                usage_sink: Some(spy.clone()),
+                ..Default::default()
+            },
+        );
+        let req_cold =
+            InvocationRequest::new(module.clone(), HttpRequest::get("https://acct.local/"))
+                .with_grant(grant_cold.clone());
+        let (head, _, stats_cold) = engine
+            .invoke(req_cold, host.clone())
+            .await
+            .unwrap()
+            .into_buffered()
+            .await
+            .unwrap();
+        assert_eq!(head.status, 200);
+        assert!(grant_cold.has_turn_cpu_accounting());
+        assert!(!stats_cold.context_cache_hit);
+
+        let cold_turns = spy.turns.lock().clone();
+        assert!(
+            cold_turns
+                .iter()
+                .any(|(e, k, _)| *e == ExecutorKind::Project && *k == CpuTurnKind::Startup),
+            "expected startup CPU turn on cold load: {cold_turns:?}"
+        );
+        let request_turns: Vec<_> = cold_turns
+            .iter()
+            .filter(|(e, k, _)| *e == ExecutorKind::Project && *k == CpuTurnKind::Turn)
+            .collect();
+        assert!(
+            request_turns.len() >= 2,
+            "expected dispatch + timer CPU turns, got {cold_turns:?}"
+        );
+
+        // 2. Warm invocation hits cached context (no new Startup turn)
+        spy.turns.lock().clear();
+        let grant_warm = InvocationGrant::scoped(
+            GrantSpec {
+                project_id: "acct".into(),
+                ..Default::default()
+            },
+            CallScope {
+                initiator_project_id: Some(Arc::from("acct")),
+                usage_sink: Some(spy.clone()),
+                ..Default::default()
+            },
+        );
+        let req_warm =
+            InvocationRequest::new(module.clone(), HttpRequest::get("https://acct.local/"))
+                .with_grant(grant_warm.clone());
+        let (_, _, stats_warm) = engine
+            .invoke(req_warm, host.clone())
+            .await
+            .unwrap()
+            .into_buffered()
+            .await
+            .unwrap();
+        assert!(stats_warm.context_cache_hit);
+        let warm_turns = spy.turns.lock().clone();
+        assert!(
+            !warm_turns.iter().any(|(_, k, _)| *k == CpuTurnKind::Startup),
+            "warm hit must not report startup turn: {warm_turns:?}"
+        );
+        assert!(warm_turns.len() >= 2);
+
+        // 3. System executor working for project initiator attributes to ExecutorKind::System
+        let sys_spy = Arc::new(CpuTurnSpy::default());
+        let sys_mod = Arc::new(ModuleGraph::single_esm(
+            "sys:auth-acct",
+            1,
+            "index.mjs",
+            "export default { fetch() { return new Response('sys-ok'); } };",
+        ));
+        let sys_grant = InvocationGrant::scoped(
+            GrantSpec {
+                project_id: "sys:auth".into(),
+                ..Default::default()
+            },
+            CallScope {
+                system: true,
+                initiator_project_id: Some(Arc::from("acct")),
+                usage_sink: Some(sys_spy.clone()),
+                ..Default::default()
+            },
+        );
+        let (sys_head, _, _) = engine
+            .invoke(
+                InvocationRequest::new(sys_mod, HttpRequest::get("https://auth.internal/"))
+                    .with_grant(sys_grant),
+                host.clone(),
+            )
+            .await
+            .unwrap()
+            .into_buffered()
+            .await
+            .unwrap();
+        assert_eq!(sys_head.status, 200);
+        let sys_turns = sys_spy.turns.lock().clone();
+        assert!(
+            sys_turns
+                .iter()
+                .all(|(e, _, _)| *e == ExecutorKind::System)
+                && sys_turns.len() >= 2,
+            "system executor turns must carry ExecutorKind::System: {sys_turns:?}"
+        );
+
+        // 4. Terminated CPU-limit invocation still reports the actually spent CPU
+        let spin_spy = Arc::new(CpuTurnSpy::default());
+        let spin_mod = Arc::new(ModuleGraph::single_esm(
+            "prj:spin:main",
+            1,
+            "index.mjs",
+            "export default { fetch() { while (true) {} } };",
+        ));
+        let spin_grant = InvocationGrant::scoped(
+            GrantSpec {
+                project_id: "spin".into(),
+                ..Default::default()
+            },
+            CallScope {
+                initiator_project_id: Some(Arc::from("spin")),
+                usage_sink: Some(spin_spy.clone()),
+                ..Default::default()
+            },
+        );
+        let limits = ExecutionLimits {
+            request_cpu_ms: 25,
+            wall_timeout_ms: 2_000,
+            ..Default::default()
+        };
+        let spin_err = engine
+            .invoke(
+                InvocationRequest::new(spin_mod, HttpRequest::get("https://spin.local/"))
+                    .with_grant(spin_grant.clone())
+                    .with_limits(limits),
+                host,
+            )
+            .await
+            .err()
+            .expect("expected CpuLimitExceeded");
+        assert!(
+            matches!(spin_err, EngineError::CpuLimitExceeded { .. }),
+            "expected CpuLimitExceeded, got {spin_err:?}"
+        );
+        let spin_turns = spin_spy.turns.lock().clone();
+        let spin_cpu_us: u64 = spin_turns.iter().map(|(_, _, us)| *us).sum();
+        assert!(
+            spin_cpu_us >= 10_000,
+            "terminated CPU loop must report actual CPU spent: {spin_turns:?}"
+        );
+        assert!(spin_grant.has_turn_cpu_accounting());
+
+        engine.shutdown().await;
     }
 }

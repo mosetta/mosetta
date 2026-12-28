@@ -4,6 +4,7 @@
 //! All payloads crossing the [`JsEngine`] and [`HostOps`] boundaries are `Serialize + Deserialize`
 //! with no raw pointers, enabling both in-process execution and future subprocess IPC.
 
+pub mod accounting;
 pub mod error;
 pub mod grant;
 pub mod limits;
@@ -14,6 +15,10 @@ pub mod ssrf;
 pub mod traits;
 pub mod types;
 
+pub use accounting::{
+    CacheOpUsage, CpuTurnKind, ExecutorKind, FetchOpUsage, ResourceUsageSink, SqlOpOutcome,
+    SqlOpUsage, StorageOpUsage,
+};
 pub use error::EngineError;
 pub use grant::{CallScope, Delegations, GrantSpec, InvocationGrant};
 pub use limits::{ContextPolicy, ExecutionLimits};

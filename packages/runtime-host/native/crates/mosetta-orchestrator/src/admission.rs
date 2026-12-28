@@ -207,13 +207,26 @@ impl FairAdmission {
         key: &TenantKey,
         priority: Priority,
     ) -> Result<AdmissionPermit, OrchestratorError> {
+        self.acquire_with_priority_tracked(key, priority, None)
+            .await
+            .map(|(permit, _)| permit)
+    }
+
+    /// Reserve an admission slot while optionally tracking active queue residency on a per-initiator
+    /// counter and returning `(permit, waited_us)` (`waited_us == 0` on the synchronous fast path).
+    pub(crate) async fn acquire_with_priority_tracked(
+        &self,
+        key: &TenantKey,
+        priority: Priority,
+        initiator_queued: Option<&AtomicUsize>,
+    ) -> Result<(AdmissionPermit, u64), OrchestratorError> {
         if self.shutting_down.load(Ordering::Acquire) {
             return Err(OrchestratorError::ShuttingDown);
         }
 
         // Fast synchronous reservation before any `.await`
         if let Some(permit) = self.try_reserve_sync_with_priority(key, priority) {
-            return Ok(permit);
+            return Ok((permit, 0));
         }
 
         let wait_start = Instant::now();
@@ -233,6 +246,10 @@ impl FairAdmission {
                         retry_after_secs: self.config.retry_after_secs,
                     });
                 }
+                let _init_qguard = initiator_queued.map(|counter| {
+                    counter.fetch_add(1, Ordering::AcqRel);
+                    QueueGuard { counter }
+                });
                 let pool_permit = tokio::time::timeout(
                     self.config.queue_wait_timeout,
                     self.system_sem.clone().acquire(priority),
@@ -250,16 +267,19 @@ impl FairAdmission {
                 })?
                 .map_err(|_| OrchestratorError::ShuttingDown)?;
 
-                self.metrics
-                    .record_queue_wait_us(wait_start.elapsed().as_micros() as u64);
+                let waited_us = wait_start.elapsed().as_micros() as u64;
+                self.metrics.record_queue_wait_us(waited_us);
                 self.metrics.sys_inflight.fetch_add(1, Ordering::AcqRel);
                 self.metrics.sys_total.fetch_add(1, Ordering::Relaxed);
-                Ok(AdmissionPermit {
-                    pool: PoolClass::System,
-                    _pool_permit: pool_permit,
-                    _project_permit: None,
-                    metrics: self.metrics.clone(),
-                })
+                Ok((
+                    AdmissionPermit {
+                        pool: PoolClass::System,
+                        _pool_permit: pool_permit,
+                        _project_permit: None,
+                        metrics: self.metrics.clone(),
+                    },
+                    waited_us,
+                ))
             }
             PoolClass::Project => {
                 let quota = self.quota_for_project(key.quota_key());
@@ -281,6 +301,10 @@ impl FairAdmission {
                                 retry_after_secs: self.config.retry_after_secs,
                             });
                         }
+                        let _init_qguard = initiator_queued.map(|counter| {
+                            counter.fetch_add(1, Ordering::AcqRel);
+                            QueueGuard { counter }
+                        });
                         tokio::time::timeout(
                             self.config.queue_wait_timeout,
                             quota.sem.clone().acquire(priority),
@@ -306,43 +330,55 @@ impl FairAdmission {
                     .saturating_sub(wait_start.elapsed());
                 let pool_permit = match self.project_sem.try_acquire(priority) {
                     Some(p) => p,
-                    None => tokio::time::timeout(
-                        remaining,
-                        self.project_sem.clone().acquire(priority),
-                    )
-                    .await
-                    .map_err(|_| {
-                        self.metrics
-                            .rejected_fair_limit
-                            .fetch_add(1, Ordering::Relaxed);
-                        OrchestratorError::QueueTimeout {
-                            pool: "project",
-                            waited_ms: wait_start.elapsed().as_millis() as u64,
-                            retry_after_secs: self.config.retry_after_secs,
-                        }
-                    })?
-                    .map_err(|_| OrchestratorError::ShuttingDown)?,
+                    None => {
+                        let _init_qguard = initiator_queued.map(|counter| {
+                            counter.fetch_add(1, Ordering::AcqRel);
+                            QueueGuard { counter }
+                        });
+                        tokio::time::timeout(
+                            remaining,
+                            self.project_sem.clone().acquire(priority),
+                        )
+                        .await
+                        .map_err(|_| {
+                            self.metrics
+                                .rejected_fair_limit
+                                .fetch_add(1, Ordering::Relaxed);
+                            OrchestratorError::QueueTimeout {
+                                pool: "project",
+                                waited_ms: wait_start.elapsed().as_millis() as u64,
+                                retry_after_secs: self.config.retry_after_secs,
+                            }
+                        })?
+                        .map_err(|_| OrchestratorError::ShuttingDown)?
+                    }
                 };
 
-                self.metrics
-                    .record_queue_wait_us(wait_start.elapsed().as_micros() as u64);
+                let waited_us = wait_start.elapsed().as_micros() as u64;
+                self.metrics.record_queue_wait_us(waited_us);
                 self.metrics.prj_inflight.fetch_add(1, Ordering::AcqRel);
                 self.metrics.prj_total.fetch_add(1, Ordering::Relaxed);
-                Ok(AdmissionPermit {
-                    pool: PoolClass::Project,
-                    _pool_permit: pool_permit,
-                    _project_permit: Some(project_permit),
-                    metrics: self.metrics.clone(),
-                })
+                Ok((
+                    AdmissionPermit {
+                        pool: PoolClass::Project,
+                        _pool_permit: pool_permit,
+                        _project_permit: Some(project_permit),
+                        metrics: self.metrics.clone(),
+                    },
+                    waited_us,
+                ))
             }
         }
     }
 
-    /// Garbage-collect idle per-project quota buckets that have no active or queued callers.
+    /// Garbage-collect idle per-project quota buckets that have no active, queued, or in-flight
+    /// callers holding an external strong reference under the shard write lock.
     pub fn prune_idle_projects(&self) {
         let cap = self.config.max_inflight_per_project.max(1);
         self.per_project.retain(|_, quota| {
-            quota.sem.available_permits() < cap || quota.queued.load(Ordering::Acquire) > 0
+            Arc::strong_count(quota) > 1
+                || quota.sem.available_permits() < cap
+                || quota.queued.load(Ordering::Acquire) > 0
         });
     }
 }
@@ -352,5 +388,160 @@ fn default_priority_for_pool(pool: PoolClass) -> Priority {
     match pool {
         PoolClass::System => Priority::Critical,
         PoolClass::Project => Priority::Normal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    fn project_key(id: &str) -> TenantKey {
+        TenantKey::project(id, "main", 1)
+    }
+
+    #[test]
+    fn prune_keeps_bucket_while_external_arc_held_and_enforces_cap_across_threads() {
+        let admission = Arc::new(FairAdmission::new(
+            FairAdmissionConfig {
+                max_project_inflight: 4,
+                max_inflight_per_project: 1,
+                ..Default::default()
+            },
+            Arc::new(OrchestratorMetrics::default()),
+        ));
+
+        // 1. Sequential race window: bucket cloned from DashMap before acquiring semaphore/queued.
+        let key_seq = project_key("seq-proj");
+        let held = admission.quota_for_project(key_seq.quota_key());
+        admission.prune_idle_projects();
+        assert!(admission.per_project.contains_key("seq-proj"));
+        assert!(Arc::ptr_eq(
+            &held,
+            &admission.quota_for_project(key_seq.quota_key())
+        ));
+        let sem_permit = held.sem.try_acquire(Priority::Normal).expect("first permit");
+        assert!(
+            admission.try_reserve_sync(&key_seq).is_none(),
+            "cap=1 must not double after prune"
+        );
+        drop(sem_permit);
+        drop(held);
+        admission.prune_idle_projects();
+        assert!(!admission.per_project.contains_key("seq-proj"));
+
+        // 2. Two threads racing with prune under max_inflight_per_project = 1.
+        let key_mt = project_key("mt-proj");
+        let start = Arc::new(Barrier::new(3));
+        let pruned = Arc::new(Barrier::new(3));
+
+        let t1 = {
+            let adm = admission.clone();
+            let k = key_mt.clone();
+            let b1 = start.clone();
+            let b2 = pruned.clone();
+            std::thread::spawn(move || {
+                let q = adm.quota_for_project(k.quota_key());
+                b1.wait();
+                b2.wait();
+                let p = q.sem.try_acquire(Priority::Normal);
+                let got = p.is_some();
+                (got, p, q)
+            })
+        };
+        let t2 = {
+            let adm = admission.clone();
+            let k = key_mt.clone();
+            let b1 = start.clone();
+            let b2 = pruned.clone();
+            std::thread::spawn(move || {
+                b1.wait();
+                b2.wait();
+                let p = adm.try_reserve_sync(&k);
+                let got = p.is_some();
+                (got, p)
+            })
+        };
+
+        // Main thread runs prune right while t1 holds an external Arc before try_acquire.
+        start.wait();
+        admission.prune_idle_projects();
+        assert!(admission.per_project.contains_key("mt-proj"));
+        pruned.wait();
+
+        let (got1, p1, q1) = t1.join().unwrap();
+        let (got2, p2) = t2.join().unwrap();
+        assert_eq!(
+            usize::from(got1) + usize::from(got2),
+            1,
+            "exactly one thread must acquire the single per-project slot"
+        );
+        drop(p1);
+        drop(q1);
+        drop(p2);
+        admission.prune_idle_projects();
+        assert!(!admission.per_project.contains_key("mt-proj"));
+    }
+
+    #[tokio::test]
+    async fn prune_keeps_bucket_during_global_slot_wait_and_cleans_after_release() {
+        let admission = Arc::new(FairAdmission::new(
+            FairAdmissionConfig {
+                max_project_inflight: 1,
+                max_inflight_per_project: 1,
+                queue_wait_timeout: Duration::from_secs(2),
+                ..Default::default()
+            },
+            Arc::new(OrchestratorMetrics::default()),
+        ));
+
+        let blocker_key = project_key("blocker");
+        let waiter_key = project_key("waiter");
+        let blocker_permit = admission
+            .try_reserve_sync(&blocker_key)
+            .expect("blocker takes sole global slot");
+
+        let waiter_task = {
+            let adm = admission.clone();
+            let k = waiter_key.clone();
+            tokio::spawn(async move { adm.acquire(&k).await.unwrap() })
+        };
+
+        // Deterministically wait until waiter holds its per-project permit and awaits global slot.
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if let Some(q) = admission.per_project.get("waiter")
+                    && q.sem.available_permits() == 0
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        admission.prune_idle_projects();
+        assert!(admission.per_project.contains_key("blocker"));
+        assert!(
+            admission.per_project.contains_key("waiter"),
+            "bucket awaiting global slot must not be pruned"
+        );
+        assert!(
+            admission.try_reserve_sync(&waiter_key).is_none(),
+            "second caller must not bypass max_inflight=1 while first awaits global slot"
+        );
+
+        // Release blocker -> waiter enters global slot; blocker can now be pruned, waiter stays.
+        drop(blocker_permit);
+        let waiter_permit = waiter_task.await.unwrap();
+        admission.prune_idle_projects();
+        assert!(!admission.per_project.contains_key("blocker"));
+        assert!(admission.per_project.contains_key("waiter"));
+
+        // Release waiter -> all idle buckets pruned cleanly.
+        drop(waiter_permit);
+        admission.prune_idle_projects();
+        assert!(admission.per_project.is_empty());
     }
 }

@@ -1,5 +1,7 @@
 //! Per-process best-effort response cache. No V8 handles, grants or request bodies are retained.
-use mosetta_host_api::{EngineError, HostOpResponse, HttpResponseData, InvocationGrant};
+use mosetta_host_api::{
+    CacheOpUsage, EngineError, HostOpResponse, HttpResponseData, InvocationGrant,
+};
 use parking_lot::Mutex;
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
@@ -45,10 +47,8 @@ impl Store {
         true
     }
 
-    fn put(&mut self, key: Key, data: HttpResponseData, now: Instant) -> bool {
-        let Some(ttl) = public_ttl(&data) else {
-            return false;
-        };
+    fn put(&mut self, key: Key, data: HttpResponseData, now: Instant) -> Option<usize> {
+        let ttl = public_ttl(&data)?;
         let size = 256
             + key.0.len()
             + 2 * key.1.len()
@@ -59,7 +59,7 @@ impl Store {
                 .map(|(k, v)| k.len() + v.len() + 48)
                 .sum::<usize>();
         if size > MAX_VALUE {
-            return false;
+            return None;
         }
         self.remove(&key);
         loop {
@@ -67,14 +67,11 @@ impl Store {
             if !over_scope && self.total + size <= MAX_TOTAL && self.entries.len() < MAX_ITEMS {
                 break;
             }
-            let Some(victim) = self
+            let victim = self
                 .order
                 .iter()
                 .find(|k| !over_scope || k.0 == key.0)
-                .cloned()
-            else {
-                return false;
-            };
+                .cloned()?;
             self.remove(&victim);
         }
         *self.usage.entry(key.0.clone()).or_default() += size;
@@ -88,7 +85,7 @@ impl Store {
                 until: now + ttl,
             },
         );
-        true
+        Some(size)
     }
 }
 
@@ -170,9 +167,16 @@ impl ResponseCache {
                         let data = data.ok_or_else(|| {
                             EngineError::HostOpError("missing cache response".into())
                         })?;
-                        let stored = s.put(key.clone(), data, now);
+                        let stored_bytes = s.put(key.clone(), data, now);
                         s.pending.remove(&key);
-                        return Ok(HostOpResponse::Json(json!(stored)));
+                        if let Some(bytes) = stored_bytes {
+                            grant.record_cache_op(CacheOpUsage {
+                                hit: false,
+                                miss: false,
+                                write_bytes: bytes as u64,
+                            });
+                        }
+                        return Ok(HostOpResponse::Json(json!(stored_bytes.is_some())));
                     }
                     "delete" => {
                         s.pending.remove(&key);
@@ -190,9 +194,19 @@ impl ResponseCache {
                 if let Some(entry) = s.entries.get(&key) {
                     let data = entry.data.clone();
                     drop(s);
+                    grant.record_cache_op(CacheOpUsage {
+                        hit: true,
+                        miss: false,
+                        write_bytes: 0,
+                    });
                     return Ok(HostOpResponse::Http((*data).clone()));
                 }
                 if operation == "match" {
+                    grant.record_cache_op(CacheOpUsage {
+                        hit: false,
+                        miss: true,
+                        write_bytes: 0,
+                    });
                     return Ok(HostOpResponse::Ok);
                 }
                 if let Some((owner, until, done)) = s.pending.get(&key) {
@@ -206,6 +220,11 @@ impl ResponseCache {
                         s.pending
                             .insert(key, (id.clone(), now + Duration::from_secs(2), tx));
                     }
+                    grant.record_cache_op(CacheOpUsage {
+                        hit: false,
+                        miss: true,
+                        write_bytes: 0,
+                    });
                     return Ok(HostOpResponse::Ok);
                 }
             };
@@ -262,12 +281,12 @@ mod tests {
         }
         let mut data = public();
         data.body = vec![0; MAX_VALUE];
-        assert!(!store.put(("scope".into(), "x".into()), data, now));
+        assert!(store.put(("scope".into(), "x".into()), data, now).is_none());
         for j in 0..6 {
             for i in 0..10 {
                 let mut data = public();
                 data.body = vec![0; 1024 * 1024];
-                assert!(store.put((j.to_string().into(), i.to_string()), data, now));
+                assert!(store.put((j.to_string().into(), i.to_string()), data, now).is_some());
                 assert!(store.total <= MAX_TOTAL && store.usage.values().all(|v| *v <= MAX_SCOPE));
             }
         }
