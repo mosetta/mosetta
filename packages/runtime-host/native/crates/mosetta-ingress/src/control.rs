@@ -164,6 +164,7 @@ fn entry_fingerprint(resolved: &ResolvedModule) -> [u8; 32] {
 pub struct DynamicModuleResolver {
     // Serialize publication/eviction with the revision advertised by the balancer.
     revision: RwLock<Option<String>>,
+    epoch: AtomicU64,
     isolated_projects: HashSet<String>,
     disable_response_cache: bool,
     system_limits: ExecutionLimits,
@@ -239,31 +240,41 @@ impl DynamicModuleResolver {
         format!("{:x}", hash.finalize())
     }
 
-    /// Deploy or hot-reload a [`ModuleGraph`] for a `TenantKey` (`sys:*` or `prj:<id>[:<palette>]`).
-    /// Returns `(summary, previous_module_id_to_evict)`.
-    pub fn deploy(
-        &self,
-        req: DeployModuleRequest,
-    ) -> Result<(DeployedModuleSummary, Option<String>), String> {
-        let tenant_key = req.tenant_key.trim().to_string();
-        if tenant_key.is_empty() {
-            return Err("tenantKey must not be empty".into());
+    /// Begin a staged deployment batch that publishes all entries atomically with a single
+    /// `deployment_revision` pass on [`DeployBatch::commit`]. Holds no resolver locks across calls.
+    pub fn begin_deploy_batch(&self) -> DeployBatch<'_> {
+        let base_epoch = {
+            let _rev = self.revision.read();
+            self.epoch.load(Ordering::Acquire)
+        };
+        DeployBatch {
+            resolver: self,
+            base_epoch,
+            staged: false,
+            failed: false,
+            system: HashMap::new(),
+            projects: HashMap::new(),
+            by_tenant: HashMap::new(),
+            default_project: None,
         }
+    }
 
-        let target = parse_tenant_target(&tenant_key)?;
-        let mut revision = self.revision.write();
-        let prev_version = self
-            .by_tenant
-            .read()
-            .get(&tenant_key)
-            .map(|e| e.resolved.module.version)
-            .unwrap_or(0);
-        let prev_module_id = self
-            .by_tenant
-            .read()
-            .get(&tenant_key)
-            .map(|e| e.resolved.module.id.clone());
-
+    fn prepare_deploy(
+        &self,
+        tenant_key: String,
+        target: ParsedTenantTarget,
+        req: DeployModuleRequest,
+        prev_version: u64,
+        prev_module_id: Option<String>,
+    ) -> Result<
+        (
+            ParsedTenantTarget,
+            DeployedEntry,
+            DeployedModuleSummary,
+            Option<String>,
+        ),
+        String,
+    > {
         let version = match req.version {
             Some(v) if v > prev_version => v,
             _ => prev_version.saturating_add(1),
@@ -363,6 +374,43 @@ impl DynamicModuleResolver {
             resolved,
         };
 
+        let summary = DeployedModuleSummary {
+            context_policy,
+            tenant_key,
+            module_id: module.id.clone(),
+            version,
+            entry: module.entry.clone(),
+            module_count: module.modules.len(),
+            bindings: module.bindings.clone(),
+            db_namespace,
+            default_bucket,
+        };
+        Ok((target, entry, summary, prev_module_id))
+    }
+
+    /// Deploy or hot-reload a [`ModuleGraph`] for a `TenantKey` (`sys:*` or `prj:<id>[:<palette>]`).
+    /// Returns `(summary, previous_module_id_to_evict)`.
+    pub fn deploy(
+        &self,
+        req: DeployModuleRequest,
+    ) -> Result<(DeployedModuleSummary, Option<String>), String> {
+        let tenant_key = req.tenant_key.trim().to_string();
+        if tenant_key.is_empty() {
+            return Err("tenantKey must not be empty".into());
+        }
+
+        let target = parse_tenant_target(&tenant_key)?;
+        let mut revision = self.revision.write();
+        let (prev_version, prev_module_id) = self
+            .by_tenant
+            .read()
+            .get(&tenant_key)
+            .map(|e| (e.resolved.module.version, Some(e.resolved.module.id.clone())))
+            .unwrap_or((0, None));
+
+        let (target, entry, summary, prev_module_id) =
+            self.prepare_deploy(tenant_key, target, req, prev_version, prev_module_id)?;
+
         match target {
             ParsedTenantTarget::System(role) => {
                 self.system.write().insert(role, entry.clone());
@@ -375,20 +423,11 @@ impl DynamicModuleResolver {
                 }
             }
         }
-        self.by_tenant.write().insert(tenant_key.clone(), entry);
+        self.by_tenant
+            .write()
+            .insert(entry.tenant_key.clone(), entry);
+        self.epoch.fetch_add(1, Ordering::AcqRel);
         *revision = Some(self.deployment_revision());
-
-        let summary = DeployedModuleSummary {
-            context_policy,
-            tenant_key,
-            module_id: module.id.clone(),
-            version,
-            entry: module.entry.clone(),
-            module_count: module.modules.len(),
-            bindings: module.bindings.clone(),
-            db_namespace,
-            default_bucket,
-        };
         Ok((summary, prev_module_id))
     }
 
@@ -423,6 +462,7 @@ impl DynamicModuleResolver {
                 self.by_tenant.write().remove(&removed.tenant_key);
             }
         }
+        self.epoch.fetch_add(1, Ordering::AcqRel);
         *revision = Some(self.deployment_revision());
         evicted.sort();
         evicted.dedup();
@@ -507,6 +547,154 @@ impl ModuleResolver for DynamicModuleResolver {
             return Some(platform.resolved.clone());
         }
         None
+    }
+}
+
+/// Staged deployment batch for [`DynamicModuleResolver`].
+///
+/// Holds no resolver locks across calls (safe across `.await`), validates, shares JS sources,
+/// and fingerprints each module immediately on [`Self::deploy`], and publishes all staged
+/// entries atomically with a single `deployment_revision` computation on [`Self::commit`].
+/// Any error or dropping without committing leaves the resolver untouched (fail-closed).
+pub struct DeployBatch<'a> {
+    resolver: &'a DynamicModuleResolver,
+    base_epoch: u64,
+    staged: bool,
+    failed: bool,
+    system: HashMap<SystemRole, DeployedEntry>,
+    projects: HashMap<String, DeployedEntry>,
+    by_tenant: HashMap<String, DeployedEntry>,
+    default_project: Option<DeployedEntry>,
+}
+
+impl DeployBatch<'_> {
+    fn fail(&mut self) {
+        self.failed = true;
+        self.staged = false;
+        self.system.clear();
+        self.projects.clear();
+        self.by_tenant.clear();
+        self.default_project = None;
+    }
+
+    pub fn deploy(
+        &mut self,
+        req: DeployModuleRequest,
+    ) -> Result<(DeployedModuleSummary, Option<String>), String> {
+        if self.failed {
+            return Err("deployment batch has already failed".into());
+        }
+        if self.resolver.epoch.load(Ordering::Acquire) != self.base_epoch {
+            self.fail();
+            return Err("concurrent deployment invalidated batch".into());
+        }
+        let prepared = (|| {
+            let tenant_key = req.tenant_key.trim().to_string();
+            if tenant_key.is_empty() {
+                return Err("tenantKey must not be empty".into());
+            }
+            let target = parse_tenant_target(&tenant_key)?;
+            let prev = self
+                .by_tenant
+                .get(&tenant_key)
+                .map(|e| (e.resolved.module.version, e.resolved.module.id.clone()))
+                .or_else(|| {
+                    self.resolver
+                        .by_tenant
+                        .read()
+                        .get(&tenant_key)
+                        .map(|e| (e.resolved.module.version, e.resolved.module.id.clone()))
+                });
+            let prev_version = prev.as_ref().map(|(v, _)| *v).unwrap_or(0);
+            let prev_module_id = prev.map(|(_, id)| id);
+            self.resolver
+                .prepare_deploy(tenant_key, target, req, prev_version, prev_module_id)
+        })();
+        let (target, entry, summary, prev_module_id) = match prepared {
+            Ok(v) => v,
+            Err(err) => {
+                self.fail();
+                return Err(err);
+            }
+        };
+        match target {
+            ParsedTenantTarget::System(role) => {
+                self.system.insert(role, entry.clone());
+            }
+            ParsedTenantTarget::Project { project_id, .. } => {
+                if project_id == "*" {
+                    self.default_project = Some(entry.clone());
+                } else {
+                    self.projects.insert(project_id, entry.clone());
+                }
+            }
+        }
+        self.by_tenant.insert(entry.tenant_key.clone(), entry);
+        self.staged = true;
+        Ok((summary, prev_module_id))
+    }
+
+    pub fn has_worker(&self, target_worker: &str) -> bool {
+        if self.failed {
+            return false;
+        }
+        let target = target_worker.trim();
+        if self.by_tenant.contains_key(target) {
+            return true;
+        }
+        if let Some(role) = parse_system_role(target.strip_prefix("sys:").unwrap_or(target))
+            && self.system.contains_key(&role)
+        {
+            return true;
+        }
+        let pid = target.strip_prefix("prj:").unwrap_or(target);
+        let pid_only = pid.split(':').next().unwrap_or(pid);
+        if self.projects.contains_key(pid_only) {
+            return true;
+        }
+        self.resolver.resolve_by_worker_name(target).is_some()
+    }
+
+    pub fn commit(mut self) -> Result<(), String> {
+        if self.failed {
+            return Err("cannot commit failed deployment batch".into());
+        }
+        if !self.staged {
+            return Ok(());
+        }
+        let mut revision = self.resolver.revision.write();
+        if self.resolver.epoch.load(Ordering::Acquire) != self.base_epoch {
+            self.fail();
+            return Err("concurrent deployment invalidated batch".into());
+        }
+        {
+            let mut system = self.resolver.system.write();
+            let mut projects = self.resolver.projects.write();
+            let mut default_project = self.resolver.default_project.write();
+            let mut by_tenant = self.resolver.by_tenant.write();
+
+            if system.is_empty() {
+                *system = std::mem::take(&mut self.system);
+            } else {
+                system.extend(self.system.drain());
+            }
+            if projects.is_empty() {
+                *projects = std::mem::take(&mut self.projects);
+            } else {
+                projects.extend(self.projects.drain());
+            }
+            if let Some(entry) = self.default_project.take() {
+                *default_project = Some(entry);
+            }
+            if by_tenant.is_empty() {
+                *by_tenant = std::mem::take(&mut self.by_tenant);
+            } else {
+                by_tenant.extend(self.by_tenant.drain());
+            }
+        }
+        self.resolver.epoch.fetch_add(1, Ordering::AcqRel);
+        *revision = Some(self.resolver.deployment_revision());
+        Ok(())
     }
 }
 

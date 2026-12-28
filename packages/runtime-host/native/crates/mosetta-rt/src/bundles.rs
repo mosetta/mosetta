@@ -161,6 +161,7 @@ pub async fn load_startup_bundles(
     require_core_bundles: bool,
     api_limits: ApiBundleLimits,
 ) -> Result<usize> {
+    let mut batch = resolver.begin_deploy_batch();
     let mut loaded = 0usize;
 
     if let Some(dir) = bundles_dir
@@ -209,7 +210,7 @@ pub async fn load_startup_bundles(
                     .bindings
                     .or_else(|| Some(default_bindings_for_tenant(&entry.tenant_key)));
                 let limits = limits_for_tenant(&entry.tenant_key, api_limits);
-                resolver
+                batch
                     .deploy(DeployModuleRequest {
                         context_policy: entry.context_policy,
                         tenant_key: entry.tenant_key.clone(),
@@ -244,7 +245,7 @@ pub async fn load_startup_bundles(
                     .with_context(|| format!("read startup bundle {}", full_path.display()))?;
                 let mut modules = BTreeMap::new();
                 modules.insert((*entry_spec).to_string(), DeployModuleEntryInput::Source(src));
-                resolver
+                batch
                     .deploy(DeployModuleRequest {
                         context_policy: Default::default(),
                         tenant_key: (*tenant_key).to_string(),
@@ -270,7 +271,7 @@ pub async fn load_startup_bundles(
             ("projects/platform/rt-bundles/site.mjs", "prj:*:main", "site.mjs"),
         ];
         for (key, tenant_key, entry_spec) in code_roles {
-            if resolver.resolve_by_worker_name(tenant_key).is_some() {
+            if batch.has_worker(tenant_key) {
                 continue;
             }
             if let Ok(stream) = storage
@@ -281,7 +282,7 @@ pub async fn load_startup_bundles(
             {
                 let mut modules = BTreeMap::new();
                 modules.insert((*entry_spec).to_string(), DeployModuleEntryInput::Source(src));
-                resolver
+                batch
                     .deploy(DeployModuleRequest {
                         context_policy: Default::default(),
                         tenant_key: (*tenant_key).to_string(),
@@ -302,7 +303,7 @@ pub async fn load_startup_bundles(
     if require_core_bundles {
         let missing: Vec<&str> = ["sys:platform", "sys:api", "sys:auth"]
             .into_iter()
-            .filter(|role| resolver.resolve_by_worker_name(role).is_none())
+            .filter(|role| !batch.has_worker(role))
             .collect();
         if !missing.is_empty() {
             return Err(anyhow!(
@@ -311,6 +312,10 @@ pub async fn load_startup_bundles(
             ));
         }
     }
+
+    batch
+        .commit()
+        .map_err(|e| anyhow!("failed committing startup bundles: {e}"))?;
 
     Ok(loaded)
 }
@@ -634,4 +639,382 @@ fn derive_project_id_from_worker_name(worker_name: &str) -> String {
         return pid.to_string();
     }
     "dynamic".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mosetta_ingress::ModuleResolver;
+    use mosetta_storage::{ObjectStore, ObjectStoreConfig, PutOptions};
+    use std::time::Instant;
+    use tempfile::TempDir;
+
+    fn write_synthetic_manifest(dir: &Path, count: usize) -> Vec<(String, String)> {
+        let workers_dir = dir.join("workers");
+        std::fs::create_dir_all(&workers_dir).unwrap();
+        let mut files = serde_json::Map::new();
+        let mut workers = Vec::with_capacity(count);
+        let mut pairs = Vec::with_capacity(count);
+
+        for i in 0..count {
+            let tenant_key = match i {
+                0 => "sys:platform".to_string(),
+                1 => "sys:api".to_string(),
+                2 => "sys:auth".to_string(),
+                _ => format!("prj:p{i:05}:main"),
+            };
+            let rel_path = format!("workers/w{i:05}.mjs");
+            let code = format!(
+                "export default {{ fetch() {{ return new Response(\"ok-{i}\"); }} }};\n"
+            );
+            std::fs::write(dir.join(&rel_path), code.as_bytes()).unwrap();
+            let sha = bytes_to_hex(&Sha256::digest(code.as_bytes()));
+            files.insert(
+                rel_path.clone(),
+                json!({ "sha256": sha, "bytes": code.len() }),
+            );
+            workers.push(json!({
+                "tenantKey": tenant_key,
+                "entry": "index.mjs",
+                "modules": { "index.mjs": rel_path },
+            }));
+            pairs.push((tenant_key, code));
+        }
+
+        let manifest = json!({
+            "files": files,
+            "workers": workers,
+        });
+        std::fs::write(
+            dir.join("bundles-manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        pairs
+    }
+
+    fn deploy_pairs_sequentially(
+        resolver: &DynamicModuleResolver,
+        pairs: &[(String, String)],
+        api_limits: ApiBundleLimits,
+    ) {
+        for (tenant_key, code) in pairs {
+            let mut modules = BTreeMap::new();
+            modules.insert(
+                "index.mjs".to_string(),
+                DeployModuleEntryInput::Source(code.clone()),
+            );
+            resolver
+                .deploy(DeployModuleRequest {
+                    context_policy: Default::default(),
+                    tenant_key: tenant_key.clone(),
+                    entry: "index.mjs".to_string(),
+                    version: Some(1),
+                    modules,
+                    bindings: Some(default_bindings_for_tenant(tenant_key)),
+                    db_namespace: None,
+                    default_bucket: None,
+                    limits: limits_for_tenant(tenant_key, api_limits),
+                })
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_bundles_matches_sequential_revision_10_1000_and_loads_10000() {
+        let api_limits = ApiBundleLimits::default();
+        for count in [10usize, 1000] {
+            let temp = TempDir::new().unwrap();
+            let bundles_dir = temp.path().join("bundles");
+            std::fs::create_dir_all(&bundles_dir).unwrap();
+            let pairs = write_synthetic_manifest(&bundles_dir, count);
+            let storage =
+                ObjectStore::open(ObjectStoreConfig::new(temp.path().join("storage"))).unwrap();
+
+            let resolver = DynamicModuleResolver::new();
+            let start = Instant::now();
+            let loaded = load_startup_bundles(
+                Some(&bundles_dir),
+                &resolver,
+                &storage,
+                "code",
+                false,
+                false,
+                true,
+                api_limits,
+            )
+            .await
+            .unwrap();
+            let elapsed = start.elapsed();
+
+            let seq = DynamicModuleResolver::new();
+            deploy_pairs_sequentially(&seq, &pairs, api_limits);
+
+            assert_eq!(loaded, count);
+            assert_eq!(resolver.list().len(), count);
+            let rev = resolver.routing_revision().unwrap();
+            assert_eq!(rev, seq.routing_revision().unwrap());
+            eprintln!(
+                "[BUNDLES] count={count} after_ms={:.3} revision={rev}",
+                elapsed.as_secs_f64() * 1000.0
+            );
+        }
+
+        // 10_000 synthetic local bundles (post-fix only)
+        let count = 10_000usize;
+        let temp = TempDir::new().unwrap();
+        let bundles_dir = temp.path().join("bundles");
+        std::fs::create_dir_all(&bundles_dir).unwrap();
+        let _ = write_synthetic_manifest(&bundles_dir, count);
+        let storage =
+            ObjectStore::open(ObjectStoreConfig::new(temp.path().join("storage"))).unwrap();
+        let resolver = DynamicModuleResolver::new();
+
+        let start = Instant::now();
+        let loaded = load_startup_bundles(
+            Some(&bundles_dir),
+            &resolver,
+            &storage,
+            "code",
+            false,
+            false,
+            true,
+            api_limits,
+        )
+        .await
+        .unwrap();
+        let elapsed = start.elapsed();
+
+        assert_eq!(loaded, count);
+        assert_eq!(resolver.list().len(), count);
+        let rev = resolver.routing_revision().unwrap();
+        assert_eq!(rev.len(), 64);
+        assert!(resolver.resolve_by_worker_name("sys:platform").is_some());
+        assert!(resolver.resolve_by_worker_name("prj:p09999:main").is_some());
+        eprintln!(
+            "[BUNDLES] count={count} after_ms={:.3} revision={rev}",
+            elapsed.as_secs_f64() * 1000.0
+        );
+    }
+
+    #[tokio::test]
+    async fn startup_bundles_fails_closed_on_integrity_missing_file_bad_entry_and_missing_core() {
+        let api_limits = ApiBundleLimits::default();
+
+        // 1. SHA-256 mismatch mid-manifest leaves resolver empty.
+        {
+            let temp = TempDir::new().unwrap();
+            let bundles_dir = temp.path().join("bundles");
+            std::fs::create_dir_all(&bundles_dir).unwrap();
+            write_synthetic_manifest(&bundles_dir, 10);
+            std::fs::write(bundles_dir.join("workers/w00005.mjs"), "tampered").unwrap();
+            let storage =
+                ObjectStore::open(ObjectStoreConfig::new(temp.path().join("storage"))).unwrap();
+            let resolver = DynamicModuleResolver::new();
+
+            let err = load_startup_bundles(
+                Some(&bundles_dir),
+                &resolver,
+                &storage,
+                "code",
+                false,
+                false,
+                true,
+                api_limits,
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("mismatch"));
+            assert_eq!(resolver.routing_revision(), None);
+            assert!(resolver.list().is_empty());
+        }
+
+        // 2. Missing file mid-manifest leaves resolver empty.
+        {
+            let temp = TempDir::new().unwrap();
+            let bundles_dir = temp.path().join("bundles");
+            std::fs::create_dir_all(&bundles_dir).unwrap();
+            write_synthetic_manifest(&bundles_dir, 10);
+            std::fs::remove_file(bundles_dir.join("workers/w00006.mjs")).unwrap();
+            let storage =
+                ObjectStore::open(ObjectStoreConfig::new(temp.path().join("storage"))).unwrap();
+            let resolver = DynamicModuleResolver::new();
+
+            assert!(
+                load_startup_bundles(
+                    Some(&bundles_dir),
+                    &resolver,
+                    &storage,
+                    "code",
+                    false,
+                    false,
+                    true,
+                    api_limits,
+                )
+                .await
+                .is_err()
+            );
+            assert_eq!(resolver.routing_revision(), None);
+            assert!(resolver.list().is_empty());
+        }
+
+        // 3. Invalid worker entry mid-manifest leaves resolver empty.
+        {
+            let temp = TempDir::new().unwrap();
+            let bundles_dir = temp.path().join("bundles");
+            std::fs::create_dir_all(&bundles_dir).unwrap();
+            std::fs::write(bundles_dir.join("ok.mjs"), "export default 1;").unwrap();
+            let manifest = json!({
+                "workers": [
+                    { "tenantKey": "sys:platform", "entry": "index.mjs", "modules": { "index.mjs": "ok.mjs" } },
+                    { "tenantKey": "prj:bad:main", "entry": "missing.mjs", "modules": { "index.mjs": "ok.mjs" } }
+                ]
+            });
+            std::fs::write(
+                bundles_dir.join("bundles-manifest.json"),
+                serde_json::to_vec(&manifest).unwrap(),
+            )
+            .unwrap();
+            let storage =
+                ObjectStore::open(ObjectStoreConfig::new(temp.path().join("storage"))).unwrap();
+            let resolver = DynamicModuleResolver::new();
+
+            assert!(
+                load_startup_bundles(
+                    Some(&bundles_dir),
+                    &resolver,
+                    &storage,
+                    "code",
+                    false,
+                    false,
+                    false,
+                    api_limits,
+                )
+                .await
+                .is_err()
+            );
+            assert_eq!(resolver.routing_revision(), None);
+            assert!(resolver.list().is_empty());
+        }
+
+        // 4. Missing required core bundle leaves resolver empty (no partial commit).
+        {
+            let temp = TempDir::new().unwrap();
+            let bundles_dir = temp.path().join("bundles");
+            std::fs::create_dir_all(&bundles_dir).unwrap();
+            std::fs::write(bundles_dir.join("platform.mjs"), "export default 'p';").unwrap();
+            std::fs::write(bundles_dir.join("api.mjs"), "export default 'a';").unwrap();
+            let storage =
+                ObjectStore::open(ObjectStoreConfig::new(temp.path().join("storage"))).unwrap();
+            let resolver = DynamicModuleResolver::new();
+
+            let err = load_startup_bundles(
+                Some(&bundles_dir),
+                &resolver,
+                &storage,
+                "code",
+                false,
+                false,
+                true,
+                api_limits,
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("sys:auth"));
+            assert_eq!(resolver.routing_revision(), None);
+            assert!(resolver.list().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_bundles_code_bucket_fallback_is_send_and_matches_sequential_revision() {
+        let temp = TempDir::new().unwrap();
+        let bundles_dir = temp.path().join("bundles");
+        std::fs::create_dir_all(&bundles_dir).unwrap();
+        std::fs::write(bundles_dir.join("platform.mjs"), "export default 'disk-platform';")
+            .unwrap();
+        std::fs::write(bundles_dir.join("api.mjs"), "export default 'disk-api';").unwrap();
+
+        let storage = Arc::new(
+            ObjectStore::open(ObjectStoreConfig::new(temp.path().join("storage"))).unwrap(),
+        );
+        // Put a different platform.mjs (must NOT overwrite disk platform) and missing auth.mjs.
+        storage
+            .put_bytes(
+                "code",
+                "projects/platform/rt-bundles/platform.mjs",
+                b"export default 'bucket-platform-should-skip';",
+                PutOptions::default(),
+            )
+            .await
+            .unwrap();
+        storage
+            .put_bytes(
+                "code",
+                "projects/platform/rt-bundles/auth.mjs",
+                b"export default 'bucket-auth';",
+                PutOptions::default(),
+            )
+            .await
+            .unwrap();
+
+        let resolver = DynamicModuleResolver::new();
+        let api_limits = ApiBundleLimits::default();
+
+        // Spawn onto tokio to statically verify Send across .await (no non-Send lock held).
+        let dir_owned = bundles_dir.clone();
+        let res_clone = resolver.clone();
+        let store_clone = storage.clone();
+        let loaded = tokio::spawn(async move {
+            load_startup_bundles(
+                Some(&dir_owned),
+                &res_clone,
+                &store_clone,
+                "code",
+                true,
+                false,
+                true,
+                api_limits,
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(loaded, 3);
+        let platform_mod = resolver.resolve_by_worker_name("sys:platform").unwrap();
+        assert_eq!(
+            platform_mod.module.modules["platform.mjs"]
+                .source_utf8()
+                .unwrap(),
+            "export default 'disk-platform';"
+        );
+
+        let seq = DynamicModuleResolver::new();
+        for (tk, entry, code) in [
+            ("sys:platform", "platform.mjs", "export default 'disk-platform';"),
+            ("sys:api", "api.mjs", "export default 'disk-api';"),
+            ("sys:auth", "auth.mjs", "export default 'bucket-auth';"),
+        ] {
+            let mut modules = BTreeMap::new();
+            modules.insert(
+                entry.to_string(),
+                DeployModuleEntryInput::Source(code.to_string()),
+            );
+            seq.deploy(DeployModuleRequest {
+                context_policy: Default::default(),
+                tenant_key: tk.to_string(),
+                entry: entry.to_string(),
+                version: Some(1),
+                modules,
+                bindings: Some(default_bindings_for_tenant(tk)),
+                db_namespace: None,
+                default_bucket: None,
+                limits: limits_for_tenant(tk, api_limits),
+            })
+            .unwrap();
+        }
+        assert_eq!(resolver.routing_revision(), seq.routing_revision());
+    }
 }
