@@ -2,6 +2,7 @@ import { path } from './nodeApi.mjs';
 import { portResolveEsbuild } from './plugins/portResolveEsbuild.mjs';
 import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.mjs';
 import { MONOLITH_CONDITIONS } from './conditions.mjs';
+import { emittedExternalImports } from './serverImports.mjs';
 import { checkServerFacetBundle, createPreflightError } from './preflight.mjs';
 
 // A BLOCK'S SETTINGS SCHEMA (and optional versioned `migrations`) in its catalog entry. A block
@@ -145,6 +146,7 @@ export const defineMigrations = (m) => m;
 
 async function bundleMigrationsArtifact(fileSystem, file, { resolver, engine, frameworkDir, sourceBase, mode, full, watched }) {
   const result = await engine.bundle({
+    metafile: true,
     stdin: { contents: MIGRATIONS_ENTRY(file), resolveDir: path.dirname(file), sourcefile: 'migrations.entry.ts', loader: 'ts' },
     bundle: true,
     treeShaking: true,
@@ -163,7 +165,7 @@ async function bundleMigrationsArtifact(fileSystem, file, { resolver, engine, fr
     ...(sourceBase ? { absWorkingDir: sourceBase } : {}),
   });
   const jsCode = result.outputFiles[0].text;
-  checkServerFacetBundle({ full: full || file, facet: 'migrations', jsCode });
+  checkServerFacetBundle({ full: full || file, facet: 'migrations', jsCode, externalImports: emittedExternalImports(result) });
   return jsCode;
 }
 

@@ -5,6 +5,7 @@ import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.
 import { MONOLITH_CONDITIONS } from './conditions.mjs';
 import { mtimeStamp } from './artifactCache.mjs';
 import { applyEsbuildOptions, userPluginsFor } from './buildConfig.mjs';
+import { emittedExternalImports } from './serverImports.mjs';
 import { checkForbiddenHostImports } from './preflight.mjs';
 
 // Private monoliths are built by esbuild (self-contained ESM, everything inside), but it no
@@ -83,7 +84,8 @@ function wasmAssetsPlugin(resolver, frameworkDir, collected) {
 // the map sits next to the module under its artifact path plus .map. esbuild with
 // write:false emits two virtual files — pick them apart. `outdir` only shapes the virtual paths.
 const SOURCEMAP = { sourcemap: 'external', outdir: '.' };
-const pickOutputs = (result) => ({
+const pickOutputs = (result, buildConfig) => ({
+  externalImports: emittedExternalImports(result, buildConfig),
   jsCode: result.outputFiles.find((f) => !f.path.endsWith('.map')).text,
   map: result.outputFiles.find((f) => f.path.endsWith('.map'))?.text ?? null,
 });
@@ -95,8 +97,8 @@ const pickOutputs = (result) => ({
 // `export default defineServerSide({ services })`; the monolith re-exports `module`,
 // which the static Worker-Loader glue imports.
 // user hook: transforms the composed esbuild options of a server-side monolith build
-function applyServerHook(buildConfig, options, target, mode) {
-  return applyEsbuildOptions(buildConfig, options, target, mode);
+async function applyServerHook(buildConfig, options, target, mode) {
+  return { ...await applyEsbuildOptions(buildConfig, options, target, mode), metafile: true };
 }
 
 export async function buildServerModule(fileSystem, { file, name, type, namespace, version, packageDir, internalPalette = false }, { resolver, mode = 'development', buildConfig = null, engine, sourceBase, frameworkDir } = {}) {
@@ -125,7 +127,7 @@ export async function buildServerModule(fileSystem, { file, name, type, namespac
     checkForbiddenHostImports({ full, facet: 'server', imports: [...directImports], internalPalette });
     throw err;
   }
-  return { full, wasmAssets, watchFiles: [...watched], directImports: [...directImports], ...pickOutputs(result) };
+  return { full, wasmAssets, watchFiles: [...watched], directImports: [...directImports], ...pickOutputs(result, buildConfig) };
 }
 
 // ---- ssr facet of app modules (the shell is a degenerate SSR case) --------------------------
@@ -158,7 +160,7 @@ export async function buildSsrModule(fileSystem, { file, name, namespace, versio
   if (!custom && defaultSsrCache && defaultSsrCache.mode === mode && defaultSsrCache.configStamp === configStamp
     && mtimeStamp(fileSystem, defaultSsrCache.watchFiles) === defaultSsrCache.stamp) {
     return {
-      full, custom, jsCode: defaultSsrCache.jsCode, map: defaultSsrCache.map,
+      full, custom, jsCode: defaultSsrCache.jsCode, map: defaultSsrCache.map, externalImports: defaultSsrCache.externalImports,
       watchFiles: defaultSsrCache.watchFiles, watchFile: null, directImports: [],
     };
   }
@@ -182,10 +184,10 @@ export async function buildSsrModule(fileSystem, { file, name, namespace, versio
     // react packages branch on it; workerd has no `process`
     define: { ...monolithCompatOptions().define, 'process.env.NODE_ENV': JSON.stringify(mode) },
   }, 'ssr', mode));
-  const { jsCode, map } = pickOutputs(result);
+  const outputs = pickOutputs(result, buildConfig);
   const watchFiles = [...watched];
   if (!custom) {
-    defaultSsrCache = { mode, configStamp, jsCode, map, watchFiles, stamp: mtimeStamp(fileSystem, watchFiles) };
+    defaultSsrCache = { mode, configStamp, ...outputs, watchFiles, stamp: mtimeStamp(fileSystem, watchFiles) };
   }
-  return { full, custom, jsCode, map, watchFiles, watchFile: custom ? grain : null, directImports: [...directImports] };
+  return { full, custom, ...outputs, watchFiles, watchFile: custom ? grain : null, directImports: [...directImports] };
 }

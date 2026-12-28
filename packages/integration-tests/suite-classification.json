@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-21T21:12:00.000Z",
-  "totalFiles": 108,
+  "generatedAt": "2026-12-28T17:05:36.634Z",
+  "totalFiles": 109,
   "summary": {
-    "local-build": 28,
+    "local-build": 29,
     "local-runtime": 32,
     "local-server": 36,
     "stage-parity-candidate": 12,
@@ -928,6 +928,16 @@
       "testCount": 1,
       "prGate": true,
       "stageParityNote": "Server-action private monolith build output; stays in PR-gate."
+    },
+    {
+      "file": "test/serverImports.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 14,
+      "prGate": true,
+      "stageParityNote": "Check server and SSR imports against local bundles in development and production."
     },
     {
       "file": "test/serviceBridgeNative.test.mjs",

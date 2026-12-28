@@ -708,6 +708,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
           full: built.full,
           facet: 'server',
           jsCode: built.jsCode,
+          externalImports: built.externalImports,
           directImports: built.directImports ?? [],
           internalPalette: Boolean(sm.internalPalette),
         });
@@ -792,6 +793,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       full: s.full,
       facet: 'ssr',
       jsCode: s.jsCode,
+      externalImports: s.externalImports,
       directImports: s.directImports ?? [],
       internalPalette: Boolean(am.internalPalette),
     });

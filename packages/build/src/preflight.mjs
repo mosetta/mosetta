@@ -1,5 +1,6 @@
 import { path } from './nodeApi.mjs';
 import { BUILTINS, SHIMS } from './specifiers.mjs';
+import { extractExternalSpecifiers } from './serverImports.mjs';
 import { formatBytes } from './format.mjs';
 
 /**
@@ -39,7 +40,6 @@ const FORBIDDEN_SERVER_BROWSER_IMPORTS = new Set([
   'react-dom/hydrate',
 ]);
 
-const STATIC_IMPORT_RE = /\b(?:import|export)\s+(?:[^'"`;]*?\s+from\s+)?['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
 const DURABLE_OBJECT_RE = /\bextends\s+DurableObject\b|\bimport\s*\{[^}]*\bDurableObject\b[^}]*\}\s*from\s*['"]cloudflare:workers['"]/;
 const STRING_MOSETTA_FIELDS = ['title', 'description', 'icon', 'cover'];
 const BOOL_MOSETTA_FIELDS = ['internal', 'base'];
@@ -266,28 +266,16 @@ export function checkClientFacetImports({ full, facet = 'client', rawImports = [
   }
 }
 
-/**
- * Extracts static and dynamic string import specifiers remaining external in a bundled ESM file.
- */
-export function extractExternalSpecifiers(jsCode) {
-  const found = new Set();
-  if (typeof jsCode !== 'string' || !jsCode) return [];
-  STATIC_IMPORT_RE.lastIndex = 0;
-  let match;
-  while ((match = STATIC_IMPORT_RE.exec(jsCode)) !== null) {
-    const spec = match[1] || match[2];
-    if (spec) found.add(spec);
-  }
-  return [...found];
-}
+export { extractExternalSpecifiers };
 
 /**
  * Checks a bundled server/SSR/migrations ESM module for forbidden `cloudflare:*`, `DurableObject`,
  * isolate-incompatible Node.js builtins, internal host seams, and browser-only client imports.
+ * @param {{ full: string, facet: string, jsCode: string, externalImports?: readonly string[], directImports?: readonly string[], internalPalette?: boolean }} options
  */
-export function checkServerFacetBundle({ full, facet, jsCode, directImports = [], internalPalette = false }) {
+export function checkServerFacetBundle({ full, facet, jsCode, externalImports, directImports = [], internalPalette = false }) {
   checkForbiddenHostImports({ full, facet, imports: directImports, internalPalette });
-  const externals = extractExternalSpecifiers(jsCode);
+  const externals = externalImports ?? extractExternalSpecifiers(jsCode);
   for (const specifier of externals) {
     if (specifier.startsWith('cloudflare:')) {
       throw createPreflightError(
