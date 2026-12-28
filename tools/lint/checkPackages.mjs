@@ -1,10 +1,12 @@
 // Validates every monorepo package manifest (`packages/**/package.json`, excluding integration
-// fixtures) against Mosetta's package manifest invariants.
+// fixtures and Rust build artifacts under `packages/runtime-host/native/target`) against
+// Mosetta's package manifest invariants.
 import fs from 'node:fs';
 import path from 'node:path';
 
 const root = process.cwd();
 const packagesDir = path.join(root, 'packages');
+const NATIVE_TARGET_DIR = 'packages/runtime-host/native/target';
 const NAME_RE = /^@mosetta\/[^/]+$/;
 const errors = [];
 
@@ -14,6 +16,7 @@ function walk(dir) {
     const full = path.join(dir, entry.name);
     const rel = path.relative(root, full).split(path.sep).join('/');
     if (rel.startsWith('packages/integration-tests/test/fixtures')) continue;
+    if (rel === NATIVE_TARGET_DIR || rel.startsWith(`${NATIVE_TARGET_DIR}/`)) continue;
     if (entry.isDirectory()) {
       walk(full);
     } else if (entry.name === 'package.json') {
