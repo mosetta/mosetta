@@ -27,6 +27,7 @@ export type {
   IRuntimeStatus,
   IRuntimeStoragePut,
   TRuntimeBinarySource,
+  TRuntimeContextPolicy,
   TRuntimeModuleFormat,
   TRuntimeRouteTarget,
 } from './types/runtimeTypes';

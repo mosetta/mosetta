@@ -8,8 +8,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use dashmap::DashMap;
 use mosetta_host_api::{
-    DynamicModuleInput, EngineError, ExecutionLimits, GrantSpec, HostOpResponse, HttpResponseData,
-    ModuleEntry, ModuleGraph,
+    DynamicModuleInput, EngineError, GrantSpec, HostOpResponse, HttpResponseData, ModuleEntry,
+    ModuleGraph,
 };
 use mosetta_host_ops::{EvalDynamicCall, RealHostOps};
 use mosetta_ingress::{
@@ -45,6 +45,8 @@ struct BundleManifest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BundleManifestEntry {
+    #[serde(default)]
+    context_policy: mosetta_host_api::ContextPolicy,
     tenant_key: String,
     entry: String,
     modules: BTreeMap<String, String>,
@@ -209,6 +211,7 @@ pub async fn load_startup_bundles(
                 let limits = limits_for_tenant(&entry.tenant_key, api_limits);
                 resolver
                     .deploy(DeployModuleRequest {
+                        context_policy: entry.context_policy,
                         tenant_key: entry.tenant_key.clone(),
                         entry: entry.entry,
                         version: Some(1),
@@ -243,6 +246,7 @@ pub async fn load_startup_bundles(
                 modules.insert((*entry_spec).to_string(), DeployModuleEntryInput::Source(src));
                 resolver
                     .deploy(DeployModuleRequest {
+                        context_policy: Default::default(),
                         tenant_key: (*tenant_key).to_string(),
                         entry: (*entry_spec).to_string(),
                         version: Some(1),
@@ -279,6 +283,7 @@ pub async fn load_startup_bundles(
                 modules.insert((*entry_spec).to_string(), DeployModuleEntryInput::Source(src));
                 resolver
                     .deploy(DeployModuleRequest {
+                        context_policy: Default::default(),
                         tenant_key: (*tenant_key).to_string(),
                         entry: (*entry_spec).to_string(),
                         version: Some(1),
@@ -455,11 +460,11 @@ pub fn seed_system_secrets_from_env(
 pub fn wire_eval_dynamic_handler(
     host_ops: &RealHostOps,
     orchestrator: Arc<Orchestrator>,
-    project_limits: ExecutionLimits,
+    resolver: Arc<DynamicModuleResolver>,
 ) {
     let graph_cache: Arc<DashMap<String, Arc<ModuleGraph>>> = Arc::new(DashMap::new());
     host_ops.set_eval_dynamic_handler(Arc::new(move |call: EvalDynamicCall| {
-        let limits = project_limits.clone();
+        let resolver = resolver.clone();
         let orch = orchestrator.clone();
         let cache = graph_cache.clone();
         Box::pin(async move {
@@ -476,6 +481,8 @@ pub fn wire_eval_dynamic_handler(
                 .or_else(|| call.parent.quota.clone())
                 .unwrap_or_else(|| derive_project_id_from_worker_name(&worker_name));
             let owner = call.owner_project_id.unwrap_or_else(|| project_id.clone());
+            // A palette DB and the project that owns it have distinct identifiers.
+            let limits = resolver.project_limits(&owner, call.context_policy);
             if let Some(ns) = &call.db_namespace
                 && (ns.is_empty() || ns != &format!("app_{project_id}"))
             {

@@ -1,5 +1,6 @@
 import { paletteDatabaseScope } from '@mosetta/host-platform/platform';
 import type { IWorkerCode, IWorkerLoader, IWorkerStub } from '@mosetta/server/types';
+import type { TRuntimeContextPolicy } from '../../types/runtimeTypes';
 import { RuntimeHostError } from '../../errors/runtimeHostError';
 import { encodeBase64Bytes } from '../sqlAdapter';
 import type { INativeDynamicModuleInput, INativeLoaderBinding } from './nativeTypes';
@@ -28,6 +29,7 @@ export function getCapDescriptor(value: unknown): ICapDescriptor | null {
 }
 
 interface ISerializedProps {
+  readonly contextPolicy?: TRuntimeContextPolicy;
   readonly propsJson: string | null;
   readonly projectId: string | null;
   readonly dbNamespace: string | null;
@@ -80,13 +82,17 @@ function serializeProps(props: Record<string, unknown> | undefined): ISerialized
     return { propsJson: null, projectId: null, dbNamespace: null };
   }
   const { serialized, ...grant } = serializeBindings(props.bindings);
+  const policy = props.contextPolicy;
+  if (policy !== undefined && policy !== 'isolated' && policy !== 'reusable') {
+    throw new RuntimeHostError('CAPABILITY_FORBIDDEN', 'Unknown JS context policy');
+  }
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(props)) {
-    if (key === 'bindings' || typeof value === 'function' || value === undefined) continue;
+    if (key === 'bindings' || key === 'contextPolicy' || typeof value === 'function' || value === undefined) continue;
     out[key] = value;
   }
   out.bindings = serialized;
-  return { propsJson: JSON.stringify(out), ...grant };
+  return { propsJson: JSON.stringify(out), contextPolicy: policy, ...grant };
 }
 
 function serializeModules(code: IWorkerCode): Record<string, INativeDynamicModuleInput> {

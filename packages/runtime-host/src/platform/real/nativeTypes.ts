@@ -1,3 +1,4 @@
+import type { TRuntimeContextPolicy } from '../../types/runtimeTypes';
 import { hostResourceMetadata, isHostResourceMetadata } from '@mosetta/auth-service';
 import type { IIdentityConsumerEnv } from '@mosetta/auth-service';
 import type { IHttpFetcher } from '@mosetta/host-platform/internal';
@@ -17,6 +18,7 @@ export interface INativeDynamicModuleInput {
 }
 
 export interface INativeLoaderEvalOptions {
+  readonly contextPolicy?: TRuntimeContextPolicy;
   readonly workerName: string;
   readonly entry: string;
   readonly modules: Record<string, INativeDynamicModuleInput> | null;

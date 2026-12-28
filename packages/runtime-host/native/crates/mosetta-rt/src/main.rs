@@ -565,10 +565,11 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         },
     );
 
-    let resolver = DynamicModuleResolver::with_limits(
+    let resolver = DynamicModuleResolver::with_context_policies(
         policy.system,
-        policy.project.clone(),
+        policy.project,
         opts.disable_edge_cache,
+        policy.isolated_projects,
     );
     let event_log = Arc::new(ControlEventLog::new());
     let shutdown_trigger = CancellationToken::new();
@@ -599,7 +600,7 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     .await?;
 
     // Wire native dynamic sub-isolate execution (`FactoryGate` `IWorkerLoader`) into `RealHostOps`.
-    bundles::wire_eval_dynamic_handler(&real_host_ops, orchestrator.clone(), policy.project);
+    bundles::wire_eval_dynamic_handler(&real_host_ops, orchestrator.clone(), resolver.clone());
 
     // Wire zero-hop inter-worker `env.INVOKE.fetch(...)` callback into `RealHostOps`.
     {
@@ -2169,6 +2170,7 @@ async fn run_lab_bridge(memory_mb: usize, cpu_ms: u64, wall_ms: u64) -> Result<(
     };
     let host = MockHostOps::new();
     let limits = ExecutionLimits {
+        context_policy: Default::default(),
         startup_cpu_ms: cpu_ms.max(500),
         request_cpu_ms: cpu_ms,
         wall_timeout_ms: wall_ms,

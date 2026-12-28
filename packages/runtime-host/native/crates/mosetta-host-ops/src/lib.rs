@@ -34,6 +34,7 @@ use std::time::Duration;
 /// Payload passed to the registered dynamic isolate execution callback (`FactoryGate` `IWorkerLoader`).
 #[derive(Debug, Clone)]
 pub struct EvalDynamicCall {
+    pub context_policy: mosetta_host_api::ContextPolicy,
     pub parent: CallScope,
     pub worker_name: String,
     pub entry: String,
@@ -792,6 +793,7 @@ impl HostOps for RealHostOps {
                     }
                 }
                 HostOpRequest::EvalDynamic {
+                    context_policy,
                     worker_name,
                     entry,
                     modules,
@@ -815,6 +817,7 @@ impl HostOps for RealHostOps {
                     match handler {
                         Some(h) => {
                             h(EvalDynamicCall {
+                                context_policy,
                                 parent: grant.scope().clone(),
                                 worker_name,
                                 entry,

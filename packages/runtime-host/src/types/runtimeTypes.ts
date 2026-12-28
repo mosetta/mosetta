@@ -35,7 +35,11 @@ export interface IRuntimeExecutionLimits {
   readonly maxSubrequests?: number;
 }
 
+export type TRuntimeContextPolicy = 'reusable' | 'isolated';
+
 export interface IRuntimeModuleDeploy {
+  /** A deployment can request its own JS state for every invocation. */
+  readonly contextPolicy?: TRuntimeContextPolicy;
   readonly tenantKey: string;
   readonly entry?: string;
   readonly modules: Readonly<Record<string, string | IRuntimeModuleEntry>>;
@@ -47,6 +51,7 @@ export interface IRuntimeModuleDeploy {
 }
 
 export interface IRuntimeModuleDeployResult {
+  readonly contextPolicy?: TRuntimeContextPolicy;
   readonly ok: boolean;
   readonly tenantKey: string;
   readonly moduleId: string;
@@ -130,6 +135,7 @@ export interface IRuntimeLogsOptions {
 }
 
 export interface IRuntimeModuleSummary {
+  readonly contextPolicy?: TRuntimeContextPolicy;
   readonly tenantKey: string;
   readonly moduleId: string;
   readonly version: number;
@@ -148,6 +154,7 @@ export interface IRuntimeRouteSummary {
 }
 
 export interface IRuntimeStatus {
+  readonly contextPolicies?: readonly TRuntimeContextPolicy[];
   readonly ok: boolean;
   readonly pid: number;
   readonly version: string;

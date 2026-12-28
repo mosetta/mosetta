@@ -16,15 +16,15 @@ use http::{HeaderMap, Method, Request, Response, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use mosetta_host_api::{
-    BodyStream, EngineError, ExecutionLimits, GrantSpec, ModuleEntry, ModuleFormat, ModuleGraph,
-    SqlMigration,
+    BodyStream, ContextPolicy, EngineError, ExecutionLimits, GrantSpec, ModuleEntry, ModuleFormat,
+    ModuleGraph, SqlMigration,
 };
 use mosetta_orchestrator::TenantKey;
 use mosetta_storage::{PutOptions, WriteMutableObject};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -117,6 +117,8 @@ impl ControlEventLog {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployedModuleSummary {
+    #[serde(default)]
+    pub context_policy: ContextPolicy,
     pub tenant_key: String,
     pub module_id: String,
     pub version: u64,
@@ -137,6 +139,7 @@ struct DeployedEntry {
 /// workers over the Control Plane API without restarting `mosetta-rt`.
 #[derive(Default)]
 pub struct DynamicModuleResolver {
+    isolated_projects: HashSet<String>,
     disable_response_cache: bool,
     system_limits: ExecutionLimits,
     project_limits: ExecutionLimits,
@@ -152,12 +155,36 @@ impl DynamicModuleResolver {
         project_limits: ExecutionLimits,
         disable_response_cache: bool,
     ) -> Arc<Self> {
+        Self::with_context_policies(
+            system_limits,
+            project_limits,
+            disable_response_cache,
+            HashSet::new(),
+        )
+    }
+
+    pub fn with_context_policies(
+        system_limits: ExecutionLimits,
+        project_limits: ExecutionLimits,
+        disable_response_cache: bool,
+        isolated_projects: HashSet<String>,
+    ) -> Arc<Self> {
         Arc::new(Self {
+            isolated_projects,
             system_limits,
             project_limits,
             disable_response_cache,
             ..Self::default()
         })
+    }
+
+    /// The host may require isolation. A deployment or loader may only strengthen it.
+    pub fn project_limits(&self, owner: &str, requested: ContextPolicy) -> ExecutionLimits {
+        let mut limits = self.project_limits.clone();
+        if requested == ContextPolicy::Isolated || self.isolated_projects.contains(owner) {
+            limits.context_policy = ContextPolicy::Isolated;
+        }
+        limits
     }
 
     pub fn new() -> Arc<Self> {
@@ -213,8 +240,16 @@ impl DynamicModuleResolver {
         }
         let module = Arc::new(graph);
         let defaults = match &target {
-            ParsedTenantTarget::System(_) => self.system_limits.clone(),
-            ParsedTenantTarget::Project { .. } => self.project_limits.clone(),
+            ParsedTenantTarget::System(_) => {
+                let mut limits = self.system_limits.clone();
+                if req.context_policy == ContextPolicy::Isolated {
+                    limits.context_policy = ContextPolicy::Isolated;
+                }
+                limits
+            }
+            ParsedTenantTarget::Project { project_id, .. } => {
+                self.project_limits(project_id, req.context_policy)
+            }
         };
         let limits = match req.limits {
             Some(input) => input.apply(defaults),
@@ -265,6 +300,7 @@ impl DynamicModuleResolver {
             allowed_bindings,
         };
 
+        let context_policy = limits.context_policy;
         let resolved = ResolvedModule {
             tenant,
             module: module.clone(),
@@ -291,6 +327,7 @@ impl DynamicModuleResolver {
         self.by_tenant.write().insert(tenant_key.clone(), entry);
 
         let summary = DeployedModuleSummary {
+            context_policy,
             tenant_key,
             module_id: module.id.clone(),
             version,
@@ -344,6 +381,7 @@ impl DynamicModuleResolver {
             .read()
             .values()
             .map(|e| DeployedModuleSummary {
+                context_policy: e.resolved.limits.context_policy,
                 tenant_key: e.tenant_key.clone(),
                 module_id: e.resolved.module.id.clone(),
                 version: e.resolved.module.version,
@@ -389,6 +427,9 @@ impl ModuleResolver for DynamicModuleResolver {
             let mut resolved = fallback.resolved;
             resolved.tenant =
                 TenantKey::project(project.id.clone(), "default", resolved.module.version);
+            if self.isolated_projects.contains(&project.id) {
+                resolved.limits.context_policy = ContextPolicy::Isolated;
+            }
             resolved.grant_spec.project_id = project.id.clone();
             resolved.grant_spec.db_namespace = format!("app_{}", project.id);
             return Some(resolved);
@@ -540,6 +581,8 @@ impl DeployLimitsInput {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployModuleRequest {
+    #[serde(default)]
+    pub context_policy: ContextPolicy,
     pub tenant_key: String,
     #[serde(default = "default_entry_name")]
     pub entry: String,
@@ -724,6 +767,7 @@ fn handle_status(state: &IngressState, ctrl: &ControlPlaneContext) -> Response<I
             "dataDir": ctrl.data_dir,
             "platformDomain": state.config.platform_domain,
             "projectsDomain": state.config.projects_domain,
+            "contextPolicies": [ContextPolicy::Reusable, ContextPolicy::Isolated],
             "modules": ctrl.resolver.list(),
             "routes": state.registry.list_routes(),
             "orchestrator": orch_metrics,
@@ -786,6 +830,7 @@ async fn handle_deploy_module(
                     "tenantKey": summary.tenant_key,
                     "moduleId": summary.module_id,
                     "version": summary.version,
+                    "contextPolicy": summary.context_policy,
                     "entry": summary.entry,
                     "moduleCount": summary.module_count,
                     "evicted": evicted,

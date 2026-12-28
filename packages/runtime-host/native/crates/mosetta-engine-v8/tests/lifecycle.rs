@@ -2,9 +2,9 @@
 
 use mosetta_engine_v8::{V8Engine, V8EngineConfig, V8EngineOptions};
 use mosetta_host_api::{
-    BoxFuture, CallScope, EngineError, GrantSpec, HostOpRequest, HostOpResponse, HostOps,
-    HttpRequest, InvocationGrant, InvocationRequest, InvocationStats, JsEngine, MockHostOps,
-    ModuleEntry, ModuleGraph,
+    BoxFuture, CallScope, ContextPolicy, EngineError, GrantSpec, HostOpRequest, HostOpResponse,
+    HostOps, HttpRequest, HttpResponseData, InvocationGrant, InvocationRequest, InvocationStats,
+    JsEngine, MockHostOps, ModuleEntry, ModuleGraph,
 };
 use std::{
     collections::BTreeMap,
@@ -117,6 +117,106 @@ async fn fresh_realms_rebind_state_on_overlap_code_change_and_rollback() {
         assert_eq!(stats.code_cache_bytes > 0, code_cache);
         engine.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn isolated_calls_bypass_both_sides_of_the_warm_lru() {
+    let engine = engine(1, 1, 4, Default::default());
+    let graph = esm("same", COUNT);
+    for system in [false, true] {
+        let invoke = |policy| {
+            let mut req = request(&graph, "").with_grant(scope("project", system, 0));
+            req.limits.context_policy = policy;
+            run(&engine, req)
+        };
+        let (first, initial) = invoke(ContextPolicy::Reusable).await.unwrap();
+        assert_eq!(first, "a111");
+        assert!(!initial.context_cache_hit);
+
+        let (a, b, warm) = tokio::join!(
+            invoke(ContextPolicy::Isolated),
+            invoke(ContextPolicy::Isolated),
+            invoke(ContextPolicy::Reusable)
+        );
+        for result in [a, b] {
+            let (body, stats) = result.unwrap();
+            assert_eq!(body, "a111");
+            assert!(!stats.context_cache_hit);
+        }
+        let (body, stats) = warm.unwrap();
+        assert_eq!(body, "a222");
+        assert!(stats.context_cache_hit);
+        assert_eq!(invoke(ContextPolicy::Reusable).await.unwrap().0, "a333");
+        assert_eq!(engine.stats().cached_contexts, 1);
+    }
+    let stats = engine.stats();
+    assert_eq!(stats.context_cache_hits, 4);
+    assert_eq!(stats.context_cache_misses, 6);
+    engine.shutdown().await;
+}
+
+struct LoaderEcho;
+
+impl HostOps for LoaderEcho {
+    fn invoke<'a>(
+        &'a self,
+        _grant: &'a InvocationGrant,
+        op: HostOpRequest,
+    ) -> BoxFuture<'a, Result<HostOpResponse, EngineError>> {
+        Box::pin(async move {
+            let HostOpRequest::EvalDynamic { context_policy, .. } = op else {
+                panic!("expected a loader call");
+            };
+            Ok(HostOpResponse::Http(HttpResponseData {
+                status: 200,
+                headers: vec![],
+                body: serde_json::to_vec(&context_policy).unwrap(),
+            }))
+        })
+    }
+}
+
+#[tokio::test]
+async fn loader_takes_policy_from_options_and_rejects_unknown_values() {
+    let engine = engine(1, 1, 1, Default::default());
+    let graph = esm(
+        "loader",
+        r#"
+        export default {async fetch(req,env){
+            const load = (contextPolicy) => env.LOADER.eval({
+                workerName: 'same', entry: 'index.js', modules: null, contextPolicy
+            }, req);
+            const modes = [];
+            for (const value of [undefined, 'isolated', 'reusable', 'other', null]) {
+                try { modes.push(await (await load(value)).json()); }
+                catch (err) { modes.push(err.name); }
+            }
+            return Response.json(modes);
+        }};
+    "#,
+    );
+    let grant = InvocationGrant::new_system(GrantSpec {
+        allowed_bindings: vec!["LOADER".into()],
+        ..Default::default()
+    });
+    let req = InvocationRequest::new(
+        graph,
+        HttpRequest::get("https://site.invalid/?contextPolicy=isolated")
+            .with_header("x-mosetta-context-policy", "isolated"),
+    )
+    .with_grant(grant);
+    let (_, body, _) = engine
+        .invoke(req, Arc::new(LoaderEcho))
+        .await
+        .unwrap()
+        .into_buffered()
+        .await
+        .unwrap();
+    assert_eq!(
+        body,
+        br#"["reusable","isolated","reusable","TypeError","TypeError"]"#
+    );
+    engine.shutdown().await;
 }
 
 #[tokio::test]
@@ -318,6 +418,12 @@ async fn nested_progress_under_saturation_and_incompatible_admission() {
 
 #[tokio::test]
 async fn evicted_stream_and_wait_until_can_still_import_from_original_graph() {
+    for policy in [ContextPolicy::Reusable, ContextPolicy::Isolated] {
+        check_evicted_stream(policy).await;
+    }
+}
+
+async fn check_evicted_stream(policy: ContextPolicy) {
     let engine = engine(1, 1, 4, Default::default());
     let mut modules = BTreeMap::new();
     modules.insert(
@@ -350,10 +456,9 @@ async fn evicted_stream_and_wait_until_can_still_import_from_original_graph() {
     );
     let old = Arc::new(ModuleGraph::multi_esm("stream", 1, "index.mjs", modules));
     let host = MockHostOps::new();
-    let response = engine
-        .invoke(request(&old, ""), host.clone())
-        .await
-        .unwrap();
+    let mut req = request(&old, "");
+    req.limits.context_policy = policy;
+    let response = engine.invoke(req, host.clone()).await.unwrap();
     engine.evict_module("stream", Some(1));
     let new = Arc::new(ModuleGraph::single_esm("stream", 2, "index.mjs", COUNT));
     assert_eq!(run(&engine, request(&new, "")).await.unwrap().0, "a111");

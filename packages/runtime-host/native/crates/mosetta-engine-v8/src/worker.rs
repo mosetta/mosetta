@@ -13,7 +13,7 @@ use crate::modules::{ModuleRegistry, dynamic_import_callback, format_tc_error, l
 use crate::platform::ensure_v8_initialized;
 use crate::{V8EngineConfig, V8EngineOptions};
 use mosetta_host_api::{
-    AgingConfig, AgingPriorityQueue, BodyStream, BoxFuture, EngineError, EngineStats,
+    AgingConfig, AgingPriorityQueue, BodyStream, BoxFuture, ContextPolicy, EngineError, EngineStats,
     ExecutionLimits, HostOps, HttpResponseHead, InvocationGrant, InvocationRequest,
     InvocationResponse, InvocationStats, JsEngine, Priority, ResponseBody,
 };
@@ -1130,12 +1130,12 @@ fn start_invocation(
     m.isolate.cancel_terminate_execution();
 
     // 1. Lookup or compile + evaluate module context under startup CPU budget
-    let authority = if m.max_cached_contexts == 0 {
-        [0; 32]
-    } else {
-        authority_key(&grant)
-    };
-    let (realm, cache_hit) = if let Some(realm) = m.find_cached(&req, authority) {
+    // Isolated calls bypass both sides of the LRU. They cannot borrow or
+    // displace a reusable realm, even for the same module and grant.
+    let cache_key = (m.max_cached_contexts != 0 && limits.context_policy == ContextPolicy::Reusable)
+        .then(|| authority_key(&grant));
+    let cached = cache_key.and_then(|key| m.find_cached(&req, key));
+    let (realm, cache_hit) = if let Some(realm) = cached {
         metrics.context_cache_hits.fetch_add(1, Ordering::Relaxed);
         (realm, true)
     } else {
@@ -1159,8 +1159,8 @@ fn start_invocation(
                     Ok(registry) => Ok(Rc::new(CachedContext {
                         registry,
                         callbacks,
-                        authority,
-                        reusable: Cell::new(true),
+                        authority: cache_key.unwrap_or_default(),
+                        reusable: Cell::new(cache_key.is_some()),
                         context: v8::Global::new(scope, ctx),
                         state,
                     })),
@@ -1204,7 +1204,9 @@ fn start_invocation(
         }
         match load_res {
             Ok(realm) => {
-                m.insert_cached(realm.clone(), metrics);
+                if realm.reusable.get() {
+                    m.insert_cached(realm.clone(), metrics);
+                }
                 (realm, false)
             }
             Err(e) => {

@@ -1,5 +1,5 @@
 use crate::{
-    EngineError, HttpRequest, HttpResponseData, InvocationGrant, InvocationRequest,
+    ContextPolicy, EngineError, HttpRequest, HttpResponseData, InvocationGrant, InvocationRequest,
     InvocationResponse, LogLevel, SqlMigration, SqlStatement,
 };
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,9 @@ pub enum HostOpRequest {
     /// Strictly restricted to trusted `sys:*` roles holding the `"LOADER"` binding.
     EvalDynamic {
         worker_name: String,
+        /// Selected by the trusted loader on every call, even if modules are cached.
+        #[serde(default)]
+        context_policy: ContextPolicy,
         entry: String,
         /// When `None`, executes from the host's warm dynamic module cache or returns `{ "cacheMiss": true }`.
         #[serde(default)]

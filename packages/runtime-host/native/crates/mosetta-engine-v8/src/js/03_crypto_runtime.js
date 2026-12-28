@@ -711,6 +711,10 @@
     if (allowed.has('LOADER')) {
       bindings.LOADER = {
         async eval(opts, input, init) {
+          const contextPolicy = opts.contextPolicy;
+          if (contextPolicy !== undefined && contextPolicy !== 'reusable' && contextPolicy !== 'isolated') {
+            throw new TypeError('Invalid loader context policy');
+          }
           const req = input instanceof Request && init === undefined ? input : new Request(input, init);
           const body = req.method === 'GET' || req.method === 'HEAD' ? new Uint8Array(0) : await req.bytes();
           const { meta, bytes } = await callHostOp(
@@ -718,6 +722,7 @@
               op: 'eval_dynamic',
               payload: {
                 worker_name: String(opts.workerName || ''),
+                context_policy: contextPolicy,
                 entry: String(opts.entry || 'index.js'),
                 modules: opts.modules ?? null,
                 static_env_json: opts.staticEnvJson ?? null,

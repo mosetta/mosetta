@@ -86,8 +86,16 @@ export class RuntimeControlClient {
     return this.requestJson<IRuntimeStatus>('GET', '/status');
   }
 
-  deployModule(spec: IRuntimeModuleDeploy): Promise<IRuntimeModuleDeployResult> {
-    return this.requestJson<IRuntimeModuleDeployResult>('POST', '/modules/deploy', spec);
+  async deployModule(spec: IRuntimeModuleDeploy): Promise<IRuntimeModuleDeployResult> {
+    // Older binaries ignore unknown fields. Reject an unsupported isolation request before publishing.
+    if (spec.contextPolicy === 'isolated' && !(await this.status()).contextPolicies?.includes('isolated')) {
+      throw new RuntimeHostError('CAPABILITY_FORBIDDEN', 'Runtime does not support isolated JS contexts');
+    }
+    const result = await this.requestJson<IRuntimeModuleDeployResult>('POST', '/modules/deploy', spec);
+    if (spec.contextPolicy === 'isolated' && result.contextPolicy !== 'isolated') {
+      throw new RuntimeHostError('CAPABILITY_FORBIDDEN', 'Runtime did not confirm JS context isolation');
+    }
+    return result;
   }
 
   evictModule(spec: IRuntimeModuleEvict): Promise<IRuntimeModuleEvictResult> {

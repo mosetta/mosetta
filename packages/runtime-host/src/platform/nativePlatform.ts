@@ -6,6 +6,7 @@ import type {
   IRuntimeHostOptions,
   IRuntimeModuleDeployResult,
   IRuntimeModuleEntry,
+  TRuntimeContextPolicy,
 } from '../types/runtimeTypes';
 import { EMPTY_CODE_INDEX_JSON, NATIVE_PLATFORM_MIGRATIONS } from './nativeSchema';
 import { PlatformBundleBuilder } from './platformBundles';
@@ -42,6 +43,7 @@ export interface INativePlatformHandle extends AsyncDisposable {
   deployProject(options: {
     readonly projectId: string;
     readonly palette?: string;
+    readonly contextPolicy?: TRuntimeContextPolicy;
     readonly entry?: string;
     readonly modules: Readonly<Record<string, string | IRuntimeModuleEntry>>;
   }): Promise<IRuntimeModuleDeployResult>;
@@ -261,11 +263,12 @@ export async function startNativePlatform(
       domains,
       e2eSignInSecret: secrets.e2eSignInSecret,
       operatorToken: secrets.operatorToken,
-      deployProject({ projectId, palette = 'main', entry = 'index.mjs', modules }): Promise<IRuntimeModuleDeployResult> {
+      deployProject({ projectId, palette = 'main', entry = 'index.mjs', modules, contextPolicy }): Promise<IRuntimeModuleDeployResult> {
         return runtime.deployModule({
           tenantKey: `prj:${projectId}:${palette}`,
           entry,
           modules,
+          contextPolicy,
         });
       },
       close,

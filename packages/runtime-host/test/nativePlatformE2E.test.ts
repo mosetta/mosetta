@@ -90,6 +90,46 @@ afterEach(() => {
 });
 
 describe.skipIf(!NATIVE_BIN)('mosetta-rt live native E2E (Control Plane + Full Platform + Backup + Dev)', () => {
+  it('selects the state lifetime per deployment and enforces the host minimum', async () => {
+    const runtime = await createRuntime({
+      binaryPath: NATIVE_BIN!, port: 0, internalPort: 0, workers: 2, disableEdgeCache: true,
+      env: { MOSETTA_RT_ISOLATED_PROJECTS: '["strict"]', MOSETTA_RT_CONTEXT_MODE: 'warm' },
+    });
+    try {
+      const modules = {
+        'index.mjs': 'let n=0; export default { fetch(){ return Response.json(++n); } };',
+      };
+      for (const id of ['strict', 'normal']) {
+        await runtime.registerRoute({ host: id + '.mosetta.local', target: { kind: 'project', projectId: id } });
+      }
+      const call = async (id: string) => {
+        const res = await httpRequest(runtime.url, '/?contextPolicy=reusable', {
+          host: id + '.mosetta.local', headers: { 'x-mosetta-context-policy': 'reusable' },
+        });
+        expect(res.status).toBe(200);
+        return res.json();
+      };
+      const deploy = (id: string, contextPolicy: 'isolated' | 'reusable') => runtime.deployModule({
+        tenantKey: 'prj:' + id + ':main', modules, contextPolicy,
+      });
+      expect((await deploy('normal', 'reusable')).contextPolicy).toBe('reusable');
+      expect(await call('normal')).toBe(1);
+      expect(await call('normal')).toBe(2);
+      expect((await deploy('strict', 'reusable')).contextPolicy).toBe('isolated');
+      expect(await call('strict')).toBe(1);
+      expect(await call('strict')).toBe(1);
+      expect((await deploy('normal', 'isolated')).contextPolicy).toBe('isolated');
+      expect(await Promise.all(Array.from({ length: 6 }, () => call('normal')))).toEqual([1, 1, 1, 1, 1, 1]);
+      const status = await runtime.health();
+      expect(status.modules.find(m => m.tenantKey === 'prj:normal:main')?.contextPolicy).toBe('isolated');
+      await deploy('normal', 'reusable');
+      expect(await call('normal')).toBe(1);
+      expect(await call('normal')).toBe(2);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it('createRuntime(listen(0)) + sub-100ms live hot reload + structured logs + zero secret leaks', async () => {
     const runtime = await createRuntime({
       binaryPath: NATIVE_BIN!,

@@ -253,6 +253,27 @@ describe('Real production platform bundle helpers and workers (in-process unit c
     expect(batchRes[1].rows).toEqual([[1, 'hello']]);
   });
 
+  it('passes per-call context policy independently of the code cache and strips it from guest props', async () => {
+    const observed: Array<string | undefined> = [];
+    const loader = new NativeWorkerLoader({
+      eval(opts) {
+        observed.push(opts.contextPolicy);
+        expect(JSON.parse(opts.propsJson ?? '{}')).not.toHaveProperty('contextPolicy');
+        return Promise.resolve(new Response('ok'));
+      },
+    });
+    const factory = vi.fn(() => ({ mainModule: 'index.js', modules: { 'index.js': 'export default {}' } }));
+    const stub = loader.get('same', factory);
+    const run = (contextPolicy: string) => stub.getEntrypoint(undefined, { props: { contextPolicy } })
+      .fetch(new Request('https://docs.mosetta.link'));
+    await run('reusable');
+    await run('isolated');
+    await run('reusable');
+    await expect(run('wrong')).rejects.toThrow('Unknown JS context policy');
+    expect(observed).toEqual(['reusable', 'isolated', 'reusable']);
+    expect(factory).toHaveBeenCalledTimes(1);
+  });
+
   it('covers NativeWorkerLoader warm hit, cold cacheMiss fallback, WASM encoding, and capability descriptors', async () => {
     const evalCalls: Array<{ modules: unknown; propsJson?: string | null; dbNamespace?: string | null }> = [];
     let warmHit = false;

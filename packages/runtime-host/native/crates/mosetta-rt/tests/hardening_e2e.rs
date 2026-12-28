@@ -723,3 +723,62 @@ export default {
     }
     rt.shutdown().await;
 }
+
+#[tokio::test]
+async fn loader_uses_live_policy_on_cache_hits_and_preserves_explicit_cache() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("bundles");
+    let platform = r#"
+let calls = 0;
+export default { async fetch(req, env) {
+  const path = new URL(req.url).pathname;
+  const owner = path.startsWith('/restricted') ? 'restricted' : 'demo';
+  const contextPolicy = path === '/once' ? 'isolated' : 'reusable';
+  const source = `let n=0; export default {async fetch(req, env) {
+    const prior = (await env.CACHE.get('public-index')) || 0;
+    await env.CACHE.set('public-index', prior+1, 60);
+    return Response.json([++n, prior]);
+  }}`;
+  const modules = path.endsWith('/seed') ? {'index.js': {kind:'esm', source}} : null;
+  const projectId = 'palette-' + owner;
+  const reply = await env.LOADER.eval({
+    workerName:'shared', entry:'index.js', modules, projectId, ownerProjectId:owner,
+    dbNamespace:'app_'+projectId, contextPolicy,
+  }, req);
+  return Response.json([++calls, ...(await reply.json())]);
+}}"#;
+    write_verified_bundle_set(&dir, platform, platform, platform);
+    let rt = SpawnedRt::spawn(
+        tmp.path(),
+        &["--bundles-dir", dir.to_str().unwrap()],
+        &[
+            ("MOSETTA_RT_SYSTEM_THREADS", "1".into()),
+            ("MOSETTA_RT_ISOLATED_PROJECTS", r#"["restricted"]"#.into()),
+            ("MOSETTA_RT_PROJECT_CONTEXT_POLICY", "reusable".into()),
+            ("MOSETTA_RT_CONTEXT_MODE", "warm".into()),
+        ],
+    );
+    let client = reqwest::Client::new();
+    for (path, expected) in [
+        ("/seed", "[1,1,0]"),
+        ("/reuse", "[2,2,1]"),
+        ("/once", "[3,1,2]"),
+        ("/once", "[4,1,3]"),
+        ("/reuse", "[5,3,4]"),
+        ("/restricted/seed", "[6,1,0]"),
+        ("/restricted/reuse", "[7,1,1]"),
+    ] {
+        let res = client
+            .get(format!("http://{}{path}", rt.http_addr))
+            .header("host", "platform.mosetta.link")
+            .header("x-mosetta-context-policy", "reusable")
+            .send()
+            .await
+            .unwrap();
+        let status = res.status();
+        let text = res.text().await.unwrap();
+        assert_eq!(status, 200, "{path} {text}");
+        assert_eq!(text, expected, "{path}");
+    }
+    rt.shutdown().await;
+}

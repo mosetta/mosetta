@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { createRuntime } from '../runner/runtimeProcess';
-import type { IRuntimeHostHandle, IRuntimeHostOptions } from '../types/runtimeTypes';
+import type { IRuntimeHostHandle, IRuntimeHostOptions, TRuntimeContextPolicy } from '../types/runtimeTypes';
 
 export type TDevFileMap
   = | ReadonlyMap<string, string | Uint8Array>
@@ -22,6 +22,7 @@ export interface INativeDevSyncResult {
 
 export interface INativeDevRuntimeOptions extends IRuntimeHostOptions {
   readonly projectId?: string;
+  readonly contextPolicy?: TRuntimeContextPolicy;
   readonly runtimeHandle?: IRuntimeHostHandle;
 }
 
@@ -144,6 +145,7 @@ class NativeDevSyncCoordinator {
   constructor(
     private readonly runtime: IRuntimeHostHandle,
     private readonly projectId: string,
+    private readonly contextPolicy?: TRuntimeContextPolicy,
   ) {}
 
   async deployCurrent(): Promise<{ readonly version: number; readonly deployMs: number }> {
@@ -151,6 +153,7 @@ class NativeDevSyncCoordinator {
     const source = buildDevWorkerSource(this.projectId, this.currentFileKeys, this.currentStatus);
     const res = await this.runtime.deployModule({
       tenantKey: `prj:${this.projectId}:main`,
+      contextPolicy: this.contextPolicy,
       entry: 'index.mjs',
       modules: { 'index.mjs': source },
     });
@@ -232,7 +235,7 @@ export async function startNativeDevRuntime(
 
     const parsedUrl = new URL(runtime.url);
     const port = Number(parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80));
-    const coordinator = new NativeDevSyncCoordinator(runtime, projectId);
+    const coordinator = new NativeDevSyncCoordinator(runtime, projectId, options.contextPolicy);
     const close = async (): Promise<void> => {
       if (ownsRuntime) await runtime.close();
     };

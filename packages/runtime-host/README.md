@@ -70,7 +70,9 @@ the grant and the scheduling account for every call. A worker name has no author
 | `MOSETTA_RT_PRJ_CPU_MS` | 500 | Project invocation CPU |
 | `MOSETTA_RT_PRJ_WALL_TIMEOUT_MS` | 5000 | Project elapsed time |
 | `MOSETTA_RT_SYSTEM_THREADS` | `auto` | Fixed reservation, an integer from 1 to workers minus one, or experimental `dynamic` |
-| `MOSETTA_RT_CONTEXT_MODE` | `warm` | Reuse a compatible realm, or opt into `fresh` or `code-cache` |
+| `MOSETTA_RT_CONTEXT_MODE` | `warm` | Permit compatible realm reuse, or force `fresh` or `code-cache` for all calls |
+| `MOSETTA_RT_PROJECT_CONTEXT_POLICY` | `reusable` | Set to `isolated` to require fresh project calls while keeping platform calls warm |
+| `MOSETTA_RT_ISOLATED_PROJECTS` | `[]` | JSON array of exact project IDs that require independent calls |
 
 Budget values must be integers from 1 through 3600000 ms. Individual deployment
 limits can override defaults. The API build path keeps its separate broker timeout
@@ -84,6 +86,47 @@ Never store caller data there. Both experimental modes create a clean JS context
 each invocation. The latter reuses V8 compilation data local to one isolate and
 evaluates modules again. No application initialization or request state is snapshotted.
 Unset both experimental options and restart to restore the default scheduling and reuse policy.
+
+## Choosing JS state lifetime
+
+Choose `contextPolicy` on a native deployment, a startup manifest worker, or the
+options for `deployProject` and `startNativeDevRuntime`. For example, the following
+worker returns 1 on every invocation, including overlapping calls.
+
+```ts
+await runtime.deployModule({
+  tenantKey: 'prj:demo:main',
+  contextPolicy: 'isolated',
+  modules: {
+    'index.mjs': 'let calls = 0; export default { fetch() { return Response.json(++calls); } };',
+  },
+});
+```
+
+- `reusable` (default) lets V8 reuse a compatible execution context. Reuse depends
+  on the lane and eviction. Never rely on globals for persistence or put caller data there.
+- `isolated` starts a new context with a new module evaluation for each execution.
+  It shares the underlying isolate, SQL, storage and any explicitly granted public cache.
+  It provides no process or crash isolation and does not disable HTTP response caching.
+- A stricter host requirement always wins. For example, with global `warm`,
+  `MOSETTA_RT_ISOLATED_PROJECTS='["project-a","project-b"]'` isolates the selected
+  sites' dynamic SSR and ServerAction code. Use the owning project ID, not a
+  palette database identifier. A project ID list cannot relax a global policy.
+  Global `fresh` and `code-cache` also recreate platform contexts.
+
+Trusted host integrations using the native loader can pass `contextPolicy` in
+`getEntrypoint(undefined, { props: { bindings, contextPolicy: 'isolated' } })`
+on each call. The loader consumes the policy before guest props are serialized.
+The native `LOADER.eval` equivalent is a top-level option. An isolated call
+bypasses the warm context cache, including on a graph hit. A later reusable call
+may resume an earlier warm context. Redeploy to retire old state when changing
+policy permanently. Visitor headers and URL parameters cannot select the mode.
+
+Use `runtime.health()` to check `contextPolicies` and each deployment's policy.
+The native client checks for isolation support before deploying with `isolated`.
+For packaged releases update the binary and platform bundles together. These
+settings apply to the native host. There is no new field in site content or
+the portable Author SDK.
 
 ## Explicit cache on the native host
 

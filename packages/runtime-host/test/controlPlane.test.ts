@@ -316,6 +316,15 @@ describe('RuntimeControlClient', () => {
       fetchImpl,
     });
 
+    const oldFetch = vi.fn(() => Promise.resolve(Response.json({ ok: true })));
+    const older = new RuntimeControlClient({
+      internalUrl: 'http://127.0.0.1:9001/', controlToken: 'local-token', fetchImpl: oldFetch,
+    });
+    await expect(older.deployModule({
+      tenantKey: 'prj:demo:main', modules: { 'index.mjs': 'export default {}' }, contextPolicy: 'isolated',
+    })).rejects.toThrow('does not support isolated JS contexts');
+    expect(oldFetch).toHaveBeenCalledTimes(1);
+
     await client.status();
     await client.deployModule({ tenantKey: 'sys:api', modules: { 'index.mjs': 'export default {}' } });
     await client.evictModule({ tenantKey: 'sys:api' });

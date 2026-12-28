@@ -1,12 +1,14 @@
 //! Serve policy belongs at the composition root, never in the engine or the SQL driver.
 use anyhow::{Result, anyhow};
 use mosetta_engine_v8::V8EngineOptions;
-use mosetta_host_api::ExecutionLimits;
+use mosetta_host_api::{ContextPolicy, ExecutionLimits};
+use std::collections::HashSet;
 
 pub struct RuntimePolicy {
     pub system: ExecutionLimits,
     pub project: ExecutionLimits,
     pub engine: V8EngineOptions,
+    pub isolated_projects: HashSet<String>,
 }
 
 impl RuntimePolicy {
@@ -21,13 +23,37 @@ impl RuntimePolicy {
                     .ok_or_else(|| anyhow!("{name} must be 1..3600000 milliseconds")),
             }
         };
-        let system = ExecutionLimits {
+        let mut system = ExecutionLimits {
             startup_cpu_ms: ms("MOSETTA_RT_SYS_STARTUP_CPU_MS", 3000)?,
             request_cpu_ms: ms("MOSETTA_RT_SYS_CPU_MS", 5000)?,
             wall_timeout_ms: ms("MOSETTA_RT_SYS_WALL_TIMEOUT_MS", 30000)?,
             ..ExecutionLimits::default()
         };
-        let project = ExecutionLimits {
+        let isolated_projects = match get("MOSETTA_RT_ISOLATED_PROJECTS") {
+            None => HashSet::new(),
+            Some(input) => {
+                let ids = serde_json::from_str::<HashSet<String>>(&input).map_err(|_| {
+                    anyhow!("MOSETTA_RT_ISOLATED_PROJECTS must be a JSON array of project IDs")
+                })?;
+                if ids
+                    .iter()
+                    .any(|s| s.is_empty() || s.trim() != s || s == "*")
+                {
+                    return Err(anyhow!("Expected exact, nonempty project IDs"));
+                }
+                ids
+            }
+        };
+        let mut project = ExecutionLimits {
+            context_policy: match get("MOSETTA_RT_PROJECT_CONTEXT_POLICY").as_deref() {
+                Some("isolated") => ContextPolicy::Isolated,
+                Some("reusable") | None => ContextPolicy::Reusable,
+                _ => {
+                    return Err(anyhow!(
+                        "MOSETTA_RT_PROJECT_CONTEXT_POLICY must be reusable or isolated"
+                    ));
+                }
+            },
             startup_cpu_ms: ms("MOSETTA_RT_PRJ_STARTUP_CPU_MS", 500)?,
             request_cpu_ms: ms("MOSETTA_RT_PRJ_CPU_MS", 500)?,
             wall_timeout_ms: ms("MOSETTA_RT_PRJ_WALL_TIMEOUT_MS", 5000)?,
@@ -49,7 +75,12 @@ impl RuntimePolicy {
                 ));
             }
         };
+        if fresh_context {
+            system.context_policy = ContextPolicy::Isolated;
+            project.context_policy = ContextPolicy::Isolated;
+        }
         Ok(Self {
+            isolated_projects,
             system,
             project,
             engine: V8EngineOptions {
@@ -78,6 +109,9 @@ mod tests {
         );
         for (key, value) in [
             ("MOSETTA_RT_SYS_CPU_MS", "0"),
+            ("MOSETTA_RT_PROJECT_CONTEXT_POLICY", "unknown"),
+            ("MOSETTA_RT_ISOLATED_PROJECTS", "project"),
+            ("MOSETTA_RT_ISOLATED_PROJECTS", r#"["*"]"#),
             ("MOSETTA_RT_SYSTEM_THREADS", "6"),
             ("MOSETTA_RT_CONTEXT_MODE", "unknown"),
             ("MOSETTA_RT_PRJ_WALL_TIMEOUT_MS", "x"),
