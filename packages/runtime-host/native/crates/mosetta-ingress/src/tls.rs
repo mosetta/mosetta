@@ -2,8 +2,12 @@ use crate::acme::{AcmeCertResolver, AcmeManager, Http01ChallengeStore};
 use crate::body::IngressBody;
 use crate::config::normalize_host;
 use crate::drain::{ConnectionTasks, DEFAULT_DRAIN, stop_background};
-use crate::server::{IngressState, handle_public_request_with_abort};
-use crate::slow_client::{IdleTimeoutIo, StreamCancelExecutor, current_stream_abort};
+use crate::server::{
+    AcceptBackoff, IngressState, accept_with_backoff, handle_public_request_with_abort,
+};
+use crate::slow_client::{
+    IdleTimeoutIo, SlowClientConfig, SlowClientLimiter, StreamCancelExecutor, current_stream_abort,
+};
 use http::header::{HeaderName, HeaderValue};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
@@ -14,8 +18,13 @@ use rustls::ServerConfig;
 use rustls::server::{Acceptor, ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use std::convert::Infallible;
+use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpListener;
 use tokio_rustls::LazyConfigAcceptor;
 use tokio_util::sync::CancellationToken;
@@ -126,10 +135,11 @@ pub async fn bind_tls_listeners(
 
     let http_task = http_listener.map(|listener| {
         let store = acme.http01_store();
+        let slow_client = state.slow_client.clone();
         let http_shutdown = shutdown.clone();
         let tasks = connections.clone();
         tokio::spawn(async move {
-            http_redirect_accept_loop(listener, store, http_shutdown, tasks).await;
+            http_redirect_accept_loop(listener, store, slow_client, http_shutdown, tasks).await;
         })
     });
 
@@ -154,19 +164,10 @@ async fn tls_accept_loop(
     shutdown: CancellationToken,
     tasks: ConnectionTasks,
 ) {
-    loop {
-        let accept_res = tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => break,
-            res = listener.accept() => res,
-        };
-        let (stream, peer_addr) = match accept_res {
-            Ok(pair) => pair,
-            Err(e) => {
-                tracing::warn!(error = %e, "HTTPS TCP accept error");
-                continue;
-            }
-        };
+    let mut backoff = AcceptBackoff::default();
+    while let Some((stream, peer_addr)) =
+        accept_with_backoff(&listener, &shutdown, &mut backoff, "https").await
+    {
         let _ = stream.set_nodelay(true);
         let Some(conn_guard) = state.slow_client.try_acquire_connection() else {
             tracing::warn!(peer = %peer_addr, "HTTPS connection rejected: max_connections reached");
@@ -317,31 +318,161 @@ async fn tls_accept_loop(
     }
 }
 
+fn port80_idle_timeout(cfg: &SlowClientConfig) -> Duration {
+    match (
+        cfg.header_read_timeout.is_zero(),
+        cfg.body_read_idle_timeout.is_zero(),
+    ) {
+        (false, false) => cfg.header_read_timeout.min(cfg.body_read_idle_timeout),
+        (false, true) => cfg.header_read_timeout,
+        (true, false) => cfg.body_read_idle_timeout,
+        (true, true) => cfg.response_write_idle_timeout,
+    }
+}
+
+/// Bounds idle read waits (initial pre-header silence and keep-alive idle between requests)
+/// on port `:80` connections, which never serve SSE or long-lived streams.
+struct Port80TimeoutIo<T> {
+    inner: T,
+    read_idle_timeout: Duration,
+    read_deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<T> Port80TimeoutIo<T> {
+    fn new(inner: T, read_idle_timeout: Duration) -> Self {
+        Self {
+            inner,
+            read_idle_timeout,
+            read_deadline: None,
+        }
+    }
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for Port80TimeoutIo<T> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        match Pin::new(&mut this.inner).poll_read(cx, buf) {
+            Poll::Ready(Ok(())) => {
+                if buf.filled().len() > before {
+                    this.read_deadline = None;
+                }
+                Poll::Ready(Ok(()))
+            }
+            Poll::Ready(Err(e)) => {
+                this.read_deadline = None;
+                Poll::Ready(Err(e))
+            }
+            Poll::Pending => {
+                if this.read_idle_timeout.is_zero() {
+                    return Poll::Pending;
+                }
+                let sleep = this
+                    .read_deadline
+                    .get_or_insert_with(|| Box::pin(tokio::time::sleep(this.read_idle_timeout)));
+                match sleep.as_mut().poll(cx) {
+                    Poll::Ready(()) => {
+                        this.read_deadline = None;
+                        Poll::Ready(Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "HTTP redirect connection idle timeout",
+                        )))
+                    }
+                    Poll::Pending => Poll::Pending,
+                }
+            }
+        }
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for Port80TimeoutIo<T> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.get_mut().inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
 async fn http_redirect_accept_loop(
     listener: TcpListener,
     store: Arc<Http01ChallengeStore>,
+    slow_client: Arc<SlowClientLimiter>,
     shutdown: CancellationToken,
     tasks: ConnectionTasks,
 ) {
-    loop {
-        let accept_res = tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => break,
-            res = listener.accept() => res,
-        };
-        let (stream, _peer_addr) = match accept_res {
-            Ok(pair) => pair,
-            Err(_) => continue,
-        };
+    let mut backoff = AcceptBackoff::default();
+    while let Some((stream, peer_addr)) =
+        accept_with_backoff(&listener, &shutdown, &mut backoff, "http-redirect").await
+    {
         let _ = stream.set_nodelay(true);
+        let Some(conn_guard) = slow_client.try_acquire_connection() else {
+            tracing::warn!(
+                peer = %peer_addr,
+                "HTTP redirect connection rejected: max_connections reached"
+            );
+            drop(stream);
+            continue;
+        };
         let conn_store = store.clone();
+        let conn_slow_client = slow_client.clone();
         let conn_shutdown = shutdown.clone();
         let executor = tasks.clone();
 
         tasks.spawn(async move {
-            let io = TokioIo::new(stream);
+            let _conn_guard = conn_guard;
+            let slow_cfg = conn_slow_client.config().clone();
+            let idle_timeout = port80_idle_timeout(&slow_cfg);
+            let write_guarded = IdleTimeoutIo::new(
+                stream,
+                slow_cfg.response_write_idle_timeout,
+                conn_slow_client,
+            );
+            let io = TokioIo::new(Port80TimeoutIo::new(write_guarded, idle_timeout));
             let mut builder = auto::Builder::new(executor);
-            builder.http1().keep_alive(true);
+            builder.http1().keep_alive(true).timer(TokioTimer::new());
+            if !slow_cfg.header_read_timeout.is_zero() {
+                builder
+                    .http1()
+                    .header_read_timeout(slow_cfg.header_read_timeout);
+            }
+            builder
+                .http2()
+                .timer(TokioTimer::new())
+                .max_concurrent_streams(slow_cfg.max_h2_concurrent_streams)
+                .initial_stream_window_size(slow_cfg.h2_initial_stream_window_size)
+                .initial_connection_window_size(slow_cfg.h2_initial_connection_window_size);
+            if let Some(interval) = slow_cfg.http2_keep_alive_interval {
+                builder
+                    .http2()
+                    .keep_alive_interval(interval)
+                    .keep_alive_timeout(slow_cfg.http2_keep_alive_timeout);
+            }
 
             let service = service_fn(move |req: Request<Incoming>| {
                 let st = conn_store.clone();
@@ -351,7 +482,11 @@ async fn http_redirect_accept_loop(
             let conn = builder.serve_connection(io, service);
             tokio::pin!(conn);
             tokio::select! {
-                _ = conn.as_mut() => {}
+                res = conn.as_mut() => {
+                    if let Err(e) = res {
+                        tracing::debug!(error = %e, peer = %peer_addr, "HTTP redirect connection closed");
+                    }
+                }
                 _ = conn_shutdown.cancelled() => {
                     conn.as_mut().graceful_shutdown();
                     let _ = conn.await;
@@ -438,4 +573,175 @@ fn text_resp(status: StatusCode, body: &str) -> Response<IngressBody> {
         HeaderValue::from_static("text/plain; charset=utf-8"),
     );
     resp
+}
+
+#[cfg(test)]
+mod http_redirect_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+
+    async fn wait_for(timeout: Duration, mut pred: impl FnMut() -> bool) {
+        let deadline = tokio::time::Instant::now() + timeout;
+        while !pred() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for expected condition"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    async fn read_until_headers_end(stream: &mut TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 512];
+        loop {
+            let n = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut chunk))
+                .await
+                .expect("timed out reading HTTP response headers")
+                .unwrap();
+            assert!(n > 0, "connection closed before response headers finished");
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                return String::from_utf8_lossy(&buf).into_owned();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn http_redirect_enforces_connection_limit_timeouts_and_serves_http01_and_redirects() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let store = Http01ChallengeStore::new();
+        store.insert("tok-123", "tok-123.thumbprint");
+
+        let slow_client = SlowClientLimiter::new(SlowClientConfig {
+            max_connections: 1,
+            header_read_timeout: Duration::from_millis(200),
+            body_read_idle_timeout: Duration::from_millis(200),
+            response_write_idle_timeout: Duration::from_millis(250),
+            ..SlowClientConfig::default()
+        });
+        let shutdown = CancellationToken::new();
+        let tasks = ConnectionTasks::default();
+
+        let loop_task = tokio::spawn(http_redirect_accept_loop(
+            listener,
+            store.clone(),
+            slow_client.clone(),
+            shutdown.clone(),
+            tasks.clone(),
+        ));
+
+        // 1. Small connection limit (1) + header_read_timeout release on slowloris client.
+        let mut slowloris = TcpStream::connect(addr).await.unwrap();
+        slowloris
+            .write_all(b"GET /slow HTTP/1.1\r\nHost: example.test\r\nX-Incomplete: ")
+            .await
+            .unwrap();
+        wait_for(Duration::from_secs(2), || {
+            slow_client.metrics().active_connections == 1
+        })
+        .await;
+
+        let mut excess = TcpStream::connect(addr).await.unwrap();
+        wait_for(Duration::from_secs(2), || {
+            slow_client.metrics().rejected_connections >= 1
+        })
+        .await;
+        let mut probe = [0u8; 32];
+        let excess_res = tokio::time::timeout(Duration::from_secs(2), excess.read(&mut probe))
+            .await
+            .expect("excess connection must be closed promptly");
+        assert!(
+            matches!(excess_res, Ok(0) | Err(_)),
+            "expected rejected connection EOF/reset, got {excess_res:?}"
+        );
+        drop(excess);
+
+        // Do not close slowloris: server header/idle timeout must close it and free the slot.
+        let slow_res = tokio::time::timeout(Duration::from_secs(2), slowloris.read(&mut probe))
+            .await
+            .expect("slowloris connection must be closed by timeout");
+        assert!(
+            matches!(slow_res, Ok(0) | Err(_)),
+            "expected slowloris EOF/reset, got {slow_res:?}"
+        );
+        drop(slowloris);
+        wait_for(Duration::from_secs(2), || {
+            slow_client.metrics().active_connections == 0
+        })
+        .await;
+
+        // 2. Silent 0-byte connection is also closed by idle timeout and releases the slot.
+        let mut silent = TcpStream::connect(addr).await.unwrap();
+        wait_for(Duration::from_secs(2), || {
+            slow_client.metrics().active_connections == 1
+        })
+        .await;
+        let silent_res = tokio::time::timeout(Duration::from_secs(2), silent.read(&mut probe))
+            .await
+            .expect("silent connection must be closed by idle timeout");
+        assert!(matches!(silent_res, Ok(0) | Err(_)));
+        drop(silent);
+        wait_for(Duration::from_secs(2), || {
+            slow_client.metrics().active_connections == 0
+        })
+        .await;
+
+        // 3. Normal HTTP-01 challenge response works cleanly.
+        let mut http01 = TcpStream::connect(addr).await.unwrap();
+        http01
+            .write_all(
+                b"GET /.well-known/acme-challenge/tok-123 HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let mut http01_resp = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), http01.read_to_end(&mut http01_resp))
+            .await
+            .expect("HTTP-01 response timed out")
+            .unwrap();
+        let http01_text = String::from_utf8_lossy(&http01_resp);
+        assert!(http01_text.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(http01_text.ends_with("tok-123.thumbprint"));
+        drop(http01);
+        wait_for(Duration::from_secs(2), || {
+            slow_client.metrics().active_connections == 0
+        })
+        .await;
+
+        // 4. Normal 308 redirect works cleanly, and an idle keep-alive socket is reaped by timeout.
+        let mut redirect = TcpStream::connect(addr).await.unwrap();
+        redirect
+            .write_all(
+                b"GET /hello?a=1 HTTP/1.1\r\nHost: example.test\r\nConnection: keep-alive\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let redirect_head = read_until_headers_end(&mut redirect).await;
+        let redirect_lower = redirect_head.to_ascii_lowercase();
+        assert!(redirect_head.starts_with("HTTP/1.1 308 Permanent Redirect\r\n"));
+        assert!(redirect_lower.contains("location: https://example.test/hello?a=1\r\n"));
+
+        // Keep the socket open without sending another request -> idle timeout reaps it.
+        let idle_res = tokio::time::timeout(Duration::from_secs(2), redirect.read(&mut probe))
+            .await
+            .expect("idle keep-alive redirect connection must be closed by idle timeout");
+        assert!(matches!(idle_res, Ok(0) | Err(_)));
+        drop(redirect);
+        wait_for(Duration::from_secs(2), || {
+            slow_client.metrics().active_connections == 0
+        })
+        .await;
+
+        shutdown.cancel();
+        loop_task.await.unwrap();
+        assert!(
+            tasks
+                .drain_until(tokio::time::Instant::now() + Duration::from_secs(2))
+                .await
+        );
+    }
 }

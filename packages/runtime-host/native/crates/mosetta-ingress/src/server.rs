@@ -533,6 +533,103 @@ impl IngressServer {
     }
 }
 
+const ACCEPT_BACKOFF_INITIAL: Duration = Duration::from_millis(5);
+const ACCEPT_BACKOFF_MAX: Duration = Duration::from_millis(100);
+
+pub(crate) struct AcceptBackoff {
+    next: Duration,
+    initial: Duration,
+    max: Duration,
+}
+
+impl Default for AcceptBackoff {
+    fn default() -> Self {
+        Self::new(ACCEPT_BACKOFF_INITIAL, ACCEPT_BACKOFF_MAX)
+    }
+}
+
+impl AcceptBackoff {
+    fn new(initial: Duration, max: Duration) -> Self {
+        let initial = initial.max(Duration::from_millis(1));
+        let max = max.max(initial);
+        Self {
+            next: initial,
+            initial,
+            max,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.next = self.initial;
+    }
+
+    fn delay_for_error(&mut self, err: &std::io::Error) -> Option<Duration> {
+        if is_per_connection_accept_error(err) {
+            return None;
+        }
+        let delay = self.next;
+        self.next = delay.saturating_mul(2).min(self.max);
+        Some(delay)
+    }
+}
+
+fn is_per_connection_accept_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::Interrupted
+    )
+}
+
+async fn sleep_cancelable(delay: Duration, shutdown: &CancellationToken) -> bool {
+    tokio::select! {
+        biased;
+        _ = shutdown.cancelled() => false,
+        _ = tokio::time::sleep(delay) => true,
+    }
+}
+
+pub(crate) async fn accept_with_backoff(
+    listener: &TcpListener,
+    shutdown: &CancellationToken,
+    backoff: &mut AcceptBackoff,
+    label: &'static str,
+) -> Option<(tokio::net::TcpStream, SocketAddr)> {
+    loop {
+        let accept_res = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => return None,
+            res = listener.accept() => res,
+        };
+        match accept_res {
+            Ok(pair) => {
+                backoff.reset();
+                return Some(pair);
+            }
+            Err(e) => {
+                let Some(delay) = backoff.delay_for_error(&e) else {
+                    tracing::debug!(error = %e, listener = label, "transient TCP accept error");
+                    if shutdown.is_cancelled() {
+                        return None;
+                    }
+                    continue;
+                };
+                tracing::warn!(
+                    error = %e,
+                    listener = label,
+                    backoff_ms = delay.as_millis() as u64,
+                    "systemic TCP accept error; backing off"
+                );
+                if !sleep_cancelable(delay, shutdown).await {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
 async fn accept_loop(
     listener: TcpListener,
     state: Arc<IngressState>,
@@ -540,19 +637,11 @@ async fn accept_loop(
     tasks: ConnectionTasks,
     is_internal: bool,
 ) {
-    loop {
-        let accept_res = tokio::select! {
-            biased;
-            _ = shutdown.cancelled() => break,
-            res = listener.accept() => res,
-        };
-        let (stream, peer_addr) = match accept_res {
-            Ok(pair) => pair,
-            Err(e) => {
-                tracing::warn!(error = %e, internal = is_internal, "TCP accept error");
-                continue;
-            }
-        };
+    let label = if is_internal { "internal" } else { "public" };
+    let mut backoff = AcceptBackoff::default();
+    while let Some((stream, peer_addr)) =
+        accept_with_backoff(&listener, &shutdown, &mut backoff, label).await
+    {
         let _ = stream.set_nodelay(true);
         let conn_state = state.clone();
         let conn_shutdown = shutdown.clone();
@@ -2821,5 +2910,116 @@ fn append_header(headers: &mut HeaderMap, name: &str, value: &str) {
         HeaderValue::from_str(value),
     ) {
         headers.append(hn, hv);
+    }
+}
+
+#[cfg(test)]
+mod accept_backoff_tests {
+    use super::*;
+
+    #[test]
+    fn per_connection_errors_do_not_delay_or_advance_backoff() {
+        let mut backoff = AcceptBackoff::default();
+        for kind in [
+            std::io::ErrorKind::ConnectionAborted,
+            std::io::ErrorKind::ConnectionReset,
+            std::io::ErrorKind::ConnectionRefused,
+            std::io::ErrorKind::Interrupted,
+        ] {
+            let err = std::io::Error::new(kind, "transient");
+            assert_eq!(backoff.delay_for_error(&err), None);
+        }
+        let systemic = std::io::Error::other("too many open files");
+        assert_eq!(
+            backoff.delay_for_error(&systemic),
+            Some(ACCEPT_BACKOFF_INITIAL)
+        );
+    }
+
+    #[test]
+    fn systemic_errors_backoff_exponentially_cap_and_reset() {
+        let mut backoff = AcceptBackoff::default();
+        let systemic_errors = [
+            std::io::Error::other("EMFILE"),
+            std::io::Error::new(std::io::ErrorKind::OutOfMemory, "ENOMEM"),
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "EPERM"),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            std::io::Error::from_raw_os_error(24), // EMFILE
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            std::io::Error::from_raw_os_error(23), // ENFILE
+        ];
+        let expected = [5, 10, 20, 40, 80, 100, 100];
+        for (idx, ms) in expected.into_iter().enumerate() {
+            let err = &systemic_errors[idx % systemic_errors.len()];
+            assert_eq!(
+                backoff.delay_for_error(err),
+                Some(Duration::from_millis(ms))
+            );
+        }
+        backoff.reset();
+        assert_eq!(
+            backoff.delay_for_error(&systemic_errors[0]),
+            Some(ACCEPT_BACKOFF_INITIAL)
+        );
+    }
+
+    #[tokio::test]
+    async fn backoff_sleep_cancels_immediately_on_shutdown() {
+        let shutdown = CancellationToken::new();
+        let cancel_handle = shutdown.clone();
+        let start = std::time::Instant::now();
+        let sleeper =
+            tokio::spawn(
+                async move { sleep_cancelable(Duration::from_secs(30), &cancel_handle).await },
+            );
+        tokio::task::yield_now().await;
+        shutdown.cancel();
+        let keep_running = sleeper.await.unwrap();
+        assert!(!keep_running);
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn accept_with_backoff_normal_path_resets_backoff_and_shuts_down_promptly() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let shutdown = CancellationToken::new();
+        let mut backoff = AcceptBackoff::default();
+
+        // Simulate prior systemic error escalation before a healthy accept arrives.
+        let systemic = std::io::Error::other("EMFILE");
+        assert_eq!(
+            backoff.delay_for_error(&systemic),
+            Some(Duration::from_millis(5))
+        );
+        assert_eq!(
+            backoff.delay_for_error(&systemic),
+            Some(Duration::from_millis(10))
+        );
+
+        let client_task =
+            tokio::spawn(async move { tokio::net::TcpStream::connect(addr).await.unwrap() });
+        let accepted = accept_with_backoff(&listener, &shutdown, &mut backoff, "test").await;
+        assert!(accepted.is_some());
+        let _client = client_task.await.unwrap();
+
+        // Successful accept resets backoff back to initial delay.
+        assert_eq!(
+            backoff.delay_for_error(&systemic),
+            Some(ACCEPT_BACKOFF_INITIAL)
+        );
+
+        // Shutdown interrupts idle accept immediately.
+        let cancel_handle = shutdown.clone();
+        let start = std::time::Instant::now();
+        let waiter = tokio::spawn(async move {
+            accept_with_backoff(&listener, &cancel_handle, &mut backoff, "test")
+                .await
+                .is_some()
+        });
+        tokio::task::yield_now().await;
+        shutdown.cancel();
+        assert!(!waiter.await.unwrap());
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 }
