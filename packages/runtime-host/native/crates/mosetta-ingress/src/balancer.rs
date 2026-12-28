@@ -6,7 +6,7 @@ use http::header::{HeaderName, HeaderValue};
 use http::{HeaderMap, Method, Request, Response, StatusCode, Version};
 use http_body_util::Full;
 use hyper::client::conn::http2;
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use mosetta_host_api::ContextPolicy;
 use parking_lot::{Mutex, RwLock};
 use rustls::pki_types::ServerName;
@@ -86,6 +86,9 @@ pub struct NodeState {
     /// A worker with current WAL positions still needs a working object reader.
     #[serde(default)]
     pub storage_ready: bool,
+    /// Closing nodes continue reporting health but must receive no new traffic.
+    #[serde(default)]
+    pub draining: bool,
     /// Fingerprint of the native resolver's deployments, grants and context policies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing_revision: Option<String>,
@@ -168,6 +171,7 @@ pub struct LocalNodeTracker {
     wal_lag_ms: AtomicU64,
     replication_synced: AtomicBool,
     storage_ready: AtomicBool,
+    draining: AtomicBool,
     db_lsns: RwLock<BTreeMap<String, u64>>,
     replication_provider: RwLock<Option<ReplicationStateProvider>>,
     backup_active: AtomicBool,
@@ -210,6 +214,7 @@ impl LocalNodeTracker {
             wal_lag_ms: AtomicU64::new(0),
             replication_synced: AtomicBool::new(true),
             storage_ready: AtomicBool::new(true),
+            draining: AtomicBool::new(false),
             db_lsns: RwLock::new(BTreeMap::new()),
             replication_provider: RwLock::new(None),
             backup_active: AtomicBool::new(false),
@@ -246,6 +251,14 @@ impl LocalNodeTracker {
 
     pub fn set_wal_lag_ms(&self, lag_ms: u64) {
         self.wal_lag_ms.store(lag_ms, Ordering::Relaxed);
+    }
+
+    pub fn begin_drain(&self) {
+        self.draining.store(true, Ordering::Release);
+    }
+
+    pub fn is_draining(&self) -> bool {
+        self.draining.load(Ordering::Acquire)
     }
 
     pub fn set_storage_ready(&self, ready: bool) {
@@ -296,6 +309,7 @@ impl LocalNodeTracker {
             wal_lag_ms,
             replication_synced,
             storage_ready: self.storage_ready.load(Ordering::Acquire),
+            draining: self.is_draining(),
             routing_revision: None,
             db_lsns,
             backup_active: self.backup_active.load(Ordering::Relaxed),
@@ -441,6 +455,13 @@ struct PeerHealth {
     recovered_at: Option<Instant>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum StateUpdate {
+    Applied,
+    Stale,
+    Invalid,
+}
+
 struct PeerEntry {
     config: PeerNodeConfig,
     state: RwLock<(NodeState, Option<Instant>)>,
@@ -470,6 +491,7 @@ impl PeerEntry {
             },
             replication_synced: config.role == NodeRole::Primary,
             storage_ready: false,
+            draining: false,
             routing_revision: None,
             db_lsns: BTreeMap::new(),
             backup_active: false,
@@ -540,18 +562,23 @@ impl PeerEntry {
         }
     }
 
-    fn update_state(&self, next: NodeState) -> bool {
+    fn update_state(&self, next: NodeState) -> StateUpdate {
         let mut state = self.state.write();
         if next.node_id != self.config.node_id || next.role != self.config.role || next.effective_cap == 0 {
             state.1 = None;
-            return false;
+            return StateUpdate::Invalid;
         }
-        // A late proxy response must not replace a newer heartbeat.
-        if state.1.is_some() && next.timestamp_ms < state.0.timestamp_ms {
-            return false;
+        // A late proxy response or heartbeat must not replace a newer report,
+        // refresh its TTL or trip the circuit breaker. Within one millisecond
+        // prefer an explicit drain notice over an older readiness prediction.
+        if state.1.is_some()
+            && (next.timestamp_ms < state.0.timestamp_ms
+                || (next.timestamp_ms == state.0.timestamp_ms && state.0.draining && !next.draining))
+        {
+            return StateUpdate::Stale;
         }
         *state = (next, Some(Instant::now()));
-        true
+        StateUpdate::Applied
     }
 
     fn current_state(&self, now: Instant, ttl: Duration) -> Option<NodeState> {
@@ -704,7 +731,14 @@ async fn connect_h2_peer(
             .map_err(|_| format!("TLS handshake to peer {host}:{port} timed out"))?
             .map_err(|e| format!("TLS handshake to peer {host}:{port} failed: {e}"))?;
         let io = TokioIo::new(tls);
-        let (sender, conn) = http2::Builder::new(TokioExecutor::new())
+        let mut builder = http2::Builder::new(TokioExecutor::new());
+        builder
+            .timer(TokioTimer::new())
+            .initial_stream_window_size(64 * 1024)
+            .initial_connection_window_size(256 * 1024)
+            .keep_alive_interval(Duration::from_secs(20))
+            .keep_alive_timeout(Duration::from_secs(10));
+        let (sender, conn) = builder
             .handshake(io)
             .await
             .map_err(|e| format!("HTTP/2 mTLS handshake failed: {e}"))?;
@@ -714,7 +748,14 @@ async fn connect_h2_peer(
         Ok(sender)
     } else {
         let io = TokioIo::new(tcp);
-        let (sender, conn) = http2::Builder::new(TokioExecutor::new())
+        let mut builder = http2::Builder::new(TokioExecutor::new());
+        builder
+            .timer(TokioTimer::new())
+            .initial_stream_window_size(64 * 1024)
+            .initial_connection_window_size(256 * 1024)
+            .keep_alive_interval(Duration::from_secs(20))
+            .keep_alive_timeout(Duration::from_secs(10));
+        let (sender, conn) = builder
             .handshake(io)
             .await
             .map_err(|e| format!("HTTP/2 h2c handshake failed: {e}"))?;
@@ -812,6 +853,14 @@ impl ClusterBalancer {
         self.failover_count.load(Ordering::Relaxed)
     }
 
+    /// Total predicted in-flight proxied requests currently reserved across all peers.
+    pub fn predicted_inflight_total(&self) -> u32 {
+        self.peers
+            .iter()
+            .map(|p| p.predicted_inflight.load(Ordering::Acquire))
+            .sum()
+    }
+
     pub fn peer_statuses(&self) -> Vec<PeerBalancerStatus> {
         let now = Instant::now();
         self.peers
@@ -819,7 +868,7 @@ impl ClusterBalancer {
             .map(|p| PeerBalancerStatus {
                 node_id: p.config.node_id.clone(),
                 role: p.config.role,
-                healthy: p.is_available(now),
+                healthy: p.is_available(now) && !p.state.read().0.draining,
                 routed_requests: p.routed_requests.load(Ordering::Relaxed),
                 failed_requests: p.failed_requests.load(Ordering::Relaxed),
                 state: p.state.read().0.clone(),
@@ -847,16 +896,18 @@ impl ClusterBalancer {
                 && resp.status().is_success()
                 && let Ok(bytes) = resp.bytes().await
                 && let Ok(state) = serde_json::from_slice::<NodeState>(&bytes)
-                && peer.update_state(state)
             {
-                peer.record_success(Instant::now());
-            } else {
-                peer.record_failure(
-                    Instant::now(),
-                    self.config.cb_failure_threshold,
-                    self.config.cb_open_duration,
-                );
+                match peer.update_state(state) {
+                    StateUpdate::Applied => return peer.record_success(Instant::now()),
+                    StateUpdate::Stale => return,
+                    StateUpdate::Invalid => {}
+                }
             }
+            peer.record_failure(
+                Instant::now(),
+                self.config.cb_failure_threshold,
+                self.config.cb_open_duration,
+            );
         })).await;
     }
 
@@ -936,6 +987,9 @@ impl ClusterBalancer {
         let registry_lsn = required("registry");
         let app_lsn = app_ns.as_deref().map(required).unwrap_or(0);
         candidates.retain(|(_, st, _, _)| {
+            if st.draining {
+                return false;
+            }
             st.role == NodeRole::Primary || (
                 intent == RequestIntent::Read
                 && st.storage_ready
@@ -1257,4 +1311,34 @@ fn epoch_millis() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_heartbeat_is_neither_a_failure_nor_a_recovery() {
+        let peer = PeerEntry::new(PeerNodeConfig {
+            node_id: "reader".into(),
+            role: NodeRole::Worker,
+            proxy_url: String::new(),
+            internal_url: String::new(),
+            effective_cap_hint: 1,
+        });
+        let mut report = LocalNodeTracker::new("reader", NodeRole::Worker, Some(1), 1.0)
+            .snapshot(Vec::new());
+        report.draining = true;
+        assert_eq!(peer.update_state(report.clone()), StateUpdate::Applied);
+        let observed = peer.state.read().1;
+        report.draining = false;
+        assert_eq!(peer.update_state(report.clone()), StateUpdate::Stale);
+        report.timestamp_ms -= 1;
+        assert_eq!(peer.update_state(report.clone()), StateUpdate::Stale);
+        assert!(peer.state.read().0.draining);
+        assert_eq!(peer.state.read().1, observed);
+        report.timestamp_ms += 2;
+        assert_eq!(peer.update_state(report), StateUpdate::Applied);
+        assert!(!peer.state.read().0.draining);
+    }
 }

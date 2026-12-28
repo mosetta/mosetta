@@ -12,6 +12,7 @@ use crate::compression::{
 };
 use crate::config::{IngressConfig, normalize_host};
 use crate::control::{CONTROL_API_PREFIX, ControlPlaneContext, handle_control_request};
+use crate::drain::{ConnectionTasks, DEFAULT_DRAIN, stop_background};
 use crate::edge_cache::{EdgeHtmlCache, compute_weak_etag, weak_etag_matches};
 use crate::mutable_keys::is_sql_mutable_object;
 use crate::perimeter::{
@@ -20,14 +21,19 @@ use crate::perimeter::{
 };
 use crate::rate_limit::{IngressRateLimiter, RateLimitDecision};
 use crate::registry::{HostRegistry, HostRoute, ProjectRecord, SystemRole};
-use crate::upstream::proxy_to_upstream;
+use crate::slow_client::{
+    BodyBufferLease, IdleTimeoutIo, IncomingAsyncRead, ResourceOwner, ResponseStreamGuard,
+    SlowClientLimiter, StreamCancelExecutor, current_stream_abort,
+};
+use crate::upstream::proxy_to_upstream_guarded;
 use bytes::Bytes;
 use http::header::{HeaderName, HeaderValue};
 use http::{HeaderMap, Method, Request, Response, StatusCode};
+use http_body::Body as _;
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use mosetta_host_api::{
     ContextPolicy, ExecutionLimits, GrantSpec, HttpRequest, ModuleGraph, Priority, ResponseBody,
@@ -45,8 +51,10 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::SystemTime;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
+use tokio::io::AsyncReadExt;
+use tokio::time::{Instant, timeout_at};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
@@ -181,6 +189,25 @@ impl ModuleResolver for StaticModuleResolver {
     }
 }
 
+/// Counters and live state for opt-in ingress memory-pressure controls.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MemoryPressureIngressStats {
+    pub shedding_project_load: bool,
+    pub trim_actions: u64,
+    pub edge_cache_entries_trimmed: u64,
+    pub compression_cache_entries_trimmed: u64,
+    pub shed_rejections: u64,
+}
+
+#[derive(Default)]
+struct MemoryPressureControl {
+    shed_project_load: AtomicBool,
+    trim_actions: AtomicU64,
+    edge_cache_entries_trimmed: AtomicU64,
+    compression_cache_entries_trimmed: AtomicU64,
+    shed_rejections: AtomicU64,
+}
+
 /// Core shared state backing public (`HTTP/1.1+2` / `HTTPS`), redirect (`:80`), and internal listeners.
 pub struct IngressState {
     pub config: IngressConfig,
@@ -194,11 +221,13 @@ pub struct IngressState {
     pub edge_cache: EdgeHtmlCache,
     pub compressor: ResponseCompressor,
     pub rate_limiter: IngressRateLimiter,
+    pub slow_client: Arc<SlowClientLimiter>,
     pub cluster: ClusterEventBus,
     pub control_plane: Option<Arc<ControlPlaneContext>>,
     pub local_node: Arc<LocalNodeTracker>,
     pub balancer: Option<Arc<ClusterBalancer>>,
     pub acme: RwLock<Option<Arc<AcmeManager>>>,
+    memory_pressure: MemoryPressureControl,
 }
 
 impl IngressState {
@@ -229,6 +258,7 @@ impl IngressState {
         let edge_cache = EdgeHtmlCache::new(config.edge_cache.clone());
         let compressor = ResponseCompressor::new(config.compression.clone());
         let rate_limiter = IngressRateLimiter::new(config.rate_limit.clone());
+        let slow_client = SlowClientLimiter::new(config.slow_client.clone());
         let cluster = ClusterEventBus::new(config.cluster.clone());
 
         let (local_node, balancer) = if let Some(ref bcfg) = config.balancer {
@@ -270,16 +300,66 @@ impl IngressState {
             edge_cache,
             compressor,
             rate_limiter,
+            slow_client,
             cluster,
             control_plane,
             local_node,
             balancer,
             acme: RwLock::new(None),
+            memory_pressure: MemoryPressureControl::default(),
         })
     }
 
     pub fn set_acme_manager(&self, manager: Arc<AcmeManager>) {
         *self.acme.write() = Some(manager);
+    }
+
+    /// Clear only pure, optional, reconstructible caches (Edge HTML cache and immutable
+    /// compression cache). Leaves SQL, storage, registry, and active requests untouched.
+    pub fn trim_optional_caches(&self) -> (usize, usize) {
+        let edge = self.edge_cache.clear_all();
+        let comp = self.compressor.clear_cache();
+        self.memory_pressure.trim_actions.fetch_add(1, Ordering::Relaxed);
+        if edge > 0 {
+            self.memory_pressure
+                .edge_cache_entries_trimmed
+                .fetch_add(edge as u64, Ordering::Relaxed);
+        }
+        if comp > 0 {
+            self.memory_pressure
+                .compression_cache_entries_trimmed
+                .fetch_add(comp as u64, Ordering::Relaxed);
+        }
+        (edge, comp)
+    }
+
+    /// Toggle opt-in 503 shedding for new dynamic project requests under `shed` pressure.
+    pub fn set_memory_shed_project_load(&self, active: bool) {
+        self.memory_pressure
+            .shed_project_load
+            .store(active, Ordering::Release);
+    }
+
+    /// Lock-free check for active project-load shedding.
+    pub fn is_memory_shedding_project_load(&self) -> bool {
+        self.memory_pressure.shed_project_load.load(Ordering::Acquire)
+    }
+
+    /// Snapshot ingress memory-pressure counters (strictly path- and tenant-free).
+    pub fn memory_pressure_stats(&self) -> MemoryPressureIngressStats {
+        MemoryPressureIngressStats {
+            shedding_project_load: self.is_memory_shedding_project_load(),
+            trim_actions: self.memory_pressure.trim_actions.load(Ordering::Relaxed),
+            edge_cache_entries_trimmed: self
+                .memory_pressure
+                .edge_cache_entries_trimmed
+                .load(Ordering::Relaxed),
+            compression_cache_entries_trimmed: self
+                .memory_pressure
+                .compression_cache_entries_trimmed
+                .load(Ordering::Relaxed),
+            shed_rejections: self.memory_pressure.shed_rejections.load(Ordering::Relaxed),
+        }
     }
 
     /// Snapshot this node's live [`NodeState`] (capacity, inflight, EWMA p95, warm tenants, WAL lag).
@@ -331,6 +411,9 @@ pub struct RunningIngress {
     pub internal_addr: SocketAddr,
     pub state: Arc<IngressState>,
     shutdown: CancellationToken,
+    public_stop: CancellationToken,
+    public_connections: ConnectionTasks,
+    internal_connections: ConnectionTasks,
     public_task: tokio::task::JoinHandle<()>,
     internal_task: tokio::task::JoinHandle<()>,
     heartbeat_task: Option<tokio::task::JoinHandle<()>>,
@@ -338,12 +421,45 @@ pub struct RunningIngress {
 
 impl RunningIngress {
     pub async fn shutdown(self) {
+        self.shutdown_with_tls(None, DEFAULT_DRAIN).await;
+    }
+
+    /// Remove this node from service before stopping accepts. While existing
+    /// requests and waitUntil work finish, peers can still query live readiness.
+    /// All listeners share one grace period, including TLS and long-lived SSE.
+    /// Returns false when any work had to be cancelled at the deadline.
+    pub async fn shutdown_with_tls(
+        self,
+        tls: Option<crate::RunningTlsListeners>,
+        grace: Duration,
+    ) -> bool {
+        let deadline = Instant::now() + grace;
+        self.state.local_node.begin_drain();
+        self.public_stop.cancel();
+        let (http_done, tls_done) = tokio::join!(
+            async {
+                let stopped = self.public_task.await.is_ok();
+                self.public_connections.drain_until(deadline).await && stopped
+            },
+            async {
+                match tls {
+                    Some(listeners) => listeners.shutdown_until(deadline).await,
+                    None => true,
+                }
+            },
+        );
+        // Response completion can precede a background grant's release.
+        let background_done = timeout_at(deadline, self.state.orchestrator.wait_for_completions())
+            .await
+            .is_ok();
         self.shutdown.cancel();
-        let _ = self.public_task.await;
-        let _ = self.internal_task.await;
-        if let Some(hb) = self.heartbeat_task {
-            let _ = hb.await;
-        }
+        let internal_stopped = self.internal_task.await.is_ok();
+        let internal_done = self.internal_connections.drain_until(deadline).await;
+        let heartbeat_done = match self.heartbeat_task {
+            Some(task) => stop_background(task, deadline).await,
+            None => true,
+        };
+        http_done && tls_done && background_done && internal_stopped && internal_done && heartbeat_done
     }
 
     pub fn shutdown_token(&self) -> CancellationToken {
@@ -380,15 +496,20 @@ impl IngressServer {
         }
 
         let pub_state = state.clone();
-        let pub_shutdown = shutdown.clone();
+        let public_stop = shutdown.child_token();
+        let pub_shutdown = public_stop.clone();
+        let public_connections = ConnectionTasks::default();
+        let public_group = public_connections.clone();
         let public_task = tokio::spawn(async move {
-            accept_loop(public_listener, pub_state, pub_shutdown, false).await;
+            accept_loop(public_listener, pub_state, pub_shutdown, public_group, false).await;
         });
 
         let int_state = state.clone();
         let int_shutdown = shutdown.clone();
+        let internal_connections = ConnectionTasks::default();
+        let internal_group = internal_connections.clone();
         let internal_task = tokio::spawn(async move {
-            accept_loop(internal_listener, int_state, int_shutdown, true).await;
+            accept_loop(internal_listener, int_state, int_shutdown, internal_group, true).await;
         });
 
         let heartbeat_task = state
@@ -402,6 +523,9 @@ impl IngressServer {
             internal_addr,
             state,
             shutdown,
+            public_stop,
+            public_connections,
+            internal_connections,
             public_task,
             internal_task,
             heartbeat_task,
@@ -413,6 +537,7 @@ async fn accept_loop(
     listener: TcpListener,
     state: Arc<IngressState>,
     shutdown: CancellationToken,
+    tasks: ConnectionTasks,
     is_internal: bool,
 ) {
     loop {
@@ -431,21 +556,84 @@ async fn accept_loop(
         let _ = stream.set_nodelay(true);
         let conn_state = state.clone();
         let conn_shutdown = shutdown.clone();
+        let executor = tasks.clone();
 
-        tokio::spawn(async move {
-            let io = TokioIo::new(stream);
-            let mut builder = auto::Builder::new(TokioExecutor::new());
-            builder.http1().keep_alive(true);
-            builder.http2().enable_connect_protocol();
+        if is_internal {
+            tasks.spawn(async move {
+                let io = TokioIo::new(stream);
+                let mut builder = auto::Builder::new(executor);
+                builder.http1().keep_alive(true);
+                builder.http2().enable_connect_protocol();
 
+                let service = service_fn(move |req: Request<Incoming>| {
+                    let st = conn_state.clone();
+                    async move {
+                        let resp = handle_internal(st, req).await;
+                        Ok::<Response<IngressBody>, Infallible>(resp)
+                    }
+                });
+
+                let conn = builder.serve_connection(io, service);
+                tokio::pin!(conn);
+                tokio::select! {
+                    res = conn.as_mut() => {
+                        if let Err(e) = res {
+                            tracing::debug!(error = %e, peer = %peer_addr, "HTTP connection closed");
+                        }
+                    }
+                    _ = conn_shutdown.cancelled() => {
+                        conn.as_mut().graceful_shutdown();
+                        let _ = conn.await;
+                    }
+                }
+            });
+            continue;
+        }
+
+        let Some(conn_guard) = state.slow_client.try_acquire_connection() else {
+            tracing::warn!(peer = %peer_addr, "HTTP connection rejected: max_connections reached");
+            drop(stream);
+            continue;
+        };
+
+        tasks.spawn(async move {
+            let _conn_guard = conn_guard;
+            let slow_cfg = conn_state.slow_client.config().clone();
+            let guarded_io = IdleTimeoutIo::new(
+                stream,
+                slow_cfg.response_write_idle_timeout,
+                conn_state.slow_client.clone(),
+            );
+            let io = TokioIo::new(guarded_io);
+            let mut builder = auto::Builder::new(StreamCancelExecutor::new(executor));
+            builder.http1().keep_alive(true).timer(TokioTimer::new());
+            if !slow_cfg.header_read_timeout.is_zero() {
+                builder
+                    .http1()
+                    .header_read_timeout(slow_cfg.header_read_timeout);
+            }
+            builder
+                .http2()
+                .timer(TokioTimer::new())
+                .enable_connect_protocol()
+                .max_concurrent_streams(slow_cfg.max_h2_concurrent_streams)
+                .initial_stream_window_size(slow_cfg.h2_initial_stream_window_size)
+                .initial_connection_window_size(slow_cfg.h2_initial_connection_window_size);
+            if let Some(interval) = slow_cfg.http2_keep_alive_interval {
+                builder
+                    .http2()
+                    .keep_alive_interval(interval)
+                    .keep_alive_timeout(slow_cfg.http2_keep_alive_timeout);
+            }
+
+            let conn_abort = CancellationToken::new();
+            let svc_abort = conn_abort.clone();
             let service = service_fn(move |req: Request<Incoming>| {
                 let st = conn_state.clone();
+                let fallback_abort = svc_abort.clone();
                 async move {
-                    let resp = if is_internal {
-                        handle_internal(st, req).await
-                    } else {
-                        handle_public(st, req, peer_addr, false).await
-                    };
+                    let abort = current_stream_abort().unwrap_or(fallback_abort);
+                    let resp = handle_public(st, req, peer_addr, false, Some(abort)).await;
                     Ok::<Response<IngressBody>, Infallible>(resp)
                 }
             });
@@ -458,9 +646,12 @@ async fn accept_loop(
                         tracing::debug!(error = %e, peer = %peer_addr, "HTTP connection closed");
                     }
                 }
+                _ = conn_abort.cancelled() => {
+                    tracing::debug!(peer = %peer_addr, "HTTP connection aborted due to slow client timeout");
+                }
                 _ = conn_shutdown.cancelled() => {
                     conn.as_mut().graceful_shutdown();
-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), conn).await;
+                    let _ = conn.await;
                 }
             }
         });
@@ -471,13 +662,24 @@ async fn accept_loop(
 // Public HTTP/1.1 + HTTP/2 handler
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 pub(crate) async fn handle_public_request(
     state: Arc<IngressState>,
     req: Request<Incoming>,
     peer_addr: SocketAddr,
     is_tls: bool,
 ) -> Response<IngressBody> {
-    handle_public(state, req, peer_addr, is_tls).await
+    handle_public(state, req, peer_addr, is_tls, None).await
+}
+
+pub(crate) async fn handle_public_request_with_abort(
+    state: Arc<IngressState>,
+    req: Request<Incoming>,
+    peer_addr: SocketAddr,
+    is_tls: bool,
+    abort_token: Option<CancellationToken>,
+) -> Response<IngressBody> {
+    handle_public(state, req, peer_addr, is_tls, abort_token).await
 }
 
 async fn handle_public(
@@ -485,7 +687,17 @@ async fn handle_public(
     req: Request<Incoming>,
     peer_addr: SocketAddr,
     is_tls: bool,
+    abort_token: Option<CancellationToken>,
 ) -> Response<IngressBody> {
+    if state.local_node.is_draining() {
+        let mut response = plain_response(StatusCode::SERVICE_UNAVAILABLE, "Node draining", true);
+        insert_header(response.headers_mut(), "retry-after", "1");
+        if req.headers().contains_key(HEADER_PROXY_HOP) {
+            // The peer may safely reselect a node for a read. No handler ran.
+            insert_header(response.headers_mut(), HEADER_ROUTE_DECLINED, "1");
+        }
+        return response;
+    }
     let path = req.uri().path().to_string();
 
     // 1. Public perimeter path guards (previously in Caddyfile + Node perimeter)
@@ -529,7 +741,54 @@ async fn handle_public(
     }
 
     // 4. Route dispatch: static/S3 completely bypass V8 (`v8_invocations == 0`)
-    match route {
+    let owner = match &route {
+        HostRoute::CodeStatic | HostRoute::CdnStatic => Some(ResourceOwner::Static),
+        HostRoute::S3Api => Some(ResourceOwner::S3),
+        HostRoute::Upstream { target } => Some(ResourceOwner::Upstream(target.clone())),
+        HostRoute::System(role) => Some(ResourceOwner::System(*role)),
+        HostRoute::Project(project) => Some(ResourceOwner::Project(project.id.clone())),
+        HostRoute::Unknown => None,
+    };
+
+    // Opt-in memory-pressure shed gate for new dynamic project load only.
+    // Runs before reading request bodies, acquiring slow-client slots, or entering V8.
+    // System roles, static files, S3/service endpoints, and in-flight requests remain unaffected.
+    if matches!(&route, HostRoute::Project(_)) && state.is_memory_shedding_project_load() {
+        state
+            .memory_pressure
+            .shed_rejections
+            .fetch_add(1, Ordering::Relaxed);
+        let mut resp = plain_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Service Unavailable: memory pressure",
+            true,
+        );
+        resp.headers_mut()
+            .insert(http::header::RETRY_AFTER, HeaderValue::from_static("1"));
+        resp.headers_mut()
+            .insert(http::header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return resp;
+    }
+
+    // Pre-reserve a streaming slot for non-safe methods BEFORE executing any handler so
+    // a committed mutation can never be masked as 429/503 if its response turns out to stream.
+    let is_unsafe_method = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    let pre_reserved_stream = if is_unsafe_method
+        && matches!(
+            &route,
+            HostRoute::S3Api | HostRoute::Upstream { .. } | HostRoute::System(_) | HostRoute::Project(_)
+        )
+        && let Some(ref own) = owner
+    {
+        match state.slow_client.try_acquire_stream(own.clone()) {
+            Ok(g) => Some(g),
+            Err(rej) => return plain_response(rej.http_status(), rej.message(), true),
+        }
+    } else {
+        None
+    };
+
+    let resp = match route {
         HostRoute::CodeStatic => {
             handle_static_host(&state, req, &state.config.code_bucket, CorsProfile::Code).await
         }
@@ -538,20 +797,26 @@ async fn handle_public(
         }
         HostRoute::S3Api => handle_s3_host(&state, req, &raw_host).await,
         HostRoute::Upstream { target } => {
+            let upstream_owner = ResourceOwner::Upstream(target.clone());
             let accept_encoding = negotiate_encoding(req.headers());
             let method = req.method().clone();
             let has_range = req.headers().contains_key(http::header::RANGE);
-            let resp = proxy_to_upstream(
+            let resp = proxy_to_upstream_guarded(
                 &target,
                 req,
                 &raw_host,
                 &client_ip,
                 is_tls,
                 state.config.trust_proxy_headers,
+                state.config.max_request_body_bytes,
+                state.slow_client.clone(),
+                upstream_owner.clone(),
             )
             .await;
             maybe_compress_upstream_response(
                 &state.compressor,
+                &state.slow_client,
+                &upstream_owner,
                 resp,
                 &method,
                 accept_encoding,
@@ -564,26 +829,85 @@ async fn handle_public(
             let Some(resolved) = state.resolver.resolve_system(role) else {
                 return plain_response(StatusCode::NOT_FOUND, "System role not configured", true);
             };
-            handle_dynamic_host(&state, req, &host, &client_ip, None, resolved, revision).await
+            handle_dynamic_host(
+                &state,
+                req,
+                &host,
+                &client_ip,
+                None,
+                &ResourceOwner::System(role),
+                resolved,
+                revision,
+            )
+            .await
         }
         HostRoute::Project(project) => {
             let revision = state.resolver.routing_revision();
             let Some(resolved) = state.resolver.resolve_project(&project) else {
                 return plain_response(StatusCode::NOT_FOUND, "Project bundle not found", true);
             };
+            let proj_owner = ResourceOwner::Project(project.id.clone());
             handle_dynamic_host(
                 &state,
                 req,
                 &host,
                 &client_ip,
                 Some(project.id.clone()),
+                &proj_owner,
                 resolved,
                 revision,
             )
             .await
         }
         HostRoute::Unknown => plain_response(StatusCode::NOT_FOUND, "Unknown host", true),
+    };
+
+    match owner {
+        Some(owner) => apply_delivery_protection(&state, owner, resp, abort_token, pre_reserved_stream),
+        None => resp,
     }
+}
+
+fn apply_delivery_protection(
+    state: &IngressState,
+    owner: ResourceOwner,
+    resp: Response<IngressBody>,
+    abort_token: Option<CancellationToken>,
+    pre_reserved_stream: Option<ResponseStreamGuard>,
+) -> Response<IngressBody> {
+    let write_idle_timeout = state.slow_client.config().response_write_idle_timeout;
+    let is_streaming = resp.body().is_streaming();
+    let needs_watchdog = resp.body().watchdog_mode().is_some();
+
+    if !is_streaming && !needs_watchdog {
+        drop(pre_reserved_stream);
+        return resp;
+    }
+
+    let stream_guard: Option<Box<dyn Send + Sync>> = if is_streaming {
+        match pre_reserved_stream {
+            Some(g) => Some(Box::new(g)),
+            None => match state.slow_client.try_acquire_stream(owner) {
+                Ok(g) => Some(Box::new(g)),
+                Err(rej) => {
+                    resp.into_body().cancel_now();
+                    return plain_response(rej.http_status(), rej.message(), true);
+                }
+            },
+        }
+    } else {
+        drop(pre_reserved_stream);
+        None
+    };
+
+    let (parts, body) = resp.into_parts();
+    let guarded = body.with_delivery_protection(
+        write_idle_timeout,
+        state.slow_client.clone(),
+        abort_token,
+        stream_guard,
+    );
+    Response::from_parts(parts, guarded)
 }
 
 /// Direct `code.*` / `cdn.*` handler with ZERO V8 invocations:
@@ -1210,27 +1534,36 @@ async fn handle_s3_host(
         return handle_s3_mutable(state, req, bucket, key).await;
     }
 
-    // Stream incoming request body into S3Gateway via a bounded duplex pipe (no full RAM buffering)
-    let (mut pipe_tx, pipe_rx) = tokio::io::duplex(64 * 1024);
-    let mut incoming_body = req.into_body();
-    let pump = tokio::spawn(async move {
-        while let Some(frame_res) = incoming_body.frame().await {
-            match frame_res {
-                Ok(frame) => {
-                    if let Ok(data) = frame.into_data()
-                        && pipe_tx.write_all(&data).await.is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(_) => break,
+    // Stream incoming request body directly into S3Gateway without spawning background pump tasks
+    // or fabricating clean EOF on client disconnect / idle timeout.
+    let has_upload = matches!(*req.method(), Method::PUT | Method::POST) && !req.body().is_end_stream();
+    let _upload_guard = if has_upload {
+        match state.slow_client.try_acquire_upload(ResourceOwner::S3) {
+            Ok(g) => Some(g),
+            Err(rej) => {
+                let mut resp = plain_response(rej.http_status(), rej.message(), true);
+                apply_cors_headers(resp.headers_mut(), CorsProfile::S3, false);
+                return resp;
             }
         }
-        let _ = pipe_tx.shutdown().await;
-    });
+    } else {
+        None
+    };
 
-    let s3_resp = gateway.handle(s3_head, pipe_rx, now).await;
-    pump.abort();
+    let timed_out = Arc::new(AtomicBool::new(false));
+    let reader = IncomingAsyncRead::new(
+        req.into_body(),
+        state.slow_client.config().body_read_idle_timeout,
+        state.slow_client.clone(),
+        timed_out.clone(),
+    );
+
+    let s3_resp = gateway.handle(s3_head, reader, now).await;
+    if timed_out.load(Ordering::Acquire) {
+        let mut resp = plain_response(StatusCode::REQUEST_TIMEOUT, "Request Timeout", true);
+        apply_cors_headers(resp.headers_mut(), CorsProfile::S3, false);
+        return resp;
+    }
 
     let status = StatusCode::from_u16(s3_resp.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut builder = Response::builder().status(status);
@@ -1276,9 +1609,20 @@ async fn handle_s3_mutable(
             .await
         }
         Method::PUT => {
-            let body = match read_limited_body(req.into_body(), state.config.max_request_body_bytes).await {
-                Ok(b) => b,
-                Err(status) => return plain_response(status, "Payload Too Large", true),
+            let (body, _body_lease) = match read_guarded_request_body(
+                state,
+                &ResourceOwner::S3,
+                req,
+                state.config.max_request_body_bytes,
+            )
+            .await
+            {
+                Ok(pair) => pair,
+                Err(status) => {
+                    let mut resp = plain_response(status, status_reason_text(status), true);
+                    apply_cors_headers(resp.headers_mut(), CorsProfile::S3, false);
+                    return resp;
+                }
             };
             match state
                 .mutable_objects
@@ -1286,7 +1630,7 @@ async fn handle_s3_mutable(
                     bucket,
                     key,
                     WriteMutableObject {
-                        body: Some(body),
+                        body: Some(body.to_vec()),
                         if_match,
                         if_none_match,
                         content_type,
@@ -1354,12 +1698,14 @@ async fn handle_s3_mutable(
 }
 
 /// Dynamic site / system host handler: Edge HTML cache -> Cluster Balancer -> Orchestrator -> zero-buffer streaming.
+#[allow(clippy::too_many_arguments)]
 async fn handle_dynamic_host(
     state: &IngressState,
     req: Request<Incoming>,
     host: &str,
     client_ip: &str,
     project_id: Option<String>,
+    owner: &ResourceOwner,
     resolved: ResolvedModule,
     revision: Option<String>,
 ) -> Response<IngressBody> {
@@ -1554,12 +1900,12 @@ async fn handle_dynamic_host(
     {
         headers_vec.push(("x-mosetta-trace-id".to_string(), trace_id.clone()));
     }
-    let req_body = if method == Method::GET || method == Method::HEAD {
-        Vec::new()
+    let (req_body, body_lease) = if method == Method::GET || method == Method::HEAD {
+        (Bytes::new(), None)
     } else {
-        match read_limited_body(req.into_body(), state.config.max_request_body_bytes).await {
-            Ok(b) => b,
-            Err(status) => return plain_response(status, "Payload Too Large", true),
+        match read_guarded_request_body(state, owner, req, state.config.max_request_body_bytes).await {
+            Ok((b, lease)) => (b, Some(lease)),
+            Err(status) => return plain_response(status, status_reason_text(status), true),
         }
     };
 
@@ -1591,10 +1937,11 @@ async fn handle_dynamic_host(
                 &req_headers_map,
                 client_ip,
                 &trace_id,
-                Bytes::from(req_body.clone()),
+                req_body.clone(),
             )
             .await
         {
+            drop(body_lease);
             return proxied_resp;
         }
     }
@@ -1604,7 +1951,7 @@ async fn handle_dynamic_host(
     //    (e.g. `docs.mosetta.link` -> `project_id = Some(...)`) runs on `sys:platform` fallback,
     //    charge fair admission against `PoolClass::Project` so guest traffic never saturates
     //    `PoolClass::System` slots needed by nested `INVOKE(sys:auth)` calls!
-    let _local_req_guard = state.local_node.begin_request();
+    let local_req_guard = state.local_node.begin_request();
     let guest_via_system = project_id.is_some() && resolved.tenant.pool == PoolClass::System;
     let priority = match req_headers_map
         .get("x-mosetta-priority")
@@ -1630,8 +1977,9 @@ async fn handle_dynamic_host(
         method: method.as_str().to_string(),
         url: format!("https://{host}{path_and_query}"),
         headers: headers_vec,
-        body: req_body,
+        body: req_body.to_vec(),
     };
+    drop(req_body);
 
     let mut invocation = OrchestratedInvocation::new(resolved.tenant, resolved.module, http_req)
         .with_grant_spec(resolved.grant_spec)
@@ -1646,8 +1994,12 @@ async fn handle_dynamic_host(
     }
 
     let orchestrated = match state.orchestrator.invoke(invocation).await {
-        Ok(r) => r,
+        Ok(r) => {
+            drop(body_lease);
+            r
+        }
         Err(err) => {
+            drop(body_lease);
             let status = StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             let mut resp = plain_response(status, &err.to_string(), true);
             if let Some(retry) = err.retry_after_secs() {
@@ -1682,7 +2034,8 @@ async fn handle_dynamic_host(
                 insert_header(headers, "x-mosetta-trace-id", &trace_id);
             }
             apply_security_headers(headers);
-            builder.body(IngressBody::from_engine_stream(stream)).unwrap()
+            let body = IngressBody::from_engine_stream(stream).with_guard(Box::new(local_req_guard));
+            builder.body(body).unwrap()
         }
         ResponseBody::Bytes(bytes) => {
             let mut stored_in_edge_cache = false;
@@ -1985,6 +2338,11 @@ async fn handle_internal(
         return handle_replica_objects(&state, req).await;
     }
     let path = req.uri().path();
+    if state.local_node.is_draining()
+        && !matches!(path, "/__mosetta_vps_health__" | CLUSTER_STATE_PATH)
+    {
+        return internal_text(StatusCode::SERVICE_UNAVAILABLE, "Node draining");
+    }
     if path.starts_with(CONTROL_API_PREFIX) {
         return handle_control_request(state, req).await;
     }
@@ -1996,16 +2354,29 @@ async fn handle_internal(
             let cache_stats = state.edge_cache.stats();
             let compression_stats = state.compressor.stats();
 
-            let node_state = state.local_node_state();
-            let balancer_peers = state
-                .balancer
-                .as_ref()
-                .map(|b| b.peer_statuses());
+            // The health listener is also used without a control token. Remove
+            // identifiers only from its copies, never from routing heartbeats.
+            let redact = |state: &mut NodeState| {
+                state.warm_tenants.clear();
+                state.db_lsns.clear();
+            };
+            let mut node_state = state.local_node_state();
+            redact(&mut node_state);
+            let balancer_peers = state.balancer.as_ref().map(|b| {
+                let mut peers = b.peer_statuses();
+                for peer in &mut peers {
+                    redact(&mut peer.state);
+                }
+                peers
+            });
             let acme_metrics = state.acme.read().as_ref().map(|a| a.metrics());
 
             let role = state.config.node_role.as_str();
             let payload = json!({
                 "ok": true,
+                "ready": !node_state.draining && (node_state.role != NodeRole::Worker
+                    || (node_state.storage_ready && node_state.replication_synced
+                        && node_state.wal_lag_ms <= state.config.balancer.as_ref().map_or(2_000, |cfg| cfg.max_wal_lag_ms))),
                 "runtime": "mosetta-rt",
                 "version": env!("CARGO_PKG_VERSION"),
                 "nodeId": state.cluster.node_id(),
@@ -2032,13 +2403,13 @@ async fn handle_internal(
                 },
                 "storage": {
                     "ready": node_state.storage_ready,
-                    "root": state.storage.root().display().to_string(),
                 },
                 "orchestrator": orch_metrics,
                 "engine": engine_stats,
                 "js_sources": mosetta_host_api::module::shared_js_source_stats(),
                 "edge_cache": cache_stats,
                 "compression": compression_stats,
+                "memory_pressure": state.memory_pressure_stats(),
                 "nodeState": node_state,
                 "balancer": balancer_peers,
                 "acme": acme_metrics,
@@ -2097,9 +2468,16 @@ async fn handle_internal(
         }
         (&Method::POST, CLUSTER_EVENTS_PATH) => {
             let headers = req.headers().clone();
-            let body = match read_limited_body(req.into_body(), 256 * 1024).await {
+            let body = match read_limited_body_with_timeout(
+                req.into_body(),
+                256 * 1024,
+                state.slow_client.config().body_read_idle_timeout,
+                Some(&state.slow_client),
+            )
+            .await
+            {
                 Ok(b) => b,
-                Err(status) => return internal_text(status, "Payload Too Large"),
+                Err(status) => return internal_text(status, status_reason_text(status)),
             };
             match state
                 .cluster
@@ -2183,9 +2561,101 @@ fn header_str(headers: &HeaderMap, name: http::header::HeaderName) -> Option<Str
         .map(str::to_string)
 }
 
-async fn read_limited_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u8>, StatusCode> {
+fn status_reason_text(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::REQUEST_TIMEOUT => "Request Timeout",
+        StatusCode::PAYLOAD_TOO_LARGE => "Payload Too Large",
+        StatusCode::TOO_MANY_REQUESTS => "Too Many Requests",
+        StatusCode::SERVICE_UNAVAILABLE => "Service Unavailable",
+        StatusCode::BAD_REQUEST => "Bad Request",
+        _ => status.canonical_reason().unwrap_or("Error"),
+    }
+}
+
+async fn read_guarded_request_body(
+    state: &IngressState,
+    owner: &ResourceOwner,
+    req: Request<Incoming>,
+    max_bytes: usize,
+) -> Result<(Bytes, BodyBufferLease), StatusCode> {
+    if let Some(cl) = req
+        .headers()
+        .get(http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        && cl > max_bytes
+    {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    let mut body = req.into_body();
+    let mut lease = state.slow_client.begin_body_buffer(owner.clone());
+    if body.is_end_stream() {
+        return Ok((Bytes::new(), lease));
+    }
+
+    let _upload_guard = state
+        .slow_client
+        .try_acquire_upload(owner.clone())
+        .map_err(|rej| rej.http_status())?;
+
+    let idle_timeout = state.slow_client.config().body_read_idle_timeout;
     let mut out = Vec::new();
-    while let Some(frame_res) = body.frame().await {
+    loop {
+        let next = if idle_timeout.is_zero() {
+            Ok(body.frame().await)
+        } else {
+            tokio::time::timeout(idle_timeout, body.frame()).await
+        };
+        let frame_opt = match next {
+            Ok(opt) => opt,
+            Err(_) => {
+                state.slow_client.record_body_read_timeout();
+                return Err(StatusCode::REQUEST_TIMEOUT);
+            }
+        };
+        let Some(frame_res) = frame_opt else {
+            break;
+        };
+        let frame = frame_res.map_err(|_| StatusCode::BAD_REQUEST)?;
+        if let Ok(data) = frame.into_data() {
+            if out.len().saturating_add(data.len()) > max_bytes {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            lease
+                .reserve(data.len())
+                .map_err(|rej| rej.http_status())?;
+            out.extend_from_slice(&data);
+        }
+    }
+    Ok((Bytes::from(out), lease))
+}
+
+async fn read_limited_body_with_timeout(
+    mut body: Incoming,
+    max_bytes: usize,
+    idle_timeout: Duration,
+    limiter: Option<&SlowClientLimiter>,
+) -> Result<Vec<u8>, StatusCode> {
+    let mut out = Vec::new();
+    loop {
+        let next = if idle_timeout.is_zero() {
+            Ok(body.frame().await)
+        } else {
+            tokio::time::timeout(idle_timeout, body.frame()).await
+        };
+        let frame_opt = match next {
+            Ok(opt) => opt,
+            Err(_) => {
+                if let Some(lim) = limiter {
+                    lim.record_body_read_timeout();
+                }
+                return Err(StatusCode::REQUEST_TIMEOUT);
+            }
+        };
+        let Some(frame_res) = frame_opt else {
+            break;
+        };
         let frame = frame_res.map_err(|_| StatusCode::BAD_REQUEST)?;
         if let Ok(data) = frame.into_data() {
             if out.len().saturating_add(data.len()) > max_bytes {
@@ -2199,6 +2669,8 @@ async fn read_limited_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u
 
 async fn maybe_compress_upstream_response(
     compressor: &ResponseCompressor,
+    limiter: &Arc<SlowClientLimiter>,
+    owner: &ResourceOwner,
     mut resp: Response<IngressBody>,
     method: &Method,
     accept_encoding: ContentEncoding,
@@ -2236,27 +2708,60 @@ async fn maybe_compress_upstream_response(
         return resp;
     }
 
+    // Skip buffered compression if the declared payload exceeds the owner's buffer budget;
+    // stream the uncompressed response through without buffering.
+    let mut lease = limiter.begin_body_buffer(owner.clone());
+    if lease.reserve(content_len as usize).is_err() {
+        return resp;
+    }
+
     let (mut parts, mut body) = resp.into_parts();
     let max_bytes = compressor.config().max_compress_bytes;
+    let idle_timeout = limiter.config().body_read_idle_timeout;
     let mut raw = Vec::with_capacity((content_len as usize).min(max_bytes));
-    while let Some(frame_res) = body.frame().await {
+    let mut reserved_cap = content_len as usize;
+    loop {
+        let next = if idle_timeout.is_zero() {
+            Ok(body.frame().await)
+        } else {
+            tokio::time::timeout(idle_timeout, body.frame()).await
+        };
+        let frame_opt = match next {
+            Ok(opt) => opt,
+            Err(_) => {
+                return plain_response(StatusCode::GATEWAY_TIMEOUT, "Gateway Timeout", true);
+            }
+        };
+        let Some(frame_res) = frame_opt else {
+            break;
+        };
         match frame_res {
             Ok(frame) => {
                 if let Ok(data) = frame.into_data() {
-                    if raw.len().saturating_add(data.len()) > max_bytes {
-                        // Safety fallback if upstream lied about Content-Length
-                        return Response::from_parts(parts, IngressBody::from_bytes(raw));
+                    let next_len = raw.len().saturating_add(data.len());
+                    if next_len > max_bytes {
+                        return plain_response(StatusCode::BAD_GATEWAY, "Bad Gateway", true);
+                    }
+                    if next_len > reserved_cap {
+                        let extra = next_len - reserved_cap;
+                        if lease.reserve(extra).is_err() {
+                            return plain_response(StatusCode::BAD_GATEWAY, "Bad Gateway", true);
+                        }
+                        reserved_cap = next_len;
                     }
                     raw.extend_from_slice(&data);
                 }
             }
             Err(_) => {
-                return Response::from_parts(parts, IngressBody::from_bytes(raw));
+                return plain_response(StatusCode::BAD_GATEWAY, "Bad Gateway", true);
             }
         }
     }
 
     let raw_len = raw.len();
+    if raw_len != content_len as usize {
+        return plain_response(StatusCode::BAD_GATEWAY, "Bad Gateway", true);
+    }
     let raw_bytes = Bytes::from(raw);
     if raw_len >= compressor.config().min_bytes
         && let Ok(compressed) = compressor

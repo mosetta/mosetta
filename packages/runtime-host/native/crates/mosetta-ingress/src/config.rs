@@ -3,6 +3,7 @@ use crate::cluster::ClusterBusConfig;
 use crate::compression::CompressionConfig;
 use crate::edge_cache::EdgeCacheConfig;
 use crate::rate_limit::RateLimitConfig;
+use crate::slow_client::SlowClientConfig;
 use mosetta_storage::S3GatewayConfig;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -48,6 +49,8 @@ pub struct IngressConfig {
     pub compression: CompressionConfig,
     /// Built-in rate limiter configuration.
     pub rate_limit: RateLimitConfig,
+    /// Slow HTTP client protection (connection/buffer/stream limits and idle timeouts).
+    pub slow_client: SlowClientConfig,
     /// S3 gateway SigV4 configuration (required for `s3.<platform_domain>`).
     pub s3_gateway: Option<S3GatewayConfig>,
     /// Inter-node cluster invalidation bus configuration.
@@ -88,6 +91,7 @@ impl Default for IngressConfig {
             edge_cache: EdgeCacheConfig::default(),
             compression: CompressionConfig::default(),
             rate_limit: RateLimitConfig::default(),
+            slow_client: SlowClientConfig::default(),
             s3_gateway: None,
             cluster: ClusterBusConfig::default(),
             node_role: "primary".to_string(),

@@ -1,4 +1,5 @@
 mod bundles;
+mod memory_pressure;
 mod policy;
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -431,8 +432,17 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     use std::io::Write as _;
     use tokio_util::sync::CancellationToken;
 
+    let drain_ms = env_nonempty("MOSETTA_RT_DRAIN_MS")
+        .map(|value| value.parse::<u64>().context("Invalid MOSETTA_RT_DRAIN_MS"))
+        .transpose()?
+        .unwrap_or(5_000);
+    ensure!(
+        (1..=3_600_000).contains(&drain_ms),
+        "MOSETTA_RT_DRAIN_MS must be 1..3600000 milliseconds"
+    );
     let worker_threads = opts.workers.max(2);
     let policy = policy::RuntimePolicy::read(worker_threads, env_nonempty)?;
+    let memory_pressure_cfg = memory_pressure::MemoryPressureConfig::from_env(env_nonempty)?;
     std::fs::create_dir_all(&opts.data_dir)?;
     std::fs::create_dir_all(&opts.sql_dir)?;
     std::fs::create_dir_all(&opts.storage_dir)?;
@@ -749,6 +759,28 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         resolver,
         Some(ctrl_ctx),
     );
+    // Hold only a Weak<IngressState> in the background monitor callback to avoid strong cycles.
+    let memory_monitor = {
+        let log = event_log.clone();
+        let weak_state = Arc::downgrade(&state);
+        let enforce = memory_pressure_cfg.enforce;
+        memory_pressure::start_system_monitor(
+            memory_pressure_cfg,
+            Arc::new(move |ev| {
+                let action = memory_pressure::enforcement_action(enforce, &ev);
+                let mut trimmed = None;
+                if enforce
+                    && let Some(ingress) = weak_state.upgrade()
+                {
+                    if action.trim_optional_caches {
+                        trimmed = Some(ingress.trim_optional_caches());
+                    }
+                    ingress.set_memory_shed_project_load(action.shed_project_load);
+                }
+                memory_pressure::emit_control_event(&log, &ev, enforce, trimmed);
+            }),
+        )?
+    };
     if !opts.is_primary {
         state.local_node.set_storage_ready(false);
         if let Some(reader) = primary_objects {
@@ -854,6 +886,15 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     if !opts.announce_json {
         println!("mosetta-rt shutting down gracefully...");
     }
+    // Keep SQL and replication alive until the last admitted response and
+    // background grant finish. Never start a second writer on this signal.
+    let drained = running
+        .shutdown_with_tls(tls_running, Duration::from_millis(drain_ms))
+        .await;
+    if !drained {
+        eprintln!("mosetta-rt drain incomplete after grace period {drain_ms} ms; verify pending writes before retrying");
+    }
+    orchestrator.shutdown().await;
     if let Some(sched) = backup_scheduler {
         sched.shutdown().await;
     }
@@ -863,11 +904,8 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     if let Some(server) = repl_server {
         server.shutdown().await;
     }
-    if let Some(tls) = tls_running {
-        tls.shutdown().await;
-    }
-    running.shutdown().await;
-    orchestrator.shutdown().await;
+    memory_monitor.shutdown().await;
+    state.set_memory_shed_project_load(false);
     sql.shutdown();
     Ok(())
 }

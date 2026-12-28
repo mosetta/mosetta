@@ -6,17 +6,25 @@
 //! cookies (`Cookie` and multiple `Set-Cookie`), `3xx` redirects, and live SSE/streaming.
 
 use crate::body::IngressBody;
+use crate::slow_client::{
+    AbortOnDrop, IdleTimeoutRequestBody, ResourceOwner, SlowClientConfig, SlowClientLimiter,
+};
 use http::header::{HeaderName, HeaderValue};
-use http::{HeaderMap, Request, Response, StatusCode, Uri};
+use http::{HeaderMap, Method, Request, Response, StatusCode, Uri};
+use http_body::Body;
+use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 use tokio::net::TcpStream;
 use url::Url;
 
 const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const UPSTREAM_RESPONSE_HEAD_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_MAX_UPSTREAM_REQ_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 const HOP_BY_HOP_HEADERS: &[&str] = &[
     "connection",
@@ -59,6 +67,35 @@ pub async fn proxy_to_upstream(
     client_ip: &str,
     is_tls: bool,
     trust_proxy_headers: bool,
+) -> Response<IngressBody> {
+    let limiter = SlowClientLimiter::new(SlowClientConfig::default());
+    proxy_to_upstream_guarded(
+        target_base,
+        req,
+        raw_host,
+        client_ip,
+        is_tls,
+        trust_proxy_headers,
+        DEFAULT_MAX_UPSTREAM_REQ_BODY_BYTES,
+        limiter,
+        ResourceOwner::Upstream(target_base.to_string()),
+    )
+    .await
+}
+
+/// Reverse-proxy an incoming public request with slow-client upload limits, idle timeouts,
+/// bounded request buffering, and upstream connection cancellation on drop.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn proxy_to_upstream_guarded(
+    target_base: &str,
+    req: Request<Incoming>,
+    raw_host: &str,
+    client_ip: &str,
+    is_tls: bool,
+    trust_proxy_headers: bool,
+    max_request_body_bytes: usize,
+    limiter: Arc<SlowClientLimiter>,
+    owner: ResourceOwner,
 ) -> Response<IngressBody> {
     let parsed = match Url::parse(target_base) {
         Ok(u) => u,
@@ -134,6 +171,9 @@ pub async fn proxy_to_upstream(
             client_ip,
             &forwarded_proto,
             &forwarded_for,
+            max_request_body_bytes,
+            limiter,
+            owner,
         )
         .await
     } else {
@@ -145,6 +185,9 @@ pub async fn proxy_to_upstream(
             client_ip,
             &forwarded_proto,
             &forwarded_for,
+            max_request_body_bytes,
+            limiter,
+            owner,
         )
         .await
     }
@@ -160,7 +203,31 @@ async fn proxy_http1_streaming(
     client_ip: &str,
     forwarded_proto: &str,
     forwarded_for: &str,
+    max_request_body_bytes: usize,
+    limiter: Arc<SlowClientLimiter>,
+    owner: ResourceOwner,
 ) -> Response<IngressBody> {
+    if let Some(cl) = req
+        .headers()
+        .get(http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        && cl > max_request_body_bytes
+    {
+        return gateway_error(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large");
+    }
+
+    let has_upload_body = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
+        && !req.body().is_end_stream();
+    let upload_guard = if has_upload_body {
+        match limiter.try_acquire_upload(owner) {
+            Ok(g) => Some(g),
+            Err(rej) => return gateway_error(rej.http_status(), rej.message()),
+        }
+    } else {
+        None
+    };
+
     let connect_addr = format!("{target_host}:{target_port}");
     let stream = match tokio::time::timeout(UPSTREAM_CONNECT_TIMEOUT, TcpStream::connect(&connect_addr)).await {
         Ok(Ok(s)) => s,
@@ -184,11 +251,11 @@ async fn proxy_http1_streaming(
         }
     };
 
-    tokio::spawn(async move {
+    let conn_task = AbortOnDrop(tokio::spawn(async move {
         if let Err(e) = conn.await {
             tracing::debug!(target: "mosetta_ingress", error = %e, "upstream HTTP/1 connection closed");
         }
-    });
+    }));
 
     let uri: Uri = match path_and_query.parse() {
         Ok(u) => u,
@@ -227,7 +294,17 @@ async fn proxy_http1_streaming(
         out_headers.insert(HeaderName::from_static("x-real-ip"), hv);
     }
 
-    let upstream_req = match out_req.body(incoming_body) {
+    let req_body_err_status = Arc::new(AtomicU16::new(0));
+    let guarded_body = IdleTimeoutRequestBody::new(
+        incoming_body,
+        limiter.config().body_read_idle_timeout,
+        max_request_body_bytes,
+        limiter.clone(),
+        req_body_err_status.clone(),
+        upload_guard,
+    );
+
+    let upstream_req = match out_req.body(guarded_body) {
         Ok(r) => r,
         Err(_) => return gateway_error(StatusCode::INTERNAL_SERVER_ERROR, "Proxy request build failed"),
     };
@@ -240,6 +317,16 @@ async fn proxy_http1_streaming(
     {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
+            let body_status = req_body_err_status.load(Ordering::Acquire);
+            if body_status == StatusCode::REQUEST_TIMEOUT.as_u16() {
+                return gateway_error(StatusCode::REQUEST_TIMEOUT, "Request Timeout");
+            }
+            if body_status == StatusCode::PAYLOAD_TOO_LARGE.as_u16() {
+                return gateway_error(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large");
+            }
+            if body_status == StatusCode::BAD_REQUEST.as_u16() {
+                return gateway_error(StatusCode::BAD_REQUEST, "Bad Request");
+            }
             tracing::warn!(target: "mosetta_ingress", upstream = %connect_addr, error = %e, "upstream request failed");
             return gateway_error(StatusCode::BAD_GATEWAY, "Bad Gateway");
         }
@@ -261,7 +348,10 @@ async fn proxy_http1_streaming(
         resp_parts.headers.remove(k);
     }
 
-    Response::from_parts(resp_parts, IngressBody::from_proxy_stream(resp_body, None))
+    Response::from_parts(
+        resp_parts,
+        IngressBody::from_proxy_stream(resp_body, Some(Box::new(conn_task))),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -273,9 +363,11 @@ async fn proxy_https_streaming(
     client_ip: &str,
     forwarded_proto: &str,
     forwarded_for: &str,
+    max_request_body_bytes: usize,
+    limiter: Arc<SlowClientLimiter>,
+    owner: ResourceOwner,
 ) -> Response<IngressBody> {
     use futures::StreamExt;
-    use http_body_util::BodyExt;
     use mosetta_host_api::BodyStream;
 
     let origin = match Url::parse(target_base) {
@@ -297,6 +389,16 @@ async fn proxy_https_streaming(
         Ok(c) => c,
         Err(_) => return gateway_error(StatusCode::INTERNAL_SERVER_ERROR, "Proxy client error"),
     };
+
+    if let Some(cl) = req
+        .headers()
+        .get(http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        && cl > max_request_body_bytes
+    {
+        return gateway_error(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large");
+    }
 
     let (parts, mut body) = req.into_parts();
     let method = match reqwest::Method::from_bytes(parts.method.as_str().as_bytes()) {
@@ -325,25 +427,61 @@ async fn proxy_https_streaming(
         .header("x-forwarded-for", forwarded_for)
         .header("x-real-ip", client_ip);
 
-    let mut req_bytes = Vec::new();
-    while let Some(frame_res) = body.frame().await {
-        if let Ok(frame) = frame_res
-            && let Ok(data) = frame.into_data()
-        {
-            req_bytes.extend_from_slice(&data);
+    let mut body_lease = limiter.begin_body_buffer(owner.clone());
+    if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) && !body.is_end_stream() {
+        let _upload_guard = match limiter.try_acquire_upload(owner) {
+            Ok(g) => g,
+            Err(rej) => return gateway_error(rej.http_status(), rej.message()),
+        };
+        let idle_timeout = limiter.config().body_read_idle_timeout;
+        let mut req_bytes = Vec::new();
+        loop {
+            let next = if idle_timeout.is_zero() {
+                Ok(body.frame().await)
+            } else {
+                tokio::time::timeout(idle_timeout, body.frame()).await
+            };
+            let frame_opt = match next {
+                Ok(opt) => opt,
+                Err(_) => {
+                    limiter.record_body_read_timeout();
+                    return gateway_error(StatusCode::REQUEST_TIMEOUT, "Request Timeout");
+                }
+            };
+            let Some(frame_res) = frame_opt else {
+                break;
+            };
+            let frame = match frame_res {
+                Ok(f) => f,
+                Err(_) => return gateway_error(StatusCode::BAD_REQUEST, "Bad Request"),
+            };
+            if let Ok(data) = frame.into_data() {
+                if req_bytes.len().saturating_add(data.len()) > max_request_body_bytes {
+                    return gateway_error(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large");
+                }
+                if let Err(rej) = body_lease.reserve(data.len()) {
+                    return gateway_error(rej.http_status(), rej.message());
+                }
+                req_bytes.extend_from_slice(&data);
+            }
+        }
+        if !req_bytes.is_empty() {
+            builder = builder.body(req_bytes);
         }
     }
-    if !req_bytes.is_empty() {
-        builder = builder.body(req_bytes);
-    }
 
-    let resp = match builder.send().await {
-        Ok(r) => r,
-        Err(e) => {
+    let resp = match tokio::time::timeout(UPSTREAM_RESPONSE_HEAD_TIMEOUT, builder.send()).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
             tracing::warn!(target: "mosetta_ingress", upstream = %full_url, error = %e, "HTTPS upstream request failed");
             return gateway_error(StatusCode::BAD_GATEWAY, "Bad Gateway");
         }
+        Err(_) => {
+            tracing::warn!(target: "mosetta_ingress", upstream = %full_url, "HTTPS upstream response timed out");
+            return gateway_error(StatusCode::GATEWAY_TIMEOUT, "Gateway Timeout");
+        }
     };
+    body_lease.release();
 
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut out = Response::builder().status(status);

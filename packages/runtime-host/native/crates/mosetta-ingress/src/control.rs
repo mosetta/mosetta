@@ -980,6 +980,35 @@ pub async fn handle_control_request(
 
     match (method, subpath) {
         (Method::GET, "/status") => handle_status(&state, ctrl),
+        // Keep project identifiers off health checks and tokenless development listeners.
+        (Method::GET, "/resources")
+            if ctrl.control_token.as_deref().is_some_and(|t| !t.trim().is_empty()) =>
+        {
+            let orchestrator = state.orchestrator.clone();
+            let connections = state.slow_client.metrics();
+            // Keep histogram aggregation and serialization off the HTTP executor.
+            match tokio::task::spawn_blocking(move || {
+                control_json(StatusCode::OK, json!({
+                    "ok": true,
+                    "accounting": orchestrator.project_accounting_snapshot_top(20),
+                    "connections": {
+                        "active": connections.active_connections,
+                        "uploads": connections.active_uploads,
+                        "bodyBytes": connections.reserved_body_bytes,
+                        "streams": connections.active_streaming_responses,
+                        "rejectedConnections": connections.rejected_connections,
+                        "rejectedUploads": connections.rejected_uploads,
+                        "rejectedBuffers": connections.rejected_body_buffers,
+                        "rejectedStreams": connections.rejected_streams,
+                        "readTimeouts": connections.body_read_timeouts,
+                        "writeTimeouts": connections.response_write_timeouts,
+                    },
+                }))
+            }).await {
+                Ok(response) => response,
+                Err(_) => control_json(StatusCode::SERVICE_UNAVAILABLE, json!({ "ok": false })),
+            }
+        }
         (Method::POST, "/modules/deploy") => handle_deploy_module(&state, ctrl, req).await,
         (Method::POST, "/modules/evict") => handle_evict_module(&state, ctrl, req).await,
         (Method::POST, "/routes/register") => handle_register_route(&state, ctrl, req).await,

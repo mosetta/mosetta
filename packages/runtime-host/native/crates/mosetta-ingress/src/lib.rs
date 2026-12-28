@@ -13,12 +13,14 @@ pub mod cluster;
 pub mod compression;
 pub mod config;
 pub mod control;
+mod drain;
 pub mod edge_cache;
 pub mod mutable_keys;
 pub mod perimeter;
 pub mod rate_limit;
 pub mod registry;
 pub mod server;
+pub mod slow_client;
 pub mod tls;
 pub mod upstream;
 
@@ -63,5 +65,9 @@ pub use registry::{HostRegistry, HostRoute, ProjectRecord, RegisteredRouteInfo, 
 pub use server::{
     IngressServer, IngressState, ModuleResolver, ResolvedModule, RunningIngress,
     StaticModuleResolver,
+};
+pub use slow_client::{
+    LimitRejection, OwnerResourceUsage, ResourceOwner, SlowClientConfig, SlowClientLimiter,
+    SlowClientMetrics,
 };
 pub use tls::{RunningTlsListeners, bind_tls_listeners, build_acme_server_config, handle_port80_request};

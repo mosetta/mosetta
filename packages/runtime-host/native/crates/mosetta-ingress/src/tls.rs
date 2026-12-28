@@ -1,12 +1,14 @@
 use crate::acme::{AcmeCertResolver, AcmeManager, Http01ChallengeStore};
 use crate::body::IngressBody;
 use crate::config::normalize_host;
-use crate::server::{IngressState, handle_public_request};
+use crate::drain::{ConnectionTasks, DEFAULT_DRAIN, stop_background};
+use crate::server::{IngressState, handle_public_request_with_abort};
+use crate::slow_client::{IdleTimeoutIo, StreamCancelExecutor, current_stream_abort};
 use http::header::{HeaderName, HeaderValue};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use rustls::ServerConfig;
 use rustls::server::{Acceptor, ClientHello, ResolvesServerCert};
@@ -61,6 +63,7 @@ pub struct RunningTlsListeners {
     pub http_addr: Option<SocketAddr>,
     pub acme: Arc<AcmeManager>,
     shutdown: CancellationToken,
+    connections: ConnectionTasks,
     https_task: tokio::task::JoinHandle<()>,
     http_task: Option<tokio::task::JoinHandle<()>>,
     renewal_task: tokio::task::JoinHandle<()>,
@@ -68,12 +71,17 @@ pub struct RunningTlsListeners {
 
 impl RunningTlsListeners {
     pub async fn shutdown(self) {
+        self.shutdown_until(tokio::time::Instant::now() + DEFAULT_DRAIN).await;
+    }
+
+    pub(crate) async fn shutdown_until(self, deadline: tokio::time::Instant) -> bool {
         self.shutdown.cancel();
-        let _ = self.https_task.await;
-        if let Some(t) = self.http_task {
-            let _ = t.await;
+        let mut stopped = self.https_task.await.is_ok();
+        if let Some(task) = self.http_task {
+            stopped &= task.await.is_ok();
         }
-        let _ = self.renewal_task.await;
+        stopped &= self.connections.drain_until(deadline).await;
+        stop_background(self.renewal_task, deadline).await && stopped
     }
 
     pub fn shutdown_token(&self) -> CancellationToken {
@@ -110,15 +118,18 @@ pub async fn bind_tls_listeners(
     let tls_state = state.clone();
     let tls_acme = acme.clone();
     let tls_shutdown = shutdown.clone();
+    let connections = ConnectionTasks::default();
+    let tls_tasks = connections.clone();
     let https_task = tokio::spawn(async move {
-        tls_accept_loop(https_listener, tls_state, tls_acme, tls_shutdown).await;
+        tls_accept_loop(https_listener, tls_state, tls_acme, tls_shutdown, tls_tasks).await;
     });
 
     let http_task = http_listener.map(|listener| {
         let store = acme.http01_store();
         let http_shutdown = shutdown.clone();
+        let tasks = connections.clone();
         tokio::spawn(async move {
-            http_redirect_accept_loop(listener, store, http_shutdown).await;
+            http_redirect_accept_loop(listener, store, http_shutdown, tasks).await;
         })
     });
 
@@ -129,6 +140,7 @@ pub async fn bind_tls_listeners(
         http_addr,
         acme,
         shutdown,
+        connections,
         https_task,
         http_task,
         renewal_task,
@@ -140,6 +152,7 @@ async fn tls_accept_loop(
     state: Arc<IngressState>,
     acme: Arc<AcmeManager>,
     shutdown: CancellationToken,
+    tasks: ConnectionTasks,
 ) {
     loop {
         let accept_res = tokio::select! {
@@ -155,15 +168,39 @@ async fn tls_accept_loop(
             }
         };
         let _ = stream.set_nodelay(true);
+        let Some(conn_guard) = state.slow_client.try_acquire_connection() else {
+            tracing::warn!(peer = %peer_addr, "HTTPS connection rejected: max_connections reached");
+            drop(stream);
+            continue;
+        };
         let conn_state = state.clone();
         let conn_acme = acme.clone();
         let conn_shutdown = shutdown.clone();
+        let executor = tasks.clone();
 
-        tokio::spawn(async move {
+        tasks.spawn(async move {
+            let _conn_guard = conn_guard;
+            let slow_cfg = conn_state.slow_client.config().clone();
             // 1. Read TLS ClientHello asynchronously before selecting certificate
-            let start = match LazyConfigAcceptor::new(Acceptor::default(), stream).await {
-                Ok(s) => s,
-                Err(e) => {
+            let client_hello_fut = async {
+                if slow_cfg.tls_handshake_timeout.is_zero() {
+                    Ok(LazyConfigAcceptor::new(Acceptor::default(), stream).await)
+                } else {
+                    tokio::time::timeout(
+                        slow_cfg.tls_handshake_timeout,
+                        LazyConfigAcceptor::new(Acceptor::default(), stream),
+                    )
+                    .await
+                }
+            };
+            let start = match conn_shutdown.run_until_cancelled(client_hello_fut).await {
+                None => return,
+                Some(Err(_)) => {
+                    tracing::debug!(peer = %peer_addr, "TLS ClientHello timed out");
+                    return;
+                }
+                Some(Ok(Ok(s))) => s,
+                Some(Ok(Err(e))) => {
                     tracing::debug!(error = %e, peer = %peer_addr, "TLS ClientHello failed");
                     return;
                 }
@@ -175,9 +212,12 @@ async fn tls_accept_loop(
             };
 
             // 2. Fail-closed HostRegistry check + cache / singleflight ACME issuance
-            let cert = match conn_acme.resolve_for_sni(&sni, &conn_state.registry).await {
-                Ok(c) => c,
-                Err(e) => {
+            let cert = match conn_shutdown.run_until_cancelled(
+                conn_acme.resolve_for_sni(&sni, &conn_state.registry)
+            ).await {
+                None => return,
+                Some(Ok(c)) => c,
+                Some(Err(e)) => {
                     tracing::debug!(
                         sni = %sni,
                         peer = %peer_addr,
@@ -196,24 +236,63 @@ async fn tls_accept_loop(
                 }
             };
 
-            let tls_stream = match start.into_stream(server_cfg).await {
-                Ok(s) => s,
-                Err(e) => {
+            let handshake_fut = async {
+                if slow_cfg.tls_handshake_timeout.is_zero() {
+                    Ok(start.into_stream(server_cfg).await)
+                } else {
+                    tokio::time::timeout(slow_cfg.tls_handshake_timeout, start.into_stream(server_cfg))
+                        .await
+                }
+            };
+            let tls_stream = match conn_shutdown.run_until_cancelled(handshake_fut).await {
+                None => return,
+                Some(Err(_)) => {
+                    tracing::debug!(sni = %sni, peer = %peer_addr, "TLS handshake timed out");
+                    return;
+                }
+                Some(Ok(Ok(s))) => s,
+                Some(Ok(Err(e))) => {
                     tracing::debug!(sni = %sni, peer = %peer_addr, error = %e, "TLS handshake failed");
                     return;
                 }
             };
 
             // 3. Serve HTTP/1.1 + HTTP/2 over TLS into standard Mosetta public ingress
-            let io = TokioIo::new(tls_stream);
-            let mut builder = auto::Builder::new(TokioExecutor::new());
-            builder.http1().keep_alive(true);
-            builder.http2().enable_connect_protocol();
+            let guarded_io = IdleTimeoutIo::new(
+                tls_stream,
+                slow_cfg.response_write_idle_timeout,
+                conn_state.slow_client.clone(),
+            );
+            let io = TokioIo::new(guarded_io);
+            let mut builder = auto::Builder::new(StreamCancelExecutor::new(executor));
+            builder.http1().keep_alive(true).timer(TokioTimer::new());
+            if !slow_cfg.header_read_timeout.is_zero() {
+                builder
+                    .http1()
+                    .header_read_timeout(slow_cfg.header_read_timeout);
+            }
+            builder
+                .http2()
+                .timer(TokioTimer::new())
+                .enable_connect_protocol()
+                .max_concurrent_streams(slow_cfg.max_h2_concurrent_streams)
+                .initial_stream_window_size(slow_cfg.h2_initial_stream_window_size)
+                .initial_connection_window_size(slow_cfg.h2_initial_connection_window_size);
+            if let Some(interval) = slow_cfg.http2_keep_alive_interval {
+                builder
+                    .http2()
+                    .keep_alive_interval(interval)
+                    .keep_alive_timeout(slow_cfg.http2_keep_alive_timeout);
+            }
 
+            let conn_abort = CancellationToken::new();
+            let svc_abort = conn_abort.clone();
             let service = service_fn(move |req: Request<Incoming>| {
                 let st = conn_state.clone();
+                let fallback_abort = svc_abort.clone();
                 async move {
-                    let resp = handle_public_request(st, req, peer_addr, true).await;
+                    let abort = current_stream_abort().unwrap_or(fallback_abort);
+                    let resp = handle_public_request_with_abort(st, req, peer_addr, true, Some(abort)).await;
                     Ok::<Response<IngressBody>, Infallible>(resp)
                 }
             });
@@ -226,9 +305,12 @@ async fn tls_accept_loop(
                         tracing::debug!(error = %e, peer = %peer_addr, "HTTPS connection closed");
                     }
                 }
+                _ = conn_abort.cancelled() => {
+                    tracing::debug!(peer = %peer_addr, "HTTPS connection aborted due to slow client timeout");
+                }
                 _ = conn_shutdown.cancelled() => {
                     conn.as_mut().graceful_shutdown();
-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), conn).await;
+                    let _ = conn.await;
                 }
             }
         });
@@ -239,6 +321,7 @@ async fn http_redirect_accept_loop(
     listener: TcpListener,
     store: Arc<Http01ChallengeStore>,
     shutdown: CancellationToken,
+    tasks: ConnectionTasks,
 ) {
     loop {
         let accept_res = tokio::select! {
@@ -253,10 +336,11 @@ async fn http_redirect_accept_loop(
         let _ = stream.set_nodelay(true);
         let conn_store = store.clone();
         let conn_shutdown = shutdown.clone();
+        let executor = tasks.clone();
 
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             let io = TokioIo::new(stream);
-            let mut builder = auto::Builder::new(TokioExecutor::new());
+            let mut builder = auto::Builder::new(executor);
             builder.http1().keep_alive(true);
 
             let service = service_fn(move |req: Request<Incoming>| {
@@ -270,7 +354,7 @@ async fn http_redirect_accept_loop(
                 _ = conn.as_mut() => {}
                 _ = conn_shutdown.cancelled() => {
                     conn.as_mut().graceful_shutdown();
-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), conn).await;
+                    let _ = conn.await;
                 }
             }
         });

@@ -254,6 +254,33 @@ async fn control_plane_auth_perimeter_deploy_routes_cache_logs_and_shutdown() {
     assert_eq!(mig_code, 200);
     assert_eq!(mig["ok"], true);
 
+    // Project attribution is only available on the authenticated control listener.
+    let resources = format!("{int_base}/__mosetta_rt_control__/resources");
+    let denied = client.get(&resources).send().await.unwrap();
+    assert_eq!(denied.status(), 401);
+    let public = client
+        .get(format!("{pub_base}/__mosetta_rt_control__/resources"))
+        .header("host", "localhost")
+        .bearer_auth(token)
+        .send().await.unwrap();
+    assert_eq!(public.status(), 403);
+    let (code, report) = get_json(&client, resources, None, Some(token)).await;
+    assert_eq!(code, 200);
+    assert_eq!(report["accounting"]["projects"][0]["project_id"], "dev-site");
+    assert!(report["accounting"]["total"]["root_invocations_total"].as_u64().unwrap() >= 2);
+    assert!(report["connections"]["bodyBytes"].is_u64());
+    let encoded = report.to_string();
+    for private in ["super-secret-value-never-logged", "control_test", "/hello", "index.mjs"] {
+        assert!(!encoded.contains(private));
+    }
+    let (health_code, health) = get_json(&client, format!("{int_base}/__mosetta_vps_health__"), None, None).await;
+    assert_eq!(health_code, 200);
+    assert!(health.get("accounting").is_none());
+    assert!(health["storage"].get("root").is_none());
+    assert_eq!(health["nodeState"]["warmTenants"], json!([]));
+    assert_eq!(health["nodeState"]["dbLsns"], json!({}));
+    assert!(!health.to_string().contains("dev-site"));
+
     let (put_code, _) = post_json(
         &client,
         format!("{int_base}/__mosetta_rt_control__/storage/put"),
