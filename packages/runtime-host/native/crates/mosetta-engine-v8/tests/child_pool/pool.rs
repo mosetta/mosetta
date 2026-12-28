@@ -559,7 +559,13 @@ impl HostOps for ParentChildHostOps {
                             .with_grant(child_grant.clone());
                     child_req.cancel = child_cancel.clone();
                     child_req.limits.context_policy = ContextPolicy::Isolated;
-                    child_req.limits.wall_timeout_ms = remaining_wall.as_millis().max(1) as u64;
+                    // Round up to whole milliseconds so `submitted + wall_timeout_ms` never
+                    // undercuts `grant.deadline()`; V8Engine clamps the effective deadline to
+                    // `min(submitted + wall_timeout_ms, grant.deadline())`.
+                    child_req.limits.wall_timeout_ms =
+                        u64::try_from(remaining_wall.as_nanos().div_ceil(1_000_000))
+                            .unwrap_or(u64::MAX)
+                            .max(1);
                     child_req.limits.request_cpu_ms = self.pool.config.child_cpu_ms;
                     child_req.limits.max_response_bytes = self.pool.config.max_payload_bytes;
 
@@ -595,11 +601,28 @@ impl HostOps for ParentChildHostOps {
                         }
                         .await;
 
-                        if parent_cancel.is_cancelled() || child_cancel_bg.is_cancelled() {
+                        let deadline_passed = child_grant_bg
+                            .deadline()
+                            .is_some_and(|d| Instant::now() >= d);
+                        if parent_cancel.is_cancelled()
+                            || child_cancel_bg.is_cancelled()
+                            || deadline_passed
+                        {
                             if outcome.is_ok() {
                                 pool.state.lock().late_replies_discarded += 1;
                             }
-                            child_grant_bg.revoke("child discarded after parent cancel");
+                            child_grant_bg.revoke(if deadline_passed {
+                                "child discarded after deadline"
+                            } else {
+                                "child discarded after parent cancel"
+                            });
+                            if deadline_passed
+                                && !parent_cancel.is_cancelled()
+                                && !child_cancel_bg.is_cancelled()
+                            {
+                                let _ =
+                                    tx.send(Err(EngineError::WallTimeoutExceeded { limit_ms: 0 }));
+                            }
                             return;
                         }
                         match outcome {
@@ -624,10 +647,38 @@ impl HostOps for ParentChildHostOps {
                     let res = rx.await.map_err(|_| EngineError::Cancelled)?;
                     cancel_guard.armed = false;
                     if !grant.is_active() {
-                        self.pool.state.lock().late_replies_discarded += 1;
+                        if res.is_ok() {
+                            self.pool.state.lock().late_replies_discarded += 1;
+                        }
                         return Err(EngineError::Cancelled);
                     }
-                    let (data, cpu_us) = res?;
+                    let (data, cpu_us) = match res {
+                        Ok(pair) => {
+                            if grant.deadline().is_some_and(|d| Instant::now() >= d) {
+                                self.pool.state.lock().late_replies_discarded += 1;
+                                return Err(EngineError::WallTimeoutExceeded { limit_ms: 0 });
+                            }
+                            pair
+                        }
+                        Err(err @ EngineError::WallTimeoutExceeded { .. }) => {
+                            // If the child timed out slightly ahead of `grant.deadline()` (e.g.
+                            // millisecond rounding on a separate worker timer/watchdog), align
+                            // with the shared deadline so the parent observes wall timeout
+                            // instead of surfacing the HostOp error as a JS rejection.
+                            if let Some(deadline) = grant.deadline()
+                                && Instant::now() < deadline
+                            {
+                                let stopped = grant.cancel_token();
+                                tokio::select! {
+                                    biased;
+                                    _ = stopped.cancelled() => return Err(EngineError::Cancelled),
+                                    _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {}
+                                }
+                            }
+                            return Err(err);
+                        }
+                        Err(err) => return Err(err),
+                    };
                     self.child_cpu_us.fetch_add(cpu_us, Ordering::AcqRel);
                     Ok(HostOpResponse::Http(data))
                 }

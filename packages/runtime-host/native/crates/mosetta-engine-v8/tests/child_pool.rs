@@ -549,17 +549,55 @@ async fn cancellation_and_shared_deadline_release_pool_and_drop_late_replies() {
     drop(mid_host);
     pool.wait_until_drained(Duration::from_secs(1)).await;
 
-    // Shared deadline bounds child sleep.
+    // 1. Shared 120ms deadline (both grant deadline and parent wall_timeout_ms = 120ms) bounds child sleep.
     let dl_start = Instant::now();
-    let mut dl_req = InvocationRequest::new(cancel_graph, HttpRequest::get("https://c.invalid/?mode=sleep"))
+    let mut dl_req = InvocationRequest::new(cancel_graph.clone(), HttpRequest::get("https://c.invalid/?mode=sleep"))
         .with_grant(parent_grant("proj-c", "inv-dl", Some(dl_start + Duration::from_millis(120))));
     dl_req.limits.wall_timeout_ms = 120;
     let dl_res = timeout(Duration::from_secs(2), async {
-        parents.invoke(dl_req, pool.host_ops_for_parent(cancel_target, "inv-dl")).await?.into_buffered().await
+        parents.invoke(dl_req, pool.host_ops_for_parent(cancel_target.clone(), "inv-dl")).await?.into_buffered().await
     }).await.unwrap();
     assert!(dl_start.elapsed() < Duration::from_secs(1));
-    assert!(matches!(dl_res, Err(EngineError::WallTimeoutExceeded { .. } | EngineError::Cancelled)));
+    assert!(
+        matches!(dl_res, Err(EngineError::WallTimeoutExceeded { .. } | EngineError::Cancelled)),
+        "expected WallTimeoutExceeded or Cancelled for shared 120ms deadline, got {dl_res:?}"
+    );
     pool.wait_until_drained(Duration::from_secs(2)).await;
+    assert_eq!(pool.snapshot().completed_runs, 0, "child LATE_REPLY must not complete after shared deadline");
+
+    // 2. Separate parent wall_timeout_ms (120ms) stricter than grant.deadline (5s):
+    //    parent expires at 120ms and cancels child before it can emit LATE_REPLY.
+    let parent_dl_start = Instant::now();
+    let mut parent_dl_req = InvocationRequest::new(cancel_graph.clone(), HttpRequest::get("https://c.invalid/?mode=sleep"))
+        .with_grant(parent_grant("proj-c", "inv-parent-dl", Some(parent_dl_start + Duration::from_secs(5))));
+    parent_dl_req.limits.wall_timeout_ms = 120;
+    let parent_dl_res = timeout(Duration::from_secs(2), async {
+        parents.invoke(parent_dl_req, pool.host_ops_for_parent(cancel_target.clone(), "inv-parent-dl")).await?.into_buffered().await
+    }).await.unwrap();
+    assert!(parent_dl_start.elapsed() < Duration::from_secs(1));
+    assert!(
+        matches!(parent_dl_res, Err(EngineError::WallTimeoutExceeded { .. } | EngineError::Cancelled)),
+        "expected WallTimeoutExceeded or Cancelled for separate 120ms parent timeout, got {parent_dl_res:?}"
+    );
+    pool.wait_until_drained(Duration::from_secs(2)).await;
+    assert_eq!(pool.snapshot().completed_runs, 0, "child LATE_REPLY must not complete after separate parent timeout");
+
+    // 3. Separate shared grant.deadline (120ms) stricter than parent wall_timeout_ms (5s):
+    //    shared grant deadline bounds both parent and child at 120ms without JS rejection.
+    let grant_dl_start = Instant::now();
+    let mut grant_dl_req = InvocationRequest::new(cancel_graph, HttpRequest::get("https://c.invalid/?mode=sleep"))
+        .with_grant(parent_grant("proj-c", "inv-grant-dl", Some(grant_dl_start + Duration::from_millis(120))));
+    grant_dl_req.limits.wall_timeout_ms = 5_000;
+    let grant_dl_res = timeout(Duration::from_secs(2), async {
+        parents.invoke(grant_dl_req, pool.host_ops_for_parent(cancel_target, "inv-grant-dl")).await?.into_buffered().await
+    }).await.unwrap();
+    assert!(grant_dl_start.elapsed() < Duration::from_secs(1));
+    assert!(
+        matches!(grant_dl_res, Err(EngineError::WallTimeoutExceeded { .. } | EngineError::Cancelled)),
+        "expected WallTimeoutExceeded or Cancelled for 120ms grant deadline under 5s parent limit, got {grant_dl_res:?}"
+    );
+    pool.wait_until_drained(Duration::from_secs(2)).await;
+    assert_eq!(pool.snapshot().completed_runs, 0, "child LATE_REPLY must not complete after grant deadline");
 
     let (head, body, _) = invoke_buf(
         &parents, &resize_graph,
