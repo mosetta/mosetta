@@ -20,6 +20,7 @@ pub mod manifest;
 pub mod priority;
 pub mod s3_client;
 pub mod scheduler;
+mod space;
 pub mod service;
 pub mod storage_backup;
 

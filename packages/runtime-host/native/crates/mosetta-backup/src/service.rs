@@ -179,6 +179,8 @@ impl BackupService {
     ) -> Result<BackupReport, BackupError> {
         let is_encrypted = self.config.encryption_key.is_some();
 
+        crate::space::check(scratch, 0)?;
+
         // Pre-load deduplication map from latest committed manifest (if matching encryption setting)
         let known_blobs = self.load_known_blobs_from_latest(is_encrypted).await;
 

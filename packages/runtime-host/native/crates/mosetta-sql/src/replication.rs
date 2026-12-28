@@ -1288,7 +1288,7 @@ async fn follower_loop(
                             full_crc32c,
                             ..
                         })) => {
-                            let Some(snap) = active_snap.take() else {
+                            let Some(mut snap) = active_snap.take() else {
                                 session_err = Some(SqlError::Replication(
                                     "received SnapshotEnd without SnapshotBegin".into(),
                                 ));
@@ -1309,7 +1309,12 @@ async fn follower_loop(
                                 ));
                                 break;
                             }
-                            if let Err(e) = snap.file.sync_data().await {
+                            // Tokio can defer a write error to the next flush.
+                            let synced = async {
+                                snap.file.flush().await?;
+                                snap.file.sync_data().await
+                            }.await;
+                            if let Err(e) = synced {
                                 drop(snap.file);
                                 let _ = std::fs::remove_file(&snap.path);
                                 session_err = Some(SqlError::Io(e));

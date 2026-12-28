@@ -441,6 +441,15 @@ impl FsBackupStore {
     }
 }
 
+/// Holds exclusive ownership of a newly created upload. In particular, a late
+/// flush error and a cancelled upload both leave the previous artifact intact.
+struct StagedUpload(PathBuf);
+impl Drop for StagedUpload {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 impl BackupStore for FsBackupStore {
     fn put_bytes<'a>(
         &'a self,
@@ -469,37 +478,38 @@ impl BackupStore for FsBackupStore {
             let final_path = self.resolve_key_path(key)?;
             if let Some(parent) = final_path.parent() {
                 tokio::fs::create_dir_all(parent).await?;
+                crate::space::check(parent, content_length)?;
             }
-            let tmp_path = final_path.with_file_name(format!(".part-{}", Uuid::new_v4()));
-            let mut file = tokio::fs::File::create(&tmp_path).await?;
+            let path = final_path.with_file_name(format!(".part-{}", Uuid::new_v4()));
+            let opened = tokio::fs::OpenOptions::new().create_new(true).write(true).open(&path).await?;
+            let part = StagedUpload(path);
+            let mut file = opened;
             let mut written = 0u64;
-
-            while let Some(chunk_res) = stream.next().await {
-                match chunk_res {
-                    Ok(chunk) => {
-                        if !chunk.is_empty() {
-                            file.write_all(&chunk).await?;
-                            written += chunk.len() as u64;
-                        }
-                    }
-                    Err(e) => {
-                        drop(file);
-                        let _ = tokio::fs::remove_file(&tmp_path).await;
-                        return Err(e);
-                    }
+            while let Some(chunk) = stream.next().await {
+                let bytes = chunk?;
+                if bytes.len() as u64 > content_length - written {
+                    return Err(BackupError::Integrity("upload exceeds declared size".into()));
                 }
+                file.write_all(&bytes).await?;
+                written += bytes.len() as u64;
             }
             if written != content_length {
-                drop(file);
-                let _ = tokio::fs::remove_file(&tmp_path).await;
                 return Err(BackupError::Integrity(format!(
                     "upload byte count mismatch for '{key}': expected {content_length}, wrote {written}"
                 )));
             }
+            file.flush().await?;
             file.sync_data().await?;
             drop(file);
-            tokio::task::spawn_blocking(move || {
-                mosetta_sql::wal::replace_file_atomic(&tmp_path, &final_path)
+            #[cfg(test)]
+            pressure::before_rename(key)?;
+            tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                mosetta_sql::wal::replace_file_atomic(&part.0, &final_path)?;
+                #[cfg(unix)]
+                if let Some(dir) = final_path.parent() {
+                    std::fs::File::open(dir)?.sync_all()?;
+                }
+                Ok(())
             })
             .await
             .map_err(|e| BackupError::Io(std::io::Error::other(format!("rename join: {e}"))))??;
@@ -631,6 +641,7 @@ pub async fn download_stream_to_file(
             total += chunk.len() as u64;
         }
     }
+    file.flush().await?;
     file.sync_data().await?;
     Ok(total)
 }
@@ -738,3 +749,6 @@ fn sanitize_reqwest_err(err: &reqwest::Error) -> String {
 // Keep constant referenced cleanly for tests / diagnostics
 #[allow(dead_code)]
 const _STREAM_CHUNK: usize = DEFAULT_CHUNK_SIZE;
+
+#[cfg(test)]
+mod pressure;

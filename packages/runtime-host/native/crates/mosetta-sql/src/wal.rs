@@ -5,6 +5,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+pub(crate) mod pressure;
+
 const WAL_HEADER_SIZE: usize = 32;
 const WAL_FRAME_HEADER_SIZE: usize = 24;
 const WAL_MAGIC_LE: u32 = 0x377f_0682;
@@ -255,17 +258,26 @@ impl WalTailReader {
 /// to rollback-journal mode (`1, 1`) so live `READ_ONLY` replica connections read directly
 /// from the main file without needing a `-wal` / `-shm` pair.
 pub fn apply_snapshot_to_replica_file(db_path: &Path, snapshot_bytes: &[u8]) -> Result<(), SqlError> {
-    if snapshot_bytes.len() < 100 || &snapshot_bytes[0..16] != b"SQLite format 3\0" {
-        return Err(SqlError::Replication(
-            "snapshot payload is not a valid SQLite 3 database".into(),
-        ));
-    }
+    install_snapshot_to_replica_file(db_path, snapshot_bytes)
+        .map_err(crate::replica_undo::ApplyError::into_error)
+}
 
-    let mut normalized = snapshot_bytes.to_vec();
-    normalize_replica_page1_header(&mut normalized, None);
-
+pub(crate) fn install_snapshot_to_replica_file(
+    db_path: &Path,
+    snapshot_bytes: &[u8],
+) -> Result<(), crate::replica_undo::ApplyError> {
     let tmp_path = db_path.with_extension("sqlite.snap.tmp");
-    {
+    let _cleanup = crate::db::TemporarySnapshot(tmp_path.clone());
+    (|| -> Result<(), SqlError> {
+        if snapshot_bytes.len() < 100 || &snapshot_bytes[0..16] != b"SQLite format 3\0" {
+            return Err(SqlError::Replication(
+                "snapshot payload is not a valid SQLite 3 database".into(),
+            ));
+        }
+
+        let mut normalized = snapshot_bytes.to_vec();
+        normalize_replica_page1_header(&mut normalized, None);
+
         let mut f = OpenOptions::new()
             .create(true)
             .write(true)
@@ -273,13 +285,15 @@ pub fn apply_snapshot_to_replica_file(db_path: &Path, snapshot_bytes: &[u8]) -> 
             .open(&tmp_path)?;
         f.write_all(&normalized)?;
         f.sync_data()?;
-    }
+        Ok(())
+    })()
+    .map_err(crate::replica_undo::ApplyError::Rollbackable)?;
 
-    // Remove any stale sidecar files before replacing the main DB file
-    remove_sidecar_files(db_path);
-    replace_file_atomic(&tmp_path, db_path)?;
-    sync_parent_dir(db_path);
-    Ok(())
+    crate::replica_undo::protected_snapshot_replace(db_path, || {
+        // Remove any stale sidecar files before replacing the main DB file
+        remove_sidecar_files(db_path);
+        replace_file_atomic(&tmp_path, db_path)
+    })
 }
 
 /// Atomically install a streamed snapshot file on disk into `db_path` (O(1) RAM regardless of DB size).
@@ -287,7 +301,15 @@ pub fn apply_snapshot_to_replica_file(db_path: &Path, snapshot_bytes: &[u8]) -> 
 /// Validates the SQLite 3 header, normalizes Page 1 in-place to rollback-journal mode (`1, 1`),
 /// fsyncs, removes stale sidecars, and atomically replaces `db_path`.
 pub fn apply_snapshot_file_to_replica(db_path: &Path, staged_path: &Path) -> Result<(), SqlError> {
-    {
+    install_snapshot_file_to_replica(db_path, staged_path)
+        .map_err(crate::replica_undo::ApplyError::into_error)
+}
+
+pub(crate) fn install_snapshot_file_to_replica(
+    db_path: &Path,
+    staged_path: &Path,
+) -> Result<(), crate::replica_undo::ApplyError> {
+    (|| -> Result<(), SqlError> {
         let mut file = OpenOptions::new().read(true).write(true).open(staged_path)?;
         let len = file.metadata()?.len();
         if len < 100 {
@@ -307,12 +329,14 @@ pub fn apply_snapshot_file_to_replica(db_path: &Path, staged_path: &Path) -> Res
         file.seek(SeekFrom::Start(0))?;
         file.write_all(&hdr)?;
         file.sync_data()?;
-    }
+        Ok(())
+    })()
+    .map_err(crate::replica_undo::ApplyError::Rollbackable)?;
 
-    remove_sidecar_files(db_path);
-    replace_file_atomic(staged_path, db_path)?;
-    sync_parent_dir(db_path);
-    Ok(())
+    crate::replica_undo::protected_snapshot_replace(db_path, || {
+        remove_sidecar_files(db_path);
+        replace_file_atomic(staged_path, db_path)
+    })
 }
 
 /// Apply a verified [`WalFrameBatch`] onto a replica database file.
@@ -342,6 +366,8 @@ pub fn apply_wal_batch_to_replica_file(
         let offset = (*page_no as u64 - 1) * page_size;
         file.seek(SeekFrom::Start(offset))?;
         file.write_all(bytes)?;
+        #[cfg(test)]
+        pressure::after_page()?;
     }
 
     // Truncate or extend file to exact committed page count
@@ -441,19 +467,6 @@ pub fn replace_file_atomic(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 }
 
-fn sync_parent_dir(path: &Path) {
-    #[cfg(unix)]
-    if let Some(parent) = path.parent()
-        && let Ok(dir) = File::open(parent)
-    {
-        let _ = dir.sync_all();
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-    }
-}
-
 /// Create a consistent binary snapshot of a live SQLite connection on disk via SQLite's Online Backup API.
 /// Returns the snapshot file size in bytes.
 pub fn snapshot_connection_to_file(
@@ -462,14 +475,19 @@ pub fn snapshot_connection_to_file(
 ) -> Result<u64, SqlError> {
     let _ = std::fs::remove_file(dst_path);
     remove_sidecar_files(dst_path);
-    {
+    let result = (|| {
         let mut dst = rusqlite::Connection::open(dst_path)?;
         let backup = rusqlite::backup::Backup::new(src, &mut dst)?;
-        backup.step(-1)?;
-    }
+        if !matches!(backup.step(-1)?, rusqlite::backup::StepResult::Done) {
+            return Err(SqlError::Replication("incomplete SQLite snapshot".into()));
+        }
+        Ok(std::fs::metadata(dst_path)?.len())
+    })();
     remove_sidecar_files(dst_path);
-    let len = std::fs::metadata(dst_path)?.len();
-    Ok(len)
+    if result.is_err() {
+        let _ = std::fs::remove_file(dst_path);
+    }
+    result
 }
 
 /// Create a consistent binary snapshot of a live SQLite connection via SQLite's Online Backup API.
@@ -478,8 +496,6 @@ pub fn snapshot_connection_bytes(
     scratch_path: &Path,
 ) -> Result<Vec<u8>, SqlError> {
     let _ = snapshot_connection_to_file(src, scratch_path)?;
-    let bytes = std::fs::read(scratch_path)?;
-    let _ = std::fs::remove_file(scratch_path);
-    remove_sidecar_files(scratch_path);
-    Ok(bytes)
+    let _cleanup = crate::db::TemporarySnapshot(scratch_path.to_path_buf());
+    Ok(std::fs::read(scratch_path)?)
 }

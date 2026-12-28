@@ -11,6 +11,7 @@ pub mod hrana;
 pub mod manager;
 pub mod migrations;
 mod policy;
+mod replica_undo;
 pub mod replication;
 pub mod splitter;
 pub mod types;

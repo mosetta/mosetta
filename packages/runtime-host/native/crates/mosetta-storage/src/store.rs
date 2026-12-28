@@ -19,6 +19,9 @@ use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
 use uuid::Uuid;
 
+#[cfg(test)]
+pub(crate) mod pressure;
+
 const STREAM_CHUNK_SIZE: usize = 64 * 1024;
 
 /// Configuration for [`ObjectStore`].
@@ -379,7 +382,7 @@ impl ObjectStore {
             return Err(StorageError::PreconditionFailed);
         }
 
-        let meta = idx.commit_staged(
+        let result = idx.commit_staged(
             bucket,
             key,
             total_size,
@@ -388,9 +391,9 @@ impl ObjectStore {
             &cache_control,
             &options.metadata,
             &part_name,
-        )?;
-        cleanup_guard.committed = true;
-        Ok(meta)
+        );
+        cleanup_guard.committed = result.is_ok() || idx.owns_part(bucket, key, &part_name);
+        result
     }
 
     /// Convenience helper for in-memory byte slices (`HostOpRequest::StorePut`).

@@ -1,6 +1,6 @@
 use crate::error::StorageError;
 use crate::key::{
-    StorageLayout, create_dir_0700, is_part_filename, resolve_object_path, sync_dir,
+    StorageLayout, create_dir_0700, is_part_filename, resolve_object_path, sync_dir_checked,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -207,6 +207,19 @@ impl ObjectIndex {
             .optional()?)
     }
 
+    // If recording the intent succeeded, recovery owns the file. An inconclusive
+    // SQLite result must leave it intact until the next index reconciliation.
+    pub(crate) fn owns_part(&self, bucket: &str, key: &str, part: &str) -> bool {
+        self.entry(bucket, key)
+            .map(|row| row.and_then(|r| r.staged).as_deref() == Some(part))
+            .unwrap_or(true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_page_limit(&self, pages: u32) {
+        self.conn.pragma_update(None, "max_page_count", pages).unwrap();
+    }
+
     fn recover(&mut self) -> Result<(), StorageError> {
         let sql = format!(
             "SELECT {} FROM objects WHERE staged IS NOT NULL",
@@ -243,20 +256,30 @@ impl ObjectIndex {
             .ok_or_else(|| StorageError::UnsafePath("invalid staging record".into()))?;
         let pending_path = self.root.join(staged);
         let final_path = self.object_path(&row.bucket, &row.key, true)?;
-        if pending_path.exists() {
+        if pending_path.try_exists()? {
+            #[cfg(test)]
+            crate::store::pressure::before_rename()?;
             mosetta_sql::wal::replace_file_atomic(&pending_path, &final_path)?;
-        }
-        if !final_path.exists() {
-            return Err(StorageError::UnsafePath("missing staged object".into()));
+        } else {
+            // Crash after rename, or a lost staging file. Never label an old
+            // version with a new ETag merely because the destination exists.
+            use sha2::{Digest, Sha256};
+            let mut file = fs::File::open(&final_path)?;
+            let mut hash = Sha256::new();
+            let size = std::io::copy(&mut file, &mut hash)?;
+            let tag = crate::normalize_etag(&crate::bytes_to_hex(&hash.finalize()))?;
+            if size != row.size || tag != row.etag {
+                return Err(StorageError::UnsafePath("staged object verification failed".into()));
+            }
         }
         if self.is_digest() {
             if let Some(parent) = final_path.parent() {
-                sync_dir(parent);
+                sync_dir_checked(parent)?;
                 if let Some(grand) = parent.parent() {
-                    sync_dir(grand);
+                    sync_dir_checked(grand)?;
                 }
             }
-            sync_dir(&self.root);
+            sync_dir_checked(&self.root)?;
         }
         self.conn
             .prepare_cached("UPDATE objects SET staged = NULL WHERE bucket = ? AND key = ?")?
@@ -358,7 +381,7 @@ impl ObjectIndex {
         self.sequence += 1;
 
         let metadata_json = if self.is_digest() {
-            sync_dir(&self.root);
+            sync_dir_checked(&self.root)?;
             Some(serde_json::to_string(metadata).unwrap_or_else(|_| "{}".to_string()))
         } else {
             None
@@ -431,11 +454,15 @@ impl ObjectIndex {
                 .prepare_cached("UPDATE objects SET staged = 'delete' WHERE bucket = ? AND key = ?")?
                 .execute(params![bucket, key])?;
         }
-        let _ = fs::remove_file(&path);
+        if let Err(e) = fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
         if self.is_digest()
             && let Some(parent) = path.parent()
         {
-            sync_dir(parent);
+            sync_dir_checked(parent)?;
         }
         self.conn
             .prepare_cached("DELETE FROM objects WHERE bucket = ? AND key = ?")?
@@ -472,6 +499,9 @@ impl ObjectIndex {
             if row.staged.as_deref() == Some("delete") {
                 continue;
             }
+            if row.staged.is_some() {
+                return Err(StorageError::UnsafePath("object publication incomplete".into()));
+            }
             let path = self.object_path(&row.bucket, &row.key, false)?;
             out.push(self.to_meta(&row, &path)?);
             // Stop after live entries. Staged deletes do not count towards the page.
@@ -494,6 +524,9 @@ impl ObjectIndex {
             .collect::<Result<Vec<_>, _>>()?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
+            if row.staged.is_some() {
+                return Err(StorageError::UnsafePath("object publication incomplete".into()));
+            }
             let path = self.object_path(&row.bucket, &row.key, false)?;
             let meta = self.to_meta(&row, &path)?;
             out.push((meta, path));

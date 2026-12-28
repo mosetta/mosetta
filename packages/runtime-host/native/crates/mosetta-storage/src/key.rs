@@ -202,21 +202,24 @@ pub fn create_dir_0700(path: &Path) -> Result<(), StorageError> {
 }
 
 pub fn sync_dir(dir: &Path) {
+    let _ = sync_dir_checked(dir);
+}
+
+pub(crate) fn sync_dir_checked(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        if let Ok(f) = fs::OpenOptions::new()
+        let f = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc_o_directory_nofollow())
-            .open(dir)
-        {
-            let _ = f.sync_all();
-        }
+            .open(dir)?;
+        f.sync_all()?;
     }
     #[cfg(not(unix))]
     {
         let _ = dir;
     }
+    Ok(())
 }
 
 #[cfg(unix)]

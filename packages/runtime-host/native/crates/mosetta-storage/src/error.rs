@@ -47,7 +47,19 @@ pub enum StorageError {
 }
 
 impl StorageError {
+    pub fn is_storage_full(&self) -> bool {
+        match self {
+            Self::Io(e) => matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded),
+            Self::Sqlite(e) => e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull),
+            Self::Sql(e) => e.sqlite_code() == Some("SQLITE_FULL"),
+            _ => false,
+        }
+    }
+
     pub fn http_status(&self) -> u16 {
+        if self.is_storage_full() {
+            return 507;
+        }
         match self {
             Self::InvalidBucket(_)
             | Self::InvalidKey(_)

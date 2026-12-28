@@ -9,8 +9,9 @@ use crate::types::{
     SqlPhaseTimings, SqlValue, SyncMode,
 };
 use crate::wal::{
-    WalFrameBatch, WalTailReader, apply_snapshot_file_to_replica, apply_snapshot_to_replica_file,
-    apply_wal_batch_to_replica_file, snapshot_connection_bytes, snapshot_connection_to_file,
+    WalFrameBatch, WalTailReader, apply_wal_batch_to_replica_file,
+    install_snapshot_file_to_replica, install_snapshot_to_replica_file, snapshot_connection_bytes,
+    snapshot_connection_to_file,
 };
 use mosetta_host_api::{AgingConfig, AgingPriorityQueue, Priority, PrioritySemaphore, SqlMigration};
 use parking_lot::{Condvar, Mutex, RwLock};
@@ -273,6 +274,17 @@ impl WriterQueue {
 
 type ReaderConnections = Arc<Mutex<Vec<(Connection, StatementPolicy)>>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReplicaState {
+    /// Clean and consistent with `repl_state`. Reads and promotion are allowed.
+    Ready,
+    /// Undo file may still require replay before reads, applies, or promotion.
+    NeedsUndo,
+    /// Post-publication I/O failed (undo unlinked or snapshot renamed, directory sync failed).
+    /// Reads, WAL applies, and promotion stay blocked until a fresh snapshot succeeds.
+    NeedsSnapshot,
+}
+
 /// Pooled `READ_ONLY` SQLite connections with prepared statement caching and `P0 > P1 > P2`
 /// priority-aging scheduling.
 struct ReaderPool {
@@ -284,8 +296,8 @@ struct ReaderPool {
     normal_sem: Arc<PrioritySemaphore>,
     normal_conns: ReaderConnections,
     /// Shared lock taken by readers in replica mode; applier takes exclusive write lock while
-    /// writing WAL pages to disk.
-    replica_apply_lock: Arc<RwLock<()>>,
+    /// updating replica files. Any state other than `Ready` blocks reads until recovery finishes.
+    replica_apply_lock: Arc<RwLock<ReplicaState>>,
 }
 
 impl ReaderPool {
@@ -296,7 +308,7 @@ impl ReaderPool {
         busy_timeout: Duration,
         stmt_cache_capacity: usize,
         aging: AgingConfig,
-        replica_apply_lock: Arc<RwLock<()>>,
+        replica_apply_lock: Arc<RwLock<ReplicaState>>,
     ) -> Result<Self, SqlError> {
         // Allocate readers lazily. Cold namespaces may never need a read connection.
         let normal_conns = Vec::with_capacity(normal_count);
@@ -363,7 +375,10 @@ impl ReaderPool {
         tokio::task::spawn_blocking(move || {
             // Cancellation drops the JoinHandle but not the blocking SQLite job.
             let _permit = permit;
-            let _read_guard = apply_lock.read();
+            let replica_state = apply_lock.read();
+            if *replica_state != ReplicaState::Ready {
+                return Err(SqlError::Replication("replica recovery required".into()));
+            }
             if let Some(scope) = &scope {
                 scope.check()?;
             }
@@ -422,7 +437,7 @@ pub struct NamespaceDb {
     readers: Arc<ReaderPool>,
     writer_queue: Mutex<Option<Arc<WriterQueue>>>,
     writer_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
-    replica_apply_lock: Arc<RwLock<()>>,
+    replica_apply_lock: Arc<RwLock<ReplicaState>>,
     repl_state: Arc<RwLock<ReplicationState>>,
     wal_budget: Arc<WalHistoryBudget>,
     wal_history_retained: Arc<AtomicBool>,
@@ -447,9 +462,16 @@ impl NamespaceDb {
             std::fs::create_dir_all(parent)?;
         }
 
+        crate::replica_undo::recover(&path)?;
+        if crate::replica_undo::has_recovery_marker(&path)? {
+            return Err(SqlError::Replication(
+                "replica recovery required; refusing to open unconfirmed database as primary"
+                    .into(),
+            ));
+        }
         // Initialize the database file in WAL mode before opening READ_ONLY readers
         let writer_conn = open_writer_conn(&path, &config)?;
-        let replica_apply_lock = Arc::new(RwLock::new(()));
+        let replica_apply_lock = Arc::new(RwLock::new(ReplicaState::Ready));
         let readers = Arc::new(ReaderPool::new(
             path.clone(),
             config.readers_per_db,
@@ -519,6 +541,12 @@ impl NamespaceDb {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        crate::replica_undo::recover(&path)?;
+        let initial_state = if crate::replica_undo::has_recovery_marker(&path)? {
+            ReplicaState::NeedsSnapshot
+        } else {
+            ReplicaState::Ready
+        };
         // Ensure a valid empty SQLite file exists on disk so READ_ONLY readers can open immediately
         if !path.exists() {
             let conn = Connection::open(&path)?;
@@ -526,7 +554,7 @@ impl NamespaceDb {
             drop(conn);
         }
 
-        let replica_apply_lock = Arc::new(RwLock::new(()));
+        let replica_apply_lock = Arc::new(RwLock::new(initial_state));
         let readers = Arc::new(ReaderPool::new(
             path.clone(),
             config.readers_per_db,
@@ -914,6 +942,102 @@ impl NamespaceDb {
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
+    fn reset_replica_position(&self) {
+        let freed = {
+            let mut state = self.repl_state.write();
+            state.generation = 0;
+            state.lsn = 0;
+            state.history.clear();
+            let prev = state.history_bytes;
+            state.history_bytes = 0;
+            prev
+        };
+        self.wal_budget.sub_bytes(freed);
+        let _ = self.lsn_tx.send(0);
+    }
+
+    fn mark_needs_snapshot_locked(&self, state: &mut ReplicaState) {
+        self.readers.clear();
+        *state = ReplicaState::NeedsSnapshot;
+        self.reset_replica_position();
+    }
+
+    fn recover_undo_locked(&self, state: &mut ReplicaState) -> Result<(), SqlError> {
+        match crate::replica_undo::recover_checked(&self.path) {
+            Ok(()) => {
+                if *state != ReplicaState::NeedsSnapshot {
+                    *state = ReplicaState::Ready;
+                }
+                Ok(())
+            }
+            Err(crate::replica_undo::ApplyError::Rollbackable(err)) => {
+                *state = ReplicaState::NeedsUndo;
+                Err(err)
+            }
+            Err(crate::replica_undo::ApplyError::Unconfirmed(err)) => {
+                self.mark_needs_snapshot_locked(state);
+                Err(err)
+            }
+        }
+    }
+
+    fn ensure_replica_ready_locked(&self, state: &mut ReplicaState) -> Result<(), SqlError> {
+        if *state == ReplicaState::NeedsSnapshot {
+            return Err(SqlError::Replication("replica recovery required".into()));
+        }
+        self.recover_undo_locked(state)?;
+        if crate::replica_undo::has_recovery_marker(&self.path)? {
+            self.mark_needs_snapshot_locked(state);
+            return Err(SqlError::Replication("replica recovery required".into()));
+        }
+        Ok(())
+    }
+
+    fn apply_replica_snapshot_inner(
+        &self,
+        generation: u64,
+        lsn: u64,
+        install: impl FnOnce(&Path) -> Result<(), crate::replica_undo::ApplyError>,
+    ) -> Result<(), SqlError> {
+        let role = self.role.lock();
+        if *role != DbRole::Replica {
+            return Err(SqlError::Replication(
+                "cannot apply replica snapshot to a primary database".into(),
+            ));
+        }
+        let mut state = self.replica_apply_lock.write();
+        self.readers.clear();
+        let was_needs_snapshot = *state == ReplicaState::NeedsSnapshot;
+        self.recover_undo_locked(&mut state)?;
+        if was_needs_snapshot || crate::replica_undo::has_recovery_marker(&self.path)? {
+            *state = ReplicaState::NeedsSnapshot;
+        }
+        match install(&self.path) {
+            Ok(()) => {
+                *state = ReplicaState::Ready;
+            }
+            Err(crate::replica_undo::ApplyError::Rollbackable(err)) => {
+                return Err(err);
+            }
+            Err(crate::replica_undo::ApplyError::Unconfirmed(err)) => {
+                self.mark_needs_snapshot_locked(&mut state);
+                return Err(err);
+            }
+        }
+        let freed = {
+            let mut repl = self.repl_state.write();
+            repl.generation = generation;
+            repl.lsn = lsn;
+            repl.history.clear();
+            let prev = repl.history_bytes;
+            repl.history_bytes = 0;
+            prev
+        };
+        self.wal_budget.sub_bytes(freed);
+        let _ = self.lsn_tx.send(lsn);
+        Ok(())
+    }
+
     /// Apply a snapshot received from primary on a replica DB.
     pub fn apply_replica_snapshot(
         &self,
@@ -921,26 +1045,9 @@ impl NamespaceDb {
         lsn: u64,
         snapshot_bytes: &[u8],
     ) -> Result<(), SqlError> {
-        if self.role() != DbRole::Replica {
-            return Err(SqlError::Replication(
-                "cannot apply replica snapshot to a primary database".into(),
-            ));
-        }
-        let _write_guard = self.replica_apply_lock.write();
-        self.readers.clear();
-        apply_snapshot_to_replica_file(&self.path, snapshot_bytes)?;
-        let freed = {
-            let mut state = self.repl_state.write();
-            state.generation = generation;
-            state.lsn = lsn;
-            state.history.clear();
-            let prev = state.history_bytes;
-            state.history_bytes = 0;
-            prev
-        };
-        self.wal_budget.sub_bytes(freed);
-        let _ = self.lsn_tx.send(lsn);
-        Ok(())
+        self.apply_replica_snapshot_inner(generation, lsn, |path| {
+            install_snapshot_to_replica_file(path, snapshot_bytes)
+        })
     }
 
     /// Apply a streamed snapshot file on disk atomically onto a replica DB (O(1) RAM).
@@ -950,63 +1057,66 @@ impl NamespaceDb {
         lsn: u64,
         staged_path: &Path,
     ) -> Result<(), SqlError> {
-        if self.role() != DbRole::Replica {
-            return Err(SqlError::Replication(
-                "cannot apply replica snapshot to a primary database".into(),
-            ));
-        }
-        let _write_guard = self.replica_apply_lock.write();
-        self.readers.clear();
-        apply_snapshot_file_to_replica(&self.path, staged_path)?;
-        let freed = {
-            let mut state = self.repl_state.write();
-            state.generation = generation;
-            state.lsn = lsn;
-            state.history.clear();
-            let prev = state.history_bytes;
-            state.history_bytes = 0;
-            prev
-        };
-        self.wal_budget.sub_bytes(freed);
-        let _ = self.lsn_tx.send(lsn);
-        Ok(())
+        self.apply_replica_snapshot_inner(generation, lsn, |path| {
+            install_snapshot_file_to_replica(path, staged_path)
+        })
     }
 
     /// Apply a verified WAL frame batch received from primary on a replica DB.
     pub fn apply_replica_wal_batch(&self, batch: &WalFrameBatch) -> Result<u64, SqlError> {
-        if self.role() != DbRole::Replica {
+        let role = self.role.lock();
+        if *role != DbRole::Replica {
             return Err(SqlError::Replication(
                 "cannot apply WAL batch to a primary database".into(),
             ));
         }
         batch.verify_crc()?;
+        let mut state = self.replica_apply_lock.write();
+        self.ensure_replica_ready_locked(&mut state)?;
         {
-            let state = self.repl_state.read();
-            if batch.lsn <= state.lsn && batch.generation == state.generation {
+            let repl = self.repl_state.read();
+            if batch.lsn <= repl.lsn && batch.generation == repl.generation {
                 // Idempotent duplicate frame batch
-                return Ok(state.lsn);
+                return Ok(repl.lsn);
             }
-            if batch.generation < state.generation {
+            if batch.generation < repl.generation {
                 return Err(SqlError::Replication(format!(
                     "stale generation {} < {}",
-                    batch.generation, state.generation
+                    batch.generation, repl.generation
                 )));
             }
-            if batch.lsn != state.lsn + 1 {
+            if batch.lsn != repl.lsn + 1 {
                 return Err(SqlError::Replication(format!(
                     "non-contiguous WAL batch lsn={} (expected={})",
                     batch.lsn,
-                    state.lsn + 1
+                    repl.lsn + 1
                 )));
             }
         }
 
-        let _write_guard = self.replica_apply_lock.write();
-        apply_wal_batch_to_replica_file(&self.path, batch)?;
+        // Save the original pages before touching a live replica. Never advance the
+        // LSN or expose an incomplete or unconfirmed update when apply, recovery, or sync fails.
+        *state = ReplicaState::NeedsUndo;
+        match crate::replica_undo::protected_apply(&self.path, batch, || {
+            apply_wal_batch_to_replica_file(&self.path, batch)
+        }) {
+            Ok(()) => {
+                *state = ReplicaState::Ready;
+            }
+            Err(crate::replica_undo::ApplyError::Rollbackable(error)) => {
+                self.readers.clear();
+                self.recover_undo_locked(&mut state)?;
+                return Err(error);
+            }
+            Err(crate::replica_undo::ApplyError::Unconfirmed(error)) => {
+                self.mark_needs_snapshot_locked(&mut state);
+                return Err(error);
+            }
+        }
         {
-            let mut state = self.repl_state.write();
-            state.generation = batch.generation;
-            state.lsn = batch.lsn;
+            let mut repl = self.repl_state.write();
+            repl.generation = batch.generation;
+            repl.lsn = batch.lsn;
         }
         let _ = self.lsn_tx.send(batch.lsn);
         Ok(batch.lsn)
@@ -1020,8 +1130,9 @@ impl NamespaceDb {
             return Ok((s.generation, s.lsn));
         }
 
-        let _write_guard = self.replica_apply_lock.write();
+        let mut state = self.replica_apply_lock.write();
         self.readers.clear();
+        self.ensure_replica_ready_locked(&mut state)?;
 
         let (new_gen, cur_lsn, freed) = {
             let mut state = self.repl_state.write();
@@ -1373,22 +1484,26 @@ enum PendingOutcome {
 }
 
 impl PendingOutcome {
-    fn is_ok(&self) -> bool {
+    fn error(&self) -> Option<&SqlError> {
         match self {
-            Self::Query(_, r, _) => r.is_ok(),
-            Self::Batch(_, r, _) => r.is_ok(),
-            Self::Migrate(_, r) => r.is_ok(),
-            Self::HranaConditional(_, r) => r.is_ok(),
+            Self::Query(_, r, _) => r.as_ref().err(),
+            Self::Batch(_, r, _) => r.as_ref().err(),
+            Self::Migrate(_, r) => r.as_ref().err(),
+            Self::HranaConditional(_, r) => r.as_ref().err(),
         }
     }
 
-    fn deliver(self, timings_base: &SqlPhaseTimings, commit_err: Option<&str>) {
+    fn deliver(self, timings_base: &SqlPhaseTimings, commit_err: Option<&rusqlite::Error>) {
+        let code = match commit_err.and_then(rusqlite::Error::sqlite_error_code) {
+            Some(rusqlite::ErrorCode::DiskFull) => "SQLITE_FULL",
+            _ => "SQLITE_IOERR",
+        };
         match self {
             Self::Query(tx, mut res, qwait) => {
                 if let Some(msg) = commit_err {
                     let _ = tx.send(Err(SqlError::Statement {
                         index: 0,
-                        code: Some("SQLITE_IOERR".into()),
+                        code: Some(code.into()),
                         message: msg.to_string(),
                     }));
                 } else {
@@ -1407,7 +1522,7 @@ impl PendingOutcome {
                 if let Some(msg) = commit_err {
                     let _ = tx.send(Err(SqlError::Statement {
                         index: 0,
-                        code: Some("SQLITE_IOERR".into()),
+                        code: Some(code.into()),
                         message: msg.to_string(),
                     }));
                 } else {
@@ -1438,7 +1553,7 @@ impl PendingOutcome {
                 if let Some(msg) = commit_err {
                     let _ = tx.send(Err(SqlError::Statement {
                         index: 0,
-                        code: Some("SQLITE_IOERR".into()),
+                        code: Some(code.into()),
                         message: msg.to_string(),
                     }));
                 } else {
@@ -1534,6 +1649,7 @@ fn execute_group_commit(
     let mut total_rows_read: u64 = 0;
     let mut total_rows_written: u64 = 0;
     let mut any_ok = false;
+    let mut abort = None;
 
     for (enqueued_at, payload) in batch_buf.drain(..) {
         let qwait = group_start
@@ -1545,7 +1661,7 @@ fn execute_group_commit(
 
         // A ROLLBACK conflict can abort SQLite's outer transaction. Never
         // let a subsequent SAVEPOINT silently become a standalone commit.
-        let sp_res = if conn.is_autocommit() {
+        let sp_res = if abort.is_some() || conn.is_autocommit() {
             Err(rusqlite::Error::InvalidQuery)
         } else {
             conn.execute_batch("SAVEPOINT gc_item")
@@ -1618,17 +1734,25 @@ fn execute_group_commit(
             }
         };
 
-        if outcome.is_ok() {
-            any_ok = true;
-            if let Err(e) = conn.execute_batch("RELEASE SAVEPOINT gc_item") {
-                let _ = conn.execute_batch("ROLLBACK TO SAVEPOINT gc_item; RELEASE SAVEPOINT gc_item");
-                let err_msg = e.to_string();
-                let fake_base = SqlPhaseTimings::default();
-                outcome.deliver(&fake_base, Some(&err_msg));
-                continue;
+        // SQLITE_FULL may roll back the *outer* transaction, invalidating prior
+        // successes too. Never acknowledge any of them or commit after a failed rollback.
+        if let Some(error) = outcome.error() {
+            if conn.is_autocommit() {
+                let code = if error.sqlite_code() == Some("SQLITE_FULL") {
+                    rusqlite::ffi::SQLITE_FULL
+                } else {
+                    rusqlite::ffi::SQLITE_ABORT
+                };
+                abort = Some(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(code), Some(error.to_string()),
+                ));
+            } else if let Err(e) = conn.execute_batch("ROLLBACK TO SAVEPOINT gc_item; RELEASE SAVEPOINT gc_item") {
+                abort = Some(e);
             }
+        } else if let Err(e) = conn.execute_batch("RELEASE SAVEPOINT gc_item") {
+            abort = Some(e);
         } else {
-            let _ = conn.execute_batch("ROLLBACK TO SAVEPOINT gc_item; RELEASE SAVEPOINT gc_item");
+            any_ok = true;
         }
         outcomes.push(outcome);
     }
@@ -1636,18 +1760,23 @@ fn execute_group_commit(
 
     // 3. Physical COMMIT + fsync/F_FULLFSYNC (or ROLLBACK if every item in group failed)
     let t_commit = Instant::now();
-    let commit_err: Option<String> = if any_ok {
-        match conn.execute_batch("COMMIT") {
-            Ok(()) => None,
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                Some(e.to_string())
-            }
+    let commit_err = if abort.is_some() || !any_ok {
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
         }
+        abort
     } else {
-        let _ = conn.execute_batch("ROLLBACK");
-        None
+        let failed = conn.execute_batch("COMMIT").err();
+        if failed.is_some() && !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+        failed
     };
+    if let Some(e) = &commit_err
+        && e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+    {
+        tracing::warn!(target: "mosetta_sql", "SQLITE_FULL: group write failed, check storage capacity before resuming writes");
+    }
     let commit_us = t_commit.elapsed().as_micros() as u64;
 
     // 4. Capture newly committed WAL frames & advance LSN before sending ACKs!
@@ -1812,7 +1941,7 @@ fn execute_group_commit(
         rows_written: 0,
     };
     for outcome in outcomes {
-        outcome.deliver(&timings_base, commit_err.as_deref());
+        outcome.deliver(&timings_base, commit_err.as_ref());
     }
 }
 

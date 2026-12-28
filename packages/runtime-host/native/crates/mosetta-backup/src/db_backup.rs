@@ -88,6 +88,11 @@ pub async fn backup_single_database(
         )));
     }
 
+    if db_path.with_added_extension("apply-undo").try_exists()? {
+        return Err(BackupError::Integrity("replica requires recovery before backup".into()));
+    }
+    crate::space::check(scratch_dir, fs::metadata(&db_path)?.len())?;
+
     // Record floor LSN before online backup so subsequent WAL deltas starting after `lsn` never miss a commit.
     let (generation, lsn_before) = if let Some(engine) = live_sql {
         if let Ok(db) = engine.get_or_open(namespace) {
@@ -125,6 +130,7 @@ pub async fn backup_single_database(
     let (stats, mutable_objects_count) = spawn_background_blocking("mosetta-backup-db", move || {
         let res = (|| -> Result<_, BackupError> {
             run_online_sqlite_backup(&db_path_clone, &snap_tmp_clone, pages_per_step, step_pause)?;
+            crate::space::check(&snap_tmp_clone, 0)?;
             let mutable_count = inspect_mutable_objects_count(&snap_tmp_clone)?;
             let stats = gzip_and_encrypt_file(
                 &snap_tmp_clone,
@@ -377,6 +383,9 @@ pub async fn backup_wal_delta_for_namespace(
     let stats = tokio::task::spawn_blocking(move || {
         let res = (|| -> Result<_, BackupError> {
             let encoded = encode_wal_segment(&batches)?;
+            if let Some(dir) = raw_tmp_c.parent() {
+                crate::space::check(dir, encoded.len() as u64)?;
+            }
             fs::write(&raw_tmp_c, &encoded)?;
             gzip_and_encrypt_file(&raw_tmp_c, &enc_tmp_c, enc_key.as_ref(), &aad)
         })();
@@ -648,7 +657,8 @@ pub async fn restore_single_database(
     let restored_size = fs::metadata(&part_path)?.len();
     remove_sidecar_files(&final_path);
     replace_file_atomic(&part_path, &final_path)?;
-    sync_dir_best_effort(target_sql_dir);
+    #[cfg(unix)]
+    fs::File::open(target_sql_dir)?.sync_all()?;
 
     Ok((applied_segments, applied_batches, restored_size))
 }
@@ -673,17 +683,6 @@ pub fn verify_sqlite_integrity_ok(db_path: &Path) -> Result<(), BackupError> {
         )));
     }
     Ok(())
-}
-
-fn sync_dir_best_effort(dir: &Path) {
-    #[cfg(unix)]
-    if let Ok(f) = fs::File::open(dir) {
-        let _ = f.sync_all();
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-    }
 }
 
 fn read_u16(cur: &mut Cursor<&[u8]>) -> Result<u16, BackupError> {

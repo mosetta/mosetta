@@ -60,6 +60,11 @@ impl BackupError {
     /// Coarse error category safe for structured metrics and logs.
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Io(e) if matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded) => "storage_full",
+            Self::Sqlite(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => "storage_full",
+            Self::Storage(e) if e.is_storage_full() => "storage_full",
+            Self::Sql(e) if e.sqlite_code() == Some("SQLITE_FULL") => "storage_full",
+            Self::S3Http { status: 507, .. } => "storage_full",
             Self::InvalidConfig(_) => "invalid_config",
             Self::MissingEncryptionKey => "missing_encryption_key",
             Self::Encryption(_) => "encryption",
