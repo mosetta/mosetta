@@ -202,3 +202,14 @@ minimum, use the mixed profile, 1440 rounds, 10000 ms per phase, 18 requests per
 and SSO. Save to a new private NDJSON file. Use
 `node packages/runtime-host/scripts/reportRuntimeLoad.mjs --phases <path>` to stream
 per-phase CSV, including descriptor counts on Linux. The aggregate mode is for short runs.
+
+On a multi-node installation with primary-owned files, give a replica
+`MOSETTA_RT_OBJECT_PRIMARY=<private-primary-ip>:<internal-port>` over a private
+encrypted link. Use the existing S3 credentials, region and bucket names on both
+nodes. Only system STORE reads are delegated. The reader signs each request,
+refuses redirects and never writes a shadow copy. A replica cannot write through
+STORE. The primary's private listener serves signed GET and HEAD requests for
+the four deployment buckets on the reserved host `rt-objects.internal`. Do not
+expose this listener to public traffic. A replica without a reachable reader stays
+out of the read pool. Check `storage.ready`, SQL replication, the routing revision
+and actual SSR on each host. Publish static content through the primary.

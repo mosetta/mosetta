@@ -1030,3 +1030,183 @@ async fn rate_limiter_enforces_429_with_retry_after() {
     orch.shutdown().await;
     sql.shutdown();
 }
+
+#[tokio::test]
+async fn replica_objects_are_signed_read_only_bounded_and_separate_from_control() {
+    use mosetta_storage::{presign_url, EMPTY_SHA256_HEX};
+    const HOST: &str = "rt-objects.internal";
+    let dir = TempDir::new().unwrap();
+    let sql = SqlEngine::open_primary(SqlEngineConfig::new(dir.path().join("sql"))).unwrap();
+    let storage = ObjectStore::open(ObjectStoreConfig::new(dir.path().join("store"))).unwrap();
+    let cfg = test_ingress_config();
+    let creds = cfg.s3_gateway.as_ref().unwrap().credentials.clone();
+    let orch = Orchestrator::new(
+        Arc::new(MockEngine::new()),
+        MockHostOps::new(),
+        OrchestratorConfig::default(),
+    );
+    let state = IngressState::new(
+        cfg,
+        sql.clone(),
+        storage.clone(),
+        orch,
+        StaticModuleResolver::new(),
+    );
+    let bind = "127.0.0.1:0".parse().unwrap();
+    let server = IngressServer::bind(bind, bind, state).await.unwrap();
+    let base = format!("http://{}", server.internal_addr);
+    let client = reqwest::Client::builder()
+        .http1_only()
+        .no_proxy()
+        .build()
+        .unwrap();
+    let req = |method: &str, path: &str| {
+        let auth = sign_request(
+            method,
+            &format!("http://{HOST}{path}"),
+            &creds,
+            SIGV4_DEFAULT_REGION,
+            EMPTY_SHA256_HEX,
+            &Default::default(),
+            SystemTime::now(),
+        )
+        .unwrap();
+        client
+            .request(method.parse().unwrap(), format!("{base}{path}"))
+            .header("host", HOST)
+            .header("authorization", auth.authorization)
+            .header("x-amz-date", auth.x_amz_date)
+            .header("x-amz-content-sha256", auth.x_amz_content_sha256)
+    };
+    for bucket in ["code", "code-private", "cdn", "projects", "other"] {
+        storage
+            .put_bytes(bucket, "pkg/a b.js", b"module", PutOptions::default())
+            .await
+            .unwrap();
+    }
+    storage
+        .put_bytes("code", "pkg/other", b"other", PutOptions::default())
+        .await
+        .unwrap();
+    for bucket in ["code", "code-private", "cdn", "projects"] {
+        let path = format!("/{bucket}/pkg/a%20b.js");
+        let head = req("HEAD", &path).send().await.unwrap();
+        assert_eq!(head.status(), 200);
+        assert_eq!(head.headers()["content-length"], "6");
+        assert!(head.bytes().await.unwrap().is_empty());
+        let get = req("GET", &path).send().await.unwrap();
+        assert_eq!(get.status(), 200);
+        assert_eq!(get.bytes().await.unwrap().as_ref(), b"module");
+    }
+    let path = "/code/pkg/a%20b.js";
+    for method in ["POST", "PUT", "DELETE", "OPTIONS"] {
+        assert_eq!(req(method, path).send().await.unwrap().status(), 403);
+    }
+    for denied in [
+        "/other/pkg/a%20b.js",
+        "/__mosetta_vps_health__",
+        "/__mosetta_rt_control__/status",
+        "/code?list-type=2&prefix=&max-keys=1001",
+        "/code?list-type=2&prefix=&max-keys=1&max-keys=99",
+        "/code?list-type=2&prefix=&max-keys=1&X-Amz-Signature=test",
+    ] {
+        assert_eq!(
+            req("GET", denied).send().await.unwrap().status(),
+            403,
+            "{denied}"
+        );
+    }
+    assert_eq!(
+        client
+            .get(format!("{base}{path}"))
+            .header("host", HOST)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        req("GET", path)
+            .header("authorization", "bad")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .get(format!("{base}/__mosetta_vps_health__"))
+            .header("host", "rt-objects.internal:9091")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let url = presign_url(
+        "GET",
+        &format!("http://{HOST}{path}"),
+        &creds,
+        SIGV4_DEFAULT_REGION,
+        &Default::default(),
+        30,
+        SystemTime::now(),
+    )
+    .unwrap();
+    let url = url.replacen(&format!("http://{HOST}"), &base, 1);
+    assert_eq!(
+        client
+            .get(url)
+            .header("host", HOST)
+            .header("authorization", "placeholder")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        req("GET", "/code/missing").send().await.unwrap().status(),
+        404
+    );
+    let list = req("GET", "/code?list-type=2&prefix=pkg%2F&max-keys=1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(list.status(), 200);
+    assert_eq!(list.headers()["content-type"], "application/json");
+    let page: serde_json::Value = serde_json::from_slice(&list.bytes().await.unwrap()).unwrap();
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["key"], "pkg/a b.js");
+    assert_eq!(page["items"][0]["size"], 6);
+    assert_eq!(page["isTruncated"], true);
+    assert!(page["nextContinuationToken"].is_string());
+    assert_eq!(
+        req("GET", "/code?list-type=2&prefix=&max-keys=1")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let mutable = SqlMutableObjects::new(sql, "registry");
+    mutable
+        .write(
+            "code",
+            "projects/demo/index.json",
+            WriteMutableObject {
+                body: Some(b"mutable".to_vec()),
+                ..WriteMutableObject::default()
+            },
+        )
+        .await
+        .unwrap();
+    let path = "/code/projects/demo/index.json";
+    let get = req("GET", path).send().await.unwrap();
+    assert_eq!(get.bytes().await.unwrap().as_ref(), b"mutable");
+    let head = req("HEAD", path).send().await.unwrap();
+    assert_eq!(head.headers()["content-length"], "7");
+    server.shutdown().await;
+}

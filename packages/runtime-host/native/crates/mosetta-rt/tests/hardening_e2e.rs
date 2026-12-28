@@ -782,3 +782,145 @@ export default { async fetch(req, env) {
     }
     rt.shutdown().await;
 }
+
+#[tokio::test]
+async fn replica_reads_signed_objects_without_a_local_copy_or_write_access() {
+    use mosetta_host_api::{
+        GrantSpec, HostOpRequest as Op, HostOpResponse as Output, HostOps, InvocationGrant,
+    };
+    use mosetta_host_ops::{PrimaryObjects, RealHostOps, RealHostOpsConfig};
+    use mosetta_sql::{SqlEngine, SqlEngineConfig};
+    use mosetta_storage::{
+        ObjectStore, ObjectStoreConfig, PutOptions, S3Credentials, S3GatewayConfig, StorageLayout,
+    };
+    use std::sync::Arc;
+    let primary = TempDir::new().unwrap();
+    let replica = TempDir::new().unwrap();
+    let open = |dir: &TempDir| {
+        ObjectStore::open(
+            ObjectStoreConfig::new(dir.path().join("storage")).with_layout(StorageLayout::Digest),
+        )
+        .unwrap()
+    };
+    let key = "tenant/a + %/café?doc.txt";
+    {
+        let store = open(&primary);
+        for file in [key, "tenant/z.txt"] {
+            store
+                .put_bytes("code-private", file, b"body", PutOptions::default())
+                .await
+                .unwrap();
+        }
+    }
+    let node = SpawnedRt::spawn(
+        primary.path(),
+        &[],
+        &[
+            ("S3_ACCESS_KEY_ID", "fixture".into()),
+            ("S3_SECRET_ACCESS_KEY", "fixture-secret".into()),
+            ("S3_REGION", "auto".into()),
+            ("S3_BUCKET_CODE_PRIVATE", "code-private".into()),
+        ],
+    );
+    let auth = |secret: &str| S3GatewayConfig {
+        credentials: S3Credentials {
+            access_key_id: "fixture".into(),
+            secret_access_key: secret.into(),
+        },
+        region: "auto".into(),
+        read_only_credentials: None,
+    };
+    let addr = node.internal_addr.parse().unwrap();
+    assert!(PrimaryObjects::new("192.0.2.1:9001".parse().unwrap(), auth("x")).is_err());
+    assert!(
+        !PrimaryObjects::new(addr, auth("wrong"))
+            .unwrap()
+            .probe("code-private")
+            .await
+    );
+    let reader = Arc::new(PrimaryObjects::new(addr, auth("fixture-secret")).unwrap());
+    assert!(reader.probe("code-private").await);
+    let sql = SqlEngine::open_primary(SqlEngineConfig::new(replica.path().join("sql"))).unwrap();
+    let local = open(&replica);
+    let ops = RealHostOps::new(
+        sql,
+        local.clone(),
+        RealHostOpsConfig {
+            replica: true,
+            primary_objects: Some(reader),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let spec = GrantSpec {
+        default_bucket: "code-private".into(),
+        allowed_bindings: vec!["STORE".into()],
+        ..Default::default()
+    };
+    let guest = InvocationGrant::new(spec.clone());
+    let grant = InvocationGrant::new_system(spec);
+    let get = || Op::StoreGet {
+        bucket: None,
+        key: key.into(),
+    };
+    assert!(ops.invoke(&guest, get()).await.is_err());
+    assert!(ops
+        .invoke(
+            &grant,
+            Op::StoreGet {
+                bucket: Some("unknown".into()),
+                key: key.into()
+            }
+        )
+        .await
+        .is_err());
+    assert!(ops
+        .invoke(
+            &grant,
+            Op::StoreDelete {
+                bucket: None,
+                key: key.into()
+            }
+        )
+        .await
+        .is_err());
+    let head = ops
+        .invoke(
+            &grant,
+            Op::StoreHead {
+                bucket: None,
+                key: key.into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(head,Output::Json(v) if v["found"]==true && v["size"]==4));
+    let value = ops.invoke(&grant, get()).await.unwrap();
+    assert!(matches!(value,Output::Json(v) if v["body"]=="body"));
+    let list = ops
+        .invoke(
+            &grant,
+            Op::StoreList {
+                bucket: None,
+                prefix: "tenant/".into(),
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(list,Output::Json(v) if v["items"][0]["key"]==key && v["isTruncated"]==true));
+    let missing = ops
+        .invoke(
+            &grant,
+            Op::StoreGet {
+                bucket: None,
+                key: "missing".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(missing,Output::Json(v) if v["found"]==false));
+    assert_eq!(local.total_indexed_bytes(), 0);
+    node.shutdown().await;
+    assert!(ops.invoke(&grant, get()).await.is_err());
+}

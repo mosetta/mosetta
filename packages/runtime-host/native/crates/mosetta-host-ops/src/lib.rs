@@ -8,6 +8,8 @@
 //! Strictly zero dependencies on `v8`.
 
 mod cache;
+mod primary_objects;
+pub use primary_objects::PrimaryObjects;
 mod delegations;
 
 use base64::Engine as _;
@@ -75,6 +77,9 @@ pub type DnsLookupFn = Arc<dyn Fn(&str) -> Result<Vec<IpAddr>, std::io::Error> +
 /// Configuration for [`RealHostOps`].
 #[derive(Clone)]
 pub struct RealHostOpsConfig {
+    /// A replica never owns files. Only a trusted system grant may read the primary.
+    pub primary_objects: Option<Arc<PrimaryObjects>>,
+    pub replica: bool,
     pub fetch_timeout: Duration,
     pub fetch_connect_timeout: Duration,
     pub max_fetch_response_bytes: usize,
@@ -106,6 +111,8 @@ pub struct RealHostOpsConfig {
 impl Default for RealHostOpsConfig {
     fn default() -> Self {
         Self {
+            primary_objects: None,
+            replica: false,
             fetch_timeout: Duration::from_secs(10),
             fetch_connect_timeout: Duration::from_secs(5),
             max_fetch_response_bytes: 16 * 1024 * 1024,
@@ -571,6 +578,12 @@ impl HostOps for RealHostOps {
                 HostOpRequest::StoreGet { bucket, key } => {
                     grant.check_binding("STORE")?;
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
+                    if self.config.replica {
+                        let reader = self.config.primary_objects.as_ref().ok_or_else(|| {
+                            EngineError::HostOpError("No primary object reader".into())
+                        })?;
+                        return reader.read(&self.config, grant, &b, primary_objects::Read::Get(&key)).await;
+                    }
                     if self.is_mutable_key(&b, &key)
                         && let Ok(Some(rec)) = self.mutable_objects.read(&b, &key).await
                     {
@@ -621,6 +634,9 @@ impl HostOps for RealHostOps {
                     content_type,
                 } => {
                     grant.check_binding("STORE")?;
+                    if self.config.replica {
+                        return Err(EngineError::CapabilityRevoked { reason: "Objects are writable only on primary".into() });
+                    }
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
                     if self.is_mutable_key(&b, &key) {
                         let size = body.len();
@@ -668,6 +684,12 @@ impl HostOps for RealHostOps {
                 HostOpRequest::StoreHead { bucket, key } => {
                     grant.check_binding("STORE")?;
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
+                    if self.config.replica {
+                        let reader = self.config.primary_objects.as_ref().ok_or_else(|| {
+                            EngineError::HostOpError("No primary object reader".into())
+                        })?;
+                        return reader.read(&self.config, grant, &b, primary_objects::Read::Head(&key)).await;
+                    }
                     if self.is_mutable_key(&b, &key)
                         && let Ok(Some(rec)) = self.mutable_objects.read(&b, &key).await
                     {
@@ -696,6 +718,9 @@ impl HostOps for RealHostOps {
                 }
                 HostOpRequest::StoreDelete { bucket, key } => {
                     grant.check_binding("STORE")?;
+                    if self.config.replica {
+                        return Err(EngineError::CapabilityRevoked { reason: "Objects are writable only on primary".into() });
+                    }
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
                     if self.is_mutable_key(&b, &key) {
                         let _ = self
@@ -724,6 +749,12 @@ impl HostOps for RealHostOps {
                 } => {
                     grant.check_binding("STORE")?;
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
+                    if self.config.replica {
+                        let reader = self.config.primary_objects.as_ref().ok_or_else(|| {
+                            EngineError::HostOpError("No primary object reader".into())
+                        })?;
+                        return reader.read(&self.config, grant, &b, primary_objects::Read::List(&prefix, limit)).await;
+                    }
                     let listed = self
                         .storage
                         .list_v2(

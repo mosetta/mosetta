@@ -83,6 +83,9 @@ pub struct NodeState {
     pub wal_lag_ms: u64,
     #[serde(default)]
     pub replication_synced: bool,
+    /// A worker with current WAL positions still needs a working object reader.
+    #[serde(default)]
+    pub storage_ready: bool,
     /// Fingerprint of the native resolver's deployments, grants and context policies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing_revision: Option<String>,
@@ -164,6 +167,7 @@ pub struct LocalNodeTracker {
     queue_wait_ms: Mutex<f64>,
     wal_lag_ms: AtomicU64,
     replication_synced: AtomicBool,
+    storage_ready: AtomicBool,
     db_lsns: RwLock<BTreeMap<String, u64>>,
     replication_provider: RwLock<Option<ReplicationStateProvider>>,
     backup_active: AtomicBool,
@@ -205,6 +209,7 @@ impl LocalNodeTracker {
             queue_wait_ms: Mutex::new(0.0),
             wal_lag_ms: AtomicU64::new(0),
             replication_synced: AtomicBool::new(true),
+            storage_ready: AtomicBool::new(true),
             db_lsns: RwLock::new(BTreeMap::new()),
             replication_provider: RwLock::new(None),
             backup_active: AtomicBool::new(false),
@@ -241,6 +246,10 @@ impl LocalNodeTracker {
 
     pub fn set_wal_lag_ms(&self, lag_ms: u64) {
         self.wal_lag_ms.store(lag_ms, Ordering::Relaxed);
+    }
+
+    pub fn set_storage_ready(&self, ready: bool) {
+        self.storage_ready.store(ready, Ordering::Release);
     }
 
     pub fn set_replication_synced(&self, synced: bool) {
@@ -286,6 +295,7 @@ impl LocalNodeTracker {
             warm_tenants,
             wal_lag_ms,
             replication_synced,
+            storage_ready: self.storage_ready.load(Ordering::Acquire),
             routing_revision: None,
             db_lsns,
             backup_active: self.backup_active.load(Ordering::Relaxed),
@@ -459,6 +469,7 @@ impl PeerEntry {
                 u64::MAX
             },
             replication_synced: config.role == NodeRole::Primary,
+            storage_ready: false,
             routing_revision: None,
             db_lsns: BTreeMap::new(),
             backup_active: false,
@@ -927,6 +938,7 @@ impl ClusterBalancer {
         candidates.retain(|(_, st, _, _)| {
             st.role == NodeRole::Primary || (
                 intent == RequestIntent::Read
+                && st.storage_ready
                 && st.replication_synced
                 && st.wal_lag_ms <= self.config.max_wal_lag_ms
                 && st.db_lsns.get("registry").copied().unwrap_or(0) >= registry_lsn

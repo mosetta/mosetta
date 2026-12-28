@@ -485,7 +485,19 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         wall_timeout_ms: builder_timeout_secs.saturating_mul(1000),
         max_response_bytes: builder_max_mb.saturating_mul(1024 * 1024),
     };
+    // Only a configured replica may use this fixed, private signed read channel.
+    let primary_objects = match env_nonempty("MOSETTA_RT_OBJECT_PRIMARY") {
+        Some(raw) => {
+            ensure!(!opts.is_primary, "Object primary must not forward its own reads");
+            let addr = raw.parse().context("invalid MOSETTA_RT_OBJECT_PRIMARY")?;
+            let auth = s3_gateway_config_from_env().context("Object reader needs S3 credentials")?;
+            Some(Arc::new(mosetta_host_ops::PrimaryObjects::new(addr, auth)?))
+        }
+        None => None,
+    };
     let host_ops_cfg = RealHostOpsConfig {
+        primary_objects: primary_objects.clone(),
+        replica: !opts.is_primary,
         code_bucket: code_bucket.clone(),
         code_private_bucket: code_private_bucket.clone(),
         cdn_bucket: cdn_bucket.clone(),
@@ -737,6 +749,24 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         resolver,
         Some(ctrl_ctx),
     );
+    if !opts.is_primary {
+        state.local_node.set_storage_ready(false);
+        if let Some(reader) = primary_objects {
+            let node = Arc::downgrade(&state.local_node);
+            let private_code = state.config.code_private_bucket.clone();
+            let projects = state.config.projects_bucket.clone();
+            tokio::spawn(async move {
+                while let Some(tracker) = node.upgrade() {
+                    let (code_ok, content_ok) = tokio::join!(
+                        reader.probe(&private_code), reader.probe(&projects),
+                    );
+                    tracker.set_storage_ready(code_ok && content_ok);
+                    drop(tracker);
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            });
+        }
+    }
     if let Some(ref mgr) = repl_manager {
         let tracker = mgr.tracker();
         state.local_node.set_replication_provider(Arc::new(move || {

@@ -540,7 +540,13 @@ impl ObjectStore {
         };
 
         let idx = self.index.lock();
-        let rows = idx.list(bucket, &req.prefix, &after)?;
+        // One lookahead row detects truncation without stat-ing the whole bucket.
+        // With a delimiter, multiple keys may fold into a single result.
+        let rows = if req.delimiter.as_deref().is_none_or(str::is_empty) {
+            idx.list_page(bucket, &req.prefix, &after, max_keys + 1)?
+        } else {
+            idx.list(bucket, &req.prefix, &after)?
+        };
 
         let mut contents = Vec::new();
         let mut common_prefixes = Vec::new();

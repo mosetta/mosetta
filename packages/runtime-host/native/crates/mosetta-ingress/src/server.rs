@@ -35,7 +35,7 @@ use mosetta_host_api::{
 use mosetta_orchestrator::{OrchestratedInvocation, Orchestrator, PoolClass, TenantKey};
 use mosetta_sql::SqlEngine;
 use mosetta_storage::{
-    ObjectStore, ReadOptions, S3Gateway, S3RequestHead, S3ResponseBody, SqlMutableObjects,
+    ListObjectsV2Request, ObjectStore, ReadOptions, S3Gateway, S3RequestHead, S3ResponseBody, SqlMutableObjects,
     StorageError, WriteMutableObject,
 };
 use parking_lot::RwLock;
@@ -249,6 +249,14 @@ impl IngressState {
             );
             (tracker, None)
         };
+
+        // A native replica may have an empty local store. It joins the read pool
+        // only after the runtime has verified its path to the primary's objects.
+        if NodeRole::from_str_lossy(&config.node_role) == NodeRole::Worker
+            && (control_plane.is_some() || resolver.routing_revision().is_some())
+        {
+            local_node.set_storage_ready(false);
+        }
 
         Arc::new(Self {
             config,
@@ -1381,7 +1389,8 @@ async fn handle_dynamic_host(
         if revision != local.routing_revision
             || incoming != expected.as_deref()
             || local.role == NodeRole::Edge
-            || (local.role == NodeRole::Worker && (!local.replication_synced
+            || (local.role == NodeRole::Worker && (!local.storage_ready
+                || !local.replication_synced
                 || local.wal_lag_ms > max_lag
                 || classify_request_intent(&method, &path, req.headers()) == RequestIntent::Write))
         {
@@ -1870,10 +1879,111 @@ async fn handle_dynamic_host(
 // Internal loopback/private listener (health, tls_ask, cluster/events)
 // ---------------------------------------------------------------------------
 
+const REPLICA_OBJECT_HOST: &str = "rt-objects.internal";
+
+/// This reserved virtual host is handled before health, control and cluster
+/// routes. It accepts only signed reads on the primary's existing private port.
+async fn handle_replica_objects(
+    state: &IngressState,
+    req: Request<Incoming>,
+) -> Response<IngressBody> {
+    let forbidden = || internal_text(StatusCode::FORBIDDEN, "Forbidden");
+    if state.config.node_role != "primary"
+        || !matches!(*req.method(), Method::GET | Method::HEAD)
+        || extract_host(&req) != REPLICA_OBJECT_HOST
+        || req.uri().authority().is_some_and(|a| a.as_str() != REPLICA_OBJECT_HOST)
+        || req.headers().get_all(http::header::HOST).iter().count() > 1
+        || req.headers().get_all(http::header::AUTHORIZATION).iter().count() != 1
+    {
+        return forbidden();
+    }
+    let Some(gateway) = &state.s3_gateway else {
+        return forbidden();
+    };
+    // An object path must have no query. For a list, reject duplicate
+    // parameters, presigned URLs, unknown options and unbounded limits.
+    let list = if let Some(query) = req.uri().query() {
+        let mut prefix = None;
+        let mut limit = None;
+        let mut list_type = false;
+        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            match key.as_ref() {
+                "list-type" if !list_type && value == "2" => list_type = true,
+                "prefix" if prefix.is_none() && value.len() <= 1024 => prefix = Some(value.into_owned()),
+                "max-keys" if limit.is_none() => {
+                    let Ok(n @ 1..=1000) = value.parse::<usize>() else { return forbidden() };
+                    limit = Some(n);
+                }
+                _ => return forbidden(),
+            }
+        }
+        match (req.method(), list_type, prefix, limit) {
+            (&Method::GET, true, Some(prefix), Some(max_keys)) => Some(ListObjectsV2Request {
+                prefix,
+                max_keys,
+                ..Default::default()
+            }),
+            _ => return forbidden(),
+        }
+    } else {
+        None
+    };
+    let Some(path) = req.uri().path_and_query() else { return forbidden() };
+    let head = S3RequestHead {
+        method: req.method().as_str().to_string(),
+        url: format!("http://{REPLICA_OBJECT_HOST}{path}"),
+        headers: headers_to_pairs(req.headers()),
+        external_presigned_only: false,
+    };
+    let Ok((bucket, key)) = gateway.authorize_request(&head, SystemTime::now()) else {
+        return forbidden();
+    };
+    let cfg = &state.config;
+    if ![&cfg.code_bucket, &cfg.code_private_bucket, &cfg.projects_bucket, &cfg.cdn_bucket]
+        .iter().any(|allowed| allowed.as_str() == bucket)
+        || key.is_empty() != list.is_some()
+    {
+        return forbidden();
+    }
+    let Some(list) = list else {
+        // Preserve mutable SQL pointers, their tombstones, and streaming bodies.
+        return handle_s3_host(state, req, REPLICA_OBJECT_HOST).await;
+    };
+    let store = state.storage.clone();
+    let Ok(Ok(page)) = tokio::task::spawn_blocking(move || store.list_v2(&bucket, list)).await else {
+        return internal_text(StatusCode::SERVICE_UNAVAILABLE, "Object index unavailable");
+    };
+    let items: Vec<_> = page.contents.into_iter().map(|m| json!({
+        "key": m.key,
+        "size": m.size,
+        "contentType": m.content_type,
+        "etag": m.etag,
+    })).collect();
+    let bytes = json!({
+        "items": items,
+        "isTruncated": page.is_truncated,
+        "nextContinuationToken": page.next_continuation_token,
+    }).to_string();
+    if bytes.len() > 16 * 1024 * 1024 {
+        return internal_text(StatusCode::PAYLOAD_TOO_LARGE, "Object list too large");
+    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(http::header::CACHE_CONTROL, "no-store")
+        .body(IngressBody::from_bytes(bytes))
+        .unwrap()
+}
+
 async fn handle_internal(
     state: Arc<IngressState>,
     req: Request<Incoming>,
 ) -> Response<IngressBody> {
+    if normalize_host(&extract_host(&req)) == REPLICA_OBJECT_HOST
+        || req.uri().authority().is_some_and(|a| normalize_host(a.as_str()) == REPLICA_OBJECT_HOST)
+    {
+        return handle_replica_objects(&state, req).await;
+    }
     let path = req.uri().path();
     if path.starts_with(CONTROL_API_PREFIX) {
         return handle_control_request(state, req).await;
@@ -1921,6 +2031,7 @@ async fn handle_internal(
                     "scoped_active_bytes": sql_metrics.scoped_active_bytes,
                 },
                 "storage": {
+                    "ready": node_state.storage_ready,
                     "root": state.storage.root().display().to_string(),
                 },
                 "orchestrator": orch_metrics,

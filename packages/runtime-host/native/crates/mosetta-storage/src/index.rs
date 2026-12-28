@@ -451,6 +451,12 @@ impl ObjectIndex {
         prefix: &str,
         after: &str,
     ) -> Result<Vec<ObjectMeta>, StorageError> {
+        self.list_page(bucket, prefix, after, usize::MAX)
+    }
+
+    pub(crate) fn list_page(
+        &self, bucket: &str, prefix: &str, after: &str, max_rows: usize,
+    ) -> Result<Vec<ObjectMeta>, StorageError> {
         let sql = format!(
             "SELECT {} FROM objects WHERE bucket = ? AND key >= ? AND key > ? ORDER BY key",
             self.select_cols()
@@ -468,6 +474,10 @@ impl ObjectIndex {
             }
             let path = self.object_path(&row.bucket, &row.key, false)?;
             out.push(self.to_meta(&row, &path)?);
+            // Stop after live entries. Staged deletes do not count towards the page.
+            if out.len() == max_rows {
+                break;
+            }
         }
         Ok(out)
     }

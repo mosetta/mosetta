@@ -229,6 +229,8 @@ async fn rolling_publication_lag_and_write_hints_are_checked_on_two_live_nodes()
         deploy(r, ContextPolicy::Reusable, "export default 1");
     }
     let worker = node(&temp, b.clone(), None).await;
+    assert!(!worker.state.local_node_state().storage_ready);
+    worker.state.local_node.set_storage_ready(true);
     let primary = node(&temp, a.clone(), Some(&worker)).await;
     let bal = primary.state.balancer.as_ref().unwrap();
     let client = reqwest::Client::new();
@@ -282,12 +284,26 @@ async fn rolling_publication_lag_and_write_hints_are_checked_on_two_live_nodes()
         get().await.unwrap().text().await.unwrap(),
         "replica:Isolated:2"
     );
-    worker.state.local_node.set_replication_synced(false);
+    worker.state.local_node.set_storage_ready(false);
     assert_eq!(
         get().await.unwrap().text().await.unwrap(),
         "primary:Isolated:2"
     );
     assert_eq!(bal.failover_count(), 2);
+    bal.poll_heartbeats_once().await;
+    assert_eq!(
+        get().await.unwrap().text().await.unwrap(),
+        "primary:Isolated:2"
+    );
+    assert_eq!(bal.failover_count(), 2);
+    worker.state.local_node.set_storage_ready(true);
+    bal.poll_heartbeats_once().await;
+    worker.state.local_node.set_replication_synced(false);
+    assert_eq!(
+        get().await.unwrap().text().await.unwrap(),
+        "primary:Isolated:2"
+    );
+    assert_eq!(bal.failover_count(), 3);
     primary.shutdown().await;
     worker.shutdown().await;
 }
