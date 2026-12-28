@@ -19,10 +19,10 @@ async function control({ client, origin }, staticResponse) {
 
 // Confirm the actual path. A repeated URL alone does not establish a cache hit.
 async function repeated({ client, origin, marker }) {
-  const { text, status, serverTiming } = await client.request(origin + '/simple', {
+  const { text, status, serverTiming, headers } = await client.request(origin + '/simple', {
     headers: { accept: 'text/html' }, useJar: false, timeoutMs: 10000,
   });
-  const ok = status === 200 && text.includes('<h1>Simple-' + marker + '-cached</h1>')
+  const ok = status === 200 && headers?.get('x-mosetta-edge-cache') !== 'HIT' && text.includes('<h1>Simple-' + marker + '-cached</h1>')
     && /(?:^|,\s*)render;dur=/.test(serverTiming);
   return { status, serverTiming, ok, workerBusy: text.includes('Worker capacity unavailable') };
 }
@@ -44,17 +44,40 @@ export const rows = [
   ['catalog.ssr', 'Live SSR with database', heavy, (p, i) => p.ssr(i)],
 ];
 
-export function selectedRows(selection) {
-  if (selection === undefined) return rows;
+async function rustControl({ client, origin, catalogUrl, editorVersion }, staticResponse) {
+  const { text, status, serverTiming } = await client.request(
+    staticResponse ? catalogUrl : origin + '/__mosetta_vps_cap__',
+    { useJar: false, redirect: 'error', timeoutMs: 5000 },
+  );
+  let ok = status === 403 && text === 'Forbidden';
+  if (staticResponse) {
+    try {
+      ok = status === 200 && !!editorVersion && JSON.parse(text).palettes?.['@mosetta/editor']?.latest === editorVersion;
+    } catch {
+      ok = false;
+    }
+  }
+  return { status, serverTiming, ok: ok && !serverTiming };
+}
+
+const nativeRows = [
+  ['rt.static', 'Rust static editor catalog', fast, p => rustControl(p, true)],
+  ['rt.perimeter', 'Rust public perimeter (expected 403)', fast, p => rustControl(p, false)],
+  ...rows.slice(2),
+];
+
+export function selectedRows(selection, runtime = 'edge-runtime') {
+  const available = runtime === 'mosetta-rt' ? nativeRows : rows;
+  if (selection === undefined) return available;
   const ids = selection.split(',');
-  const subset = rows.filter(([id]) => ids.includes(id));
+  const subset = available.filter(([id]) => ids.includes(id));
   if (ids.length !== subset.length) throw new Error('Unknown or duplicate matrix operation');
   return subset;
 }
 
-export function matrixCases(cases) {
+export function matrixCases(cases, runtime) {
   const result = new Map(cases);
-  for (const [id, title, , execute] of rows) {
+  for (const [id, title, , execute] of selectedRows(undefined, runtime)) {
     if (execute) result.set(id, { id, title, execute });
     if (id !== 'mixed' && !result.has(id)) throw new Error('Missing scenario ' + id);
   }
@@ -156,8 +179,8 @@ export async function matrixCell({ row, projects, cases, nextId, signal, watch, 
 export async function matrixRun({ projects, cases, watch, signal, nextId, report, save, beforeGroup = () => {}, selection }) {
   if (projects.length !== 10 || projects.map(p => p.marker).join('') !== 'ABCDEFGHIJ'
       || projects.some(p => !Number.isSafeInteger(p.sessionExpiresAt))) throw new Error('Matrix fixtures incomplete');
-  const all = matrixCases(cases);
-  const subset = selectedRows(selection);
+  const all = matrixCases(cases, watch.runtime);
+  const subset = selectedRows(selection, watch.runtime);
   const started = Date.now();
   const end = Math.min(started + 37 * 60000, ...projects.map(p => p.sessionExpiresAt - 300000));
   for (const n of [1, 2, 10]) {
@@ -196,7 +219,7 @@ export function midpoint(cell) {
 }
 
 export async function refineMatrix({ projects, cases, watch, signal, nextId, report, save, beforeGroup = () => {} }) {
-  const all = matrixCases(cases);
+  const all = matrixCases(cases, watch.runtime);
   const end = Math.min(Date.parse(report.startedAt) + 35 * 60000, ...projects.map(p => p.sessionExpiresAt - 300000));
   const probes = report.cells.map(cell => ({ cell, target: midpoint(cell) })).filter(item => item.target);
   for (const { cell, target } of probes) {

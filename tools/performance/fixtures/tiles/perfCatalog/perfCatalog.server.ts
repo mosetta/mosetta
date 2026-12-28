@@ -4,7 +4,7 @@ import type { ICreateSchema, IDatabase, IServerActionAccess, IServerActionPayloa
 import { catalogToken } from './perfCatalogCommon';
 import type { ICatalog, IProduct } from './perfCatalogCommon';
 
-@DiServerAction(catalogToken, { readOnly: true })
+@DiServerAction(catalogToken, { readOnly: true, capabilities: ['database.read'] })
 class ListCatalog extends ServerAction<{ i: number }, ICatalog> {
   constructor(@DiInject(DATABASE_TOKEN) private readonly db: IDatabase) {
     super();
@@ -56,7 +56,7 @@ interface IAnswer {
 
 const commandToken = new ServerActionToken<ICommand, IAnswer>({ actionName: 'catalogOrder' });
 
-@DiServerAction(commandToken)
+@DiServerAction(commandToken, { capabilities: ['database.write'] })
 class CatalogOrder extends ServerAction<ICommand, IAnswer> {
   constructor(@DiInject(DATABASE_TOKEN) private readonly db: IDatabase) {
     super();

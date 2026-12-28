@@ -1,4 +1,5 @@
 """One SSH lease. Pin only these ephemeral sites, stream cgroup v2 samples, undo on EOF."""
+import fcntl
 import json
 import os
 import re
@@ -16,6 +17,19 @@ def inspect(container, template):
 
 
 routes = '/config/apps/http/servers/srv0/routes'
+native = False
+
+
+def detect_runtime():
+    running = set(subprocess.check_output(['docker', 'ps', '--format', '{{.Names}}'], text=True).splitlines())
+    if 'vps-mosetta-rt-1' in running:
+        if {'vps-caddy-1', 'vps-edge-runtime-1'} & running:
+            raise RuntimeError('Ambiguous primary runtime')
+        return True
+    if not {'vps-caddy-1', 'vps-edge-runtime-1'} <= running:
+        raise RuntimeError('Missing stage primary')
+    return False
+
 
 
 def admin(path, method='GET', value=None):
@@ -27,13 +41,27 @@ def admin(path, method='GET', value=None):
 
 
 def health():
-    with urlopen('http://' + address + ':9000/__mosetta_vps_health__', timeout=4) as response:
+    endpoint = '127.0.0.1:9001' if native else address + ':9000'
+    with urlopen('http://' + endpoint + '/__mosetta_vps_health__', timeout=4) as response:
         data = json.load(response)
-    if not (data['ok'] and data['nodeId'] == 'vps10gb' and data['embeddedSql']['role'] == 'primary'
+    if native and (data.get('runtime') != 'mosetta-rt' or data.get('role') != 'primary'
+                   or data.get('balancer') or data['engine']['engine_name'] != 'v8'):
+        raise RuntimeError('Expected direct Rust primary with no balancing peers')
+    nodes = ('vps10gb', 'vps10gb-primary') if native else ('vps10gb',)
+    if not (data['ok'] and data['nodeId'] in nodes and data['embeddedSql']['role'] == 'primary'
             and data['embeddedSql']['local'] and data['embeddedSql']['primary']
             and data['cluster']['directConnected'] and inspect(edge, '{{.State.Pid}}') == pid
-            and re.fullmatch('[0-9a-f]{40}', revision)):
+            and re.fullmatch(r'(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})' if native else r'[0-9a-f]{40}', revision)):
         raise RuntimeError('Stage primary is not ready')
+    if not native:
+        return {}
+    engine, sql = data['engine'], data['sql']
+    return dict(v8Invocations=engine['total_invocations'], v8Errors=engine['total_errors'],
+                cachedContexts=engine['cached_contexts'], contextHits=engine['context_cache_hits'],
+                contextMisses=engine['context_cache_misses'], openDbs=sql['open_dbs'],
+                sqlWrites=sql['total_writes'], sqlReads=sql['total_reads'],
+                htmlHits=data['edge_cache']['hits'], htmlMisses=data['edge_cache']['misses'],
+                openFds=len(os.listdir('/proc/' + pid + '/fd')))
 
 
 def snapshot():
@@ -44,6 +72,16 @@ def snapshot():
     return time.monotonic(), sum(cpu), cpu[3], ticks, *counters, cpu[7], cpu[4]
 
 
+def thread_kind(name):
+    if re.fullmatch(r'mosetta-v8-[0-9]+', name):
+        return 'v8'
+    if name.startswith('sql-w-'):
+        return 'mosetta-sql'
+    if name in ('MainThread', 'workerd', 'tokio-runtime-w', 'libuv-worker', 'mosetta-sql', 'mosetta-rt'):
+        return name
+    return None
+
+
 def threads():
     result = {}
     for process in (group / 'cgroup.procs').read_text().split():
@@ -51,7 +89,8 @@ def threads():
             try:
                 tid, rest = path.read_text().split(' (', 1)
                 name, values = rest.split(') ', 1)
-                if name in ('MainThread', 'workerd', 'tokio-runtime-w', 'libuv-worker', 'mosetta-sql'):
+                name = thread_kind(name)
+                if name:
                     result[(tid, name)] = sum(map(int, values.split()[11:13]))
             except (FileNotFoundError, ProcessLookupError):
                 continue
@@ -61,8 +100,8 @@ def threads():
 def breakdown(prev, curr, dt):
     loads = [(key[1], 100 * (t - prev.get(key, t)) / (dt * ticks_per_second))
              for key, t in curr.items()]
-    workers = [v for n, v in loads if n == 'workerd']
-    return dict(mainCpu=round(sum(v for n, v in loads if n == 'MainThread'), 1),
+    workers = [v for n, v in loads if n in ('workerd', 'v8')]
+    return dict(mainCpu=round(sum(v for n, v in loads if n in ('MainThread', 'mosetta-rt')), 1),
                 nativeCpu=round(sum(v for n, v in loads if n in ('tokio-runtime-w', 'mosetta-sql', 'libuv-worker')), 1),
                 tokioCpu=round(sum(v for n, v in loads if n == 'tokio-runtime-w'), 1),
                 uvCpu=round(sum(v for n, v in loads if n == 'libuv-worker'), 1),
@@ -78,7 +117,8 @@ def serve(route, timeout):
     initial = previous = snapshot()
     previous_threads = threads()
     checked = initial[0]
-    emit(ready=revision)
+    previous_counts = health() if native else {}
+    emit(ready=revision, runtime='mosetta-rt' if native else 'edge-runtime')
     while not select.select([sys.stdin], [], [], 1)[0]:
         current = snapshot()
         dt, total, idle, usage, reads, writes, steal, io_wait = [a-b for a, b in zip(current, previous)]
@@ -88,22 +128,35 @@ def serve(route, timeout):
         available = int(re.search(r'MemAvailable:\s+(\d+)', Path('/proc/meminfo').read_text())[1])
         anon = int(re.search(r'^anon (\d+)', (group / 'memory.stat').read_text(), re.M)[1])
         current_threads = threads()
-        if current[0] - checked > 5:
+        metrics = {}
+        if native:
+            counts = health()
+            gauges = ('cachedContexts', 'openDbs', 'openFds')
+            metrics = {key: value if key in gauges else value - previous_counts[key]
+                       for key, value in counts.items()}
+            if any(value < 0 for value in metrics.values()):
+                raise RuntimeError('Primary metric counters reset')
+            previous_counts = counts
+        elif current[0] - checked > 5:
             if json.loads(admin('/id/' + route['@id'])) != route:
                 raise RuntimeError('Primary route changed during measurement')
             checked = current[0]
-        emit(**breakdown(previous_threads, current_threads, dt), cpu=round(100*(1-idle/max(1, total)), 1), edgeCpu=round(usage/dt/10000, 1),
+        emit(**metrics, **breakdown(previous_threads, current_threads, dt), cpu=round(100*(1-idle/max(1, total)), 1), edgeCpu=round(usage/dt/10000, 1),
              steal=round(100*steal/max(1,total),2), ioWait=round(100*io_wait/max(1,total),2),
              freeMb=available//1024, rssMb=anon//1048576,
              readMb=round(reads/dt/1048576, 2), writeMb=round(writes/dt/1048576, 2))
         previous_threads = current_threads
 
 
-def lease_route(route_list, hosts):
+def validate_hosts(hosts):
     if len(hosts) not in (2, 10) or not all(
             re.fullmatch('stress-perf-' + tag + r'-[a-f0-9]{10}\.mosetta\.link', host)
             for tag, host in zip('abcdefghij', hosts)):
         raise ValueError('Expected two or ten ordered temporary stage subdomains')
+
+
+def lease_route(route_list, hosts):
+    validate_hosts(hosts)
     if any(str(item.get('@id', '')).startswith('perf-lease-') for item in route_list):
         raise RuntimeError('Another performance test holds the stage')
     wildcard, = [item for item in route_list if item.get('match') == [{'host': ['*.mosetta.link']}]]
@@ -129,6 +182,21 @@ def lease_route(route_list, hosts):
 
 
 def hold_lease(hosts):
+    if native:
+        # Direct ingress has no Caddy route to pin. An advisory lock on the
+        # cgroup directory lasts only as long as this monitor process.
+        validate_hosts(hosts)
+        fd = os.open(group, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                serve(None, 2400 if len(hosts) == 10 else 1200)
+            finally:
+                health()
+                emit(restored=True)
+        finally:
+            os.close(fd)
+        return
     # Insert, never overwrite existing routes. Remove only this lease, even on failure.
     route = lease_route(json.loads(admin(routes)), hosts)
     key = route['@id']
@@ -148,14 +216,19 @@ def hold_lease(hosts):
 
 if __name__ == '__main__':
     ticks_per_second = os.sysconf('SC_CLK_TCK')
-    edge = 'vps-edge-runtime-1'
+    native = detect_runtime()
+    edge = 'vps-mosetta-rt-1' if native else 'vps-edge-runtime-1'
     pid = inspect(edge, '{{.State.Pid}}')
     revision = inspect(edge, '{{index .Config.Labels "org.opencontainers.image.revision"}}')
-    address = inspect(edge, '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
+    if native and revision in ('', '<no value>'):
+        # Local RT images can lack an OCI revision. Pin the immutable image ID.
+        revision = inspect(edge, '{{.Image}}')
+    if not native:
+        address = inspect(edge, '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
+        caddy = inspect('vps-caddy-1', '{{.State.Pid}}')
     group = Path('/sys/fs/cgroup' + Path('/proc/' + pid + '/cgroup').read_text().strip().split('::')[1])
-    caddy = inspect('vps-caddy-1', '{{.State.Pid}}')
     health()
     if sys.argv[1:] == ['check']:
-        emit(version=revision)
+        emit(version=revision, runtime='mosetta-rt' if native else 'edge-runtime')
     else:
         hold_lease(sys.argv[1:])

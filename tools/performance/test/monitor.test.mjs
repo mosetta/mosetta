@@ -102,3 +102,75 @@ test('remote validation independently rejects malformed stage targets', () => {
     assert.deepEqual(simulate(invalid), { rejected: true });
   }
 });
+
+test('Rust primary uses a read-only lease, rejects peers and reports RT metrics without Caddy', () => {
+  const monitor = fileURLToPath(new URL('../runner/monitor.py', import.meta.url));
+  execFileSync('python3', ['-IB', '-c', `
+import importlib.util, json, sys, tempfile, io
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location('monitor', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+hosts = json.load(sys.stdin)
+def reject(fn, error=RuntimeError):
+    try:
+        fn()
+    except error:
+        return
+    raise AssertionError('Expected rejection')
+
+with patch.object(m.subprocess, 'check_output') as docker:
+    docker.return_value = 'vps-mosetta-rt-1'
+    assert m.detect_runtime()
+    docker.return_value += '\\nvps-caddy-1'
+    reject(m.detect_runtime)
+    docker.return_value = 'vps-edge-runtime-1\\nvps-caddy-1'
+    assert not m.detect_runtime()
+m.native = True
+m.pid, m.edge = '123', 'vps-mosetta-rt-1'
+m.revision = 'sha256:' + 'a' * 64
+m.inspect = lambda name, field: '123'
+m.ticks_per_second = 100
+health = dict(ok=True, runtime='mosetta-rt', nodeId='vps10gb-primary', role='primary',
+    embeddedSql=dict(role='primary', local=True, primary=True), cluster=dict(directConnected=True),
+    engine=dict(engine_name='v8', total_invocations=14, total_errors=1, cached_contexts=8,
+                context_cache_hits=6, context_cache_misses=8),
+    sql=dict(open_dbs=4, total_reads=42, total_writes=5), edge_cache=dict(hits=2, misses=3))
+def read_health(url, timeout):
+    assert url == 'http://127.0.0.1:9001/__mosetta_vps_health__'
+    return io.StringIO(json.dumps(health))
+m.urlopen = read_health
+with patch.object(m.os, 'listdir', return_value=['0','1','2']):
+    metrics = m.health()
+    assert metrics['v8Invocations'] == 14 and metrics['openFds'] == 3 and metrics['openDbs'] == 4
+    health['balancer'] = ['remote']
+    reject(m.health)
+    health['balancer'] = None
+    health['nodeId'] = 'vps4gb'
+    reject(m.health)
+    health['nodeId'] = 'vps10gb-primary'
+    m.pid = '456'
+    reject(m.health)
+    m.pid = '123'
+assert m.thread_kind('mosetta-v8-wd-0') is None
+keys = [(i, m.thread_kind(name)) for i, name in enumerate(('mosetta-rt', 'mosetta-v8-1', 'mosetta-v8-2', 'sql-w-app'))]
+cpu = m.breakdown(dict.fromkeys(keys, 0), dict(zip(keys, (10, 60, 80, 35))), 1)
+assert (cpu['mainCpu'], cpu['workerCpu'], cpu['hottestWorker'], cpu['sqlCpu']) == (10, 140, 80, 35)
+events = []
+m.emit = lambda **event: events.append(event)
+m.admin = lambda *args: sys.exit('Unexpected Caddy call')
+m.health = lambda: metrics
+def interrupted(route, timeout):
+    assert route is None and timeout == 1200
+    reject(lambda: m.hold_lease(hosts), BlockingIOError)
+    raise TimeoutError('interrupted')
+
+with tempfile.TemporaryDirectory() as d:
+    m.group = d
+    m.serve = interrupted
+    reject(lambda: m.hold_lease(['other.example']), ValueError)
+    for _ in range(2):
+        reject(lambda: m.hold_lease(hosts), TimeoutError)
+assert events == [dict(restored=True), dict(restored=True)]
+`, monitor], { input: JSON.stringify(hostsFor(origins.slice(0, 2))) });
+});

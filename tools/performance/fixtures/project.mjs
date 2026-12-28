@@ -49,7 +49,7 @@ async function editorRelease(client) {
     if (response.status !== 200) continue;
     const version = JSON.parse(response.text).palettes?.['@mosetta/editor']?.latest;
     if (typeof version === 'string' && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version)) {
-      return version;
+      return { editorVersion: version, catalogUrl: code + catalogPath };
     }
   }
   if (lastStatus !== 200) throw new Error('Platform index unavailable (HTTP ' + lastStatus + ')');
@@ -146,7 +146,7 @@ export async function createProject({ secret, marker, cleanup }) {
   const client = new StageClient({ targetConfig: stage, e2eSecret: secret, fetchImpl: transport(origin) });
   client.secretsToRedact.push(lease);
   const { sessionExpiresAt, owner } = await signIn(client, lease);
-  const editorVersion = await editorRelease(client);
+  const { editorVersion, catalogUrl } = await editorRelease(client);
   let site;
   cleanup.register('retire-' + subdomain, () => retire(client, subdomain, site, lease, owner));
   site = await client.createSite(subdomain);
@@ -157,5 +157,5 @@ export async function createProject({ secret, marker, cleanup }) {
   const label = 'perf-' + subdomain;
   const token = await client.mintProgramToken({ subdomain, label });
   cleanup.register('revoke-' + marker, () => revoke(client, label, token));
-  return { client, site, token, origin, editorVersion, sessionExpiresAt, ...operations(client, origin, editorVersion) };
+  return { client, site, token, origin, editorVersion, catalogUrl, sessionExpiresAt, ...operations(client, origin, editorVersion) };
 }

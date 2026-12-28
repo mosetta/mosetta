@@ -102,3 +102,39 @@ test('a separate Cloudflare canary cannot overlap a VPS run unless the VPS steps
     assert.equal(testJob(jobs), false);
   }
 });
+
+test('Rust controls validate public ingress and the deployed editor catalog, independently of Caddy', async () => {
+  const { selectedRows } = await import('../runner/matrix.mjs');
+  const cases = matrixCases(await discover(), 'mosetta-rt');
+  const native = selectedRows(undefined, 'mosetta-rt').map(([id]) => id);
+  assert.deepEqual(native, ['rt.static', 'rt.perimeter', ...rows.slice(2).map(([id]) => id)]);
+  assert.throws(() => selectedRows('caddy.static', 'mosetta-rt'));
+  assert.throws(() => selectedRows('rt.static', 'edge-runtime'));
+  assert.equal(cases.has('node.empty'), false);
+  const catalogUrl = 'https://code.mosetta.link/projects/editor/index.json';
+  const origin = 'https://example.test';
+  let reply;
+  let target;
+  const p = { editorVersion: '0.0.64', catalogUrl, origin, client: { request(url, init) {
+    assert.equal(init.useJar, false);
+    assert.equal(init.redirect, 'error');
+    assert.equal(url, target);
+    return reply;
+  } } };
+  target = catalogUrl;
+  const catalog = cases.get('rt.static');
+  reply = { status: 200, text: JSON.stringify({ palettes: { '@mosetta/editor': { latest: '0.0.64' } } }) };
+  assert.equal((await catalog.execute(p)).ok, true);
+  p.editorVersion = '0.0.65';
+  assert.equal((await catalog.execute(p)).ok, false);
+  reply = { status: 429, text: 'Too Many Requests' };
+  assert.equal((await catalog.execute(p)).ok, false);
+  target = origin + '/__mosetta_vps_cap__';
+  const perimeter = cases.get('rt.perimeter');
+  reply = { status: 403, text: 'Forbidden' };
+  assert.equal((await perimeter.execute(p)).ok, true);
+  for (reply of [{ status: 200, text: 'Forbidden' }, { status: 403, text: 'Oops' },
+    { status: 403, text: 'Forbidden', serverTiming: 'render;dur=1' }]) {
+    assert.equal((await perimeter.execute(p)).ok, false);
+  }
+});

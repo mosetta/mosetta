@@ -17,7 +17,8 @@ export async function inPairs(values, callback) {
 }
 
 export async function matrixSession({ cases, out, checkWindow, selection }) {
-  selectedRows(selection);
+  const primary = preflight();
+  selectedRows(selection, primary.runtime);
   const directory = resolve(out ?? 'reports/matrix-' + Date.now());
   const secret = loadE2eSecret({});
   const markers = [...'ABCDEFGHIJ'];
@@ -29,7 +30,7 @@ export async function matrixSession({ cases, out, checkWindow, selection }) {
   process.on('SIGTERM', cancel);
   let sequence = 0;
   let phase = 'project and palette preparation';
-  const report = { startedAt: new Date().toISOString(), version: preflight(), cells: [], cleanup: false };
+  const report = { startedAt: new Date().toISOString(), ...primary, cells: [], cleanup: false };
   const save = () => writeMatrix(directory, report);
   const projects = [];
   try {
@@ -49,7 +50,7 @@ export async function matrixSession({ cases, out, checkWindow, selection }) {
     phase = 'primary route';
     await checkWindow();
     const watch = await monitor(projects.map(p => p.origin), routing);
-    if (watch.version !== report.version) throw new Error('Stage revision changed');
+    if (watch.runtime !== report.runtime || watch.version !== report.version) throw new Error('Stage revision changed');
     phase = 'measurements';
     report.startedAt = new Date().toISOString();
     const options = { projects, cases, selection, signal: controller.signal, watch, report, save, nextId: () => ++sequence,
@@ -72,7 +73,8 @@ export async function matrixSession({ cases, out, checkWindow, selection }) {
     report.cleanup = checks.every(check => check.ok);
     save();
     console.log('Cleanup', checks.length, report.cleanup);
-    if (!report.cleanup || preflight() !== report.version) process.exitCode = 1;
+    const after = preflight();
+    if (!report.cleanup || after.version !== report.version || after.runtime !== report.runtime) process.exitCode = 1;
     process.off('SIGINT', cancel);
     process.off('SIGTERM', cancel);
   }

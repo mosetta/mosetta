@@ -17,7 +17,9 @@ export function hostsFor(origins) {
 }
 
 export function preflight() {
-  return JSON.parse(execFileSync('ssh', [...ssh, 'check'], { timeout: 20_000, encoding: 'utf8' })).version;
+  const { version, runtime } = JSON.parse(execFileSync('ssh', [...ssh, 'check'], { timeout: 20_000, encoding: 'utf8' }));
+  if (!['edge-runtime', 'mosetta-rt'].includes(runtime) || !version) throw new Error('Unexpected stage runtime');
+  return { version, runtime };
 }
 
 export async function monitor(origins, cleanup) {
@@ -42,7 +44,7 @@ export async function monitor(origins, cleanup) {
         return;
       }
       state.last = Date.now();
-      if (row.ready) resolve(Object.assign(state, { version: row.ready }));
+      if (row.ready) resolve(Object.assign(state, { version: row.ready, runtime: row.runtime }));
       else if (row.restored) restored = true;
       else {
         state.samples.push(row);

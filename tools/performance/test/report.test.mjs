@@ -136,3 +136,18 @@ test('means split verified HTTP calls from operation time and omit partial order
   assert.equal(partial.mean, 101);
   assert.equal(summarize([]).mean, null);
 });
+
+test('native host summaries add per-interval deltas and keep gauge peaks', (t) => {
+  const dir = directory(t);
+  const host = [
+    { v8Invocations: 9, v8Errors: 1, contextHits: 6, openFds: 71, cachedContexts: 7, openDbs: 3, sqlReads: 23 },
+    { v8Invocations: 7, v8Errors: 0, contextHits: 7, openFds: 66, cachedContexts: 5, openDbs: 4, sqlReads: 11 },
+  ];
+  writeReport(dir, { ...report, runtime: 'mosetta-rt', stages: [{ ...stage, host }] });
+  const data = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
+  assert.equal(data.runtime, 'mosetta-rt');
+  assert.match(readFileSync(join(dir, 'report.html'), 'utf8'), /Rust runtime samples/);
+  const h = data.stages[0].host;
+  assert.deepEqual([h.v8Invocations, h.v8Errors, h.contextHits, h.sqlReads], [16, 1, 13, 34]);
+  assert.deepEqual([h.peakOpenFds, h.peakOpenDbs, h.peakCachedContexts], [71, 4, 7]);
+});

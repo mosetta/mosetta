@@ -71,6 +71,11 @@ function hostSummary(host = []) {
   };
   const mean = (...xs) => xs.reduce((sum, n) => sum + n, 0) / xs.length;
   return {
+    ...(host.some(item => valid(item.v8Invocations)) ? {
+      ...Object.fromEntries(['v8Invocations', 'v8Errors', 'contextHits', 'contextMisses', 'sqlWrites', 'sqlReads',
+        'htmlHits', 'htmlMisses'].map(key => [key, aggregate(key, (...xs) => xs.reduce((a, b) => a + b, 0))])),
+      peakOpenFds: aggregate('openFds'), peakOpenDbs: aggregate('openDbs'), peakCachedContexts: aggregate('cachedContexts'),
+    } : {}),
     ...(host.some(item => valid(item.steal)) ? {
       avgSteal: aggregate('steal', mean), avgIoWait: aggregate('ioWait', mean),
       avgTokio: aggregate('tokioCpu', mean), avgUv: aggregate('uvCpu', mean), avgSql: aggregate('sqlCpu', mean),
@@ -145,9 +150,16 @@ function tables(stages) {
       ['Stage', 'Project', 'Case', 'Started', 'OK', 'Errors', 'Invalid 2xx', 'Worker busy', 'HTTP calls', 'Mean operation', 'Timed HTTP', 'Mean HTTP', 'HTTP p95', 'p50', 'p95', 'p99', 'Max', 'DB p95', 'Host queue p95', 'Gate p95', 'Admission p95', 'Render p95', 'Status', 'Node'],
       stages.flatMap(rowsForStage)],
     ['CPU by thread group (100% per core)',
-      ['Stage', 'Mean Node main', 'Peak Node main', 'Mean workerd', 'Peak workerd thread', 'Mean Tokio + libuv', 'Peak Tokio + libuv', 'Mean Tokio', 'Mean libuv', 'Mean SQL thread'],
+      ['Stage', 'Mean main thread', 'Peak main thread', 'Mean workers', 'Peak worker thread', 'Mean native threads', 'Peak native threads', 'Mean Tokio', 'Mean libuv', 'Mean SQL thread'],
       stages.map(({ name, host: h }) => [name, ...[h.avgMain, h.peakMain, h.avgWorker, h.peakWorkerThread,
         h.avgNative, h.peakNative, h.avgTokio, h.avgUv, h.avgSql].map(fmt)])],
+    ...(stages.some(({ host }) => valid(host.v8Invocations)) ? [[
+      'Rust runtime samples',
+      ['Stage', 'V8 calls', 'V8 errors', 'Context hits', 'Context misses', 'Peak contexts', 'HTML hits', 'HTML misses',
+        'SQL reads', 'SQL writes', 'Peak open DBs', 'Peak open FDs'],
+      stages.map(({ name, host: h }) => [name, ...[h.v8Invocations, h.v8Errors, h.contextHits, h.contextMisses,
+        h.peakCachedContexts, h.htmlHits, h.htmlMisses, h.sqlReads, h.sqlWrites, h.peakOpenDbs, h.peakOpenFds].map(fmt)]),
+    ]] : []),
     ['Host resources',
       ['Stage', 'Samples', 'Avg CPU %', 'Peak CPU %', 'Mean steal %', 'Mean I/O wait %', 'Avg edge CPU %', 'Peak edge CPU %', 'Min available MiB', 'Peak edge anon MiB', 'Peak edge read MiB/s', 'Peak edge write MiB/s'],
       stages.map(({ name, host: h }) => [name, h.count, ...[h.avgCpu, h.peakCpu, h.avgSteal, h.avgIoWait, h.avgEdgeCpu, h.peakEdgeCpu,
@@ -203,7 +215,7 @@ export function writeReport(directory, report) {
   const stages = report.stages.map(stageSummary);
   const data = {
     startedAt: label(report.startedAt), profile: label(report.profile), version: label(report.version),
-    topology: label(report.topology), fixture: label(report.fixture), stages,
+    runtime: label(report.runtime), topology: label(report.topology), fixture: label(report.fixture), stages,
     stopReason: report.stopReason ? label(report.stopReason) : null, cleanup: report.cleanup === true,
   };
   if (minuteProfiles.has(data.profile)) {
@@ -212,7 +224,7 @@ export function writeReport(directory, report) {
   }
   const title = `Performance · ${data.profile}`;
   const intro = [
-    `${data.startedAt} · ${data.topology} · ${data.version} · ${data.fixture}`,
+    `${data.startedAt} · ${data.topology} · ${data.runtime} · ${data.version} · ${data.fixture}`,
     `Stop reason · ${data.stopReason ?? 'None'} · Cleanup ${data.cleanup ? 'confirmed' : 'unconfirmed'}`,
     ...(data.confirmed100 === undefined ? [] : [`100 verified HTTP/s for 60 s · ${data.confirmed100 ? 'confirmed' : 'unconfirmed'}`]),
     'Verified HTTP/s includes all requests of fully validated operations, including drain time. The window column counts only operations completed within the load window.',

@@ -22,7 +22,7 @@ function summary(s) {
     db: fields(s?.db, 'count p50 p95 p99 max'),
     phaseP95: fields(s?.phaseP95, 'gate admission render'),
     byStatus: map(s?.byStatus, /^(0|[1-5]\d\d)$/, count),
-    nodes: map(s?.nodes, /^(vps10gb|vps4gb|unknown)$/, count),
+    nodes: map(s?.nodes, /^(vps10gb|vps4gb|vps10gb-primary|vps4gb-worker|unknown)$/, count),
   };
 }
 
@@ -32,7 +32,9 @@ function step(s) {
     ...fields(s, 'target seconds scheduled dropped peakActive elapsed startedPerSecond goodput requestsPerSecond limited'),
     summary: summary(s.summary),
     host: fields(s.host, 'count avgCpu peakCpu avgEdgeCpu peakEdgeCpu avgMain peakMain avgWorker peakWorkerThread'
-      + ' avgNative peakNative minFreeMb peakRssMb peakReadMb peakWriteMb'),
+      + ' avgNative peakNative minFreeMb peakRssMb peakReadMb peakWriteMb avgTokio avgSql avgSteal avgIoWait'
+      + ' v8Invocations v8Errors contextHits contextMisses sqlWrites sqlReads htmlHits htmlMisses'
+      + ' peakOpenFds peakOpenDbs peakCachedContexts'),
     generator: fields(s.generator, 'cpu lagP95 lagMax rssMb concurrencyLimit completedInWindow windowSeconds windowGoodput'),
     byCase: map(s.byCase, caseId, summary),
     byProject: map(s.byProject, projectId, summary),
@@ -76,7 +78,7 @@ function sanitize(report) {
     };
   });
   const recovery = (report.recovery ?? []).filter(r => sizes.includes(r.n)).map(({ n, ok }) => ({ n, ok: ok === true }));
-  return { version: label(report.version), startedAt: label(report.startedAt), editor: label(report.editor),
+  return { runtime: label(report.runtime), version: label(report.version), startedAt: label(report.startedAt), editor: label(report.editor),
     finishedAt: report.finishedAt ? label(report.finishedAt) : null, recovery, cleanup: report.cleanup === true, cells };
 }
 
@@ -119,7 +121,14 @@ function tables(group) {
     ['Load steps', ['Projects', 'Step', 'Target/s', 'Outcome', 'Load s', 'Total s', 'OK ops/s', 'HTTP/s', 'p95 ms', 'OK', 'Errors', 'Quota', 'Missed', 'Peak active'], steps],
     ['Operations', ['Projects', 'Step', 'Target/s', 'Operation', 'Starts', 'HTTP calls', 'p50 ms', 'p95 ms', 'p99 ms', 'DB p95 ms', 'Errors',
       'Invalid 2xx', 'Busy 503', 'Status × count'], breakdown],
-    ['Resources', ['Projects', 'Step', 'Target/s', 'Host %', 'Peak host %', 'Edge %', 'Node main %', 'workerd %', 'Native %',
+    ...(group.some(c => c.steps.some(s => s.host.v8Invocations !== null)) ? [[
+      'Rust runtime samples',
+      ['Projects', 'Step', 'Target/s', 'V8 calls', 'V8 errors', 'Context hits', 'Context misses', 'Peak contexts',
+        'HTML hits', 'HTML misses', 'SQL reads', 'SQL writes', 'Peak open DBs', 'Peak open FDs'],
+      rows(({ host: h }) => [h.v8Invocations, h.v8Errors, h.contextHits, h.contextMisses, h.peakCachedContexts,
+        h.htmlHits, h.htmlMisses, h.sqlReads, h.sqlWrites, h.peakOpenDbs, h.peakOpenFds].map(fmt)),
+    ]] : []),
+    ['Resources', ['Projects', 'Step', 'Target/s', 'Host %', 'Peak host %', 'Edge %', 'Main thread %', 'Workers %', 'Native %',
       'Free MiB', 'Generator %', 'Lag p95 ms', 'Window OK/s'], resources],
   ];
 }
@@ -163,7 +172,7 @@ export function writeMatrix(directory, report) {
   const data = sanitize(report);
   const title = 'VPS capacity by project count';
   const intro = [
-    data.startedAt + ' → ' + (data.finishedAt ?? 'unfinished') + ' · vps10gb · ' + data.version + ' · Editor ' + data.editor,
+    data.startedAt + ' → ' + (data.finishedAt ?? 'unfinished') + ' · vps10gb · ' + data.runtime + ' · ' + data.version + ' · Editor ' + data.editor,
     'Cleanup ' + (data.cleanup ? 'confirmed' : 'unconfirmed') + ' · Recovery checks · '
       + (data.recovery.map(r => r.n + (r.n === 1 ? ' project ' : ' projects ') + (r.ok ? 'passed' : 'failed')).join(' / ') || dash),
     'Each cell shows the highest measured rate across all projects combined. Only full steps with zero errors and zero missed starts qualify.',
@@ -173,7 +182,7 @@ export function writeMatrix(directory, report) {
   const notes = [
     'OK ops/s and HTTP/s include the time to finish outstanding requests. A verified order takes two HTTP calls. Mixed traffic combines operations with different call counts.',
     'Latency percentiles cover successful operations only. Status counts use one outcome per operation. Window OK/s counts completions during the load window.',
-    'Host CPU includes I/O wait. Edge, Node main, workerd, native threads and generator CPU use 100% per core. Free MiB is the minimum available host memory.',
+    'Host CPU includes I/O wait. Edge, main thread, workers, native threads and generator CPU use 100% per core. Free MiB is the minimum available host memory.',
   ];
   const groups = new Map(Object.entries(Object.groupBy(data.cells, c => c.id)));
   const html = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',

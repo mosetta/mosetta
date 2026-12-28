@@ -77,7 +77,7 @@ async function live() {
   const out = resolve(values.out ?? 'reports/performance-' + Date.now());
   const report = {
     startedAt: new Date().toISOString(), profile: values.profile + '.' + (selection || (values.profile === 'capacity-v1' ? 'mix-v1' : 'mix-v2')),
-    version: preflight(), topology: 'vps10gb', fixture: 'catalog-v1', stages: [], stopReason: 'setup', cleanup: false,
+    ...preflight(), topology: 'vps10gb', fixture: 'catalog-v1', stages: [], stopReason: 'setup', cleanup: false,
   };
   console.log('Primary', report.version, 'report', out);
   const projects = [];
@@ -96,7 +96,7 @@ async function live() {
     controller.signal.throwIfAborted();
     await checkWindow();
     const watch = await monitor(projects.map(p => p.origin), cleanup);
-    if (watch.version !== report.version || projects[0].editorVersion !== projects[1].editorVersion) {
+    if (watch.runtime !== report.runtime || watch.version !== report.version || projects[0].editorVersion !== projects[1].editorVersion) {
       throw new Error('Stage revision changed');
     }
     report.fixture += ' editor-' + projects[0].editorVersion;
@@ -120,7 +120,8 @@ async function live() {
     report.cleanup = results.every(task => task.ok);
     if (!report.cleanup) process.exitCode = 1;
     try {
-      report.revisionVerified = preflight() === report.version;
+      const after = preflight();
+      report.revisionVerified = after.version === report.version && after.runtime === report.runtime;
     } finally {
       writeReport(out, report);
     }

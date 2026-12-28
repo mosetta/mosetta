@@ -35,7 +35,7 @@ class NoOp extends ServerAction<IInput, IInput> {
   }
 }
 
-@DiServerAction(point, { readOnly: true })
+@DiServerAction(point, { readOnly: true, capabilities: ['database.read'] })
 class Point extends ServerAction<IInput, IPointResult> {
   constructor(@DiInject(DATABASE_TOKEN) private readonly db: IDatabase) {
     super();

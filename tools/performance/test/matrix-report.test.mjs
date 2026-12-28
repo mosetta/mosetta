@@ -127,3 +127,17 @@ test('keeps the original order of steps, flags unstable repeats, quota stops and
     assert.doesNotMatch(body, /PRIVATE/);
   }
 });
+
+test('Rust matrix includes runtime counters and excludes unrecognized host attributes', t => {
+  const action = step(5, 10);
+  Object.assign(action.host, { peakOpenFds: 1250, v8Invocations: 17, v8Errors: 1, raw: 'PRIVATE' });
+  const { data, html, md } = run(t, [cell(1, [action])], { runtime: 'mosetta-rt' });
+  assert.equal(data.runtime, 'mosetta-rt');
+  assert.equal(data.cells[0].steps[0].host.peakOpenFds, 1250);
+  assert.equal(data.cells[0].steps[0].host.v8Invocations, 17);
+  for (const text of [html, md, JSON.stringify(data)]) {
+    assert.match(text, /mosetta-rt/);
+    assert.doesNotMatch(text, /PRIVATE/);
+  }
+  assert.match(md, /Rust runtime samples/);
+});
