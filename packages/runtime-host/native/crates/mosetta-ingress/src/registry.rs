@@ -6,11 +6,14 @@ use mosetta_sql::{PreparedSql, QueryPriority, SqlEngine, SqlError, SqlValue};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Hard cap on cached positive host-to-project lookups.
-const DEFAULT_MAX_POSITIVE_CACHE_ENTRIES: usize = 4_096;
+// Keep the 10k-site working set resident with room for uneven hash distribution.
+// The limits apply to the whole cache. Shards allocate only on demand.
+const CACHE_SHARDS: usize = 16;
+const DEFAULT_MAX_POSITIVE_CACHE_ENTRIES: usize = 16_384;
 /// Hard cap on cached negative (unknown host) lookups, isolated from positive entries so
 /// arbitrary-Host floods cannot evict valid project routes.
 const DEFAULT_MAX_NEGATIVE_CACHE_ENTRIES: usize = 1_024;
@@ -160,22 +163,40 @@ struct HostLookupCacheInner {
 /// Separate hard-capped positive/negative TTL caches with invalidation-epoch protection against
 /// late SQL responses overwriting post-invalidation state. Lock is never held across `.await`.
 struct HostLookupCache {
-    inner: Mutex<HostLookupCacheInner>,
+    shards: Vec<Mutex<HostLookupCacheInner>>,
+    hash: RandomState,
 }
 
 impl HostLookupCache {
     fn new(max_positive: usize, max_negative: usize) -> Self {
+        // Avoid zero-capacity shards when a nonzero limit is smaller than the shard count.
+        let count = if max_positive.min(max_negative) >= CACHE_SHARDS {
+            CACHE_SHARDS
+        } else {
+            1
+        };
+        let shards = (0..count)
+            .map(|i| {
+                let part = |limit: usize| limit / count + usize::from(i < limit % count);
+                Mutex::new(HostLookupCacheInner {
+                    positive: BoundedTtlLru::new(part(max_positive)),
+                    negative: BoundedTtlLru::new(part(max_negative)),
+                    invalidation_epoch: 0,
+                })
+            })
+            .collect();
         Self {
-            inner: Mutex::new(HostLookupCacheInner {
-                positive: BoundedTtlLru::new(max_positive),
-                negative: BoundedTtlLru::new(max_negative),
-                invalidation_epoch: 0,
-            }),
+            shards,
+            hash: RandomState::new(),
         }
     }
 
+    fn shard(&self, host: &str) -> &Mutex<HostLookupCacheInner> {
+        &self.shards[self.hash.hash_one(host) as usize % self.shards.len()]
+    }
+
     fn lookup(&self, host: &str, now: Instant) -> CacheLookup {
-        let mut inner = self.inner.lock();
+        let mut inner = self.shard(host).lock();
         if let Some(proj) = inner.positive.get(host, now) {
             return CacheLookup::Hit(Some(proj));
         }
@@ -197,7 +218,7 @@ impl HostLookupCache {
         now: Instant,
         expected_epoch: u64,
     ) -> bool {
-        let mut inner = self.inner.lock();
+        let mut inner = self.shard(host).lock();
         if inner.invalidation_epoch != expected_epoch || expires_at <= now {
             return false;
         }
@@ -216,48 +237,53 @@ impl HostLookupCache {
     }
 
     fn invalidate_all(&self) {
-        let mut inner = self.inner.lock();
-        inner.positive.clear();
-        inner.negative.clear();
-        inner.invalidation_epoch = inner.invalidation_epoch.wrapping_add(1);
+        for shard in &self.shards {
+            let mut inner = shard.lock();
+            inner.positive.clear();
+            inner.negative.clear();
+            inner.invalidation_epoch = inner.invalidation_epoch.wrapping_add(1);
+        }
     }
 
     fn invalidate_host(&self, host: &str) {
-        let mut inner = self.inner.lock();
+        let mut inner = self.shard(host).lock();
         inner.positive.remove(host);
         inner.negative.remove(host);
         inner.invalidation_epoch = inner.invalidation_epoch.wrapping_add(1);
     }
 
     fn invalidate_project(&self, project_id: &str) {
-        let mut inner = self.inner.lock();
-        inner.positive.retain_values(|proj| proj.id != project_id);
-        inner.invalidation_epoch = inner.invalidation_epoch.wrapping_add(1);
+        for shard in &self.shards {
+            let mut inner = shard.lock();
+            inner.positive.retain_values(|proj| proj.id != project_id);
+            inner.invalidation_epoch = inner.invalidation_epoch.wrapping_add(1);
+        }
     }
 
     #[cfg(test)]
     fn positive_len(&self) -> usize {
-        self.inner.lock().positive.len()
+        self.shards.iter().map(|s| s.lock().positive.len()).sum()
     }
 
     #[cfg(test)]
     fn negative_len(&self) -> usize {
-        self.inner.lock().negative.len()
+        self.shards.iter().map(|s| s.lock().negative.len()).sum()
     }
 
     #[cfg(test)]
     fn contains_positive(&self, host: &str) -> bool {
-        self.inner.lock().positive.contains_key(host)
+        self.shard(host).lock().positive.contains_key(host)
     }
 
     #[cfg(test)]
     fn contains_negative(&self, host: &str) -> bool {
-        self.inner.lock().negative.contains_key(host)
+        self.shard(host).lock().negative.contains_key(host)
     }
 
     #[cfg(test)]
     fn invalidation_epoch(&self) -> u64 {
-        self.inner.lock().invalidation_epoch
+        assert_eq!(self.shards.len(), 1);
+        self.shards[0].lock().invalidation_epoch
     }
 }
 

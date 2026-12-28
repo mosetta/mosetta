@@ -466,3 +466,33 @@ async fn host_registry_bounds_cache_without_touching_dynamic_routes_and_blocks_s
     ));
     assert_eq!(registry.list_routes().len(), 10);
 }
+
+#[test]
+fn many_sites_survive_negative_churn_and_invalidation_reaches_all_shards() {
+    let cache = HostLookupCache::new(
+        DEFAULT_MAX_POSITIVE_CACHE_ENTRIES,
+        DEFAULT_MAX_NEGATIVE_CACHE_ENTRIES,
+    );
+    let now = Instant::now();
+    let expiry = now + Duration::from_secs(5);
+    let hosts: Vec<_> = (0..10_000)
+        .map(|i| format!("p{i}.sites.mosetta.local"))
+        .collect();
+    for name in &hosts {
+        let project = sample_project("shared", name);
+        assert!(cache.store_if_epoch(name, Some(project), expiry, now, 0));
+        assert!(cache.store_if_epoch(&format!("missing-{name}"), None, expiry, now, 0));
+    }
+    assert_eq!(cache.positive_len(), hosts.len());
+    assert!(cache.negative_len() <= DEFAULT_MAX_NEGATIVE_CACHE_ENTRIES);
+    for name in &hosts {
+        assert!(matches!(cache.lookup(name, now), CacheLookup::Hit(Some(_))));
+    }
+    cache.invalidate_project("shared");
+    assert_eq!(cache.positive_len(), 0);
+    for name in &hosts {
+        assert!(!cache.store_if_epoch(name, None, expiry, now, 0));
+    }
+    cache.invalidate_all();
+    assert_eq!(cache.negative_len(), 0);
+}
