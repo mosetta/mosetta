@@ -168,7 +168,7 @@ async fn calibrate_iters(engine: &V8Engine, module: &Arc<ModuleGraph>, target_us
     let scaled = (total_iters * u128::from(target_us)) / u128::from(measured_total_us);
     u64::try_from(scaled)
         .unwrap_or(u64::MAX)
-        .clamp(5_000, 50_000_000)
+        .clamp(5_000, 200_000_000)
 }
 
 #[tokio::test]
@@ -536,14 +536,18 @@ async fn io_wait_is_not_billed_as_cpu_and_continuations_complete() {
 
     let io_mod = esm("prj:io:main", IO_THEN_CPU_JS);
     let cpu_mod = esm("prj:cpu:main", CPU_SPIN_JS);
-    let small_iters = calibrate_iters(&engine, &cpu_mod, 2_000).await;
+    // Calibrate the CPU control well above Windows GetThreadTimes (~15.6 ms) tick
+    // granularity so `cpu_stats.cpu_time_us` cannot quantize to 0, while keeping
+    // the I/O continuation tiny (~2 ms) from the same calibration base.
+    let cpu_iters = calibrate_iters(&engine, &cpu_mod, 50_000).await;
+    let io_iters = (cpu_iters / 25).max(5_000);
 
     // Warm up io_mod once so compile time is excluded.
     let fast_host: Arc<dyn HostOps> = Arc::new(DelayedSecretHost(Duration::from_millis(5)));
     invoke_ok(
         &engine,
         &io_mod,
-        &format!("https://io.invalid/?iters={small_iters}"),
+        &format!("https://io.invalid/?iters={io_iters}"),
         project_grant("io-proj"),
         Priority::Normal,
         fast_host,
@@ -551,10 +555,12 @@ async fn io_wait_is_not_billed_as_cpu_and_continuations_complete() {
     .await
     .unwrap();
 
-    // Run 50ms I/O-bound calls alongside CPU-bound neighbor.
-    let slow_host: Arc<dyn HostOps> = Arc::new(DelayedSecretHost(Duration::from_millis(50)));
-    let io_url = format!("https://io.invalid/?iters={small_iters}");
-    let cpu_url = format!("https://cpu.invalid/?iters={}", small_iters * 2);
+    // Run 120ms I/O-bound call alongside calibrated CPU-bound neighbor: even if both
+    // short I/O turns each land on a ~15.6ms Windows CPU clock tick (~31.25ms),
+    // billed CPU remains well below `wall_time_us / 2` (>=60ms).
+    let slow_host: Arc<dyn HostOps> = Arc::new(DelayedSecretHost(Duration::from_millis(120)));
+    let io_url = format!("https://io.invalid/?iters={io_iters}");
+    let cpu_url = format!("https://cpu.invalid/?iters={cpu_iters}");
     let (io_res, cpu_res) = tokio::join!(
         invoke_ok(
             &engine,
@@ -577,17 +583,24 @@ async fn io_wait_is_not_billed_as_cpu_and_continuations_complete() {
     let (_, io_stats) = io_res.unwrap();
     let (_, cpu_stats) = cpu_res.unwrap();
     assert!(
-        io_stats.wall_time_us >= 40_000,
-        "expected >=40ms wall wait, got {}us",
+        io_stats.wall_time_us >= 100_000,
+        "expected >=100ms wall wait, got {}us",
         io_stats.wall_time_us
     );
     assert!(
         io_stats.cpu_time_us < io_stats.wall_time_us / 2,
-        "I/O waiting must not be billed as CPU: cpu={}us wall={}us",
+        "I/O waiting must not be billed as CPU: cpu={}us wall={}us io_iters={}",
         io_stats.cpu_time_us,
-        io_stats.wall_time_us
+        io_stats.wall_time_us,
+        io_iters
     );
-    assert!(cpu_stats.cpu_time_us > 0);
+    assert!(
+        cpu_stats.cpu_time_us > 0,
+        "CPU control must bill >0us: cpu={}us wall={}us cpu_iters={}",
+        cpu_stats.cpu_time_us,
+        cpu_stats.wall_time_us,
+        cpu_iters
+    );
 
     engine.shutdown().await;
 }
