@@ -1419,6 +1419,7 @@ dependencies = [
  "dashmap",
  "flate2",
  "futures",
+ "hashlink",
  "hmac",
  "http",
  "http-body",

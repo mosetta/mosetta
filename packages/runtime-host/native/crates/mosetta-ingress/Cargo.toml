@@ -20,6 +20,7 @@ bytes = { workspace = true }
 dashmap = { workspace = true }
 flate2 = { workspace = true }
 futures = { workspace = true }
+hashlink = { workspace = true }
 hmac = { workspace = true }
 http = { workspace = true }
 http-body = { workspace = true }

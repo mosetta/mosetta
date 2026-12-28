@@ -1,11 +1,19 @@
 use crate::config::{IngressConfig, normalize_host};
 use dashmap::DashMap;
+use hashlink::LinkedHashMap;
+use hashlink::linked_hash_map::RawEntryMut;
 use mosetta_sql::{PreparedSql, QueryPriority, SqlEngine, SqlError, SqlValue};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
+
+/// Hard cap on cached positive host-to-project lookups.
+const DEFAULT_MAX_POSITIVE_CACHE_ENTRIES: usize = 4_096;
+/// Hard cap on cached negative (unknown host) lookups, isolated from positive entries so
+/// arbitrary-Host floods cannot evict valid project routes.
+const DEFAULT_MAX_NEGATIVE_CACHE_ENTRIES: usize = 1_024;
 
 /// System host role served by trusted `PoolClass::System` bundles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -56,10 +64,201 @@ pub enum HostRoute {
     Unknown,
 }
 
-#[derive(Debug, Clone)]
-struct CachedLookup {
-    project: Option<ProjectRecord>,
+struct CachedValue<V> {
+    value: V,
     expires_at: Instant,
+}
+
+/// Capacity-limited TTL + LRU table backed by `hashlink::LinkedHashMap`.
+struct BoundedTtlLru<V> {
+    max_entries: usize,
+    entries: LinkedHashMap<String, CachedValue<V>>,
+}
+
+impl<V> BoundedTtlLru<V> {
+    fn new(max_entries: usize) -> Self {
+        Self {
+            max_entries,
+            entries: LinkedHashMap::new(),
+        }
+    }
+
+    fn get(&mut self, key: &str, now: Instant) -> Option<V>
+    where
+        V: Clone,
+    {
+        match self.entries.raw_entry_mut().from_key(key) {
+            RawEntryMut::Occupied(mut occupied) => {
+                if occupied.get().expires_at <= now {
+                    occupied.remove();
+                    return None;
+                }
+                occupied.to_back();
+                Some(occupied.get().value.clone())
+            }
+            RawEntryMut::Vacant(_) => None,
+        }
+    }
+
+    fn insert(&mut self, key: String, value: V, expires_at: Instant, now: Instant) -> bool {
+        if self.max_entries == 0 || expires_at <= now {
+            self.entries.remove(&key);
+            return false;
+        }
+        if !self.entries.contains_key(&key) {
+            // Opportunistically reclaim a single expired LRU head in O(1) before checking capacity.
+            if self
+                .entries
+                .front()
+                .is_some_and(|(_, v)| v.expires_at <= now)
+            {
+                self.entries.pop_front();
+            }
+            if self.entries.len() >= self.max_entries {
+                self.entries.pop_front();
+            }
+        }
+        self.entries.insert(key, CachedValue { value, expires_at });
+        true
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.entries.remove(key);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn retain_values(&mut self, mut keep: impl FnMut(&V) -> bool) {
+        self.entries.retain(|_, entry| keep(&entry.value));
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CacheLookup {
+    Hit(Option<ProjectRecord>),
+    Miss { epoch: u64 },
+}
+
+struct HostLookupCacheInner {
+    positive: BoundedTtlLru<ProjectRecord>,
+    negative: BoundedTtlLru<()>,
+    invalidation_epoch: u64,
+}
+
+/// Separate hard-capped positive/negative TTL caches with invalidation-epoch protection against
+/// late SQL responses overwriting post-invalidation state. Lock is never held across `.await`.
+struct HostLookupCache {
+    inner: Mutex<HostLookupCacheInner>,
+}
+
+impl HostLookupCache {
+    fn new(max_positive: usize, max_negative: usize) -> Self {
+        Self {
+            inner: Mutex::new(HostLookupCacheInner {
+                positive: BoundedTtlLru::new(max_positive),
+                negative: BoundedTtlLru::new(max_negative),
+                invalidation_epoch: 0,
+            }),
+        }
+    }
+
+    fn lookup(&self, host: &str, now: Instant) -> CacheLookup {
+        let mut inner = self.inner.lock();
+        if let Some(proj) = inner.positive.get(host, now) {
+            return CacheLookup::Hit(Some(proj));
+        }
+        if inner.negative.get(host, now).is_some() {
+            return CacheLookup::Hit(None);
+        }
+        CacheLookup::Miss {
+            epoch: inner.invalidation_epoch,
+        }
+    }
+
+    /// Store a lookup result only if no invalidation occurred since `expected_epoch` was sampled
+    /// before the SQL query and the entry has not already expired.
+    fn store_if_epoch(
+        &self,
+        host: &str,
+        project: Option<ProjectRecord>,
+        expires_at: Instant,
+        now: Instant,
+        expected_epoch: u64,
+    ) -> bool {
+        let mut inner = self.inner.lock();
+        if inner.invalidation_epoch != expected_epoch || expires_at <= now {
+            return false;
+        }
+        match project {
+            Some(proj) => {
+                inner.negative.remove(host);
+                inner
+                    .positive
+                    .insert(host.to_string(), proj, expires_at, now)
+            }
+            None => {
+                inner.positive.remove(host);
+                inner.negative.insert(host.to_string(), (), expires_at, now)
+            }
+        }
+    }
+
+    fn invalidate_all(&self) {
+        let mut inner = self.inner.lock();
+        inner.positive.clear();
+        inner.negative.clear();
+        inner.invalidation_epoch = inner.invalidation_epoch.wrapping_add(1);
+    }
+
+    fn invalidate_host(&self, host: &str) {
+        let mut inner = self.inner.lock();
+        inner.positive.remove(host);
+        inner.negative.remove(host);
+        inner.invalidation_epoch = inner.invalidation_epoch.wrapping_add(1);
+    }
+
+    fn invalidate_project(&self, project_id: &str) {
+        let mut inner = self.inner.lock();
+        inner.positive.retain_values(|proj| proj.id != project_id);
+        inner.invalidation_epoch = inner.invalidation_epoch.wrapping_add(1);
+    }
+
+    #[cfg(test)]
+    fn positive_len(&self) -> usize {
+        self.inner.lock().positive.len()
+    }
+
+    #[cfg(test)]
+    fn negative_len(&self) -> usize {
+        self.inner.lock().negative.len()
+    }
+
+    #[cfg(test)]
+    fn contains_positive(&self, host: &str) -> bool {
+        self.inner.lock().positive.contains_key(host)
+    }
+
+    #[cfg(test)]
+    fn contains_negative(&self, host: &str) -> bool {
+        self.inner.lock().negative.contains_key(host)
+    }
+
+    #[cfg(test)]
+    fn invalidation_epoch(&self) -> u64 {
+        self.inner.lock().invalidation_epoch
+    }
 }
 
 /// Summary of a dynamically registered host route in [`HostRegistry`].
@@ -129,19 +328,33 @@ pub struct HostRegistry {
     sql: Arc<SqlEngine>,
     config: IngressConfig,
     system_hosts: HashSet<String>,
-    cache: DashMap<String, CachedLookup>,
+    cache: HostLookupCache,
     dynamic_routes: DashMap<String, HostRoute>,
     fallback_route: RwLock<Option<HostRoute>>,
 }
 
 impl HostRegistry {
     pub fn new(sql: Arc<SqlEngine>, config: IngressConfig) -> Self {
+        Self::with_cache_limits(
+            sql,
+            config,
+            DEFAULT_MAX_POSITIVE_CACHE_ENTRIES,
+            DEFAULT_MAX_NEGATIVE_CACHE_ENTRIES,
+        )
+    }
+
+    fn with_cache_limits(
+        sql: Arc<SqlEngine>,
+        config: IngressConfig,
+        max_positive_entries: usize,
+        max_negative_entries: usize,
+    ) -> Self {
         let system_hosts: HashSet<String> = config.system_hosts().into_iter().collect();
         Self {
             sql,
             config,
             system_hosts,
-            cache: DashMap::new(),
+            cache: HostLookupCache::new(max_positive_entries, max_negative_entries),
             dynamic_routes: DashMap::new(),
             fallback_route: RwLock::new(None),
         }
@@ -157,8 +370,8 @@ impl HostRegistry {
         if host.is_empty() {
             return;
         }
-        self.cache.remove(&host);
-        self.dynamic_routes.insert(host, route);
+        self.dynamic_routes.insert(host.clone(), route);
+        self.cache.invalidate_host(&host);
     }
 
     pub fn unregister_route(&self, raw_host: &str) -> bool {
@@ -167,8 +380,12 @@ impl HostRegistry {
             return self.fallback_route.write().take().is_some();
         }
         let host = normalize_host(trimmed);
-        self.cache.remove(&host);
-        self.dynamic_routes.remove(&host).is_some()
+        if host.is_empty() {
+            return false;
+        }
+        let removed = self.dynamic_routes.remove(&host).is_some();
+        self.cache.invalidate_host(&host);
+        removed
     }
 
     pub fn list_routes(&self) -> Vec<RegisteredRouteInfo> {
@@ -189,16 +406,19 @@ impl HostRegistry {
     }
 
     pub fn invalidate_all(&self) {
-        self.cache.clear();
+        self.cache.invalidate_all();
     }
 
     pub fn invalidate_host(&self, host: &str) {
-        self.cache.remove(&normalize_host(host));
+        let normalized = normalize_host(host);
+        if normalized.is_empty() {
+            return;
+        }
+        self.cache.invalidate_host(&normalized);
     }
 
     pub fn invalidate_project(&self, project_id: &str) {
-        self.cache
-            .retain(|_, v| v.project.as_ref().map(|p| p.id.as_str()) != Some(project_id));
+        self.cache.invalidate_project(project_id);
     }
 
     /// Resolve an incoming `Host` header into a static/S3/system/project route.
@@ -273,12 +493,16 @@ impl HostRegistry {
     }
 
     async fn lookup_project_for_host(&self, host: &str) -> Result<Option<ProjectRecord>, SqlError> {
-        let now = Instant::now();
-        if let Some(entry) = self.cache.get(host)
-            && entry.expires_at > now
-        {
-            return Ok(entry.project.clone());
+        // A normalized DNS name has at most 253 bytes. Bound the key size as well as
+        // the entry count, even for direct Host headers that bypass a proxy.
+        if host.len() > 253 {
+            return Ok(None);
         }
+        let started_at = Instant::now();
+        let start_epoch = match self.cache.lookup(host, started_at) {
+            CacheLookup::Hit(project) => return Ok(project),
+            CacheLookup::Miss { epoch } => epoch,
+        };
 
         let project = if let Some(sub) = self.extract_project_subdomain(host) {
             self.query_project_by_subdomain(&sub).await?
@@ -291,14 +515,12 @@ impl HostRegistry {
         } else {
             self.config.registry_negative_ttl
         };
-        if !ttl.is_zero() {
-            self.cache.insert(
-                host.to_string(),
-                CachedLookup {
-                    project: project.clone(),
-                    expires_at: now + ttl,
-                },
-            );
+        if !ttl.is_zero()
+            && let Some(expires_at) = started_at.checked_add(ttl)
+        {
+            let now = Instant::now();
+            self.cache
+                .store_if_epoch(host, project.clone(), expires_at, now, start_epoch);
         }
 
         Ok(project)
@@ -436,3 +658,6 @@ fn as_text(val: Option<&SqlValue>) -> Option<String> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests;
