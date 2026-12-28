@@ -18,6 +18,7 @@ const MAX_PROD_FILE_LINES = 300;
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.wrangler', 'build', 'test', 'tests']);
 const SKIP_PACKAGES = new Set(['unit-tests', 'integration-tests']);
+const NATIVE_TARGET_DIR = 'packages/runtime-host/native/target';
 const ALLOWED_RAW_ERROR_FILES = new Set([
   'packages/core/src/errors/errors.ts',
 ]);
@@ -32,6 +33,8 @@ function walk(dir, out = [], includeMjs = false) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
+    const rel = path.relative(root, full).split(path.sep).join('/');
+    if (rel === NATIVE_TARGET_DIR || rel.startsWith(`${NATIVE_TARGET_DIR}/`)) continue;
     if (entry.isDirectory()) {
       walk(full, out, includeMjs);
     } else if (extRe.test(entry.name) && !entry.name.endsWith('.d.ts') && !entry.name.endsWith('.test.ts') && !entry.name.endsWith('.test.tsx') && !entry.name.endsWith('.test.mjs')) {

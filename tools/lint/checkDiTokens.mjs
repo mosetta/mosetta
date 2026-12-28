@@ -9,6 +9,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const IGNORED_DIRS = new Set(['node_modules', 'dist', '.git', 'build', '.wrangler']);
+const NATIVE_TARGET_DIR = 'packages/runtime-host/native/target';
 const SOURCE_EXT_RE = /\.(?:ts|tsx|mts|js|mjs)$/;
 const ALLOW_RE = /mosetta-allow-di-token:\s*\S+/;
 const SCOPED_TOKEN_RE = /^(@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*)\/([a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*)$/;
@@ -124,6 +125,7 @@ function walkSourceFiles(dir, baseDir, out = []) {
     const full = path.join(dir, entry.name);
     const rel = path.relative(baseDir, full).split(path.sep).join('/');
     if (rel.startsWith('packages/integration-tests/test/fixtures')) continue;
+    if (rel === NATIVE_TARGET_DIR || rel.startsWith(`${NATIVE_TARGET_DIR}/`)) continue;
     if (entry.isDirectory()) {
       walkSourceFiles(full, baseDir, out);
     } else if (entry.isFile() && SOURCE_EXT_RE.test(entry.name) && !entry.name.endsWith('.d.ts')) {

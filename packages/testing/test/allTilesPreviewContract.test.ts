@@ -8,6 +8,7 @@ import { renderTile } from '../src/testing';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
 const IGNORED_DIRS = new Set(['node_modules', 'dist', '.git', '.mosetta', 'build', 'coverage', 'fixtures', 'test', 'tests']);
+const NATIVE_TARGET_DIR = 'packages/runtime-host/native/target';
 
 // Headless utility tiles that intentionally render no DOM in full-app preview (they act on the
 // host/document or wrap children) while still rendering a descriptive specimen card in palette mode.
@@ -26,6 +27,8 @@ function walkTileComponents(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (IGNORED_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
+    const rel = path.relative(REPO_ROOT, full).split(path.sep).join('/');
+    if (rel === NATIVE_TARGET_DIR || rel.startsWith(`${NATIVE_TARGET_DIR}/`)) continue;
     if (entry.isDirectory()) walkTileComponents(full, out);
     else if (entry.isFile() && entry.name.endsWith('.component.tsx')) out.push(full);
   }

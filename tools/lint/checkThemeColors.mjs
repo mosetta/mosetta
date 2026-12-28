@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 const IGNORED_DIRS = new Set([
   'node_modules', 'dist', '.git', '.mosetta', '.claude', 'build', 'coverage', 'test', 'tests', 'fixtures',
 ]);
+const NATIVE_TARGET_DIR = 'packages/runtime-host/native/target';
 
 const DEFAULT_MOSETTA_DIRS = ['packages', 'apps'];
 
@@ -54,13 +55,15 @@ const HEX_RE = /#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-fA-F
 const COLOR_FN_RE = /\b(?:rgba?|hsla?|hwb|oklab|oklch|lab|lch|color)\s*\(/gi;
 const IDENT_RE = /(?<![-\w])([a-zA-Z]+)(?![-\w])/g;
 
-function walkCss(dir, out = []) {
+function walkCss(dir, baseDir, out = []) {
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (IGNORED_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
+    const rel = path.relative(baseDir, full).split(path.sep).join('/');
+    if (rel === NATIVE_TARGET_DIR || rel.startsWith(`${NATIVE_TARGET_DIR}/`)) continue;
     if (entry.isDirectory()) {
-      walkCss(full, out);
+      walkCss(full, baseDir, out);
     } else if (entry.isFile() && entry.name.endsWith('.css')) {
       out.push(full);
     }
@@ -218,7 +221,7 @@ export function checkThemeColorDirs(dirs, baseDir = process.cwd(), tokenFiles = 
   const violations = [];
   for (const dir of dirs) {
     const absDir = path.resolve(baseDir, dir);
-    for (const file of walkCss(absDir).sort()) {
+    for (const file of walkCss(absDir, baseDir).sort()) {
       const rel = path.relative(baseDir, file).split(path.sep).join('/');
       const source = fs.readFileSync(file, 'utf8');
       violations.push(...findRawColorViolations(source, rel, { isTokenFile: tokenFiles.has(rel) }));

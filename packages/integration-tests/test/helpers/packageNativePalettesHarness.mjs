@@ -45,6 +45,10 @@ export const DEFAULT_EXCLUDED_DIRS = new Set([
   'playwright-report',
 ]);
 
+export const DEFAULT_EXCLUDED_PATH_PREFIXES = [
+  'packages/runtime-host/native/target',
+];
+
 export function createTempTracker() {
   const dirs = [];
   return {
@@ -504,7 +508,7 @@ export function readPrivateModulesManifest(outDir) {
 export function walkRepoFiles(rootDir, {
   excludeDirs = DEFAULT_EXCLUDED_DIRS,
   excludeFileNames = new Set(),
-  excludePathPrefixes = [],
+  excludePathPrefixes = DEFAULT_EXCLUDED_PATH_PREFIXES,
   extensions = null,
 } = {}) {
   const out = [];
