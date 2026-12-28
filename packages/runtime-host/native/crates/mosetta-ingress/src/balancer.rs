@@ -1267,6 +1267,7 @@ fn build_proxy_request(
                 || name.as_str().eq_ignore_ascii_case(HEADER_ROUTE_DECLINED)
                 || name.as_str().eq_ignore_ascii_case(HEADER_ROUTE_REVISION)
                 || name.as_str().eq_ignore_ascii_case(HEADER_NODE_STATE)
+                || name.as_str().eq_ignore_ascii_case("x-mosetta-priority")
             {
                 continue;
             }

@@ -1953,23 +1953,13 @@ async fn handle_dynamic_host(
     //    `PoolClass::System` slots needed by nested `INVOKE(sys:auth)` calls!
     let local_req_guard = state.local_node.begin_request();
     let guest_via_system = project_id.is_some() && resolved.tenant.pool == PoolClass::System;
-    let priority = match req_headers_map
-        .get("x-mosetta-priority")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim().to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("critical") | Some("p0") => Priority::Critical,
-        Some("background") | Some("p2") => Priority::Background,
-        _ => {
-            if guest_via_system {
-                Priority::Normal
-            } else {
-                match resolved.tenant.pool {
-                    PoolClass::System => Priority::Critical,
-                    PoolClass::Project => Priority::Normal,
-                }
-            }
+    // Priority is assigned strictly by trusted host routing, never from client HTTP headers.
+    let priority = if guest_via_system {
+        Priority::Normal
+    } else {
+        match resolved.tenant.pool {
+            PoolClass::System => Priority::Critical,
+            PoolClass::Project => Priority::Normal,
         }
     };
 
