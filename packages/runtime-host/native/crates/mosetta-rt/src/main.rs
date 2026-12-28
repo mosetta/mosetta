@@ -1,4 +1,5 @@
 mod bundles;
+mod fd_budget;
 mod memory_pressure;
 mod policy;
 
@@ -516,9 +517,26 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     std::fs::create_dir_all(&opts.sql_dir)?;
     std::fs::create_dir_all(&opts.storage_dir)?;
     let enable_wal_capture = opts.is_primary && env_nonempty("MOSETTA_SQL_REPL_LISTEN").is_some();
+    let repl_tls_enabled = if opts.is_primary {
+        enable_wal_capture
+    } else {
+        env_nonempty("MOSETTA_SQL_REPL_PRIMARY").is_some()
+    };
     let mut sql_cfg = SqlEngineConfig::new(&opts.sql_dir)
         .with_sync_mode(opts.sync_mode)
         .with_wal_capture(enable_wal_capture);
+    let fd_budget = fd_budget::FdBudget::resolve(fd_budget::FdBudgetInput {
+        soft_nofile: fd_budget::current_soft_nofile(),
+        is_primary: opts.is_primary,
+        https_tls_enabled: opts.https_bind.is_some(),
+        repl_tls_enabled,
+        requested_max_open_dbs: sql_cfg.max_open_dbs,
+        readers_per_db: sql_cfg.readers_per_db,
+        high_priority_readers_per_db: sql_cfg.high_priority_readers_per_db,
+        requested_max_connections: IngressConfig::default().slow_client.max_connections,
+    });
+    fd_budget.log_if_clamped();
+    sql_cfg = sql_cfg.with_max_open_dbs(fd_budget.max_open_dbs);
     if let Some(mb) =
         env_nonempty("MOSETTA_SQL_WAL_CHECKPOINT_MB").and_then(|v| v.parse::<u64>().ok())
     {
@@ -841,6 +859,10 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         upstream_routes: opts.upstream_routes,
         ..IngressConfig::default()
     };
+    cfg.slow_client.max_connections = cfg
+        .slow_client
+        .max_connections
+        .min(fd_budget.max_connections);
     if opts.disable_rate_limit {
         cfg.rate_limit.enabled = false;
     }
@@ -953,6 +975,7 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
             "workers": opts.workers,
             "isPrimary": opts.is_primary,
             "backupSchedulerEnabled": backup_scheduler.is_some(),
+            "fdBudget": fd_budget.to_diagnostic_json(),
         }),
     );
 
