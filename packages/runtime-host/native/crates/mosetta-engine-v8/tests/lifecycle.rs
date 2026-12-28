@@ -1344,31 +1344,319 @@ async fn owner_scoped_eviction_on_shared_graph_isolates_neighbors_preserves_auth
     assert_eq!(warm_b, "2:7");
     assert!(warm_b_stats.context_cache_hit);
 
-    let spin = esm(
-        "spin-overflow",
-        "export default { fetch() { const end = Date.now() + 80; while (Date.now() < end) {} return new Response('spun'); } };",
-    );
-    let spin_engine = engine.clone();
-    let spin_req = request(&spin, "").with_grant(scope("spin", false, 0));
-    let spin_job = tokio::spawn(async move { run(&spin_engine, spin_req).await });
-    timeout(Duration::from_secs(1), async {
-        while engine.stats().idle_lanes > 0 {
-            tokio::task::yield_now().await;
+    struct LaneBarrierHost {
+        entered: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        release: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        released_ok: std::sync::atomic::AtomicBool,
+    }
+    struct SyncBarrierFuture<'a>(&'a LaneBarrierHost);
+    impl std::future::Future for SyncBarrierFuture<'_> {
+        type Output = Result<HostOpResponse, EngineError>;
+        fn poll(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Self::Output> {
+            // Runs inside the lane's current-thread LocalSet: confirm the worker OS thread
+            // is parked here, then block synchronously (bounded) so `rx` cannot drain until
+            // the 600 evictions have saturated the 512-slot channel.
+            if let Some(tx) = self.0.entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.0.release.lock().unwrap().take() {
+                let ok = rx.recv_timeout(Duration::from_secs(5)).is_ok();
+                self.0
+                    .released_ok
+                    .store(ok, std::sync::atomic::Ordering::Release);
+            }
+            std::task::Poll::Ready(Ok(HostOpResponse::Json(serde_json::json!("ok"))))
         }
-    })
-    .await
-    .unwrap();
+    }
+    impl HostOps for LaneBarrierHost {
+        fn invoke<'a>(
+            &'a self,
+            _grant: &'a InvocationGrant,
+            _op: HostOpRequest,
+        ) -> BoxFuture<'a, Result<HostOpResponse, EngineError>> {
+            Box::pin(SyncBarrierFuture(self))
+        }
+    }
+
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let barrier_host = Arc::new(LaneBarrierHost {
+        entered: std::sync::Mutex::new(Some(entered_tx)),
+        release: std::sync::Mutex::new(Some(release_rx)),
+        released_ok: std::sync::atomic::AtomicBool::new(false),
+    });
+    let barrier_mod = esm(
+        "barrier-overflow",
+        "export default { async fetch(_req, env) { await env.SECRETS.get('BARRIER'); return new Response('unblocked'); } };",
+    );
+    let barrier_engine = engine.clone();
+    let barrier_host_bg = barrier_host.clone();
+    let barrier_req = request(&barrier_mod, "").with_grant(InvocationGrant::scoped(
+        GrantSpec {
+            project_id: "barrier".into(),
+            allowed_bindings: vec!["SECRETS".into()],
+            ..Default::default()
+        },
+        CallScope::default(),
+    ));
+    let barrier_job = tokio::spawn(async move {
+        let (head, data, _) = barrier_engine
+            .invoke(barrier_req, barrier_host_bg)
+            .await?
+            .into_buffered()
+            .await?;
+        assert_eq!(head.status, 200);
+        Ok::<String, EngineError>(String::from_utf8(data).unwrap())
+    });
+    // Wait until the real V8 worker OS thread is parked inside `SyncBarrierFuture::poll`.
+    timeout(Duration::from_secs(2), entered_rx)
+        .await
+        .expect("worker lane did not reach barrier")
+        .expect("barrier sender dropped before worker parked");
     for i in 0..600usize {
         engine.evict_module_for_owner("prj:*:main", Some(1), false, &format!("overflow-{i}"));
     }
-    assert_eq!(spin_job.await.unwrap().unwrap().0, "spun");
+    release_tx.send(()).unwrap();
+    assert_eq!(
+        timeout(Duration::from_secs(2), barrier_job)
+            .await
+            .expect("barrier invocation timed out after release")
+            .unwrap()
+            .unwrap(),
+        "unblocked"
+    );
+    assert!(
+        barrier_host
+            .released_ok
+            .load(std::sync::atomic::Ordering::Acquire),
+        "lane barrier exited via timeout instead of explicit release"
+    );
 
     // After channel overflow, coarse `eviction_epoch` reset must have cleared hot-b fail-closed.
-    let (after_ov, after_ov_stats) = invoke_as("hot-b", false, "app_hot_b", ContextPolicy::Reusable)
-        .await
-        .unwrap();
+    let (after_ov, after_ov_stats) =
+        invoke_as("hot-b", false, "app_hot_b", ContextPolicy::Reusable)
+            .await
+            .unwrap();
     assert_eq!(after_ov, "1:7");
     assert!(!after_ov_stats.context_cache_hit);
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn select_rx_reaps_stopped_active_invocation_before_realm_reuse_without_breaking_concurrent_warm_reuse()
+ {
+    const RACE_REALM_JS: &str = r#"
+    let pending;
+    export default {
+      async fetch(req, env, ctx) {
+        const p = new URL(req.url).pathname;
+        if (p === '/warm') return new Response('warm-ok');
+        if (p === '/host') {
+          pending = env.SECRETS.get('KEY');
+          await pending;
+          return new Response('host-ok');
+        }
+        if (p === '/wait-until-host') {
+          pending = env.SECRETS.get('KEY');
+          ctx.waitUntil(pending);
+          return new Response('started');
+        }
+        if (pending) await pending;
+        return new Response('ok');
+      },
+    };
+    "#;
+
+    struct ParkOnceHost {
+        entered: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        release: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        dropped: CancellationToken,
+    }
+    struct ParkPendingFuture<'a>(&'a ParkOnceHost);
+    impl Drop for ParkPendingFuture<'_> {
+        fn drop(&mut self) {
+            self.0.dropped.cancel();
+        }
+    }
+    impl std::future::Future for ParkPendingFuture<'_> {
+        type Output = Result<HostOpResponse, EngineError>;
+        fn poll(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Self::Output> {
+            if let Some(tx) = self.0.entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.0.release.lock().unwrap().take() {
+                let _ = rx.recv_timeout(Duration::from_secs(5));
+            }
+            std::task::Poll::Pending
+        }
+    }
+    impl HostOps for ParkOnceHost {
+        fn invoke<'a>(
+            &'a self,
+            _grant: &'a InvocationGrant,
+            _op: HostOpRequest,
+        ) -> BoxFuture<'a, Result<HostOpResponse, EngineError>> {
+            Box::pin(ParkPendingFuture(self))
+        }
+    }
+
+    let engine = engine(1, 8, 4, Default::default());
+    let graph = esm("pm0179-race", RACE_REALM_JS);
+    let make_grant = || {
+        InvocationGrant::scoped(
+            GrantSpec {
+                project_id: "default".into(),
+                allowed_bindings: vec!["SECRETS".into()],
+                ..Default::default()
+            },
+            CallScope::default(),
+        )
+    };
+
+    // 1. Prime cached realm, then prove LIVE concurrent invocation still gets warm cache reuse.
+    let (prime_body, prime_stats) = run(&engine, request(&graph, "warm").with_grant(make_grant()))
+        .await
+        .unwrap();
+    assert_eq!(prime_body, "warm-ok");
+    assert!(!prime_stats.context_cache_hit);
+
+    let live_grant = make_grant();
+    let (live_host, live_task) = block(&engine, &graph, live_grant.clone()).await;
+    let (conc_body, conc_stats) = timeout(
+        Duration::from_secs(1),
+        run(&engine, request(&graph, "warm").with_grant(make_grant())),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(conc_body, "warm-ok");
+    assert!(
+        conc_stats.context_cache_hit,
+        "concurrent warm reuse while an active invocation is live must be preserved"
+    );
+    live_grant.revoke("cleanup live");
+    assert_eq!(
+        timeout(Duration::from_secs(1), live_task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err(),
+        EngineError::Cancelled
+    );
+    timeout(Duration::from_secs(1), live_host.dropped.cancelled())
+        .await
+        .unwrap();
+
+    // 2. Deterministic select! rx race: `waitUntil` returns headers immediately so
+    //    `V8EngineInner::invoke` disarms its cancel guard and never wakes the local cancel
+    //    watcher (`evt_rx` stays empty). Once the worker parks in `ParkPendingFuture::poll`,
+    //    we enqueue `ok` onto `rx`, let the exact `CallScope.deadline` elapse, and release
+    //    the worker so `biased; select!` picks `rx.recv()` ahead of `sleep_until`.
+    let (b0, _) = run(&engine, request(&graph, "ok").with_grant(make_grant()))
+        .await
+        .unwrap();
+    assert_eq!(b0, "ok");
+
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let park_host = Arc::new(ParkOnceHost {
+        entered: std::sync::Mutex::new(Some(entered_tx)),
+        release: std::sync::Mutex::new(Some(release_rx)),
+        dropped: CancellationToken::new(),
+    });
+    // 250ms on an already-warmed realm leaves ample headroom to reach the barrier
+    // while keeping `stuck.wall_deadline` identical to `deadline`.
+    let deadline = Instant::now() + Duration::from_millis(250);
+    let stuck_grant = InvocationGrant::scoped(
+        GrantSpec {
+            project_id: "default".into(),
+            allowed_bindings: vec!["SECRETS".into()],
+            ..Default::default()
+        },
+        CallScope {
+            deadline: Some(deadline),
+            ..Default::default()
+        },
+    );
+    let mut stuck_req = request(&graph, "wait-until-host").with_grant(stuck_grant);
+    stuck_req.limits.wall_timeout_ms = 5_000;
+
+    let stuck_resp = timeout(
+        Duration::from_secs(2),
+        engine.invoke(stuck_req, park_host.clone()),
+    )
+    .await
+    .expect("stuck waitUntil response did not return headers")
+    .unwrap();
+    assert_eq!(stuck_resp.head.status, 200);
+
+    timeout(Duration::from_secs(2), entered_rx)
+        .await
+        .expect("worker did not park inside ParkPendingFuture::poll")
+        .unwrap();
+
+    // Deterministically drive the follow-up `ok` future through its first poll so
+    // `lane.tx.reserve()` + `permit.send(Invoke)` have already placed `ok` on `rx`
+    // and `ok_fut` is parked on `reply_rx` BEFORE `deadline` elapses and barrier release.
+    let ok_fut = run(&engine, request(&graph, "ok").with_grant(make_grant()));
+    tokio::pin!(ok_fut);
+    let mut ok_early = None;
+    std::future::poll_fn(|cx| {
+        if let std::task::Poll::Ready(res) = std::future::Future::poll(ok_fut.as_mut(), cx) {
+            ok_early = Some(res);
+        }
+        std::task::Poll::Ready(())
+    })
+    .await;
+    assert!(
+        ok_early.is_none(),
+        "follow-up ok completed while worker was still parked at barrier"
+    );
+
+    // Wait for the exact wall deadline on the monotonic clock without revoking `stuck_grant`,
+    // so `evt_rx` stays empty when `LocalSet::tick()` finishes and `select!` polls `rx.recv()`.
+    assert!(
+        tokio::time::timeout_at(
+            tokio::time::Instant::from_std(deadline),
+            std::future::pending::<()>(),
+        )
+        .await
+        .is_err()
+    );
+    while Instant::now() < deadline {
+        tokio::task::yield_now().await;
+    }
+
+    release_tx.send(()).unwrap();
+
+    let (ok_body, ok_stats) = timeout(Duration::from_secs(1), ok_fut)
+        .await
+        .expect("follow-up ok hung on stale realm after waitUntil wall deadline")
+        .unwrap();
+    assert_eq!(ok_body, "ok");
+    assert!(
+        !ok_stats.context_cache_hit,
+        "follow-up must not reuse stale realm after waitUntil wall deadline"
+    );
+    let stuck_err = timeout(Duration::from_secs(1), stuck_resp.completion)
+        .await
+        .expect("stuck waitUntil completion did not finish")
+        .expect("stuck completion sender dropped")
+        .unwrap_err();
+    assert!(
+        matches!(stuck_err, EngineError::WallTimeoutExceeded { .. }),
+        "expected WallTimeoutExceeded for stuck waitUntil, got {stuck_err:?}"
+    );
+    timeout(Duration::from_secs(1), park_host.dropped.cancelled())
+        .await
+        .unwrap();
 
     engine.shutdown().await;
 }

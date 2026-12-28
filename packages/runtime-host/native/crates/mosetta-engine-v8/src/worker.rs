@@ -971,6 +971,10 @@ fn worker_thread_main(
         let mut last_service_at = Instant::now();
 
         loop {
+            // Reap expired/revoked invocations and prune invalidated realms before
+            // servicing control messages or admitting any new JS turn.
+            w.reap_stopped();
+
             // Bounded control-plane service on fair lanes: never let an always-ready
             // FairPool starve Evict / Sample / Shutdown arriving on `rx`.
             if w.fair_pool.is_some() {
@@ -996,36 +1000,6 @@ fn worker_thread_main(
                 }
             }
 
-            // Do not let an always-ready event queue starve the deadline or admit another
-            // caller into a stale realm before processing a cancellation.
-            if !w.active.is_empty() {
-                let now = Instant::now();
-                let expired: Vec<_> = w
-                    .active
-                    .iter()
-                    .filter_map(|(&id, inv)| inv.stop_reason(now).map(|err| (id, err)))
-                    .collect();
-                for (id, err) in expired {
-                    if let Some(inv) = w.active.remove(&id) {
-                        cancel_fair_invocation(
-                            w.fair_pool.as_deref(),
-                            w.lane_idx,
-                            &inv.grant,
-                            id,
-                            &mut w.local_continuations,
-                        );
-                        inv.finish_with_error(err);
-                        w.in_flight.fetch_sub(1, Ordering::AcqRel);
-                    }
-                }
-                if w.active.is_empty() {
-                    *w.active_project.lock() = None;
-                }
-                w.sync_fair_lane();
-            }
-            if let Some(m) = &mut w.managed {
-                m.prune_invalid(&w.metrics);
-            }
             // Drain immediately ready cancellations before admitting new JS turns.
             while let Ok(evt) = evt_rx.try_recv() {
                 w.route_event(evt);
@@ -1041,6 +1015,7 @@ fn worker_thread_main(
                     || can_accept_now(&w.managed, &w.active, w.max_concurrent, &item.req)
             }) {
                 w.start_item(queued.item, None);
+                w.reap_stopped();
             }
 
             // 1b. Experimental fair-queue dispatch for project turns (New + Pinned continuations).
@@ -1176,6 +1151,37 @@ struct WorkerLoop {
 }
 
 impl WorkerLoop {
+    fn reap_stopped(&mut self) {
+        if !self.active.is_empty() {
+            let now = Instant::now();
+            let expired: Vec<_> = self
+                .active
+                .iter()
+                .filter_map(|(&id, inv)| inv.stop_reason(now).map(|err| (id, err)))
+                .collect();
+            for (id, err) in expired {
+                if let Some(inv) = self.active.remove(&id) {
+                    cancel_fair_invocation(
+                        self.fair_pool.as_deref(),
+                        self.lane_idx,
+                        &inv.grant,
+                        id,
+                        &mut self.local_continuations,
+                    );
+                    inv.finish_with_error(err);
+                    self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
+            if self.active.is_empty() {
+                *self.active_project.lock() = None;
+            }
+            self.sync_fair_lane();
+        }
+        if let Some(m) = &mut self.managed {
+            m.prune_invalid(&self.metrics);
+        }
+    }
+
     fn sync_fair_lane(&self) {
         sync_fair_lane_state(self.fair_pool.as_deref(), self.lane_idx, &self.active);
     }
@@ -1359,6 +1365,7 @@ impl WorkerLoop {
             }
             #[cfg(feature = "heap-diagnostics")]
             WorkerMessage::Sample(reply) => {
+                self.reap_stopped();
                 let sample = if self.active.is_empty() {
                     self.managed.as_mut().map(|m| {
                         m.isolate.low_memory_notification();
@@ -1394,6 +1401,10 @@ impl WorkerLoop {
                 false
             }
             WorkerMessage::Invoke(item) => {
+                // While `select!` was blocked on `rx`, an active invocation may have
+                // expired or been revoked before its timer/watcher event ran. Reap it
+                // and prune its retired realm before deciding admission or cache reuse.
+                self.reap_stopped();
                 if !self.active.is_empty()
                     && can_accept_now(&self.managed, &self.active, self.max_concurrent, &item.req)
                     && (self.pending.is_empty()
@@ -1792,9 +1803,24 @@ fn start_invocation(
     // 1. Lookup or compile + evaluate module context under startup CPU budget
     // Isolated calls bypass both sides of the LRU. They cannot borrow or
     // displace a reusable realm, even for the same module and grant.
-    let cache_key = (m.max_cached_contexts != 0 && limits.context_policy == ContextPolicy::Reusable)
+    let cache_key = (m.max_cached_contexts != 0
+        && limits.context_policy == ContextPolicy::Reusable)
         .then(|| authority_key(&grant));
-    let cached = cache_key.and_then(|key| m.find_cached(&req, key));
+    let cached = cache_key
+        .and_then(|key| m.find_cached(&req, key))
+        .and_then(|realm| {
+            let now = Instant::now();
+            let has_stopped = active
+                .values()
+                .any(|inv| Rc::ptr_eq(&inv.realm, &realm) && inv.stop_reason(now).is_some());
+            if has_stopped {
+                realm.reusable.set(false);
+                m.prune_invalid(metrics);
+                None
+            } else {
+                Some(realm)
+            }
+        });
     let (realm, cache_hit) = if let Some(realm) = cached {
         metrics.context_cache_hits.fetch_add(1, Ordering::Relaxed);
         (realm, true)
