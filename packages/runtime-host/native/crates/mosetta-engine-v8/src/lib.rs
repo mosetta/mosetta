@@ -16,6 +16,8 @@ mod encoding;
 #[cfg(feature = "v8")]
 mod host_budget;
 #[cfg(feature = "v8")]
+mod native_resources;
+#[cfg(feature = "v8")]
 mod limits;
 #[cfg(feature = "v8")]
 mod load;
@@ -42,6 +44,10 @@ pub struct HeapSample {
     pub isolate_id: u64,
     pub native_contexts: usize,
     pub used_bytes: usize,
+    pub decoders: usize,
+    pub codecs: usize,
+    pub crypto_keys: usize,
+    pub native_handle_bytes: usize,
 }
 
 /// Configuration for [`V8Engine`].

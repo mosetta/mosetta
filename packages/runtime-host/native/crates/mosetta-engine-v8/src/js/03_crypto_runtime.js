@@ -36,22 +36,43 @@
     return typeof hash === 'string' ? hash : hash.name;
   }
 
+  const constructKey = {};
+  const serializeCrypto = JSON.stringify;
+  const parseCrypto = JSON.parse;
+  let keyHandle;
+
   function callCrypto(opObj, data1 = null, data2 = null) {
     try {
       const b1 = data1 !== null && data1 !== undefined ? toUint8View(data1) : new Uint8Array(0);
       const b2 = data2 !== null && data2 !== undefined ? toUint8View(data2) : new Uint8Array(0);
-      const [metaJson, bytes] = __nativeCrypto(JSON.stringify(opObj), b1, b2);
-      return { meta: JSON.parse(metaJson), bytes };
+      const ref = Object.hasOwn(opObj, 'key') ? keyHandle(opObj.key) : undefined;
+      if (ref) {
+        delete opObj.key;
+        opObj.keyId = ref.id;
+      }
+      // Lease tokens survive an exception halfway through JS wrapper construction
+      // only until GC. A generated pair needs independent lifetimes.
+      const first = opObj.op === 'importKey' || opObj.op === 'generateKey' ? {} : undefined;
+      const second = opObj.op === 'generateKey' ? {} : undefined;
+      const [metaJson, bytes] = __nativeCrypto(serializeCrypto(opObj), b1, b2, ref?.owner, first, second);
+      return { meta: parseCrypto(metaJson), bytes, first, second };
     } catch (e) {
       throw makeNativeError(e);
     }
   }
 
   class CryptoKey {
-    constructor(keyId, type, extractable, algorithm, usages) {
-      this._keyId = keyId;
+    #handle;
+    #extractable;
+    static {
+      keyHandle = key => key.#handle;
+    }
+    get extractable() { return this.#extractable; }
+    constructor(token, id, owner, type, extractable, algorithm, usages) {
+      if (token !== constructKey) throw new TypeError('Illegal constructor');
+      this.#extractable = Boolean(extractable);
+      this.#handle = { id, owner, extractable: this.#extractable };
       this.type = type;
-      this.extractable = Boolean(extractable);
       this.algorithm = algorithm;
       this.usages = Array.from(usages || []);
     }
@@ -74,7 +95,7 @@
       } else {
         payload = toUint8View(keyData);
       }
-      const { meta } = callCrypto(
+      const { meta, first } = callCrypto(
         {
           op: 'importKey',
           format: fmt,
@@ -90,17 +111,17 @@
       if (meta.length) keyAlg.length = meta.length;
       if (meta.modulusLength) keyAlg.modulusLength = meta.modulusLength;
       if (alg.publicExponent) keyAlg.publicExponent = new Uint8Array(alg.publicExponent);
-      return new CryptoKey(meta.keyId, meta.keyType, extractable, keyAlg, keyUsages);
+      return new CryptoKey(constructKey, meta.keyId, first, meta.keyType, extractable, keyAlg, keyUsages);
     },
 
     async exportKey(format, key) {
       if (!(key instanceof CryptoKey)) throw new TypeError('Expected CryptoKey');
-      if (!key.extractable) throw new DOMException('Key is not extractable', 'InvalidAccessError');
+      if (!keyHandle(key).extractable) throw new DOMException('Key is not extractable', 'InvalidAccessError');
       const fmt = String(format).toLowerCase();
       const { meta, bytes } = callCrypto({
         op: 'exportKey',
         format: fmt,
-        keyId: key._keyId,
+        key,
         alg: key.algorithm.name,
       });
       if (meta.kind === 'jwk') return meta.jwk;
@@ -109,7 +130,7 @@
 
     async generateKey(algorithm, extractable, keyUsages) {
       const alg = normAlg(algorithm);
-      const { meta } = callCrypto({
+      const { meta, first, second } = callCrypto({
         op: 'generateKey',
         alg: alg.name,
         length: alg.length,
@@ -128,11 +149,11 @@
         const privUsages = keyUsages.filter((u) => u === 'sign' || u === 'decrypt' || u === 'unwrapKey' || u === 'deriveKey' || u === 'deriveBits');
         const pubUsages = keyUsages.filter((u) => u === 'verify' || u === 'encrypt' || u === 'wrapKey');
         return {
-          privateKey: new CryptoKey(meta.privateKeyId, 'private', extractable, keyAlg, privUsages),
-          publicKey: new CryptoKey(meta.publicKeyId, 'public', true, keyAlg, pubUsages),
+          privateKey: new CryptoKey(constructKey, meta.privateKeyId, first, 'private', extractable, keyAlg, privUsages),
+          publicKey: new CryptoKey(constructKey, meta.publicKeyId, second, 'public', true, keyAlg, pubUsages),
         };
       }
-      return new CryptoKey(meta.keyId, 'secret', extractable, keyAlg, keyUsages);
+      return new CryptoKey(constructKey, meta.keyId, first, 'secret', extractable, keyAlg, keyUsages);
     },
 
     async sign(algorithm, key, data) {
@@ -142,7 +163,7 @@
         {
           op: 'sign',
           alg: alg.name,
-          keyId: key._keyId,
+          key,
           hash: normHashName(alg.hash) || normHashName(key.algorithm.hash),
           saltLength: alg.saltLength,
         },
@@ -158,7 +179,7 @@
         {
           op: 'verify',
           alg: alg.name,
-          keyId: key._keyId,
+          key,
           hash: normHashName(alg.hash) || normHashName(key.algorithm.hash),
           saltLength: alg.saltLength,
         },
@@ -177,7 +198,7 @@
         {
           op: 'encrypt',
           alg: alg.name,
-          keyId: key._keyId,
+          key,
           iv: b64urlEncode(ivBytes),
           length: alg.length,
         },
@@ -196,7 +217,7 @@
         {
           op: 'decrypt',
           alg: alg.name,
-          keyId: key._keyId,
+          key,
           iv: b64urlEncode(ivBytes),
           length: alg.length,
         },
@@ -215,7 +236,7 @@
         {
           op: 'deriveBits',
           alg: alg.name,
-          keyId: baseKey._keyId,
+          key: baseKey,
           hash: normHashName(alg.hash),
           iterations: alg.iterations,
           length: Number(length),

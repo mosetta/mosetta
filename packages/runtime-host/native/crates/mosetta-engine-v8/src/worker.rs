@@ -809,10 +809,15 @@ fn worker_thread_main(
                         let _ = reply.send(managed.as_mut().map(|m| {
                             m.isolate.low_memory_notification();
                             let stats = m.isolate.get_heap_statistics();
+                            let live = crate::native_resources::LaneBudget::read(&m.isolate);
                             crate::HeapSample {
                                 isolate_id: m.isolate_id,
                                 native_contexts: stats.number_of_native_contexts(),
                                 used_bytes: stats.used_heap_size(),
+                                decoders: live.decoders,
+                                codecs: live.codecs,
+                                crypto_keys: live.keys,
+                                native_handle_bytes: live.bytes,
                             }
                         }));
                     }

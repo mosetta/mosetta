@@ -702,12 +702,13 @@
   }
 
   class TextDecoder {
+    #id;
     constructor(label = 'utf-8', options = {}) {
       const fatal = Boolean(options?.fatal);
       const ignoreBOM = Boolean(options?.ignoreBOM);
       try {
-        const res = JSON.parse(__nativeDecoderCreate(String(label), fatal, ignoreBOM));
-        this._id = res.id;
+        const res = JSON.parse(__nativeDecoderCreate(String(label), fatal, ignoreBOM, this));
+        this.#id = res.id;
         this.encoding = res.encoding;
         this.fatal = fatal;
         this.ignoreBOM = ignoreBOM;
@@ -719,7 +720,7 @@
       const view = toUint8View(input);
       const stream = Boolean(options?.stream);
       try {
-        return __nativeDecoderDecode(this._id, view, stream);
+        return __nativeDecoderDecode(this.#id, view, stream, this);
       } catch (e) {
         throw makeNativeError(e);
       }

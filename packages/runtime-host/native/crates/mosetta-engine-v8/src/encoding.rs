@@ -40,6 +40,23 @@ enum StreamCodec {
 }
 
 impl NativeHandleRegistry {
+    pub fn release_decoder(&self, id: u64) {
+        self.decoders.lock().remove(&id);
+    }
+
+    pub fn release_codec(&self, id: u64) {
+        self.compressors.lock().remove(&id);
+    }
+
+    pub const fn decoder_bytes() -> usize {
+        std::mem::size_of::<(u64, DecoderEntry)>()
+    }
+
+    // Budget the compressor state and deflate window in addition to the inline codec.
+    pub const fn codec_bytes() -> usize {
+        std::mem::size_of::<(u64, StreamCodec)>() + (384 << 10)
+    }
+
     pub fn create_decoder(&self, label: &str, fatal: bool, ignore_bom: bool) -> Result<(u64, String), String> {
         let trimmed = label.trim();
         let encoding = Encoding::for_label(trimmed.as_bytes())

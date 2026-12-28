@@ -62,6 +62,22 @@ pub struct CryptoKeyStore {
 }
 
 impl CryptoKeyStore {
+    pub fn release(&self, id: u64) {
+        self.keys.lock().remove(&id);
+    }
+
+    pub fn retained_bytes(&self, id: u64) -> Option<usize> {
+        let keys = self.keys.lock();
+        let external = match keys.get(&id)? {
+            StoredKeyMaterial::Raw(data) | StoredKeyMaterial::Ed25519Private(data)
+                | StoredKeyMaterial::Ed25519Public(data) => data.capacity(),
+            StoredKeyMaterial::RsaPrivate(k) => k.size().saturating_mul(16),
+            StoredKeyMaterial::RsaPublic(k) => k.size().saturating_mul(2),
+            _ => 0,
+        };
+        Some(std::mem::size_of::<(u64, StoredKeyMaterial)>().saturating_add(external))
+    }
+
     fn insert(&self, material: StoredKeyMaterial) -> u64 {
         let id = alloc_key_id();
         self.keys.lock().insert(id, material);
@@ -84,6 +100,7 @@ pub fn handle_crypto_op(
     op_json: &str,
     data1: &[u8],
     data2: &[u8],
+    owns: impl FnOnce(u64) -> bool,
 ) -> Result<(JsonValue, Vec<u8>), String> {
     let req: JsonValue =
         serde_json::from_str(op_json).map_err(|e| format!("TypeError:invalid crypto op: {e}"))?;
@@ -92,6 +109,14 @@ pub fn handle_crypto_op(
         .and_then(|v| v.as_str())
         .ok_or_else(|| "TypeError:missing crypto op".to_string())?;
 
+    if let Some(id) = req.get("keyId").and_then(JsonValue::as_u64)
+        && !owns(id)
+    {
+        return Err("InvalidAccessError:Unknown CryptoKey handle".to_owned());
+    }
+    if op == "importKey" && data1.len() > crate::native_resources::CONTEXT_BYTES {
+        return Err(crate::native_resources::QUOTA.to_owned());
+    }
     match op {
         "randomBytes" => {
             let len = req.get("len").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -680,6 +705,9 @@ fn handle_generate_key(
                 _ => 1024,
             };
             let bits = req.get("length").and_then(|v| v.as_u64()).unwrap_or(default_bits) as usize;
+            if bits.div_ceil(8) > crate::native_resources::CONTEXT_BYTES {
+                return Err(crate::native_resources::QUOTA.to_owned());
+            }
             let mut key = vec![0u8; bits.div_ceil(8)];
             rng.fill(&mut key)
                 .map_err(|_| "OperationError:CSPRNG failed".to_string())?;

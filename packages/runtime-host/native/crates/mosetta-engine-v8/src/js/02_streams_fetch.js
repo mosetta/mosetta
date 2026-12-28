@@ -5,7 +5,7 @@
 (function (globalThis) {
   'use strict';
 
-  const { __nativeCompressCreate, __nativeCompressWrite, __nativeCompressFinish } = globalThis;
+  const { __nativeCompressCreate, __nativeCompressWrite, __nativeCompressFinish, __nativeCompressDrop } = globalThis;
   const makeNativeError = globalThis.__mosettaMakeError;
   const toUint8View = globalThis.__mosettaToUint8View;
 
@@ -841,6 +841,9 @@
           start(c) {
             readableCtrl = c;
           },
+          cancel(reason) {
+            return transformer?.cancel?.(reason);
+          },
         },
         readableStrategy,
       );
@@ -877,6 +880,7 @@
           },
           abort(reason) {
             readableCtrl.error(reason);
+            return transformer?.cancel?.(reason);
           },
         },
         writableStrategy,
@@ -952,63 +956,53 @@
   // ---------------------------------------------------------------------------
   // CompressionStream & DecompressionStream (backed by flate2 in Rust)
   // ---------------------------------------------------------------------------
+  // Keep the lease alive through either stream endpoint, even when the pair
+  // itself is collected. Cancellation and completion release it immediately.
+  function nativeCodec(kind, format) {
+    const owner = {};
+    let id;
+    try {
+      id = __nativeCompressCreate(kind, String(format), owner);
+    } catch (e) {
+      throw makeNativeError(e);
+    }
+    function cancel() {
+      if (id !== undefined) __nativeCompressDrop(id, owner);
+      id = undefined;
+    }
+    return {
+      cancel,
+      transform(chunk, controller) {
+        try {
+          const out = __nativeCompressWrite(id, toUint8View(chunk), owner);
+          if (out && out.byteLength > 0) controller.enqueue(out);
+        } catch (e) {
+          cancel();
+          throw makeNativeError(e);
+        }
+      },
+      flush(controller) {
+        try {
+          const out = __nativeCompressFinish(id, owner);
+          if (out && out.byteLength > 0) controller.enqueue(out);
+        } catch (e) {
+          throw makeNativeError(e);
+        } finally {
+          cancel();
+        }
+      },
+    };
+  }
+
   class CompressionStream extends TransformStream {
     constructor(format) {
-      let handleId;
-      try {
-        handleId = __nativeCompressCreate('compress', String(format));
-      } catch (e) {
-        throw makeNativeError(e);
-      }
-      super({
-        transform(chunk, controller) {
-          const bytes = toUint8View(chunk);
-          try {
-            const out = __nativeCompressWrite(handleId, bytes);
-            if (out && out.byteLength > 0) controller.enqueue(out);
-          } catch (e) {
-            throw makeNativeError(e);
-          }
-        },
-        flush(controller) {
-          try {
-            const out = __nativeCompressFinish(handleId);
-            if (out && out.byteLength > 0) controller.enqueue(out);
-          } catch (e) {
-            throw makeNativeError(e);
-          }
-        },
-      });
+      super(nativeCodec('compress', format));
     }
   }
 
   class DecompressionStream extends TransformStream {
     constructor(format) {
-      let handleId;
-      try {
-        handleId = __nativeCompressCreate('decompress', String(format));
-      } catch (e) {
-        throw makeNativeError(e);
-      }
-      super({
-        transform(chunk, controller) {
-          const bytes = toUint8View(chunk);
-          try {
-            const out = __nativeCompressWrite(handleId, bytes);
-            if (out && out.byteLength > 0) controller.enqueue(out);
-          } catch (e) {
-            throw makeNativeError(e);
-          }
-        },
-        flush(controller) {
-          try {
-            const out = __nativeCompressFinish(handleId);
-            if (out && out.byteLength > 0) controller.enqueue(out);
-          } catch (e) {
-            throw makeNativeError(e);
-          }
-        },
-      });
+      super(nativeCodec('decompress', format));
     }
   }
 

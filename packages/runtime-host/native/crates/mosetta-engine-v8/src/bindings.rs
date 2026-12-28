@@ -3,6 +3,7 @@ use crate::encoding::{
     NativeHandleRegistry, mutate_url, parse_url, url_pattern_compile, url_pattern_exec,
 };
 use crate::host_budget::{HostBudget, Reservation};
+use crate::native_resources::{Resource, Resources};
 use crate::structured_clone::native_structured_clone;
 use mosetta_host_api::{
     EngineError, HostOpRequest, HostOps, HttpResponseHead, InvocationGrant, LogLevel,
@@ -48,6 +49,7 @@ pub struct ContextState {
     pub started_at: Instant,
     pub handles: Arc<NativeHandleRegistry>,
     pub crypto: Arc<CryptoKeyStore>,
+    pub(crate) resources: Resources,
     pub active: RefCell<HashMap<u64, ActiveInvocation>>,
     pub current_inv: Cell<Option<u64>>,
 }
@@ -58,6 +60,7 @@ impl ContextState {
             started_at: Instant::now(),
             handles: Arc::new(NativeHandleRegistry::default()),
             crypto: Arc::new(CryptoKeyStore::default()),
+            resources: Resources::default(),
             active: RefCell::new(HashMap::new()),
             current_inv: Cell::new(None),
         })
@@ -102,6 +105,7 @@ pub fn install_web_api(
     register_fn(scope, global, "__nativeCompressCreate", cb_compress_create);
     register_fn(scope, global, "__nativeCompressWrite", cb_compress_write);
     register_fn(scope, global, "__nativeCompressFinish", cb_compress_finish);
+    register_fn(scope, global, "__nativeCompressDrop", cb_compress_drop);
     register_fn(scope, global, "__nativeUrlParse", cb_url_parse);
     register_fn(scope, global, "__nativeUrlMutate", cb_url_mutate);
     register_fn(scope, global, "__nativeUrlPatternCompile", cb_url_pattern_compile);
@@ -325,6 +329,10 @@ fn cb_decoder_create(
     };
     match state.handles.create_decoder(&label, fatal, ignore_bom) {
         Ok((id, encoding)) => {
+            if let Err(msg) = state.track(scope, Resource::Decoder(id), args.get(3), NativeHandleRegistry::decoder_bytes()) {
+                throw_str(scope, msg);
+                return;
+            }
             let json = serde_json::json!({ "id": id, "encoding": encoding }).to_string();
             rv.set(v8::String::new(scope, &json).unwrap().into());
         }
@@ -344,6 +352,10 @@ fn cb_decoder_decode(
         throw_str(scope, "Internal:missing context state");
         return;
     };
+    if !state.owns(scope, Resource::Decoder(id), args.get(3)) {
+        throw_str(scope, "TypeError:Invalid TextDecoder owner");
+        return;
+    }
     match state.handles.decode_chunk(id, &bytes, stream) {
         Ok(text) => rv.set(v8::String::new(scope, &text).unwrap().into()),
         Err(e) => throw_str(scope, &e),
@@ -362,7 +374,10 @@ fn cb_compress_create(
         return;
     };
     match state.handles.create_compression(&kind, &format) {
-        Ok(id) => rv.set(v8::Number::new(scope, id as f64).into()),
+        Ok(id) => match state.track(scope, Resource::Codec(id), args.get(2), NativeHandleRegistry::codec_bytes()) {
+            Ok(()) => rv.set(v8::Number::new(scope, id as f64).into()),
+            Err(msg) => throw_str(scope, msg),
+        },
         Err(e) => throw_str(scope, &e),
     }
 }
@@ -378,6 +393,10 @@ fn cb_compress_write(
         throw_str(scope, "Internal:missing context state");
         return;
     };
+    if !state.owns(scope, Resource::Codec(id), args.get(2)) {
+        throw_str(scope, "TypeError:Inactive compression stream");
+        return;
+    }
     match state.handles.compression_write(id, &bytes) {
         Ok(out) => rv.set(make_uint8_array(scope, out).into()),
         Err(e) => throw_str(scope, &e),
@@ -394,9 +413,28 @@ fn cb_compress_finish(
         throw_str(scope, "Internal:missing context state");
         return;
     };
-    match state.handles.compression_finish(id) {
+    if !state.owns(scope, Resource::Codec(id), args.get(1)) {
+        throw_str(scope, "TypeError:Inactive compression stream");
+        return;
+    }
+    let output = state.handles.compression_finish(id);
+    state.discard(Resource::Codec(id));
+    match output {
         Ok(out) => rv.set(make_uint8_array(scope, out).into()),
         Err(e) => throw_str(scope, &e),
+    }
+}
+
+fn cb_compress_drop(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _rv: v8::ReturnValue,
+) {
+    let id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
+    if let Some(state) = get_state(scope)
+        && state.owns(scope, Resource::Codec(id), args.get(1))
+    {
+        state.discard(Resource::Codec(id));
     }
 }
 
@@ -481,8 +519,26 @@ fn cb_crypto(
         throw_str(scope, "Internal:missing context state");
         return;
     };
-    match handle_crypto_op(&state.crypto, &op_json, &d1, &d2) {
+    match handle_crypto_op(&state.crypto, &op_json, &d1, &d2, |id| {
+        state.owns(scope, Resource::Key(id), args.get(3))
+    }) {
         Ok((meta, bytes)) => {
+            // Allocate both leases atomically; a rejected pair must leave neither key behind.
+            let keys = [
+                meta.get("keyId").or_else(|| meta.get("privateKeyId")).and_then(serde_json::Value::as_u64),
+                meta.get("publicKeyId").and_then(serde_json::Value::as_u64),
+            ];
+            for (index, id) in keys.into_iter().enumerate() {
+                let Some(id) = id else { continue };
+                let cost = state.crypto.retained_bytes(id).unwrap_or(usize::MAX);
+                if let Err(msg) = state.track(scope, Resource::Key(id), args.get(4 + index as i32), cost) {
+                    for key in keys.into_iter().flatten() {
+                        state.discard(Resource::Key(key));
+                    }
+                    throw_str(scope, msg);
+                    return;
+                }
+            }
             let arr = v8::Array::new(scope, 2);
             let meta_str = v8::String::new(scope, &meta.to_string()).unwrap();
             let u8a = make_uint8_array(scope, bytes);
