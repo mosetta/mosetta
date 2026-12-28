@@ -246,10 +246,13 @@ let pending;
 export default {async fetch(req,env){
     if(req.url.endsWith('/cpu')) {
         pending = new Promise(()=>{});
-        for(let n=0;n<160;n++) {
-            const until = performance.now() + 0.5;
+        // A host reply crosses a real engine turn without waiting on the OS
+        // timer tick. Sub-millisecond spins followed by setTimeout(1) can
+        // exhaust the wall budget first on a coarse Windows clock.
+        for(let n=0;n<64;n++) {
+            const until = performance.now() + 3;
             while(performance.now() < until) {}
-            await new Promise(r=>setTimeout(r,1));
+            await env.SECRETS.get('unused');
         }
     }
     if(req.url.endsWith('/wall')) pending = new Promise(()=>{});
