@@ -4,17 +4,19 @@
 //!
 //! Strictly isolated from `v8` (zero dependencies on `v8` or `libsql-server`).
 
+mod budget;
 pub mod db;
 pub mod error;
 pub mod hrana;
 pub mod manager;
 pub mod migrations;
+mod policy;
 pub mod replication;
 pub mod splitter;
 pub mod types;
 pub mod wal;
 
-pub use mosetta_host_api::{AgingConfig, Priority};
+pub use budget::{SqlCapacityLimits, SqlRequest, SqlRequestLimits};
 pub use db::{DbRole, NamespaceDb};
 pub use error::SqlError;
 pub use hrana::{
@@ -24,6 +26,7 @@ pub use hrana::{
 };
 pub use manager::SqlEngine;
 pub use migrations::{DEFAULT_MIGRATIONS_TABLE, list_applied_migrations};
+pub use mosetta_host_api::{AgingConfig, Priority};
 pub use replication::{
     MtlsPemBundle, NamespacePosition, ReconnectConfig, ReplicaFollower, ReplicaManager,
     ReplicationHealthSnapshot, ReplicationMessage, ReplicationServer, ReplicationTracker,

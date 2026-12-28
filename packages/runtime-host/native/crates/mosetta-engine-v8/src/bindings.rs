@@ -2,6 +2,7 @@ use crate::crypto::{CryptoKeyStore, handle_crypto_op};
 use crate::encoding::{
     NativeHandleRegistry, mutate_url, parse_url, url_pattern_compile, url_pattern_exec,
 };
+use crate::host_budget::{HostBudget, Reservation};
 use crate::structured_clone::native_structured_clone;
 use mosetta_host_api::{
     EngineError, HostOpRequest, HostOps, HttpResponseHead, InvocationGrant, LogLevel,
@@ -21,7 +22,12 @@ const JS_CRYPTO_RUNTIME: &str = include_str!("js/03_crypto_runtime.js");
 pub enum LoopCommand {
     ScheduleTimer { inv_id: u64, id: u64, delay_ms: u64, repeat: bool },
     CancelTimer { inv_id: u64, id: u64 },
-    StartHostOp { inv_id: u64, id: u64, op: Box<HostOpRequest> },
+    StartHostOp {
+        inv_id: u64,
+        id: u64,
+        op: Box<HostOpRequest>,
+        reservation: Reservation,
+    },
     StreamHead { inv_id: u64, head: HttpResponseHead, is_stream: bool },
     StreamChunk { inv_id: u64, write_id: u64, bytes: Vec<u8> },
     StreamEnd { inv_id: u64 },
@@ -33,6 +39,7 @@ pub enum LoopCommand {
 pub struct ActiveInvocation {
     pub cmd_tx: mpsc::UnboundedSender<LoopCommand>,
     pub grant: Arc<InvocationGrant>,
+    pub budget: Rc<HostBudget>,
     pub host_ops: Arc<dyn HostOps>,
 }
 
@@ -65,8 +72,20 @@ impl ContextState {
     }
 }
 
+/// Keep these handles with the realm lease, never in its context slot. A slot
+/// owning strong handles to its own functions would prevent collection.
+pub struct RuntimeCallbacks {
+    pub dispatch: v8::Global<v8::Function>,
+    pub cancel: v8::Global<v8::Function>,
+    pub timer: v8::Global<v8::Function>,
+    pub host_result: v8::Global<v8::Function>,
+    pub stream_result: v8::Global<v8::Function>,
+}
+
 /// Install all native Rust bindings and evaluate the 3-part Web API bootstrap into `context`.
-pub fn install_web_api(scope: &mut v8::PinScope<'_, '_>) -> Result<Rc<ContextState>, EngineError> {
+pub fn install_web_api(
+    scope: &mut v8::PinScope<'_, '_>,
+) -> Result<(Rc<ContextState>, RuntimeCallbacks), EngineError> {
     let state = ContextState::new();
     let context = scope.get_current_context();
     context.set_slot(state.clone());
@@ -104,7 +123,26 @@ pub fn install_web_api(scope: &mut v8::PinScope<'_, '_>) -> Result<Rc<ContextSta
         eval_bootstrap(scope, name, src)?;
     }
 
-    Ok(state)
+    // Take the callbacks out of the global object before loading any module.
+    let take = |name: &str| {
+        let missing = || EngineError::Internal(format!("missing V8 bootstrap callback {name}"));
+        let key = v8::String::new(scope, name).ok_or_else(missing)?;
+        let callback = global.get(scope, key.into())
+            .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok())
+            .ok_or_else(missing)?;
+        if global.delete(scope, key.into()) != Some(true) {
+            return Err(missing());
+        }
+        Ok(v8::Global::new(scope, callback))
+    };
+    let callbacks = RuntimeCallbacks {
+        dispatch: take("__mosettaDispatch")?,
+        cancel: take("__mosettaCancelActive")?,
+        timer: take("__mosettaFireTimer")?,
+        host_result: take("__mosettaResolveHostOp")?,
+        stream_result: take("__mosettaResolveStreamWrite")?,
+    };
+    Ok((state, callbacks))
 }
 
 fn eval_bootstrap(
@@ -459,17 +497,46 @@ fn cb_crypto(
 fn cb_host_op_start(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
-    _rv: v8::ReturnValue,
+    mut rv: v8::ReturnValue,
 ) {
     let explicit_inv_id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
     let id = args.get(1).number_value(scope).unwrap_or(0.0) as u64;
-    let op_json = args.get(2).to_rust_string_lossy(scope);
-    let body_bytes = extract_bytes(scope, args.get(3));
-
+    let Some(state) = get_state(scope) else {
+        throw_str(scope, "TypeError:Inactive invocation binding");
+        return;
+    };
+    let active = state.active.borrow();
+    let Some((inv_id, inv)) = state.resolve_inv_id(explicit_inv_id)
+        .and_then(|key| active.get(&key).map(|inv| (key, inv)))
+        .filter(|(_, inv)| inv.grant.is_active())
+    else {
+        throw_str(scope, "TypeError:Inactive invocation binding");
+        return;
+    };
+    let Ok(json) = v8::Local::<v8::String>::try_from(args.get(2)) else {
+        throw_str(scope, "TypeError:Invalid HostOpRequest payload");
+        return;
+    };
+    let buffer = args.get(3);
+    let len = v8::Local::<v8::ArrayBufferView>::try_from(buffer).map(|v| v.byte_length())
+        .or_else(|_| v8::Local::<v8::ArrayBuffer>::try_from(buffer).map(|b| b.byte_length()))
+        .unwrap_or(0);
+    let Some(reservation) = inv.budget.reserve(json.utf8_length(scope).saturating_add(len)) else {
+        throw_str(scope, "RangeError:HostOp queue limit exceeded");
+        return;
+    };
+    let op_json = json.to_rust_string_lossy(scope);
     let Ok(mut op) = serde_json::from_str::<HostOpRequest>(&op_json) else {
         throw_str(scope, "TypeError:Invalid HostOpRequest payload");
         return;
     };
+    // The response store cannot accept entries larger than 2 MiB even without
+    // metadata. Preserve the best-effort cache miss without copying this body.
+    if matches!(&op, HostOpRequest::Cache { response: Some(_), .. }) && len > (2 << 20) {
+        rv.set_bool(false);
+        return;
+    }
+    let body_bytes = extract_bytes(scope, buffer);
     // Attach binary payload without base64 JSON overhead
     match &mut op {
         HostOpRequest::Fetch { request, .. } => {
@@ -481,19 +548,19 @@ fn cb_host_op_start(
         HostOpRequest::EvalDynamic { request, .. } => {
             request.body = body_bytes;
         }
+        HostOpRequest::Cache { response: Some(response), .. } => {
+            response.body = body_bytes;
+        }
         HostOpRequest::StorePut { body, .. } => {
             *body = body_bytes;
         }
         _ => {}
     }
 
-    if let Some(state) = get_state(scope)
-        && let Some(inv_id) = state.resolve_inv_id(explicit_inv_id)
-        && let Some(active) = state.active.borrow().get(&inv_id)
-    {
-        let _ = active
-            .cmd_tx
-            .send(LoopCommand::StartHostOp { inv_id, id, op: Box::new(op) });
+    if inv.cmd_tx.send(LoopCommand::StartHostOp {
+        inv_id, id, op: Box::new(op), reservation,
+    }).is_err() {
+        throw_str(scope, "TypeError:Inactive invocation binding");
     }
 }
 

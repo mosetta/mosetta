@@ -169,6 +169,8 @@ pub struct SqlEngineConfig {
     pub sync_mode: SyncMode,
     /// Maximum number of concurrently open non-pinned databases before LRU eviction.
     pub max_open_dbs: usize,
+    /// Admission budget for SQL issued by external invocations.
+    pub capacity: crate::SqlCapacityLimits,
     /// Concurrent `READ_ONLY` WAL reader connections per normal namespace.
     pub readers_per_db: usize,
     /// Dedicated high-priority reader connections per namespace (reserved for priority reads).
@@ -202,6 +204,7 @@ impl SqlEngineConfig {
             data_dir: data_dir.into(),
             sync_mode: SyncMode::FullFsync,
             max_open_dbs: 256,
+            capacity: crate::SqlCapacityLimits::default(),
             readers_per_db: 4,
             high_priority_readers_per_db: 2,
             stmt_cache_capacity: 128,
@@ -393,6 +396,22 @@ pub struct SqlPhaseTimings {
 /// Cumulative observability snapshot across `SqlEngine` (safe to expose in telemetry/health).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SqlMetricsSnapshot {
+    // Host-op SQL only. Wait includes slot acquisition and dispatch to SQLite.
+    #[serde(default)]
+    pub scoped_queue_wait_us: u64,
+    #[serde(default)]
+    pub scoped_statements_us: u64,
+    #[serde(default)]
+    pub scoped_rejections: u64,
+    #[serde(default)]
+    pub scoped_cancellations: u64,
+    #[serde(default)]
+    pub scoped_requests: u64,
+    #[serde(default)]
+    pub scoped_active_requests: usize,
+    #[serde(default)]
+    pub scoped_active_bytes: usize,
+
     pub total_reads: u64,
     pub total_high_priority_reads: u64,
     pub total_writes: u64,
@@ -434,19 +453,22 @@ impl QueryResult {
     /// Convert into Mosetta's `IDatabaseQuery` JSON wire format expected by `@mosetta/server-action`.
     pub fn to_mosetta_json(&self) -> JsonValue {
         let columns: Vec<&str> = self.columns.iter().map(|c| c.name.as_str()).collect();
-        let rows: Vec<Vec<JsonValue>> = self
-            .rows
-            .iter()
-            .map(|r| r.iter().map(SqlValue::to_json).collect())
-            .collect();
-        json!({
+        let mut result = json!({
             "columns": columns,
-            "rows": rows,
             "changes": self.changes,
             "lastRowId": self.last_row_id,
             "rowsRead": self.rows_read,
             "rowsWritten": self.rows_written,
-        })
+        });
+        // Move the row array directly into the response. json! would serialize
+        // the intermediate JSON tree again, duplicating every BLOB element.
+        result["rows"] = JsonValue::Array(
+            self.rows
+                .iter()
+                .map(|row| JsonValue::Array(row.iter().map(SqlValue::to_json).collect()))
+                .collect(),
+        );
+        result
     }
 }
 

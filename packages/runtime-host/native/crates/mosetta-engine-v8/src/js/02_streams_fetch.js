@@ -5,6 +5,7 @@
 (function (globalThis) {
   'use strict';
 
+  const { __nativeCompressCreate, __nativeCompressWrite, __nativeCompressFinish } = globalThis;
   const makeNativeError = globalThis.__mosettaMakeError;
   const toUint8View = globalThis.__mosettaToUint8View;
 

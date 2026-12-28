@@ -129,11 +129,13 @@ export function portablePlatformControlAuthorityOf(options: IPortablePlatformCon
 
 /** Portable project authorization source served by platform over secret-guarded internal HTTP. */
 export function portableProjectAuthorizationSourceOf(options: {
+  readonly permissions?: typeof projectPermissions;
   /** Call-local verification only. Keep the catalogue shared with consent and mutation checks. */
   readonly indexCheck?: TPermissionIndexCheck;
   readonly database: () => ISqlDatabase | null;
   readonly platform: () => Pick<IPortablePlatformConfig, 'registry' | 'storeTemplate' | 'projectsDomain' | 'platformDomain' | 'cabinetOrigin'>;
 }): IProjectAuthorizationBinding {
+  const permissions = options.permissions ?? projectPermissions;
   const accountCreate = {
     isHuman: async (personId: string): Promise<boolean> => {
       const db = options.database();
@@ -144,7 +146,7 @@ export function portableProjectAuthorizationSourceOf(options: {
   };
   const consentOf = (): RegistryIdentityConsent => {
     const config = options.platform();
-    return new RegistryIdentityConsent(config.registry, (project) => providersFor(config.storeTemplate, project), projectPermissions, config, accountCreate);
+    return new RegistryIdentityConsent(config.registry, (project) => providersFor(config.storeTemplate, project), permissions, config, accountCreate);
   };
   return {
     async mutationSnapshot(personId, projectId) {
@@ -163,7 +165,7 @@ export function portableProjectAuthorizationSourceOf(options: {
         throw new IdentityError('IDENTITY_UNAVAILABLE');
       }
       return new MaterializedProjectAuthorization(
-        catalogues, new SqlRegistry(db), lookup.source.sourceKey, (record) => providersFor(config.storeTemplate, record), projectPermissions, Date.now, lookup.source,
+        catalogues, new SqlRegistry(db), lookup.source.sourceKey, (record) => providersFor(config.storeTemplate, record), permissions, Date.now, lookup.source,
       ).read(personId, projectId, true);
     },
     consentTemplates: (personId, resource) => consentOf().templates(personId, resource),
@@ -175,7 +177,7 @@ export function portableProjectAuthorizationSourceOf(options: {
         }
         const config = options.platform();
         return await new RegistryProjectAuthorization(
-          config.registry, (project) => providersFor(config.storeTemplate, project), projectPermissions, Date.now, accountCreate, options.indexCheck,
+          config.registry, (project) => providersFor(config.storeTemplate, project), permissions, Date.now, accountCreate, options.indexCheck,
         ).read(personId, projectId, fresh);
       } catch {
         throw new IdentityError('IDENTITY_UNAVAILABLE');

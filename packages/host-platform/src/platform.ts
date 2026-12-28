@@ -180,7 +180,7 @@ export {
   resolveEffectiveCapabilities,
 } from './capabilities/capabilitiesModel';
 export type { IEffectiveCapabilitiesInput, TSiteResourceCapability } from './capabilities/capabilitiesModel';
-export { isReadOnlySql, isStatementBatchReadOnly, lazyPaletteDatabaseGrant, wrapReadOnlyDatabaseRpc } from './capabilities/sqlReadOnlyGuard';
+export { isReadOnlySql, isStatementBatchReadOnly, lazyPaletteDatabaseGrant, paletteDatabaseScope, wrapReadOnlyDatabaseRpc } from './capabilities/sqlReadOnlyGuard';
 export { handleCapabilitiesDatabase } from './capabilities/capabilitiesDatabaseHttp';
 export type { ICapabilitiesDatabaseActor, ICapabilitiesDatabasePort } from './capabilities/capabilitiesDatabaseHttp';
 export { createCapabilitiesPort, handleCapabilitiesHttp } from './capabilities/capabilitiesHttp';

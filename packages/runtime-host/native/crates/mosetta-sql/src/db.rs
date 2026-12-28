@@ -1,6 +1,8 @@
+use crate::budget::{Meter, Scope};
 use crate::error::{SqlError, sqlite_error_code_string};
 use crate::hrana::{HranaBatch, HranaBatchResult, HranaErrorPayload, HranaStmtResult};
-use crate::migrations::{DEFAULT_MIGRATIONS_TABLE, apply_migrations_on_conn};
+use crate::migrations::{DEFAULT_MIGRATIONS_TABLE, apply_migrations_scoped};
+use crate::policy::{Policy, StatementPolicy};
 use crate::splitter::{SqlScriptSplitter, looks_like_single_read};
 use crate::types::{
     PreparedSql, QueryPriority, QueryResult, ReadConsistency, SqlColumn, SqlEngineConfig,
@@ -172,13 +174,38 @@ pub struct ReplicationState {
 }
 
 enum WritePayload {
-    Query(PreparedSql, oneshot::Sender<Result<QueryResult, SqlError>>),
-    Batch(Vec<PreparedSql>, oneshot::Sender<Result<Vec<QueryResult>, SqlError>>),
-    Migrate(Vec<SqlMigration>, oneshot::Sender<Result<Vec<String>, SqlError>>),
-    HranaConditionalBatch(HranaBatch, oneshot::Sender<Result<HranaBatchResult, SqlError>>),
+    Query(
+        PreparedSql,
+        oneshot::Sender<Result<QueryResult, SqlError>>,
+        Option<Arc<Scope>>,
+    ),
+    Batch(
+        Vec<PreparedSql>,
+        oneshot::Sender<Result<Vec<QueryResult>, SqlError>>,
+        Option<Arc<Scope>>,
+    ),
+    Migrate(
+        Vec<SqlMigration>,
+        oneshot::Sender<Result<Vec<String>, SqlError>>,
+        Option<Arc<Scope>>,
+    ),
+    HranaConditionalBatch(
+        HranaBatch,
+        oneshot::Sender<Result<HranaBatchResult, SqlError>>,
+    ),
 }
 
 pub type SnapshotResult = (u64, u64, Vec<u8>);
+
+/// The WAL stream and the queued writer both own the file. Disconnection
+/// during snapshot creation releases it only after SQLite has closed it.
+pub(crate) struct TemporarySnapshot(pub PathBuf);
+impl Drop for TemporarySnapshot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        crate::wal::remove_sidecar_files(&self.0);
+    }
+}
 
 enum ControlCommand {
     TakeSnapshot {
@@ -186,6 +213,7 @@ enum ControlCommand {
     },
     TakeSnapshotToFile {
         dst_path: PathBuf,
+        cleanup: Option<Arc<TemporarySnapshot>>,
         reply: oneshot::Sender<Result<(u64, u64, u64), SqlError>>,
     },
     Freeze {
@@ -243,6 +271,8 @@ impl WriterQueue {
     }
 }
 
+type ReaderConnections = Arc<Mutex<Vec<(Connection, StatementPolicy)>>>;
+
 /// Pooled `READ_ONLY` SQLite connections with prepared statement caching and `P0 > P1 > P2`
 /// priority-aging scheduling.
 struct ReaderPool {
@@ -250,9 +280,9 @@ struct ReaderPool {
     busy_timeout: Duration,
     stmt_cache_capacity: usize,
     high_sem: Arc<PrioritySemaphore>,
-    high_conns: Arc<Mutex<Vec<Connection>>>,
+    high_conns: ReaderConnections,
     normal_sem: Arc<PrioritySemaphore>,
-    normal_conns: Arc<Mutex<Vec<Connection>>>,
+    normal_conns: ReaderConnections,
     /// Shared lock taken by readers in replica mode; applier takes exclusive write lock while
     /// writing WAL pages to disk.
     replica_apply_lock: Arc<RwLock<()>>,
@@ -268,14 +298,9 @@ impl ReaderPool {
         aging: AgingConfig,
         replica_apply_lock: Arc<RwLock<()>>,
     ) -> Result<Self, SqlError> {
-        let mut normal_conns = Vec::with_capacity(normal_count);
-        for _ in 0..normal_count {
-            normal_conns.push(open_readonly_conn(&path, busy_timeout, stmt_cache_capacity)?);
-        }
-        let mut high_conns = Vec::with_capacity(high_count);
-        for _ in 0..high_count {
-            high_conns.push(open_readonly_conn(&path, busy_timeout, stmt_cache_capacity)?);
-        }
+        // Allocate readers lazily. Cold namespaces may never need a read connection.
+        let normal_conns = Vec::with_capacity(normal_count);
+        let high_conns = Vec::with_capacity(high_count);
         Ok(Self {
             path,
             busy_timeout,
@@ -286,35 +311,6 @@ impl ReaderPool {
             normal_conns: Arc::new(Mutex::new(normal_conns)),
             replica_apply_lock,
         })
-    }
-
-    /// Reopen all pooled reader connections (used after replica snapshot replacement).
-    fn reopen_all(&self) -> Result<(), SqlError> {
-        {
-            let mut conns = self.normal_conns.lock();
-            let count = conns.len();
-            conns.clear();
-            for _ in 0..count {
-                conns.push(open_readonly_conn(
-                    &self.path,
-                    self.busy_timeout,
-                    self.stmt_cache_capacity,
-                )?);
-            }
-        }
-        {
-            let mut conns = self.high_conns.lock();
-            let count = conns.len();
-            conns.clear();
-            for _ in 0..count {
-                conns.push(open_readonly_conn(
-                    &self.path,
-                    self.busy_timeout,
-                    self.stmt_cache_capacity,
-                )?);
-            }
-        }
-        Ok(())
     }
 
     fn clear(&self) {
@@ -330,10 +326,11 @@ impl ReaderPool {
         &self,
         stmt: PreparedSql,
         priority: QueryPriority,
+        scope: Option<Arc<Scope>>,
     ) -> Result<Option<QueryResult>, SqlError> {
         let t_enq = Instant::now();
         let p: Priority = priority.into();
-        let (_permit, pool) = if p == Priority::Critical {
+        let (permit, pool) = if p == Priority::Critical {
             if let Some(permit) = self.high_sem.try_acquire(Priority::Critical) {
                 (permit, self.high_conns.clone())
             } else {
@@ -364,17 +361,33 @@ impl ReaderPool {
         let apply_lock = self.replica_apply_lock.clone();
 
         tokio::task::spawn_blocking(move || {
+            // Cancellation drops the JoinHandle but not the blocking SQLite job.
+            let _permit = permit;
             let _read_guard = apply_lock.read();
-            let conn = match pool.lock().pop() {
+            if let Some(scope) = &scope {
+                scope.check()?;
+            }
+            let pooled = pool.lock().pop();
+            let (conn, mut policy) = match pooled {
                 Some(c) => c,
-                None => open_readonly_conn(&path, busy_timeout, stmt_cache_capacity)?,
+                None => (
+                    open_readonly_conn(&path, busy_timeout, stmt_cache_capacity)?,
+                    StatementPolicy::default(),
+                ),
             };
 
             let t_stmt = Instant::now();
-            let exec_res = execute_readonly_on_conn(&conn, &stmt);
+            let _timer = scope.as_ref().map(|s| s.start(t_enq));
+            let exec_res = Policy::reader(&conn, &mut policy, scope.as_ref(), busy_timeout)
+                .and_then(|_policy| {
+                    execute_readonly_on_conn(&conn, &stmt, &mut Meter::new(scope.as_deref()))
+                });
             let statements_us = t_stmt.elapsed().as_micros() as u64;
 
-            pool.lock().push(conn);
+            pool.lock().push((conn, policy));
+            if let Some(scope) = &scope {
+                scope.check()?;
+            }
 
             match exec_res? {
                 Some(mut qr) => {
@@ -702,6 +715,19 @@ impl NamespaceDb {
         priority: QueryPriority,
         consistency: ReadConsistency,
     ) -> Result<QueryResult, SqlError> {
+        self.query_scoped(stmt, priority, consistency, None).await
+    }
+
+    pub(crate) async fn query_scoped(
+        &self,
+        stmt: PreparedSql,
+        priority: QueryPriority,
+        consistency: ReadConsistency,
+        scope: Option<Arc<Scope>>,
+    ) -> Result<QueryResult, SqlError> {
+        if let Some(scope) = &scope {
+            scope.check()?;
+        }
         self.touch();
         if let ReadConsistency::Strong {
             min_lsn,
@@ -716,17 +742,25 @@ impl NamespaceDb {
         if stmt.params.is_empty() && !looks_like_single_read(&stmt.sql) {
             let parts = SqlScriptSplitter::split(&stmt.sql);
             if parts.len() > 1 {
+                if let Some(scope) = &scope {
+                    scope.req.check_count(parts.len())?;
+                }
                 let batch_stmts: Vec<PreparedSql> = parts
                     .into_iter()
                     .map(|s| PreparedSql::new(s, Vec::new()))
                     .collect();
-                let mut results = self.batch(batch_stmts).await?;
+                let mut results = self
+                    .batch_scoped(batch_stmts, priority.into(), scope)
+                    .await?;
                 return Ok(results.pop().unwrap_or_else(empty_query_result));
             }
         }
 
         if looks_like_single_read(&stmt.sql)
-            && let Some(qr) = self.readers.try_read(stmt.clone(), priority).await?
+            && let Some(qr) = self
+                .readers
+                .try_read(stmt.clone(), priority, scope.clone())
+                .await?
         {
             self.metrics.record_read(priority, &qr.timings);
             tracing::debug!(
@@ -743,7 +777,7 @@ impl NamespaceDb {
 
         let queue = self.active_writer_queue()?;
         let (tx, rx) = oneshot::channel();
-        queue.push_write(priority.into(), WritePayload::Query(stmt, tx));
+        queue.push_write(priority.into(), WritePayload::Query(stmt, tx, scope));
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
@@ -758,19 +792,45 @@ impl NamespaceDb {
         statements: Vec<PreparedSql>,
         priority: Priority,
     ) -> Result<Vec<QueryResult>, SqlError> {
+        self.batch_scoped(statements, priority, None).await
+    }
+
+    pub(crate) async fn batch_scoped(
+        &self,
+        statements: Vec<PreparedSql>,
+        priority: Priority,
+        scope: Option<Arc<Scope>>,
+    ) -> Result<Vec<QueryResult>, SqlError> {
+        if let Some(scope) = &scope {
+            scope.check()?;
+        }
         self.touch();
         let queue = self.active_writer_queue()?;
         let (tx, rx) = oneshot::channel();
-        queue.push_write(priority, WritePayload::Batch(statements, tx));
+        queue.push_write(priority, WritePayload::Batch(statements, tx, scope));
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
     /// Apply `_mosetta_migrations` idempotently inside the Group Commit writer.
     pub async fn migrate(&self, migrations: Vec<SqlMigration>) -> Result<Vec<String>, SqlError> {
+        self.migrate_scoped(migrations, None).await
+    }
+
+    pub(crate) async fn migrate_scoped(
+        &self,
+        migrations: Vec<SqlMigration>,
+        scope: Option<Arc<Scope>>,
+    ) -> Result<Vec<String>, SqlError> {
+        if let Some(scope) = &scope {
+            scope.check()?;
+        }
         self.touch();
         let queue = self.active_writer_queue()?;
         let (tx, rx) = oneshot::channel();
-        queue.push_write(Priority::Critical, WritePayload::Migrate(migrations, tx));
+        queue.push_write(
+            Priority::Critical,
+            WritePayload::Migrate(migrations, tx, scope),
+        );
         rx.await.map_err(|_| SqlError::Closed)?
     }
 
@@ -807,12 +867,28 @@ impl NamespaceDb {
 
     /// Capture an LSN-consistent binary SQLite snapshot directly to `dst_path` on disk (O(1) RAM).
     /// Returns `(generation, lsn, total_bytes)`.
-    pub async fn take_snapshot_to_file(&self, dst_path: PathBuf) -> Result<(u64, u64, u64), SqlError> {
+    pub async fn take_snapshot_to_file(
+        &self,
+        dst_path: PathBuf,
+    ) -> Result<(u64, u64, u64), SqlError> {
+        self.snapshot_to_file(dst_path, None).await
+    }
+
+    pub(crate) async fn snapshot_to_file(
+        &self,
+        dst_path: PathBuf,
+        cleanup: Option<Arc<TemporarySnapshot>>,
+    ) -> Result<(u64, u64, u64), SqlError> {
         self.touch();
-        let queue = self.writer_queue.lock().clone().ok_or(SqlError::ReadOnlyOrFrozen)?;
+        let queue = self
+            .writer_queue
+            .lock()
+            .clone()
+            .ok_or(SqlError::ReadOnlyOrFrozen)?;
         let (tx, rx) = oneshot::channel();
         queue.push_control(ControlCommand::TakeSnapshotToFile {
             dst_path,
+            cleanup,
             reply: tx,
         });
         rx.await.map_err(|_| SqlError::Closed)?
@@ -820,7 +896,11 @@ impl NamespaceDb {
 
     /// Freeze writes on this primary for managed handoff; returns `(generation, final_lsn)`.
     pub async fn freeze_for_handoff(&self) -> Result<(u64, u64), SqlError> {
-        let queue = self.writer_queue.lock().clone().ok_or(SqlError::ReadOnlyOrFrozen)?;
+        let queue = self
+            .writer_queue
+            .lock()
+            .clone()
+            .ok_or(SqlError::ReadOnlyOrFrozen)?;
         let (tx, rx) = oneshot::channel();
         queue.push_control(ControlCommand::Freeze { reply: tx });
         rx.await.map_err(|_| SqlError::Closed)?
@@ -849,7 +929,6 @@ impl NamespaceDb {
         let _write_guard = self.replica_apply_lock.write();
         self.readers.clear();
         apply_snapshot_to_replica_file(&self.path, snapshot_bytes)?;
-        self.readers.reopen_all()?;
         let freed = {
             let mut state = self.repl_state.write();
             state.generation = generation;
@@ -879,7 +958,6 @@ impl NamespaceDb {
         let _write_guard = self.replica_apply_lock.write();
         self.readers.clear();
         apply_snapshot_file_to_replica(&self.path, staged_path)?;
-        self.readers.reopen_all()?;
         let freed = {
             let mut state = self.repl_state.write();
             state.generation = generation;
@@ -956,7 +1034,6 @@ impl NamespaceDb {
         self.wal_budget.sub_bytes(freed);
 
         let writer_conn = open_writer_conn(&self.path, &self.config)?;
-        self.readers.reopen_all()?;
 
         self.frozen.store(false, Ordering::Release);
         let queue = Arc::new(WriterQueue::new(self.config.aging));
@@ -1199,7 +1276,14 @@ fn writer_loop(
                         .map(|bytes| (generation, lsn, bytes));
                     let _ = reply.send(res);
                 }
-                ControlCommand::TakeSnapshotToFile { dst_path, reply } => {
+                ControlCommand::TakeSnapshotToFile {
+                    dst_path,
+                    cleanup: _cleanup,
+                    reply,
+                } => {
+                    if reply.is_closed() {
+                        continue;
+                    }
                     let (generation, lsn) = {
                         let s = repl_state.read();
                         (s.generation, s.lsn)
@@ -1383,13 +1467,13 @@ fn execute_group_commit(
     if frozen.load(Ordering::Acquire) {
         for (_, payload) in batch_buf.drain(..) {
             match payload {
-                WritePayload::Query(_, tx) => {
+                WritePayload::Query(_, tx, _) => {
                     let _ = tx.send(Err(SqlError::ReadOnlyOrFrozen));
                 }
-                WritePayload::Batch(_, tx) => {
+                WritePayload::Batch(_, tx, _) => {
                     let _ = tx.send(Err(SqlError::ReadOnlyOrFrozen));
                 }
-                WritePayload::Migrate(_, tx) => {
+                WritePayload::Migrate(_, tx, _) => {
                     let _ = tx.send(Err(SqlError::ReadOnlyOrFrozen));
                 }
                 WritePayload::HranaConditionalBatch(_, tx) => {
@@ -1410,21 +1494,21 @@ fn execute_group_commit(
         let code = sqlite_error_code_string(&begin_err);
         for (_, payload) in batch_buf.drain(..) {
             match payload {
-                WritePayload::Query(_, tx) => {
+                WritePayload::Query(_, tx, _) => {
                     let _ = tx.send(Err(SqlError::Statement {
                         index: 0,
                         code: code.clone(),
                         message: msg.clone(),
                     }));
                 }
-                WritePayload::Batch(_, tx) => {
+                WritePayload::Batch(_, tx, _) => {
                     let _ = tx.send(Err(SqlError::Statement {
                         index: 0,
                         code: code.clone(),
                         message: msg.clone(),
                     }));
                 }
-                WritePayload::Migrate(_, tx) => {
+                WritePayload::Migrate(_, tx, _) => {
                     let _ = tx.send(Err(SqlError::Migration {
                         migration_name: None,
                         message: msg.clone(),
@@ -1452,18 +1536,32 @@ fn execute_group_commit(
     let mut any_ok = false;
 
     for (enqueued_at, payload) in batch_buf.drain(..) {
-        let qwait = group_start.saturating_duration_since(enqueued_at).as_micros() as u64;
+        let qwait = group_start
+            .saturating_duration_since(enqueued_at)
+            .as_micros() as u64;
         metrics
             .total_queue_wait_us
             .fetch_add(qwait, Ordering::Relaxed);
 
-        let sp_res = conn.execute_batch("SAVEPOINT gc_item");
+        // A ROLLBACK conflict can abort SQLite's outer transaction. Never
+        // let a subsequent SAVEPOINT silently become a standalone commit.
+        let sp_res = if conn.is_autocommit() {
+            Err(rusqlite::Error::InvalidQuery)
+        } else {
+            conn.execute_batch("SAVEPOINT gc_item")
+        };
         if let Err(e) = sp_res {
             let err = SqlError::Sqlite(e);
             match payload {
-                WritePayload::Query(_, tx) => outcomes.push(PendingOutcome::Query(tx, Err(err), qwait)),
-                WritePayload::Batch(_, tx) => outcomes.push(PendingOutcome::Batch(tx, Err(err), qwait)),
-                WritePayload::Migrate(_, tx) => outcomes.push(PendingOutcome::Migrate(tx, Err(err))),
+                WritePayload::Query(_, tx, _) => {
+                    outcomes.push(PendingOutcome::Query(tx, Err(err), qwait))
+                }
+                WritePayload::Batch(_, tx, _) => {
+                    outcomes.push(PendingOutcome::Batch(tx, Err(err), qwait))
+                }
+                WritePayload::Migrate(_, tx, _) => {
+                    outcomes.push(PendingOutcome::Migrate(tx, Err(err)))
+                }
                 WritePayload::HranaConditionalBatch(_, tx) => {
                     outcomes.push(PendingOutcome::HranaConditional(tx, Err(err)))
                 }
@@ -1472,37 +1570,40 @@ fn execute_group_commit(
         }
 
         let outcome = match payload {
-            WritePayload::Query(stmt, tx) => {
-                let res = execute_statement_on_conn(conn, &stmt, 0);
+            WritePayload::Query(stmt, tx, scope) => {
+                let _timer = scope.as_ref().map(|s| s.start(enqueued_at));
+                let res = Policy::writer(conn, scope.as_ref()).and_then(|_policy| {
+                    execute_statement_on_conn(conn, &stmt, 0, &mut Meter::new(scope.as_deref()))
+                });
                 if let Ok(ref qr) = res {
                     total_rows_read += qr.rows_read;
                     total_rows_written += qr.rows_written;
                 }
                 PendingOutcome::Query(tx, res, qwait)
             }
-            WritePayload::Batch(stmts, tx) => {
-                let mut results = Vec::with_capacity(stmts.len());
-                let mut err = None;
-                for (idx, stmt) in stmts.iter().enumerate() {
-                    match execute_statement_on_conn(conn, stmt, idx) {
-                        Ok(qr) => {
-                            total_rows_read += qr.rows_read;
-                            total_rows_written += qr.rows_written;
-                            results.push(qr);
-                        }
-                        Err(e) => {
-                            err = Some(e);
-                            break;
-                        }
+            WritePayload::Batch(stmts, tx, scope) => {
+                let _timer = scope.as_ref().map(|s| s.start(enqueued_at));
+                let res = Policy::writer(conn, scope.as_ref()).and_then(|_policy| {
+                    let mut meter = Meter::new(scope.as_deref());
+                    let mut results = Vec::with_capacity(stmts.len());
+                    for (idx, stmt) in stmts.iter().enumerate() {
+                        let qr = execute_statement_on_conn(conn, stmt, idx, &mut meter)?;
+                        total_rows_read += qr.rows_read;
+                        total_rows_written += qr.rows_written;
+                        results.push(qr);
                     }
-                }
-                match err {
-                    Some(e) => PendingOutcome::Batch(tx, Err(e), qwait),
-                    None => PendingOutcome::Batch(tx, Ok(results), qwait),
-                }
+                    Ok(results)
+                });
+                PendingOutcome::Batch(tx, res, qwait)
             }
-            WritePayload::Migrate(migrations, tx) => {
-                let res = apply_migrations_on_conn(conn, DEFAULT_MIGRATIONS_TABLE, &migrations);
+            WritePayload::Migrate(migrations, tx, scope) => {
+                let _timer = scope.as_ref().map(|s| s.start(enqueued_at));
+                let res = apply_migrations_scoped(
+                    conn,
+                    DEFAULT_MIGRATIONS_TABLE,
+                    &migrations,
+                    scope.as_ref(),
+                );
                 match res {
                     Ok((applied, written)) => {
                         total_rows_written += written;
@@ -1718,6 +1819,7 @@ fn execute_group_commit(
 fn execute_readonly_on_conn(
     conn: &Connection,
     stmt_in: &PreparedSql,
+    meter: &mut Meter<'_>,
 ) -> Result<Option<QueryResult>, SqlError> {
     let mut stmt = match conn.prepare_cached(&stmt_in.sql) {
         Ok(s) => s,
@@ -1739,8 +1841,12 @@ fn execute_readonly_on_conn(
         return Ok(None);
     }
 
-    let columns: Vec<SqlColumn> = stmt
-        .columns()
+    let meta = stmt.columns();
+    for col in &meta {
+        let bytes = col.name().len() + col.decl_type().map_or(0, str::len);
+        meter.account(0, 64 + bytes * 3)?;
+    }
+    let columns: Vec<SqlColumn> = meta
         .iter()
         .map(|c| SqlColumn {
             name: c.name().to_string(),
@@ -1751,13 +1857,13 @@ fn execute_readonly_on_conn(
     let bound: Vec<rusqlite::types::Value> =
         stmt_in.params.iter().map(SqlValue::to_rusqlite).collect();
 
-    let mut rows_iter = stmt
-        .query(params_from_iter(bound.iter()))
-        .map_err(|e| SqlError::Statement {
-            index: 0,
-            code: sqlite_error_code_string(&e),
-            message: e.to_string(),
-        })?;
+    let mut rows_iter =
+        stmt.query(params_from_iter(bound.iter()))
+            .map_err(|e| SqlError::Statement {
+                index: 0,
+                code: sqlite_error_code_string(&e),
+                message: e.to_string(),
+            })?;
 
     let mut rows = Vec::new();
     while let Some(row) = rows_iter.next().map_err(|e| SqlError::Statement {
@@ -1765,6 +1871,7 @@ fn execute_readonly_on_conn(
         code: sqlite_error_code_string(&e),
         message: e.to_string(),
     })? {
+        meter.row(col_count)?;
         let mut out_row = Vec::with_capacity(col_count);
         for idx in 0..col_count {
             let val = row.get_ref(idx).map_err(|e| SqlError::Statement {
@@ -1772,6 +1879,7 @@ fn execute_readonly_on_conn(
                 code: sqlite_error_code_string(&e),
                 message: e.to_string(),
             })?;
+            meter.value(val)?;
             out_row.push(SqlValue::from_rusqlite_ref(val));
         }
         rows.push(out_row);
@@ -1793,6 +1901,7 @@ fn execute_statement_on_conn(
     conn: &Connection,
     stmt_in: &PreparedSql,
     index: usize,
+    meter: &mut Meter<'_>,
 ) -> Result<QueryResult, SqlError> {
     let mut stmt = conn
         .prepare_cached(&stmt_in.sql)
@@ -1802,8 +1911,12 @@ fn execute_statement_on_conn(
             message: e.to_string(),
         })?;
 
-    let columns: Vec<SqlColumn> = stmt
-        .columns()
+    let meta = stmt.columns();
+    for col in &meta {
+        let bytes = col.name().len() + col.decl_type().map_or(0, str::len);
+        meter.account(0, 64 + bytes * 3)?;
+    }
+    let columns: Vec<SqlColumn> = meta
         .iter()
         .map(|c| SqlColumn {
             name: c.name().to_string(),
@@ -1818,19 +1931,20 @@ fn execute_statement_on_conn(
 
     if col_count > 0 {
         let before_total = conn.total_changes();
-        let mut rows_iter = stmt
-            .query(params_from_iter(bound.iter()))
-            .map_err(|e| SqlError::Statement {
-                index,
-                code: sqlite_error_code_string(&e),
-                message: e.to_string(),
-            })?;
+        let mut rows_iter =
+            stmt.query(params_from_iter(bound.iter()))
+                .map_err(|e| SqlError::Statement {
+                    index,
+                    code: sqlite_error_code_string(&e),
+                    message: e.to_string(),
+                })?;
         let mut rows = Vec::new();
         while let Some(row) = rows_iter.next().map_err(|e| SqlError::Statement {
             index,
             code: sqlite_error_code_string(&e),
             message: e.to_string(),
         })? {
+            meter.row(col_count)?;
             let mut out_row = Vec::with_capacity(col_count);
             for idx in 0..col_count {
                 let val = row.get_ref(idx).map_err(|e| SqlError::Statement {
@@ -1838,6 +1952,7 @@ fn execute_statement_on_conn(
                     code: sqlite_error_code_string(&e),
                     message: e.to_string(),
                 })?;
+                meter.value(val)?;
                 out_row.push(SqlValue::from_rusqlite_ref(val));
             }
             rows.push(out_row);
@@ -1848,7 +1963,11 @@ fn execute_statement_on_conn(
         } else {
             conn.total_changes().saturating_sub(before_total)
         };
-        let last_row_id = if changes > 0 { conn.last_insert_rowid() } else { 0 };
+        let last_row_id = if changes > 0 {
+            conn.last_insert_rowid()
+        } else {
+            0
+        };
         let rows_read = rows.len() as u64;
         Ok(QueryResult {
             columns,
@@ -1917,7 +2036,7 @@ fn execute_hrana_conditional_on_conn(
             continue;
         }
         let prepared = PreparedSql::new(step.stmt.sql.clone(), params);
-        match execute_statement_on_conn(conn, &prepared, idx) {
+        match execute_statement_on_conn(conn, &prepared, idx, &mut Meter::default()) {
             Ok(qr) => {
                 step_ok.push(Some(true));
                 step_results.push(Some(HranaStmtResult::from_query_result(

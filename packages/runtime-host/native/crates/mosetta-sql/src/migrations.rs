@@ -1,8 +1,11 @@
+use crate::budget::Scope;
 use crate::error::SqlError;
+use crate::policy::Policy;
 use crate::splitter::{SqlScriptSplitter, is_transaction_control_stmt};
 use mosetta_host_api::SqlMigration;
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_MIGRATIONS_TABLE: &str = "_mosetta_migrations";
@@ -15,7 +18,10 @@ pub fn validate_table_name(name: &str) -> Result<(), SqlError> {
     if !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
         return Err(SqlError::InvalidIdentifier(name.to_string()));
     }
-    if !bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_') {
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
         return Err(SqlError::InvalidIdentifier(name.to_string()));
     }
     Ok(())
@@ -89,28 +95,41 @@ pub fn apply_migrations_on_conn(
     table_name: &str,
     migrations: &[SqlMigration],
 ) -> Result<(Vec<String>, u64), SqlError> {
+    apply_migrations_scoped(conn, table_name, migrations, None)
+}
+
+pub(crate) fn apply_migrations_scoped(
+    conn: &Connection,
+    table_name: &str,
+    migrations: &[SqlMigration],
+    scope: Option<&Arc<Scope>>,
+) -> Result<(Vec<String>, u64), SqlError> {
+    if let Some(scope) = scope {
+        scope.check()?;
+    }
     validate_table_name(table_name)?;
     let steps = validate_and_dedupe_migrations(migrations)?;
+    if let Some(scope) = scope {
+        scope
+            .req
+            .check_count(steps.iter().map(|(_, sql)| sql.len()).sum())?;
+    }
 
     let create_ledger = format!(
         "CREATE TABLE IF NOT EXISTS {table_name} (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
     );
     conn.execute(&create_ledger, [])?;
 
-    let mut applied_set = HashSet::new();
+    // Bound lookup and allocations by the request, not the size of the ledger.
+    let mut pending = Vec::with_capacity(steps.len());
     {
-        let mut stmt = conn.prepare(&format!("SELECT name FROM {table_name}"))?;
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            let name: String = row.get(0)?;
-            applied_set.insert(name);
+        let mut stmt = conn.prepare(&format!("SELECT 1 FROM {table_name} WHERE name = ?"))?;
+        for step in &steps {
+            if !stmt.exists([&step.0])? {
+                pending.push(step);
+            }
         }
     }
-
-    let pending: Vec<&(String, Vec<String>)> = steps
-        .iter()
-        .filter(|(name, _)| !applied_set.contains(name))
-        .collect();
     if pending.is_empty() {
         return Ok((Vec::new(), 0));
     }
@@ -121,12 +140,15 @@ pub fn apply_migrations_on_conn(
     let mut total_written: u64 = 0;
 
     for (name, stmts) in pending {
-        conn.execute(&insert_sql, params![name, &now]).map_err(|e| SqlError::Migration {
-            migration_name: Some(name.clone()),
-            message: e.to_string(),
-        })?;
+        conn.execute(&insert_sql, params![name, &now])
+            .map_err(|e| SqlError::Migration {
+                migration_name: Some(name.clone()),
+                message: e.to_string(),
+            })?;
         total_written += 1;
 
+        // The host alone writes the ledger.
+        let _policy = Policy::writer(conn, scope)?;
         for sql in stmts {
             let changed = conn.execute(sql, []).map_err(|e| SqlError::Migration {
                 migration_name: Some(name.clone()),

@@ -94,7 +94,7 @@ impl HostOps for MockHostOps {
                     grant.check_binding("DATABASE")?;
                     let db_ns = namespace
                         .as_deref()
-                        .filter(|_| grant.spec().project_id.starts_with("sys:"))
+                        .filter(|_| grant.is_system())
                         .unwrap_or(&grant.spec().db_namespace);
                     self.sql_queries.lock().push((
                         db_ns.to_string(),
@@ -123,7 +123,7 @@ impl HostOps for MockHostOps {
                     grant.check_binding("DATABASE")?;
                     let db_ns = namespace
                         .as_deref()
-                        .filter(|_| grant.spec().project_id.starts_with("sys:"))
+                        .filter(|_| grant.is_system())
                         .unwrap_or(&grant.spec().db_namespace);
                     let handler = self.sql_handler.lock().clone();
                     let mut results = Vec::with_capacity(statements.len());
@@ -275,6 +275,10 @@ impl HostOps for MockHostOps {
                         })),
                     }
                 }
+                HostOpRequest::Cache { .. } => {
+                    grant.check_binding("CACHE")?;
+                    Ok(HostOpResponse::Ok)
+                }
                 HostOpRequest::Log { level, message } => {
                     self.logs.lock().push((level, message));
                     Ok(HostOpResponse::Ok)
@@ -405,6 +409,7 @@ impl JsEngine for MockEngine {
             context_cache_hits: self.invocations.load(Ordering::Relaxed),
             context_cache_misses: 0,
             cached_contexts: 0,
+            ..Default::default()
         }
     }
 

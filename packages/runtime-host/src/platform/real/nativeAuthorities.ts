@@ -49,6 +49,7 @@ import { optStr, strOr } from './nativeTypes';
 import type { INativeRealConfig } from './nativeTypes';
 
 export interface INativePlatformAuthoritiesOptions {
+  readonly permissions?: typeof projectPermissions;
   readonly config: INativeRealConfig;
   readonly providers: INativeProviderStrings;
   readonly registryDb: ISqlDatabase;
@@ -189,7 +190,7 @@ export class NativePlatformAuthorities {
     return {
       database: registryDb,
       backend: this.mediaBackend,
-      permissions: projectPermissions,
+      permissions: this.opts.permissions ?? projectPermissions,
       verifier: () => ({
         verifier: identityVerifierOf(identityConsumerEnv),
         ttlMs: identityConsumerConfigOf(identityConsumerEnv).ttlMs,
@@ -272,6 +273,7 @@ export class NativePlatformAuthorities {
   };
 
   readonly projectAuthorizationSource = (): ReturnType<typeof portableProjectAuthorizationSourceOf> => portableProjectAuthorizationSourceOf({
+    permissions: this.opts.permissions ?? projectPermissions,
     database: () => this.opts.registryDb,
     platform: () => this.platformConfigOf({ freshRegistry: true }),
   });

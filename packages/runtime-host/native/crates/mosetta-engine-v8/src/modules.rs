@@ -1,12 +1,15 @@
+use crate::code_cache::CodeCache;
 use base64::Engine as _;
 use mosetta_host_api::{EngineError, ModuleEntry, ModuleFormat, ModuleGraph};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::num::NonZeroI32;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-/// Per-context ESM module registry stored in a V8 context slot.
+/// The LRU and live calls own this registry. A context slot MUST only hold a weak reference:
+/// owning the Global<Module> handles from their own JS realm prevents that realm from being
+/// collected, including when evaluation fails before the context can reach the LRU.
 pub struct ModuleRegistry {
     pub graph: Arc<ModuleGraph>,
     pub compiled: RefCell<HashMap<String, v8::Global<v8::Module>>>,
@@ -199,7 +202,7 @@ fn synthetic_eval_callback<'s>(
 ) -> Option<v8::Local<'s, v8::Value>> {
     // SAFETY: V8 invokes synthetic module evaluation callback with an active isolate/context.
     v8::callback_scope!(unsafe let scope, context);
-    let registry = context.get_slot::<ModuleRegistry>()?.clone();
+    let registry = context.get_slot::<Weak<ModuleRegistry>>()?.upgrade()?;
     let hash = module.get_identity_hash();
     let val_global = registry.synthetic_exports.borrow().get(&hash)?.clone();
     let val = v8::Local::new(scope, val_global);
@@ -220,8 +223,13 @@ pub fn compile_esm_source<'s>(
     let origin = make_script_origin(tc, specifier, true);
     let source_str = v8::String::new(tc, code)
         .ok_or_else(|| format!("Failed to allocate source string for '{specifier}'"))?;
-    let mut source = v8::script_compiler::Source::new(source_str, Some(&origin));
-    match v8::script_compiler::compile_module(tc, &mut source) {
+    let compiled = if let Some(cache) = tc.get_slot::<Rc<CodeCache>>().cloned() {
+        cache.compile(tc, &origin, source_str, specifier, code)
+    } else {
+        let mut source = v8::script_compiler::Source::new(source_str, Some(&origin));
+        v8::script_compiler::compile_module(tc, &mut source)
+    };
+    match compiled {
         Some(m) => Ok(m),
         None => {
             let msg = format_tc_error(tc, &format!("Failed to compile ESM '{specifier}'"));
@@ -270,7 +278,7 @@ pub fn resolve_module_callback<'s>(
     referrer: v8::Local<'s, v8::Module>,
 ) -> Option<v8::Local<'s, v8::Module>> {
     v8::callback_scope!(unsafe let scope, context);
-    let registry = context.get_slot::<ModuleRegistry>()?.clone();
+    let registry = context.get_slot::<Weak<ModuleRegistry>>()?.upgrade()?;
     let spec_str = specifier.to_rust_string_lossy(scope);
     let ref_hash = referrer.get_identity_hash();
     let referrer_spec = registry.id_to_specifier.borrow().get(&ref_hash).cloned();
@@ -312,9 +320,9 @@ pub fn dynamic_import_callback<'s>(
             compile_data_url_module(scope, &spec_str)?
         } else {
             let registry = context
-                .get_slot::<ModuleRegistry>()
-                .ok_or_else(|| format!("Module registry unavailable for dynamic import '{spec_str}'"))?
-                .clone();
+                .get_slot::<Weak<ModuleRegistry>>()
+                .and_then(|weak| weak.upgrade())
+                .ok_or_else(|| format!("Module registry unavailable for dynamic import '{spec_str}'"))?;
             let resolved = registry
                 .graph
                 .resolve(Some(&referrer_str), &spec_str)
@@ -363,10 +371,10 @@ pub fn dynamic_import_callback<'s>(
 pub fn load_entrypoint(
     scope: &mut v8::PinScope<'_, '_>,
     graph: Arc<ModuleGraph>,
-) -> Result<(), EngineError> {
+) -> Result<Rc<ModuleRegistry>, EngineError> {
     let context = scope.get_current_context();
     let registry = ModuleRegistry::new(graph.clone());
-    context.set_slot(registry.clone());
+    context.set_slot(Rc::new(Rc::downgrade(&registry)));
 
     let entry_spec = graph.entry.clone();
     let entry = graph
@@ -389,7 +397,7 @@ pub fn load_entrypoint(
                 .run(tc)
                 .ok_or_else(|| EngineError::ModuleLoadError(format_tc_error(tc, "Classic eval failed")))?;
             tc.perform_microtask_checkpoint();
-            Ok(())
+            Ok(registry)
         }
         ModuleFormat::Esm => {
             let module = compile_graph_module(scope, &registry, &entry_spec)
@@ -423,7 +431,7 @@ pub fn load_entrypoint(
                         global.set(tc, target_key.into(), def_val);
                     }
             }
-            Ok(())
+            Ok(registry)
         }
         other => Err(EngineError::ModuleLoadError(format!(
             "Unsupported entrypoint module format: {other:?}"

@@ -241,6 +241,7 @@ export async function startNativePlatform(
       deployTasks.push(
         runtime.deployModule({
           tenantKey: 'prj:*:main',
+          bindings: ['DATABASE', 'STORE', 'SECRETS', 'INVOKE', 'INVOKE:sys:platform', 'INVOKE:sys:auth'],
           entry: 'site.mjs',
           modules: {
             'site.mjs': buildSiteWrapperModule(domains, secrets.internalSecret, secrets.telemetrySecret),

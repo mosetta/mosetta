@@ -1558,3 +1558,50 @@ async fn wal_history_global_byte_budget_prevents_memory_bloat_with_and_without_s
     );
     assert_eq!(engine.metrics_snapshot().wal_history_bytes, used_with_subs);
 }
+
+#[tokio::test]
+async fn idle_peer_disconnect_releases_primary_even_without_new_writes() {
+    let primary_dir = TempDir::new().unwrap();
+    let replica_dir = TempDir::new().unwrap();
+    let primary =
+        SqlEngine::open_primary(SqlEngineConfig::new(primary_dir.path()).with_wal_capture(true))
+            .unwrap();
+    let db = primary.get_or_open("app_idle").unwrap();
+    let before = std::sync::Arc::strong_count(&db);
+    let replica = SqlEngine::open_replica(SqlEngineConfig::new(replica_dir.path())).unwrap();
+    let (srv, cli, _) = generate_mtls_test_bundles();
+    let server = ReplicationServer::bind("127.0.0.1:0".parse().unwrap(), primary.clone(), &srv)
+        .await
+        .unwrap();
+    for _ in 0..5 {
+        let mut follower = ReplicaFollower::start(
+            server.local_addr(),
+            "localhost",
+            "app_idle",
+            replica.clone(),
+            cli.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(std::sync::Arc::strong_count(&db) > before);
+        follower.stop().await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while std::sync::Arc::strong_count(&db) != before {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("primary still owns disconnected follower's namespace");
+    }
+    // Even a TCP connection that never starts the TLS handshake must close on shutdown.
+    use tokio::io::AsyncReadExt;
+    let mut stalled = tokio::net::TcpStream::connect(server.local_addr())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    server.shutdown().await;
+    let read = tokio::time::timeout(Duration::from_secs(1), stalled.read_u8())
+        .await
+        .unwrap();
+    assert!(read.is_err());
+}

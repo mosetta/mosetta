@@ -10,6 +10,7 @@ description = "Isolated V8 execution engine for Mosetta runtime host built on up
 [features]
 default = ["v8"]
 v8 = ["dep:v8"]
+heap-diagnostics = ["v8"]
 
 [dependencies]
 mosetta-host-api = { workspace = true }

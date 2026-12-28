@@ -24,6 +24,8 @@ export interface INativeLoaderEvalOptions {
   readonly propsJson?: string | null;
   readonly projectId?: string | null;
   readonly dbNamespace?: string | null;
+  readonly dbReadOnly?: boolean;
+  readonly ownerProjectId?: string;
   readonly allowOutboundFetch?: boolean;
 }
 

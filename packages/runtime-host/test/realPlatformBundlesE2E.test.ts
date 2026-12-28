@@ -11,6 +11,10 @@ import { REGISTRY_MIGRATIONS } from '@mosetta/tenancy';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PlatformBundleBuilder } from '../src/platform/platformBundles';
 
+import { measureRuntime } from './runtimeLoad';
+
+const loadFile = process.env.MOSETTA_BENCH_OUT;
+
 function sriOf(code: string): string {
   return `sha256-${crypto.createHash('sha256').update(code, 'utf8').digest('base64')}`;
 }
@@ -32,6 +36,7 @@ interface IHttpResult {
   readonly headers: http.IncomingHttpHeaders;
   readonly text: string;
   readonly peerAltName?: string;
+  readonly ttfb?: number;
 }
 
 function httpsRequest(
@@ -39,19 +44,22 @@ function httpsRequest(
   host: string,
   reqPath: string,
   extraHeaders: Record<string, string> = {},
+  post: boolean | string = false,
 ): Promise<IHttpResult> {
   return new Promise((resolve, reject) => {
+    const start = performance.now();
     const req = https.request(
       {
         host: '127.0.0.1',
         port,
         servername: host,
         path: reqPath,
-        method: 'GET',
+        method: post ? 'POST' : 'GET',
         rejectUnauthorized: false,
-        headers: { host, ...extraHeaders },
+        headers: { host, ...(post ? { origin: 'https://' + host, 'content-type': 'application/json' } : {}), ...extraHeaders },
       },
       (res) => {
+        const ttfb = performance.now() - start;
         const sock = res.socket as import('node:tls').TLSSocket;
         const peerAltName = sock.getPeerCertificate?.()?.subjectaltname;
         const chunks: Buffer[] = [];
@@ -62,13 +70,44 @@ function httpsRequest(
             headers: res.headers,
             text: Buffer.concat(chunks).toString('utf8'),
             peerAltName,
+            ttfb,
           });
         });
       },
     );
     req.on('error', reject);
-    req.end();
+    req.end(typeof post === 'string' ? post : post ? '{}' : undefined);
   });
+}
+
+async function login(port: number, secret: string, site: string): Promise<string> {
+  const cookies = new Map<string, Map<string, string>>();
+  const ingest = (host: string, res: IHttpResult) => {
+    const jar = cookies.get(host) ?? new Map<string, string>();
+    for (const entry of res.headers['set-cookie'] ?? []) {
+      const pair = entry.split(';')[0];
+      const eq = pair.indexOf('=');
+      if (eq > 0) jar.set(pair.slice(0, eq), pair.slice(eq + 1));
+    }
+    cookies.set(host, jar);
+  };
+  const read = (host: string) => Array.from(cookies.get(host) ?? []).map(([k, v]) => k + '=' + v).join('; ');
+  const auth = 'auth.mosetta.link';
+  const sign = await httpsRequest(port, auth, '/e2e/sign-in', { authorization: 'Bearer ' + secret },
+    JSON.stringify({ email: 'runtime@example.test' }));
+  expect(sign.status, 'local sign-in').toBe(200);
+  ingest(auth, sign);
+  let url = new URL('https://' + site + '/__mosetta__/identity/start?return=%2F');
+  for (let i = 0; i < 10; i++) {
+    expect([site, auth]).toContain(url.host);
+    const result = await httpsRequest(port, url.host, url.pathname + url.search, { cookie: read(url.host), accept: 'text/html' });
+    ingest(url.host, result);
+    if (result.status < 300 || result.status >= 400 || !result.headers.location) break;
+    url = new URL(result.headers.location, url);
+    if (url.host === site && url.pathname === '/') break;
+  }
+  expect(cookies.get(site)?.has('__Host-mosetta-session'), 'SSO issued a site cookie').toBe(true);
+  return read(site);
 }
 
 function httpRequest(port: number, host: string, reqPath: string): Promise<IHttpResult> {
@@ -134,6 +173,17 @@ async function generateSigningKeySet(): Promise<{ readonly kid: string; readonly
   };
 }
 
+function seedActionDatabase(sqlDir: string, project: string, title: string): void {
+  const hash = crypto.createHash('sha256').update(JSON.stringify([project, '@mosetta/editor'])).digest('hex').slice(0, 40);
+  const docsDb = new DatabaseSync(path.join(sqlDir, `app_palette-${hash}.sqlite`));
+  docsDb.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE docs_articles (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
+  `);
+  docsDb.prepare('INSERT INTO docs_articles (id, title) VALUES (1, ?)').run(title);
+  docsDb.close();
+}
+
 function seedRegistryAndAppDb(sqlDir: string): void {
   fs.mkdirSync(sqlDir, { recursive: true });
   const regDb = new DatabaseSync(path.join(sqlDir, 'registry.sqlite'));
@@ -149,16 +199,17 @@ function seedRegistryAndAppDb(sqlDir: string): void {
   insert.run('proj-platform', 'platform', 'projects/proj-platform/', now);
   insert.run('proj-landing', 'landing', 'projects/proj-landing/', now);
   insert.run('proj-docs', 'docs', 'projects/proj-docs/', now);
+  if (loadFile) {
+    for (let i = 0; i < 10; i++) {
+      const name = 'load' + i;
+      insert.run('proj-' + name, name, 'projects/proj-' + name + '/', now);
+      seedActionDatabase(sqlDir, 'proj-' + name, name);
+    }
+  }
+  regDb.exec('INSERT INTO project_access_versions(project_id, revision) SELECT id, 1 FROM projects');
   regDb.close();
 
-  // Seed per-project business SQL DB for `docs` under canonical normalized filename `app_proj-docs.sqlite`
-  const docsDb = new DatabaseSync(path.join(sqlDir, 'app_proj-docs.sqlite'));
-  docsDb.exec(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE docs_articles (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
-    INSERT INTO docs_articles (id, title) VALUES (1, 'Zero-Caddy Mosetta Runtime');
-  `);
-  docsDb.close();
+  seedActionDatabase(sqlDir, 'proj-docs', 'Zero-Caddy Mosetta Runtime');
 }
 
 async function seedRealPlatformSite(
@@ -168,7 +219,6 @@ async function seedRealPlatformSite(
     readonly projectId: string;
     readonly subdomain: string;
     readonly title: string;
-    readonly queryDocsDb?: boolean;
     readonly includeWorkbench?: boolean;
   },
 ): Promise<void> {
@@ -184,9 +234,7 @@ async function seedRealPlatformSite(
   };
 
   const ssrId = `@mosetta/editor@${ver}/page/ssr`;
-  // Realistic platform SSR engine: reads the current project's page document through the granted
-  // `IStoreCapability` (`STORE_*` hydrated via `/__mosetta_rt_cap__/store`) AND optionally queries
-  // the project's normalized SQLite DB via `env.DATABASE` (`IDatabaseRpc`).
+  // SSR has content access, but only the explicitly granted action can use SQL.
   const ssrCode = `export default {
     async fetch(req, env) {
       const u = new URL(req.url);
@@ -199,11 +247,12 @@ async function seedRealPlatformSite(
           title = String(doc?.settings?.title ?? title);
         }
       }
-      let article = '';
-      if (env.DATABASE && u.hostname.startsWith('docs.')) {
-        const q = await env.DATABASE.query('SELECT title FROM docs_articles WHERE id = 1', []);
-        article = String(q.rows?.[0]?.[0] ?? 'missing');
+      if (u.hostname.startsWith('load')) {
+        let hash = 0;
+        for (let i = 0; i < 650000; i++) hash = Math.imul(hash + i, 31);
+        title = hash ? title : 'unexpected';
       }
+      const article = env.DATABASE ? 'unexpected-database' : 'no-database';
       return new Response(
         '<!doctype html><html><head><title>' + title + '</title></head><body><h1>' + title + '</h1><p data-host="' + u.hostname + '" data-db="' + article + '">' + article + '</p></body></html>',
         { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
@@ -211,6 +260,19 @@ async function seedRealPlatformSite(
     },
   };`;
 
+  const actionFile = `@mosetta/editor@${ver}/articles/articles.server.mjs`;
+  const actionCode = `export default {
+    async fetch(req, env) {
+      if (!env.DATABASE) return Response.json({ error: 'missing database' }, { status: 403 });
+      const data = await env.DATABASE.query('SELECT title FROM docs_articles WHERE id = ?', [1]);
+      let denied = false;
+      if (req.headers.get('x-check-policy')) {
+        try { await env.DATABASE.query("UPDATE docs_articles SET title='wrong'"); }
+        catch { denied = true; }
+      }
+      return Response.json({ title: data.rows[0][0], denied });
+    },
+  };`;
   const ssrIntegrity = sriOf(ssrCode);
   const ssrFile = `@mosetta/editor@${ver}/page/page.ssr.mjs`;
   const compCode = 'export default function factory(_req, exports) { exports.Component = () => null; }';
@@ -225,6 +287,7 @@ async function seedRealPlatformSite(
   const privPrefix = `projects/${opts.subdomain}/`;
   await put('code', `${pubPrefix}${compFile}`, compCode, 'application/javascript');
   await put('code', `${pubPrefix}${scriptFile}`, scriptCode, 'application/javascript');
+  await put('code-private', `${privPrefix}${actionFile}`, actionCode, 'application/javascript');
   await put('code-private', `${privPrefix}${ssrFile}`, ssrCode, 'application/javascript');
 
   const pubManifest = JSON.stringify({
@@ -255,6 +318,16 @@ async function seedRealPlatformSite(
     pkg: '@mosetta/editor',
     release: ver,
     entities: [
+      {
+        id: `@mosetta/editor@${ver}/articles/server`,
+        reference: { namespace: '@mosetta/editor', name: 'articles', version: ver, type: 'server' },
+        file: actionFile,
+        integrity: sriOf(actionCode),
+        assets: [],
+        dependencies: [],
+        actions: ['read'],
+        offers: { actions: [{ name: 'read', description: '', input: {}, capabilities: ['database.read'] }], handlers: [] },
+      },
       {
         id: ssrId,
         reference: { namespace: '@mosetta/editor', name: 'page', version: ver, type: 'ssr' },
@@ -408,6 +481,7 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     controlToken = crypto.randomBytes(24).toString('hex');
     const secretsKey = crypto.randomBytes(32).toString('base64');
     const internalSecret = crypto.randomBytes(32).toString('hex');
+    const signInSecret = crypto.randomBytes(32).toString('hex');
     const previewKey = crypto.randomBytes(32).toString('hex');
 
     // 4. Launch standalone `mosetta-rt serve --bundles-dir <bundlesDir>` with ACME Local CA + upstream routes
@@ -425,7 +499,8 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
         '--bundles-dir', bundlesDir,
         '--platform-domain', 'mosetta.link',
         '--projects-domain', 'mosetta.link',
-        '--workers', '4',
+        '--workers', loadFile ? '6' : '4',
+        ...(loadFile ? ['--disable-edge-cache'] : []),
         '--disable-rate-limit',
         '--announce-json',
       ],
@@ -439,6 +514,8 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
           PUBLIC_SCHEME: 'https',
           PLATFORM_DOMAIN: 'mosetta.link',
           PROJECTS_DOMAIN: 'mosetta.link',
+          E2E_SIGN_IN_SECRET: signInSecret,
+          E2E_SIGN_IN_ALLOWLIST: 'runtime@example.test',
           IDENTITY_ISSUER: 'https://auth.mosetta.link',
           IDENTITY_AUDIENCE: 'mosetta',
           IDENTITY_SIGNING_KEYS: keysJson,
@@ -512,15 +589,40 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
       projectId: 'proj-docs',
       subdomain: 'docs',
       title: 'Mosetta Docs',
-      queryDocsDb: true,
       includeWorkbench: true,
     });
+
+    if (loadFile && rtProc.pid) {
+      const sessions = new Map<string, string>();
+      for (let i = 0; i < 10; i++) {
+        const name = 'load' + i;
+        await seedRealPlatformSite(intPort, controlToken, {
+          subdomain: name, projectId: 'proj-' + name, title: name, includeWorkbench: true,
+        });
+        if (process.env.MOSETTA_BENCH_SSO === '1') {
+          const host = name + '.mosetta.link';
+          sessions.set(host, await login(httpsPort, signInSecret, host));
+        }
+      }
+      await measureRuntime({
+        pid: rtProc.pid,
+        health: async () => JSON.parse((await httpRequest(intPort, '127.0.0.1', '/__mosetta_vps_health__')).text),
+        fetch: async (host, route, post) => {
+          const cookie = post ? sessions.get(host) : undefined;
+          const res = await httpsRequest(httpsPort, host, route, {
+            accept: post ? 'application/json' : 'text/html', ...(cookie ? { cookie } : {}),
+          }, post);
+          return { ...res, ttfb: res.ttfb ?? 0 };
+        },
+      }, loadFile);
+      return;
+    }
 
     const readV8Count = async (): Promise<number> => {
       const h = await httpRequest(intPort, '127.0.0.1', '/__mosetta_vps_health__');
       expect(h.status).toBe(200);
-      const body = JSON.parse(h.text) as { v8?: { total_invocations?: number } };
-      return body.v8?.total_invocations ?? 0;
+      const body = JSON.parse(h.text) as { engine?: { total_invocations?: number } };
+      return body.engine?.total_invocations ?? 0;
     };
 
     // 6. Verify `:80` 308 redirect for upstream host (`idp.mosetta.link`)
@@ -562,7 +664,11 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     const docsRes = await httpsRequest(httpsPort, 'docs.mosetta.link', '/');
     expect(docsRes.status, `docs.mosetta.link/ failed: ${docsRes.text}\nstderr:\n${stderr}`).toBe(200);
     expect(docsRes.text).toContain('<h1>Mosetta Docs</h1>');
-    expect(docsRes.text).toContain('Zero-Caddy Mosetta Runtime');
+    expect(docsRes.text).toContain('no-database');
+    const session = await login(httpsPort, signInSecret, 'docs.mosetta.link');
+    const article = await httpsRequest(httpsPort, 'docs.mosetta.link', '/api/server-action/@mosetta/editor@1.0.0/articles/server/read', { cookie: session, 'x-check-policy': '1' }, true);
+    expect(article.status, article.text + stderr.slice(-1400)).toBe(200);
+    expect(JSON.parse(article.text)).toEqual({ title: 'Zero-Caddy Mosetta Runtime', denied: true });
 
     // Warm-path hit on the same FactoryGate isolate (`modules: null`)
     const docsWarmRes = await httpsRequest(httpsPort, 'docs.mosetta.link', '/');
@@ -583,5 +689,5 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     const cabRes = await httpsRequest(httpsPort, 'platform.mosetta.link', '/');
     expect(cabRes.status, `platform.mosetta.link/ failed: ${cabRes.text}`).toBe(200);
     expect(cabRes.text).toContain('<h1>Mosetta Cabinet</h1>');
-  }, 60_000);
+  }, loadFile ? 1_800_000 : 60_000);
 });

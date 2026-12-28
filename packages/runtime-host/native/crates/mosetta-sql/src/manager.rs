@@ -1,3 +1,4 @@
+use crate::budget::{Capacity, Scope, SqlRequest, input_cost};
 use crate::db::{DbRole, NamespaceDb, SharedSqlMetrics, WalHistoryBudget};
 use crate::error::SqlError;
 use crate::hrana::{
@@ -9,12 +10,12 @@ use crate::types::{
     SqlMetricsSnapshot, normalize_namespace, validate_namespace,
 };
 use mosetta_host_api::{Priority, SqlMigration, SqlStatement};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use serde_json::Value as JsonValue;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 
 /// Multi-namespace embedded SQLite manager (`registry.sqlite`, `app_<projectId>.sqlite`, `pal_<hash>.sqlite`).
 ///
@@ -27,6 +28,11 @@ pub struct SqlEngine {
     config: SqlEngineConfig,
     default_role: DbRole,
     dbs: Mutex<HashMap<String, Arc<NamespaceDb>>>,
+    owner: Weak<Self>,
+    capacity: Arc<Capacity>,
+    // true while opening, false while evicting. Never held across filesystem I/O.
+    transitions: Mutex<HashMap<String, bool>>,
+    changed: Condvar,
     metrics: Arc<SharedSqlMetrics>,
     wal_budget: Arc<WalHistoryBudget>,
     total_evictions: AtomicU64,
@@ -36,7 +42,11 @@ impl SqlEngine {
     pub fn open_primary(config: SqlEngineConfig) -> Result<Arc<Self>, SqlError> {
         std::fs::create_dir_all(&config.data_dir)?;
         let wal_budget = WalHistoryBudget::new(config.wal_history_max_bytes);
-        let engine = Arc::new(Self {
+        let engine = Arc::new_cyclic(|owner| Self {
+            owner: owner.clone(),
+            capacity: Arc::new(Capacity::default()),
+            transitions: Mutex::new(HashMap::new()),
+            changed: Condvar::new(),
             config,
             default_role: DbRole::Primary,
             dbs: Mutex::new(HashMap::new()),
@@ -56,7 +66,11 @@ impl SqlEngine {
     pub fn open_replica(config: SqlEngineConfig) -> Result<Arc<Self>, SqlError> {
         std::fs::create_dir_all(&config.data_dir)?;
         let wal_budget = WalHistoryBudget::new(config.wal_history_max_bytes);
-        let engine = Arc::new(Self {
+        let engine = Arc::new_cyclic(|owner| Self {
+            owner: owner.clone(),
+            capacity: Arc::new(Capacity::default()),
+            transitions: Mutex::new(HashMap::new()),
+            changed: Condvar::new(),
             config,
             default_role: DbRole::Replica,
             dbs: Mutex::new(HashMap::new()),
@@ -123,52 +137,84 @@ impl SqlEngine {
         Ok(self.config.data_dir.join(format!("{canonical}.sqlite")))
     }
 
-    /// Open (or reuse from cache) a [`NamespaceDb`], evicting the least-recently-used non-pinned DB
-    /// if `max_open_dbs` would be exceeded.
+    fn cached(&self, canonical: &str) -> Option<Arc<NamespaceDb>> {
+        let db = self.dbs.lock().get(canonical)?.clone();
+        db.touch();
+        Some(db)
+    }
+
+    /// Keep cold opens and checkpoints off the async executor. A hit takes only
+    /// the short map lock even if another namespace is blocked in sqlite3_open.
+    pub(crate) async fn open_async(&self, namespace: &str) -> Result<Arc<NamespaceDb>, SqlError> {
+        self.open_for_scope(namespace, None).await
+    }
+
+    async fn open_for_scope(
+        &self,
+        namespace: &str,
+        scope: Option<Arc<Scope>>,
+    ) -> Result<Arc<NamespaceDb>, SqlError> {
+        let canonical = normalize_namespace(namespace)?;
+        if let Some(db) = self.cached(&canonical) {
+            return Ok(db);
+        }
+        let owner = self.owner.upgrade().ok_or(SqlError::Closed)?;
+        tokio::task::spawn_blocking(move || {
+            // A dropped JoinHandle cannot cancel a pending cold open.
+            if let Some(scope) = &scope {
+                scope.check()?;
+            }
+            owner.get_or_open(&canonical)
+        })
+        .await
+        .map_err(|_| SqlError::Closed)?
+    }
+
+    /// Reserve one opening per canonical name. Do not retire an in-use writer.
     pub fn get_or_open(&self, namespace: &str) -> Result<Arc<NamespaceDb>, SqlError> {
         let canonical = normalize_namespace(namespace)?;
-        let kind = NamespaceKind::classify(&canonical)?;
-        {
-            let map = self.dbs.lock();
-            if let Some(db) = map.get(&canonical) {
-                db.touch();
-                return Ok(db.clone());
-            }
+        if let Some(db) = self.cached(&canonical) {
+            return Ok(db);
         }
-
-        let path = self.config.data_dir.join(format!("{canonical}.sqlite"));
-        let mut evicted: Option<Arc<NamespaceDb>> = None;
-
-        let opened = {
+        let kind = NamespaceKind::classify(&canonical)?;
+        let evicted = {
+            let mut transitions = self.transitions.lock();
+            while transitions.contains_key(&canonical) {
+                self.changed.wait(&mut transitions);
+            }
             let mut map = self.dbs.lock();
             if let Some(db) = map.get(&canonical) {
                 db.touch();
                 return Ok(db.clone());
             }
-
-            // Count non-pinned open databases and evict LRU if at capacity
-            let non_pinned_count = map
-                .keys()
-                .filter(|k| NamespaceKind::classify(k).map(|nk| !nk.is_pinned()).unwrap_or(true))
+            let opening = transitions
+                .iter()
+                .filter(|(k, opening)| **opening && *k != "registry")
                 .count();
-            if !kind.is_pinned() && non_pinned_count >= self.config.max_open_dbs {
-                let victim_key = map
+            let count = map.len() - usize::from(map.contains_key("registry")) + opening;
+            let victim = if !kind.is_pinned() && count >= self.config.max_open_dbs {
+                let key = map
                     .iter()
-                    .filter(|(k, _)| {
-                        NamespaceKind::classify(k)
-                            .map(|nk| !nk.is_pinned())
-                            .unwrap_or(true)
-                    })
+                    .filter(|(k, db)| *k != "registry" && Arc::strong_count(db) == 1)
                     .min_by_key(|(_, db)| db.last_used_ms())
-                    .map(|(k, _)| k.clone());
-                if let Some(vk) = victim_key {
-                    evicted = map.remove(&vk);
-                    if evicted.is_some() {
-                        self.total_evictions.fetch_add(1, Ordering::Relaxed);
-                    }
-                }
-            }
-
+                    .map(|(k, _)| k.clone())
+                    .ok_or(SqlError::Capacity)?;
+                transitions.insert(key.clone(), false);
+                self.total_evictions.fetch_add(1, Ordering::Relaxed);
+                map.remove(&key)
+            } else {
+                None
+            };
+            transitions.insert(canonical.clone(), true);
+            victim
+        };
+        if let Some(old) = evicted {
+            old.close_sync();
+            self.transitions.lock().remove(&old.namespace);
+            self.changed.notify_all();
+        }
+        let path = self.config.data_dir.join(format!("{canonical}.sqlite"));
+        let result = (|| {
             let mut ns_cfg = self.config.clone();
             if matches!(kind, NamespaceKind::Registry) {
                 ns_cfg.readers_per_db = ns_cfg.readers_per_db.max(8);
@@ -194,16 +240,12 @@ impl SqlEngine {
                 )?,
             };
             let arc = Arc::new(db);
-            map.insert(canonical, arc.clone());
-            arc
-        };
-
-        // Close evicted DB outside the registry mutex so `wal_checkpoint(TRUNCATE)` never blocks other opens.
-        if let Some(old_db) = evicted {
-            old_db.close_sync();
-        }
-
-        Ok(opened)
+            self.dbs.lock().insert(canonical.clone(), arc.clone());
+            Ok(arc)
+        })();
+        self.transitions.lock().remove(&canonical);
+        self.changed.notify_all();
+        result
     }
 
     pub fn open_namespaces(&self) -> Vec<String> {
@@ -264,7 +306,192 @@ impl SqlEngine {
             .collect()
     }
 
-    /// Execute a JSON-parameterized query (used directly by `RealHostOps`).
+    fn scope(
+        &self,
+        namespace: &str,
+        request: SqlRequest,
+        count: usize,
+        bytes: usize,
+    ) -> Result<Arc<Scope>, SqlError> {
+        request.check()?;
+        let ns = normalize_namespace(namespace).map_err(|_| SqlError::Denied)?;
+        if !request.system
+            && matches!(
+                NamespaceKind::classify(&ns)?,
+                NamespaceKind::Registry | NamespaceKind::Internal(_)
+            )
+        {
+            return Err(SqlError::Denied);
+        }
+        self.capacity
+            .admit(request, ns, self.config.capacity, count, bytes)
+    }
+
+    pub async fn query_json_scoped(
+        &self,
+        namespace: &str,
+        sql: &str,
+        params: &[JsonValue],
+        request: SqlRequest,
+    ) -> Result<QueryResult, SqlError> {
+        self.map_query(namespace, sql, params, request, std::convert::identity)
+            .await
+    }
+
+    /// Keep the reservation through conversion, including JSON expansion of blobs.
+    pub async fn query_response_scoped(
+        &self,
+        namespace: &str,
+        sql: &str,
+        params: &[JsonValue],
+        request: SqlRequest,
+    ) -> Result<JsonValue, SqlError> {
+        self.map_query(namespace, sql, params, request, |q| q.to_mosetta_json())
+            .await
+    }
+
+    async fn map_query<T>(
+        &self,
+        namespace: &str,
+        sql: &str,
+        params: &[JsonValue],
+        request: SqlRequest,
+        map: impl FnOnce(QueryResult) -> T,
+    ) -> Result<T, SqlError> {
+        self.capacity
+            .observe(async {
+                let scope = self.scope(namespace, request, 1, input_cost(sql, params)?)?;
+                scope
+                    .run(async {
+                        if sql.contains(';') {
+                            let max = if params.is_empty() {
+                                scope.req.limits.statements
+                            } else {
+                                1
+                            };
+                            if crate::SqlScriptSplitter::split_up_to(sql, max).len() > max {
+                                return Err(SqlError::Limit("statement count"));
+                            }
+                        }
+                        let prepared = PreparedSql::from_json(sql, params)?;
+                        let priority = NamespaceKind::classify(namespace)?.default_priority();
+                        self.open_for_scope(namespace, Some(scope.clone()))
+                            .await?
+                            .query_scoped(
+                                prepared,
+                                priority,
+                                ReadConsistency::Eventual,
+                                Some(scope.clone()),
+                            )
+                            .await
+                            .map(map)
+                    })
+                    .await
+            })
+            .await
+    }
+
+    pub async fn batch_json_scoped(
+        &self,
+        namespace: &str,
+        statements: &[SqlStatement],
+        request: SqlRequest,
+    ) -> Result<Vec<QueryResult>, SqlError> {
+        self.map_batch(namespace, statements, request, std::convert::identity)
+            .await
+    }
+
+    /// Keep one shared request budget until the entire response is converted.
+    pub async fn batch_response_scoped(
+        &self,
+        namespace: &str,
+        statements: &[SqlStatement],
+        request: SqlRequest,
+    ) -> Result<JsonValue, SqlError> {
+        self.map_batch(namespace, statements, request, |rows| {
+            JsonValue::Array(rows.into_iter().map(|q| q.to_mosetta_json()).collect())
+        })
+        .await
+    }
+
+    async fn map_batch<T>(
+        &self,
+        namespace: &str,
+        statements: &[SqlStatement],
+        request: SqlRequest,
+        map: impl FnOnce(Vec<QueryResult>) -> T,
+    ) -> Result<T, SqlError> {
+        self.capacity
+            .observe(async {
+                request.check_count(statements.len())?;
+                let mut bytes = 0usize;
+                for s in statements {
+                    bytes = bytes.saturating_add(input_cost(&s.sql, &s.params)?);
+                }
+                let scope = self.scope(namespace, request, statements.len(), bytes)?;
+                scope
+                    .run(async {
+                        let mut prepared = Vec::with_capacity(statements.len());
+                        for s in statements {
+                            if s.sql.contains(';')
+                                && crate::SqlScriptSplitter::split_up_to(&s.sql, 1).len() > 1
+                            {
+                                return Err(SqlError::Limit("statement count"));
+                            }
+                            prepared.push(PreparedSql::from_json(&s.sql, &s.params)?);
+                        }
+                        let priority = NamespaceKind::classify(namespace)?
+                            .default_priority()
+                            .into();
+                        self.open_for_scope(namespace, Some(scope.clone()))
+                            .await?
+                            .batch_scoped(prepared, priority, Some(scope.clone()))
+                            .await
+                            .map(map)
+                    })
+                    .await
+            })
+            .await
+    }
+
+    pub async fn migrate_scoped(
+        &self,
+        namespace: &str,
+        migrations: Vec<SqlMigration>,
+        request: SqlRequest,
+    ) -> Result<Vec<String>, SqlError> {
+        self.capacity
+            .observe(async {
+                if request.read_only {
+                    return Err(SqlError::Denied);
+                }
+                request.check_count(migrations.len())?;
+                let bytes = migrations.iter().fold(0usize, |cost, s| {
+                    cost.saturating_add(s.sql.len())
+                        .saturating_add(s.name.len())
+                });
+                let scope = self.scope(namespace, request, migrations.len(), bytes)?;
+                scope
+                    .run(async {
+                        let mut remaining = scope.req.limits.statements;
+                        for m in &migrations {
+                            let count =
+                                crate::SqlScriptSplitter::split_up_to(&m.sql, remaining).len();
+                            remaining = remaining
+                                .checked_sub(count)
+                                .ok_or(SqlError::Limit("statement count"))?;
+                        }
+                        self.open_for_scope(namespace, Some(scope.clone()))
+                            .await?
+                            .migrate_scoped(migrations, Some(scope.clone()))
+                            .await
+                    })
+                    .await
+            })
+            .await
+    }
+
+    /// Execute a trusted, host-internal JSON-parameterized query.
     pub async fn query_json(
         &self,
         namespace: &str,
@@ -294,7 +521,7 @@ impl SqlEngine {
         priority: QueryPriority,
         consistency: ReadConsistency,
     ) -> Result<QueryResult, SqlError> {
-        let db = self.get_or_open(namespace)?;
+        let db = self.open_async(namespace).await?;
         db.query(stmt, priority, consistency).await
     }
 
@@ -318,7 +545,7 @@ impl SqlEngine {
         namespace: &str,
         statements: Vec<PreparedSql>,
     ) -> Result<Vec<QueryResult>, SqlError> {
-        let db = self.get_or_open(namespace)?;
+        let db = self.open_async(namespace).await?;
         db.batch(statements).await
     }
 
@@ -328,7 +555,7 @@ impl SqlEngine {
         statements: Vec<PreparedSql>,
         priority: Priority,
     ) -> Result<Vec<QueryResult>, SqlError> {
-        let db = self.get_or_open(namespace)?;
+        let db = self.open_async(namespace).await?;
         db.batch_with_priority(statements, priority).await
     }
 
@@ -338,7 +565,7 @@ impl SqlEngine {
         namespace: &str,
         migrations: Vec<SqlMigration>,
     ) -> Result<Vec<String>, SqlError> {
-        let db = self.get_or_open(namespace)?;
+        let db = self.open_async(namespace).await?;
         db.migrate(migrations).await
     }
 
@@ -359,27 +586,43 @@ impl SqlEngine {
         namespace: &str,
         batch: HranaBatch,
     ) -> Result<HranaBatchResult, SqlError> {
-        let db = self.get_or_open(namespace)?;
+        let db = self.open_async(namespace).await?;
         db.execute_hrana_conditional_batch(batch).await
     }
 
     /// Explicitly close a namespace (runs `PRAGMA wal_checkpoint(TRUNCATE)`).
     pub fn close_namespace(&self, namespace: &str) {
         let key = normalize_namespace(namespace).unwrap_or_else(|_| namespace.to_string());
+        {
+            let mut transitions = self.transitions.lock();
+            while transitions.contains_key(&key) {
+                self.changed.wait(&mut transitions);
+            }
+            transitions.insert(key.clone(), false);
+        }
         let removed = self.dbs.lock().remove(&key);
         if let Some(db) = removed {
             db.close_sync();
         }
+        self.transitions.lock().remove(&key);
+        self.changed.notify_all();
     }
 
     /// Gracefully close all open databases with clean WAL truncation.
     pub fn shutdown(&self) {
-        let all: Vec<Arc<NamespaceDb>> = {
-            let mut map = self.dbs.lock();
-            map.drain().map(|(_, v)| v).collect()
-        };
+        let mut transitions = self.transitions.lock();
+        while !transitions.is_empty() {
+            self.changed.wait(&mut transitions);
+        }
+        let all: Vec<Arc<NamespaceDb>> = self.dbs.lock().drain().map(|(_, v)| v).collect();
+        for db in &all {
+            transitions.insert(db.namespace.clone(), false);
+        }
+        drop(transitions);
         for db in all {
             db.close_sync();
+            self.transitions.lock().remove(&db.namespace);
+            self.changed.notify_all();
         }
     }
 
@@ -391,7 +634,15 @@ impl SqlEngine {
         } else {
             0.0
         };
+        let (scoped_active_requests, scoped_active_bytes) = self.capacity.active();
         SqlMetricsSnapshot {
+            scoped_active_requests,
+            scoped_active_bytes,
+            scoped_queue_wait_us: self.capacity.queue_wait_us.load(Ordering::Relaxed),
+            scoped_statements_us: self.capacity.statements_us.load(Ordering::Relaxed),
+            scoped_rejections: self.capacity.rejections.load(Ordering::Relaxed),
+            scoped_cancellations: self.capacity.cancellations.load(Ordering::Relaxed),
+            scoped_requests: self.capacity.requests.load(Ordering::Relaxed),
             total_reads: self.metrics.total_reads.load(Ordering::Relaxed),
             total_high_priority_reads: self
                 .metrics
@@ -417,5 +668,46 @@ impl SqlEngine {
 impl Drop for SqlEngine {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn locked_cold_open_does_not_block_hot_namespaces() {
+        let dir = TempDir::new().unwrap();
+        let db = SqlEngine::open_primary(SqlEngineConfig::new(dir.path())).unwrap();
+        for ns in ["app_b", "registry"] {
+            db.get_or_open(ns).unwrap();
+        }
+
+        // Keep the initial journal_mode=WAL pragma waiting on a real SQLite lock.
+        let blocker = rusqlite::Connection::open(db.db_path("app_a").unwrap()).unwrap();
+        blocker
+            .execute_batch("CREATE TABLE t(id); BEGIN EXCLUSIVE")
+            .unwrap();
+        let cold = {
+            let db = db.clone();
+            tokio::spawn(async move { db.open_async("app_a").await })
+        };
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !db.transitions.lock().contains_key("app_a") {
+                tokio::task::yield_now().await;
+            }
+            for ns in ["app_b", "registry"] {
+                db.query_json_scoped(ns, "SELECT 1", &[], SqlRequest::system(None, || false))
+                    .await
+                    .unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!cold.is_finished());
+        blocker.execute_batch("ROLLBACK").unwrap();
+        cold.await.unwrap().unwrap();
     }
 }

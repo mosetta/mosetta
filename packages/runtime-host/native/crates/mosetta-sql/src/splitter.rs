@@ -18,6 +18,11 @@ pub struct SqlScriptSplitter<'a> {
 
 impl<'a> SqlScriptSplitter<'a> {
     pub fn split(sql: &'a str) -> Vec<String> {
+        Self::split_up_to(sql, usize::MAX)
+    }
+
+    /// Stop at the first excess statement, before allocating the rest of a script.
+    pub(crate) fn split_up_to(sql: &'a str, max: usize) -> Vec<String> {
         let mut splitter = Self {
             sql,
             bytes: sql.as_bytes(),
@@ -29,7 +34,7 @@ impl<'a> SqlScriptSplitter<'a> {
             block_depth: 0,
             statements: Vec::new(),
         };
-        splitter.run();
+        splitter.run(max);
         splitter.statements
     }
 
@@ -41,9 +46,12 @@ impl<'a> SqlScriptSplitter<'a> {
         matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0C)
     }
 
-    fn run(&mut self) {
+    fn run(&mut self, max: usize) {
         while self.index < self.bytes.len() {
             self.step();
+            if self.statements.len() > max {
+                return;
+            }
         }
         self.flush(self.bytes.len());
     }
@@ -243,7 +251,7 @@ pub fn looks_like_single_read(sql: &str) -> bool {
     // Check if there are multiple statements separated by `;` (fast check: only split if `;` is present inside)
     let trimmed = sql.trim_end_matches(|c: char| c.is_ascii_whitespace() || c == ';');
     if trimmed.contains(';') {
-        return SqlScriptSplitter::split(sql).len() == 1;
+        return SqlScriptSplitter::split_up_to(sql,1).len() == 1;
     }
     true
 }

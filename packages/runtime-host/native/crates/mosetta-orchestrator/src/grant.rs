@@ -1,7 +1,7 @@
 use crate::admission::AdmissionPermit;
 use crate::lru::ModuleLease;
 use crate::metrics::OrchestratorMetrics;
-use mosetta_host_api::{GrantSpec, InvocationGrant};
+use mosetta_host_api::{CallScope, GrantSpec, InvocationGrant};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -23,20 +23,23 @@ impl GrantIssuer {
     pub fn issue(
         &self,
         mut spec: GrantSpec,
-        permit: AdmissionPermit,
+        permit: Option<AdmissionPermit>,
+        nested: Option<tokio::sync::OwnedSemaphorePermit>,
+        scope: CallScope,
         lease: ModuleLease,
     ) -> (Arc<InvocationGrant>, ActiveInvocationGuard) {
         let seq = self.next_id.fetch_add(1, Ordering::Relaxed);
         if spec.invocation_id.is_empty() || spec.invocation_id == "inv-default" {
             spec.invocation_id = format!("inv-{}-{seq}", spec.project_id);
         }
-        let grant = InvocationGrant::new(spec);
+        let grant = InvocationGrant::scoped(spec, scope);
         self.metrics.active_grants.fetch_add(1, Ordering::AcqRel);
         self.metrics.grants_issued.fetch_add(1, Ordering::Relaxed);
 
         let guard = ActiveInvocationGuard {
             grant: grant.clone(),
-            permit: parking_lot::Mutex::new(Some(permit)),
+            permit: parking_lot::Mutex::new(permit),
+            nested: parking_lot::Mutex::new(nested),
             _lease: lease,
             metrics: self.metrics.clone(),
             revoked: AtomicBool::new(false),
@@ -54,6 +57,7 @@ impl GrantIssuer {
 pub struct ActiveInvocationGuard {
     grant: Arc<InvocationGrant>,
     permit: parking_lot::Mutex<Option<AdmissionPermit>>,
+    nested: parking_lot::Mutex<Option<tokio::sync::OwnedSemaphorePermit>>,
     _lease: ModuleLease,
     metrics: Arc<OrchestratorMetrics>,
     revoked: AtomicBool,
@@ -67,11 +71,16 @@ impl ActiveInvocationGuard {
     /// Release the foreground admission slot early (after HTTP response body completion) while
     /// keeping the capability grant and module lease alive for background `waitUntil` tasks.
     pub fn release_admission_permit(&self) {
-        let _ = self.permit.lock().take();
+        self.grant
+            .scope()
+            .foreground
+            .store(false, Ordering::Release);
+        self.permit.lock().take();
+        self.nested.lock().take();
     }
 
     pub fn revoke_now(&self, reason: impl Into<String>) {
-        let _ = self.permit.lock().take();
+        self.release_admission_permit();
         if self
             .revoked
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)

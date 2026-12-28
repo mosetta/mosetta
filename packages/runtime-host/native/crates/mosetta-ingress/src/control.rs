@@ -137,6 +137,9 @@ struct DeployedEntry {
 /// workers over the Control Plane API without restarting `mosetta-rt`.
 #[derive(Default)]
 pub struct DynamicModuleResolver {
+    disable_response_cache: bool,
+    system_limits: ExecutionLimits,
+    project_limits: ExecutionLimits,
     system: RwLock<HashMap<SystemRole, DeployedEntry>>,
     projects: RwLock<HashMap<String, DeployedEntry>>,
     by_tenant: RwLock<HashMap<String, DeployedEntry>>,
@@ -144,6 +147,19 @@ pub struct DynamicModuleResolver {
 }
 
 impl DynamicModuleResolver {
+    pub fn with_limits(
+        system_limits: ExecutionLimits,
+        project_limits: ExecutionLimits,
+        disable_response_cache: bool,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            system_limits,
+            project_limits,
+            disable_response_cache,
+            ..Self::default()
+        })
+    }
+
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
@@ -196,7 +212,14 @@ impl DynamicModuleResolver {
             graph.bindings = bindings;
         }
         let module = Arc::new(graph);
-        let limits: ExecutionLimits = req.limits.map(Into::into).unwrap_or_default();
+        let defaults = match &target {
+            ParsedTenantTarget::System(_) => self.system_limits.clone(),
+            ParsedTenantTarget::Project { .. } => self.project_limits.clone(),
+        };
+        let limits = match req.limits {
+            Some(input) => input.apply(defaults),
+            None => defaults,
+        };
 
         let (tenant, default_db_ns, project_id_for_grant) = match &target {
             ParsedTenantTarget::System(role) => (
@@ -223,6 +246,15 @@ impl DynamicModuleResolver {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "code".to_string());
 
+        let mut allowed_bindings = module.bindings.clone();
+        if !self.disable_response_cache
+            && matches!(target, ParsedTenantTarget::System(SystemRole::Platform))
+        {
+            allowed_bindings.push("CACHE".into());
+        }
+        if matches!(target, ParsedTenantTarget::System(SystemRole::Api)) {
+            allowed_bindings.push("BUILDER".into());
+        }
         let grant_spec = GrantSpec {
             invocation_id: String::new(),
             project_id: project_id_for_grant,
@@ -230,7 +262,7 @@ impl DynamicModuleResolver {
             default_bucket: default_bucket.clone(),
             max_subrequests: limits.max_subrequests,
             allow_outbound_fetch: true,
-            allowed_bindings: module.bindings.clone(),
+            allowed_bindings,
         };
 
         let resolved = ResolvedModule {
@@ -487,8 +519,14 @@ pub struct DeployLimitsInput {
 
 impl From<DeployLimitsInput> for ExecutionLimits {
     fn from(v: DeployLimitsInput) -> Self {
-        let def = ExecutionLimits::default();
-        Self {
+        v.apply(ExecutionLimits::default())
+    }
+}
+
+impl DeployLimitsInput {
+    fn apply(self, def: ExecutionLimits) -> ExecutionLimits {
+        let v = self;
+        ExecutionLimits {
             request_cpu_ms: v.cpu_time_ms.unwrap_or(def.request_cpu_ms),
             wall_timeout_ms: v.wall_time_ms.unwrap_or(def.wall_timeout_ms),
             heap_max_mb: v.memory_mb.unwrap_or(def.heap_max_mb),

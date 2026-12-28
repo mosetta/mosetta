@@ -332,12 +332,22 @@ async fn write_wal_batch<W: AsyncWriteExt + Unpin>(
 }
 
 async fn read_wire_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<WireFrame, SqlError> {
+    read_bounded_frame(r, MAX_REPL_FRAME_BYTES).await
+}
+
+// The primary only accepts short control messages from followers.
+const MAX_FOLLOWER_CONTROL_BYTES: usize = 4096;
+
+async fn read_bounded_frame<R: AsyncReadExt + Unpin>(
+    r: &mut R,
+    limit: usize,
+) -> Result<WireFrame, SqlError> {
     let mut len_buf = [0u8; 4];
     r.read_exact(&mut len_buf).await?;
     let total_len = u32::from_be_bytes(len_buf) as usize;
-    if total_len == 0 || total_len > MAX_REPL_FRAME_BYTES {
+    if total_len == 0 || total_len > limit {
         return Err(SqlError::Replication(format!(
-            "incoming replication frame length {total_len} out of bounds (max {MAX_REPL_FRAME_BYTES})"
+            "incoming replication frame length {total_len} out of bounds (max {limit})"
         )));
     }
     let mut tag_buf = [0u8; 1];
@@ -388,11 +398,11 @@ async fn send_chunked_snapshot<W: AsyncWriteExt + Unpin>(
         .path
         .with_extension(format!("sqlite.snap.send.{seq}.tmp"));
 
-    let (generation, snap_lsn, total_bytes) = db.take_snapshot_to_file(tmp_path.clone()).await?;
-    let res = stream_snapshot_file(w, namespace, generation, snap_lsn, total_bytes, &tmp_path).await;
-    let _ = std::fs::remove_file(&tmp_path);
-    crate::wal::remove_sidecar_files(&tmp_path);
-    res?;
+    let file = Arc::new(crate::db::TemporarySnapshot(tmp_path));
+    let (generation, snap_lsn, total_bytes) = db
+        .snapshot_to_file(file.0.clone(), Some(file.clone()))
+        .await?;
+    stream_snapshot_file(w, namespace, generation, snap_lsn, total_bytes, &file.0).await?;
     Ok(snap_lsn)
 }
 
@@ -493,36 +503,37 @@ impl ReplicationServer {
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
         let task = tokio::spawn(async move {
+            let mut peers = tokio::task::JoinSet::new();
             loop {
                 tokio::select! {
-                    _ = shutdown_rx.changed() => {
-                        if *shutdown_rx.borrow() {
-                            break;
-                        }
-                    }
+                    _ = shutdown_rx.changed() => break,
+                    Some(_) = peers.join_next(), if !peers.is_empty() => {}
                     accepted = listener.accept() => {
                         let Ok((tcp, _peer)) = accepted else {
+                            // Descriptor exhaustion otherwise causes a tight accept loop.
+                            tokio::time::sleep(Duration::from_millis(100)).await;
                             continue;
                         };
                         let _ = tcp.set_nodelay(true);
                         let acceptor = acceptor.clone();
                         let engine = engine.clone();
-                        let mut conn_shutdown = shutdown_rx.clone();
-                        tokio::spawn(async move {
-                            let tls = match acceptor.accept(tcp).await {
-                                Ok(s) => s,
-                                Err(e) => {
+                        peers.spawn(async move {
+                            let tls = match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await {
+                                Ok(Ok(s)) => s,
+                                Err(_) => return,
+                                Ok(Err(e)) => {
                                     tracing::warn!(target: "mosetta_sql", error = %e, "mTLS replication handshake rejected");
                                     return;
                                 }
                             };
-                            if let Err(e) = handle_primary_peer(tls, engine, &mut conn_shutdown).await {
+                            if let Err(e) = handle_primary_peer(tls, engine).await {
                                 tracing::debug!(target: "mosetta_sql", error = %e, "replication peer disconnected");
                             }
                         });
                     }
                 }
             }
+            peers.shutdown().await;
         });
 
         Ok(Self {
@@ -549,9 +560,14 @@ impl ReplicationServer {
 async fn handle_primary_peer(
     mut stream: tokio_rustls::server::TlsStream<TcpStream>,
     engine: Arc<SqlEngine>,
-    shutdown_rx: &mut watch::Receiver<bool>,
 ) -> Result<(), SqlError> {
-    let first = match read_wire_frame(&mut stream).await? {
+    let first = match tokio::time::timeout(
+        Duration::from_secs(10),
+        read_bounded_frame(&mut stream, MAX_FOLLOWER_CONTROL_BYTES),
+    )
+    .await
+    .map_err(|_| SqlError::Replication("replication hello timed out".into()))??
+    {
         WireFrame::Control(msg) => msg,
         _ => {
             write_control_msg(
@@ -576,12 +592,15 @@ async fn handle_primary_peer(
                     lsn,
                 })
                 .collect();
-            write_control_msg(&mut stream, &ReplicationMessage::NamespaceList { namespaces })
-                .await?;
+            write_control_msg(
+                &mut stream,
+                &ReplicationMessage::NamespaceList { namespaces },
+            )
+            .await?;
             Ok(())
         }
         ReplicationMessage::FreezeRequest { namespace } => {
-            let db = engine.get_or_open(&namespace)?;
+            let db = engine.open_async(&namespace).await?;
             let (generation, final_lsn) = db.freeze_for_handoff().await?;
             write_control_msg(
                 &mut stream,
@@ -599,75 +618,28 @@ async fn handle_primary_peer(
             from_lsn,
             from_generation,
         } => {
-            let db = engine.get_or_open(&namespace)?;
-            // Subscribe BEFORE reading snapshot/history so zero frames are missed between bootstrap and live stream!
-            let mut wal_rx = db.subscribe_wal();
-
-            let mut sent_lsn: u64;
-            let same_gen = from_generation == db.current_generation() && from_generation > 0;
-            if same_gen {
-                if let Some((_gen, batches)) = db.buffered_batches_since(from_lsn) {
-                    sent_lsn = from_lsn;
-                    for b in batches {
-                        sent_lsn = b.lsn;
-                        write_wal_batch(&mut stream, &b).await?;
-                    }
-                    // If replica was already caught up (zero batches needed), send an Ack so
-                    // reconnect bootstrap completes immediately without waiting for the next write.
-                    if sent_lsn == from_lsn {
-                        write_control_msg(
-                            &mut stream,
-                            &ReplicationMessage::Ack {
-                                namespace: namespace.clone(),
-                                applied_lsn: sent_lsn,
-                            },
-                        )
-                        .await?;
-                    }
-                } else {
-                    sent_lsn = send_chunked_snapshot(&mut stream, &db, &namespace).await?;
-                }
-            } else {
-                sent_lsn = send_chunked_snapshot(&mut stream, &db, &namespace).await?;
-            }
-
-            // Stream live WAL batches (with periodic peer-disconnect detection via read_half/write)
-            loop {
-                tokio::select! {
-                    _ = shutdown_rx.changed() => {
-                        if *shutdown_rx.borrow() {
-                            break;
-                        }
-                    }
-                    recv = wal_rx.recv() => {
-                        match recv {
-                            Ok(batch) => {
-                                if batch.lsn <= sent_lsn {
-                                    continue;
-                                }
-                                if batch.lsn > sent_lsn + 1 {
-                                    if let Some((_, missing)) = db.buffered_batches_since(sent_lsn) {
-                                        for mb in missing {
-                                            sent_lsn = mb.lsn;
-                                            write_wal_batch(&mut stream, &mb).await?;
-                                        }
-                                    } else {
-                                        sent_lsn = send_chunked_snapshot(&mut stream, &db, &namespace).await?;
-                                    }
-                                    continue;
-                                }
-                                sent_lsn = batch.lsn;
-                                write_wal_batch(&mut stream, &batch).await?;
-                            }
-                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                                sent_lsn = send_chunked_snapshot(&mut stream, &db, &namespace).await?;
-                            }
-                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            let db = engine.open_async(&namespace).await?;
+            let (mut reader, mut writer) = tokio::io::split(stream);
+            // Keep the entire read loop alive across WAL arrivals. Cancelling a partial
+            // read_exact on each write would lose framing. EOF must release the WAL
+            // subscription even when no new commit ever wakes the writer.
+            let drain_acks = async {
+                loop {
+                    match read_bounded_frame(&mut reader, MAX_FOLLOWER_CONTROL_BYTES).await? {
+                        WireFrame::Control(ReplicationMessage::Ack { namespace: ack, .. })
+                            if ack == namespace => {}
+                        _ => {
+                            return Err(SqlError::Replication(
+                                "unexpected WAL acknowledgement".into(),
+                            ));
                         }
                     }
                 }
+            };
+            tokio::select! {
+                result = drain_acks => result,
+                result = serve_wal(&mut writer, &db, &namespace, from_lsn, from_generation) => result,
             }
-            Ok(())
         }
         other => {
             write_control_msg(
@@ -680,6 +652,73 @@ async fn handle_primary_peer(
             Ok(())
         }
     }
+}
+
+async fn serve_wal<W: AsyncWriteExt + Unpin>(
+    stream: &mut W,
+    db: &crate::NamespaceDb,
+    namespace: &str,
+    from_lsn: u64,
+    from_generation: u64,
+) -> Result<(), SqlError> {
+    // Subscribe BEFORE reading snapshot/history so zero frames are missed between bootstrap and live stream!
+    let mut wal_rx = db.subscribe_wal();
+
+    let mut sent_lsn: u64;
+    let same_gen = from_generation == db.current_generation() && from_generation > 0;
+    if same_gen {
+        if let Some((_gen, batches)) = db.buffered_batches_since(from_lsn) {
+            sent_lsn = from_lsn;
+            for b in batches {
+                sent_lsn = b.lsn;
+                write_wal_batch(stream, &b).await?;
+            }
+            // If replica was already caught up (zero batches needed), send an Ack so
+            // reconnect bootstrap completes immediately without waiting for the next write.
+            if sent_lsn == from_lsn {
+                write_control_msg(
+                    stream,
+                    &ReplicationMessage::Ack {
+                        namespace: namespace.to_string(),
+                        applied_lsn: sent_lsn,
+                    },
+                )
+                .await?;
+            }
+        } else {
+            sent_lsn = send_chunked_snapshot(stream, db, namespace).await?;
+        }
+    } else {
+        sent_lsn = send_chunked_snapshot(stream, db, namespace).await?;
+    }
+
+    loop {
+        match wal_rx.recv().await {
+            Ok(batch) => {
+                if batch.lsn <= sent_lsn {
+                    continue;
+                }
+                if batch.lsn > sent_lsn + 1 {
+                    if let Some((_, missing)) = db.buffered_batches_since(sent_lsn) {
+                        for mb in missing {
+                            sent_lsn = mb.lsn;
+                            write_wal_batch(stream, &mb).await?;
+                        }
+                    } else {
+                        sent_lsn = send_chunked_snapshot(stream, db, namespace).await?;
+                    }
+                    continue;
+                }
+                sent_lsn = batch.lsn;
+                write_wal_batch(stream, &batch).await?;
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                sent_lsn = send_chunked_snapshot(stream, db, namespace).await?;
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+        }
+    }
+    Ok(())
 }
 
 /// Exponential backoff settings for automatic replica reconnection.

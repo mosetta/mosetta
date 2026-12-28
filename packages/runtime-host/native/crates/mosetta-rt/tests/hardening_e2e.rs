@@ -571,3 +571,155 @@ export default {{
     broker_task.abort();
     rt.shutdown().await;
 }
+
+#[tokio::test]
+async fn project_quota_barrier_database_and_nested_auth_make_progress() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("bundles");
+    let platform = r#"
+export default {
+ async fetch(req, env) {
+   const url = new URL(req.url);
+   if (url.pathname === '/seed') {
+     await env.DATABASE.query('CREATE TABLE projects(id TEXT PRIMARY KEY, subdomain TEXT UNIQUE, status TEXT, mode TEXT, ready INTEGER)');
+     await env.DATABASE.query("INSERT INTO projects VALUES ('a','a','active','shared',1),('b','b','active','shared',1)");
+     await env.DATABASE.query('CREATE TABLE arrivals(n INTEGER)');
+     return new Response('ok');
+   }
+   const id = url.hostname.split('.')[0];
+   if (id === 'a') {
+     await env.DATABASE.query('INSERT INTO arrivals VALUES (1)');
+     while ((await env.DATABASE.query('SELECT COUNT(*) FROM arrivals')).rows[0][0] < 16) {
+       await new Promise(r => setTimeout(r, 10));
+     }
+   }
+   const source = `export default { async fetch(req, env, ctx) {
+     const id = new URL(req.url).hostname.split('.')[0];
+     await env.DATABASE.query('CREATE TABLE IF NOT EXISTS log(id TEXT)');
+     await env.DATABASE.query('INSERT INTO log VALUES (?)', [id]);
+     const ids = await env.DATABASE.query('SELECT DISTINCT id FROM log');
+     const auth = await env.INVOKE.fetch('https://auth.internal/verify', {headers:{'x-mosetta-target-worker':'sys:auth'}});
+     ctx.waitUntil(new Promise(r => setTimeout(r, 100)));
+     return new Response(ids.rows.flat().join(',') + ':' + await auth.text());
+   }}`;
+   return env.LOADER.eval({ workerName:'same-source', entry:'worker.js',
+     projectId:id, dbNamespace:'app_' + id, invokeTargets:['sys:auth'],
+     modules:{'worker.js': {kind:'esm',source}} }, req);
+ }
+};"#;
+    let auth = "export default {async fetch(){await new Promise(r=>setTimeout(r,30));return new Response('auth')}}";
+    write_verified_bundle_set(&dir, platform, auth, auth);
+    let rt = SpawnedRt::spawn(tmp.path(), &["--bundles-dir", dir.to_str().unwrap()], &[]);
+    let client = reqwest::Client::new();
+    let get = |host: &str, path: &str| {
+        client
+            .get(format!("http://{}{path}", rt.http_addr))
+            .header("host", format!("{host}.mosetta.link"))
+    };
+    assert_eq!(get("platform", "/seed").send().await.unwrap().status(), 200);
+    let mut jobs = tokio::task::JoinSet::new();
+    for id in std::iter::repeat_n("a", 16).chain(["b", "auth"]) {
+        let request = get(id, "/");
+        jobs.spawn(async move {
+            let res = request.send().await.unwrap();
+            let status = res.status();
+            let text = res.text().await.unwrap();
+            assert_eq!(status, 200, "{id} {text}");
+            assert_eq!(
+                text,
+                if id == "auth" {
+                    "auth".to_string()
+                } else {
+                    format!("{id}:auth")
+                }
+            );
+        });
+    }
+    tokio::time::timeout(Duration::from_secs(4), jobs.join_all())
+        .await
+        .unwrap();
+    rt.shutdown().await;
+}
+
+#[tokio::test]
+async fn public_perimeter_cache_and_recovery_after_failed_initialization() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("bundles");
+    let platform = r#"
+let pending;
+export default {
+  async fetch(req, env) {
+    const path = new URL(req.url).pathname;
+    if (path === '/cpu') {
+      pending = new Promise(() => {});
+      for (;;) {}
+    }
+    if (path === '/wall') pending = new Promise(() => {});
+    if (pending) await pending;
+    if (path === '/ready') return new Response('healthy');
+    const source = `export default { async fetch(req, env) {
+      const path = new URL(req.url).pathname;
+      let blocked = false;
+      try { await env.INVOKE.fetch('https://cap.internal/__mosetta_rt_cap__/store',
+        { method:'POST', headers:{'x-mosetta-target-worker':'sys:platform'} }); }
+      catch { blocked = true; }
+      const data = await env.CACHE.getOrCompute('index', 60, () => ({ first: path }));
+      data.first = 'mutated';
+      const key = 'https://cache.invalid/index';
+      if (path === '/a') {
+        await caches.default.put(key, new Response('public', {headers:{'cache-control':'public, max-age=60'}}));
+        await caches.default.put(key+'/private', new Response('p', {headers:{'cache-control':'private, max-age=60'}}));
+      }
+      const hit = await caches.default.match(key);
+      return Response.json([blocked, (await env.CACHE.get('index')).first, hit ? await hit.text() : null,
+          !!(await caches.default.match(key+'/private'))]);
+    }}`;
+    const id = path === '/b' || path === '/unknown' ? 'b' : 'a';
+    const warm = ['/again','/unknown','/changed-env'].includes(path);
+    const code = path === '/new' ? source + '\n// deploy' : source;
+    const out = await env.LOADER.eval({ workerName:'shared', entry:'worker.js', projectId:id,
+       dbNamespace:'app_' + id, staticEnvJson:path === '/changed-env' ? '{"rev":2}' : null,
+       modules:warm ? null : {'worker.js':{kind:'esm',source:code}} }, req);
+    return out.cacheMiss ? new Response('miss') : out;
+  }
+};"#;
+    write_verified_bundle_set(&dir, platform, platform, platform);
+    let rt = SpawnedRt::spawn(
+        tmp.path(),
+        &["--bundles-dir", dir.to_str().unwrap()],
+        &[
+            ("MOSETTA_RT_SYS_CPU_MS", "90".into()),
+            ("MOSETTA_RT_SYS_WALL_TIMEOUT_MS", "600".into()),
+            ("MOSETTA_RT_SYSTEM_THREADS", "1".into()),
+        ],
+    );
+    let client = reqwest::Client::new();
+    for (path, status, expected) in [
+        ("/__mosetta_rt_cap__/store", 403, "Forbidden"),
+        ("/cpu", 546, ""),
+        ("/ready", 200, "healthy"),
+        ("/wall", 546, ""),
+        ("/ready", 200, "healthy"),
+        ("/a", 200, r#"[true,"/a","public",false]"#),
+        ("/unknown", 200, "miss"),
+        ("/changed-env", 200, "miss"),
+        ("/b", 200, r#"[true,"/b",null,false]"#),
+        ("/again", 200, r#"[true,"/a","public",false]"#),
+        ("/new", 200, r#"[true,"/new",null,false]"#),
+        ("/rollback", 200, r#"[true,"/a","public",false]"#),
+    ] {
+        let res = client
+            .get(format!("http://{}{path}", rt.http_addr))
+            .header("host", "platform.mosetta.link")
+            .send()
+            .await
+            .unwrap();
+        let code = res.status();
+        let text = res.text().await.unwrap();
+        assert_eq!(code, status, "{path} {text}");
+        if !expected.is_empty() {
+            assert_eq!(text, expected, "{path}");
+        }
+    }
+    rt.shutdown().await;
+}

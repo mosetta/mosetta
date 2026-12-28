@@ -1,6 +1,6 @@
 #![cfg(feature = "v8")]
 
-use mosetta_engine_v8::{V8Engine, V8EngineConfig};
+use mosetta_engine_v8::{V8Engine, V8EngineConfig, V8EngineOptions};
 use mosetta_host_api::{
     EngineError, ExecutionLimits, GrantSpec, HostOps, HttpRequest, InvocationGrant,
     InvocationRequest, JsEngine, MockHostOps, ModuleEntry, ModuleGraph, ResponseBody,
@@ -715,7 +715,7 @@ await esbuild.build({
     )
     .with_header("content-type", "application/json");
     let (head, body, _) = engine
-        .invoke(InvocationRequest::new(perf_graph.clone(), action_req), host.clone())
+        .invoke(InvocationRequest::new(perf_graph.clone(), action_req.clone()), host.clone())
         .await
         .expect("perfCatalog invoke ok")
         .into_buffered()
@@ -739,7 +739,7 @@ await esbuild.build({
     )
     .with_header("content-type", "application/json");
     let (bad_head, _, _) = engine
-        .invoke(InvocationRequest::new(perf_graph, bad_req), host.clone())
+        .invoke(InvocationRequest::new(perf_graph.clone(), bad_req), host.clone())
         .await
         .expect("zod validation response")
         .into_buffered()
@@ -770,8 +770,8 @@ await esbuild.build({
     ));
     let (ssr_head, ssr_body, _) = engine
         .invoke(
-            InvocationRequest::new(ssr_graph, HttpRequest::get("https://site.invalid/")),
-            host_ssr,
+            InvocationRequest::new(ssr_graph.clone(), HttpRequest::get("https://site.invalid/")),
+            host_ssr.clone(),
         )
         .await
         .expect("React 19 SSR invoke ok")
@@ -786,6 +786,32 @@ await esbuild.build({
     assert!(html.contains("Mosetta Pro"), "got html: {html}");
 
     engine.shutdown().await;
+    for code_cache in [false, true] {
+        let engine = V8Engine::with_options(
+            V8EngineConfig { worker_threads: 1, ..Default::default() },
+            V8EngineOptions { fresh_context: true, code_cache, ..Default::default() },
+        ).unwrap();
+        for _ in 0..2 {
+            let action = InvocationRequest::new(perf_graph.clone(), action_req.clone());
+            let ssr = InvocationRequest::new(ssr_graph.clone(), HttpRequest::get("https://site.invalid/"));
+            let (a, b) = tokio::join!(engine.invoke(action, host.clone()), engine.invoke(ssr, host_ssr.clone()));
+            for (result, expected) in [(a, "Item-A-1"), (b, "Mosetta Widget")] {
+                let (head, bytes, stats) = result.unwrap().into_buffered().await.unwrap();
+                assert_eq!(head.status, 200);
+                assert!(String::from_utf8_lossy(&bytes).contains(expected));
+                assert!(!stats.context_cache_hit);
+            }
+        }
+        let stats = engine.stats();
+        assert_eq!(stats.cached_contexts, 0);
+        assert_eq!(stats.code_cache_hits, if code_cache { 2 } else { 0 });
+        engine.shutdown().await;
+    }
+    #[cfg(feature = "heap-diagnostics")]
+    {
+        check_rotation(perf_graph, host, action_req, "Item-A-1").await;
+        check_rotation(ssr_graph, host_ssr, HttpRequest::get("https://site.invalid/"), "Mosetta Widget").await;
+    }
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
 
@@ -1088,5 +1114,55 @@ export default {
         "grant must be revoked on ResponseSizeLimitExceeded"
     );
 
+    engine.shutdown().await;
+}
+
+/// Build with --features heap-diagnostics to reproduce the 33/32 regression without a service.
+#[cfg(feature = "heap-diagnostics")]
+async fn check_rotation(
+    graph: Arc<ModuleGraph>,
+    host: Arc<dyn HostOps>,
+    request: HttpRequest,
+    expected: &str,
+) {
+    let engine = V8Engine::new(V8EngineConfig {
+        worker_threads: 1,
+        max_cached_contexts_per_thread: 32,
+        ..Default::default()
+    }).unwrap();
+    let graphs: Vec<_> = (0..33).map(|idx| {
+        let mut g = (*graph).clone();
+        g.id = format!("{}-{idx}", graph.id);
+        Arc::new(g)
+    }).collect();
+    let mut initial_id = None;
+    let mut latencies = Vec::new();
+    let mut plateau = Vec::new();
+    for i in 0..5000 {
+        let start = Instant::now();
+        let req = InvocationRequest::new(graphs[i % 33].clone(), request.clone());
+        let (head, body, stats) = engine.invoke(req, host.clone()).await
+            .unwrap_or_else(|e| panic!("{} request {}: {e}", graph.id, i+1))
+            .into_buffered().await.unwrap();
+        latencies.push(start.elapsed().as_micros());
+        assert_eq!(head.status, 200);
+        assert!(String::from_utf8_lossy(&body).contains(expected));
+        assert!(!stats.context_cache_hit);
+        if i == 0 || (i + 1) % 500 == 0 {
+            let heap = engine.sample_heap().await.unwrap();
+            let rss_kib = Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()])
+                .output().ok().and_then(|out| String::from_utf8_lossy(&out.stdout).trim().parse::<usize>().ok());
+            eprintln!("{} n={} {heap:?} rss_kib={rss_kib:?}", graph.id, i+1);
+            assert_eq!(heap.isolate_id, *initial_id.get_or_insert(heap.isolate_id));
+            assert!(heap.native_contexts <= 33);
+            if i >= 999 {
+                plateau.push(heap.used_bytes);
+            }
+        }
+    }
+    // Allow some code/metadata variation but reject continued linear heap growth.
+    assert!(plateau.last().unwrap() < &(plateau[0] * 3 / 2));
+    latencies.sort_unstable();
+    eprintln!("{} p50={} p95={} p99={} us",graph.id,latencies[2499],latencies[4749],latencies[4949]);
     engine.shutdown().await;
 }

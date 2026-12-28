@@ -17,9 +17,16 @@ pub enum PerimeterDecision {
 ///   `/__mosetta_vps_cluster__*`, `/internal/*`, `/bootstrap/owner*`.
 /// - `410 Gone`: `/setup`, `/setup/*`.
 pub fn check_public_perimeter(path: &str) -> PerimeterDecision {
-    let p = path.trim();
+    // Apply the same dot-segment normalization as the runtime URL parser.
+    let normalized = (path.contains('.') || path.contains('%') || path.contains('\\'))
+        .then(|| url::Url::parse(&format!("https://ingress.invalid{path}")).ok())
+        .flatten();
+    let p = normalized
+        .as_ref()
+        .map_or_else(|| path.trim(), |url| url.path());
     if matches_segment_prefix(p, "/__mosetta_vps_tls_ask__")
         || matches_segment_prefix(p, "/__mosetta_vps_cap__")
+        || matches_segment_prefix(p, "/__mosetta_rt_cap__")
         || matches_segment_prefix(p, "/__mosetta_vps_cluster__")
         || matches_segment_prefix(p, "/__mosetta_rt_control__")
         || matches_segment_prefix(p, "/internal")

@@ -149,6 +149,20 @@ export function wrapReadOnlyDatabaseRpc(rpc: IDatabaseRpc): IDatabaseRpc {
   };
 }
 
+// Only host-created views carry these descriptors. A JSON object in request props
+// must never be able to mint a grant or turn a read-only view into a writer.
+interface IPaletteDatabaseScope {
+  readonly projectId: string;
+  readonly databaseId: string;
+  readonly readOnly: boolean;
+}
+const databaseViews = new WeakMap<object, IPaletteDatabaseScope>();
+
+/** Host adapters must preserve the restriction when crossing an isolate boundary. */
+export function paletteDatabaseScope(view: object): IPaletteDatabaseScope | undefined {
+  return databaseViews.get(view);
+}
+
 /** Builds a lazy per-palette `TDatabaseGrant` bound to `(projectId, packageName)` (never version). */
 export async function lazyPaletteDatabaseGrant(options: {
   readonly projectId: string;
@@ -160,9 +174,12 @@ export async function lazyPaletteDatabaseGrant(options: {
   const dbId = await paletteDatabaseId({ projectId: options.projectId, palette: options.palette });
   const factory = options.databaseGrant(dbId, options.ctx);
   if (!factory) return null;
-  if (!options.readOnly) return factory;
+  const { projectId, readOnly } = options;
   return () => {
     const stub = factory() as IDatabaseRpc | null | undefined;
-    return stub ? wrapReadOnlyDatabaseRpc(stub) : null;
+    if (!stub) return null;
+    const view = readOnly ? wrapReadOnlyDatabaseRpc(stub) : stub;
+    databaseViews.set(view, { databaseId: dbId, projectId, readOnly });
+    return view;
   };
 }

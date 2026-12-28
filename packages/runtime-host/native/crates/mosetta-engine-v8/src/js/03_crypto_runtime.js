@@ -4,6 +4,15 @@
 (function (globalThis) {
   'use strict';
 
+  // Keep raw invocation, host, and stream operations inside this closure.
+  const {
+    __nativeCrypto, __nativeGetAsyncCtx, __nativeSetAsyncCtx, __nativeHostOpStart, __nativeInvocationDone,
+    __nativeStreamHead, __nativeStreamChunk, __nativeStreamEnd, __nativeStreamError,
+  } = globalThis;
+  for (const name of Object.getOwnPropertyNames(globalThis)) {
+    if (name.startsWith('__native')) delete globalThis[name];
+  }
+
   const makeNativeError = globalThis.__mosettaMakeError;
   const toUint8View = globalThis.__mosettaToUint8View;
 
@@ -408,19 +417,28 @@
     const deferred = Promise.withResolvers();
     const cur = __nativeGetAsyncCtx();
     const ctxInvId = cur instanceof Map ? cur.get(INV_ID_CTX_KEY) : undefined;
-    const effectiveInvId =
-      invId && _activeInvocations.has(invId)
-        ? invId
-        : typeof ctxInvId === 'number' && _activeInvocations.has(ctxInvId)
-          ? ctxInvId
-          : invId;
+    // A captured request binding must never inherit another invocation's grant.
+    // Host-approved reusable adapters carry no grant and require a live continuation.
+    const effectiveInvId = ctxInvId ?? invId;
+    if (!_activeInvocations.has(effectiveInvId) || (invId && invId !== effectiveInvId)) {
+      return Promise.reject(new TypeError('Inactive invocation binding'));
+    }
     _pendingHostOps.set(id, {
       resolve: deferred.resolve,
       reject: deferred.reject,
       ctx: cur instanceof Map ? new Map(cur) : undefined,
     });
-    const bytes = bodyBytes ? toUint8View(bodyBytes) : new Uint8Array(0);
-    __nativeHostOpStart(effectiveInvId, id, JSON.stringify(opObj), bytes);
+    try {
+      const bytes = bodyBytes ? toUint8View(bodyBytes) : new Uint8Array(0);
+      const accepted = __nativeHostOpStart(effectiveInvId, id, JSON.stringify(opObj), bytes);
+      if (accepted === false) {
+        _pendingHostOps.delete(id);
+        deferred.resolve({ meta: false, bytes: new Uint8Array(0) });
+      }
+    } catch (error) {
+      _pendingHostOps.delete(id);
+      deferred.reject(error);
+    }
     return deferred.promise;
   }
 
@@ -485,11 +503,81 @@
   // ---------------------------------------------------------------------------
   // Mosetta Zero-Hop Host Bindings (DATABASE, STORE, SECRETS, INVOKE)
   // ---------------------------------------------------------------------------
+  // Responses are copied across the host boundary, never shared as live JS objects.
+  // Resolve the caller at use time because FactoryGate may hold the adapter across requests.
+  function cacheKey(input) {
+    const r = input instanceof Request ? input : new Request(input);
+    if (r.method !== 'GET' || r.headers.has('authorization') || r.headers.has('cookie')) return null;
+    return 'http:' + r.url;
+  }
+  async function cacheOp(operation, url, res) {
+    const response = res ? { status: res.status, headers: res.headers._toPairs(), body: [] } : null;
+    const body = res ? await res.bytes() : null;
+    return callHostOp({ op: 'cache', payload: { operation, url, response } }, body);
+  }
+  const responseCache = Object.freeze({
+    async match(input) {
+      const url = cacheKey(input);
+      if (!url) return undefined;
+      const { meta, bytes } = await cacheOp('match', url);
+      return meta ? new Response(bytes, { status: meta.status, headers: meta.headers }) : undefined;
+    },
+    async put(input, res) {
+      const url = cacheKey(input);
+      if (!url) throw new TypeError('Cache requires an anonymous GET key');
+      if (!(res instanceof Response)) throw new TypeError('Cache requires a Response');
+      await cacheOp('put', url, res);
+    },
+    async delete(input) {
+      const url = cacheKey(input);
+      return url ? (await cacheOp('delete', url)).meta === true : false;
+    },
+  });
+  const cacheStorage = Object.freeze({ default: responseCache });
+  Object.defineProperty(globalThis, 'caches', {
+    get() {
+      const ctx = __nativeGetAsyncCtx();
+      return ctx instanceof Map && _activeInvocations.get(ctx.get(INV_ID_CTX_KEY))?.cacheAllowed
+        ? cacheStorage : undefined;
+    },
+  });
+
+  // Separate key space for application JSON. The host derives the scope from the live grant.
+  const jsonCache = Object.freeze({
+    async get(key) {
+      const { meta, bytes } = await cacheOp('match', 'json:' + String(key));
+      return meta ? JSON.parse(new TextDecoder().decode(bytes)) : undefined;
+    },
+    async set(key, value, ttlSec) {
+      if (!Number.isInteger(ttlSec) || ttlSec < 1) throw new TypeError('Expected a positive TTL in seconds');
+      const res = Response.json(value, { headers: { 'cache-control': 'public, max-age=' + ttlSec } });
+      return (await cacheOp('put', 'json:' + String(key), res)).meta === true;
+    },
+    async delete(key) {
+      return (await cacheOp('delete', 'json:' + String(key))).meta === true;
+    },
+    async getOrCompute(key, ttlSec, compute) {
+      if (!Number.isInteger(ttlSec) || ttlSec < 1) throw new TypeError('Expected a positive TTL in seconds');
+      const url = 'json:' + String(key);
+      const { meta, bytes } = await cacheOp('acquire', url);
+      if (meta) return JSON.parse(new TextDecoder().decode(bytes));
+      try {
+        const value = await compute();
+        const res = Response.json(value, { headers: { 'cache-control': 'public, max-age=' + ttlSec } });
+        await cacheOp('fill', url, res);
+        return value;
+      } finally {
+        await cacheOp('release', url);
+      }
+    },
+  });
+
   function buildMosettaBindings(bindingNames, invId) {
     const allowed = new Set(bindingNames || []);
     const bindings = {};
+    if (allowed.has('CACHE')) bindings.CACHE = jsonCache;
 
-    if (allowed.has('DATABASE')) {
+    if (['DATABASE', 'DATABASE_READ', 'DATABASE_WRITE', 'DATABASE_MIGRATE'].some(name => allowed.has(name))) {
       const makeDbHandle = (ns) => ({
         async query(sql, params) {
           const { meta } = await callHostOp({
@@ -636,6 +724,9 @@
                 props_json: opts.propsJson ?? null,
                 project_id: opts.projectId ?? null,
                 db_namespace: opts.dbNamespace ?? null,
+                db_read_only: opts.dbReadOnly === true,
+                invoke_targets: opts.invokeTargets ?? [],
+                owner_project_id: opts.ownerProjectId ?? null,
                 allow_outbound_fetch: Boolean(opts.allowOutboundFetch),
                 request: {
                   method: req.method,
@@ -693,8 +784,9 @@
         },
       };
     }
-    const targetWorker = val.target || 'sys:platform';
+    const targetWorker = val.target;
     const invokeCap = async (subpath, payload) => {
+      if (!targetWorker) throw new Error('Missing capability target');
       if (!bindings.INVOKE) throw new Error('INVOKE binding unavailable for capability bridge');
       const res = await bindings.INVOKE.fetch(`https://cap.internal/__mosetta_rt_cap__/${subpath}`, {
         method: 'POST',
@@ -849,12 +941,13 @@
     }
   };
 
-  globalThis.__mosettaDispatch = async function (invId, reqMetaJson, bodyBytes, bindingNamesJson, staticEnvJson, propsJson) {
+  globalThis.__mosettaDispatch = async function (invId, reqMetaJson, bodyBytes, bindingNamesJson, staticEnvJson, propsJson, reusableAdapters) {
     const reqMeta = JSON.parse(reqMetaJson);
     const bindingNames = JSON.parse(bindingNamesJson);
     const waitUntilPromises = [];
     const reqAbort = new AbortController();
     const invState = { reqAbort, streamReader: null, pendingStreamWrites: new Set() };
+    invState.cacheAllowed = bindingNames.includes("CACHE");
     _activeInvocations.set(invId, invState);
     const prevAsyncCtx = __nativeGetAsyncCtx();
     const dispatchAsyncCtx = prevAsyncCtx instanceof Map ? new Map(prevAsyncCtx) : new Map();
@@ -875,7 +968,7 @@
       reqInit.body = bodyBytes;
     }
     const request = new Request(reqMeta.url, reqInit);
-    const bindings = buildMosettaBindings(bindingNames, invId);
+    const bindings = buildMosettaBindings(bindingNames, reusableAdapters ? 0 : invId);
     const staticEnv = staticEnvJson ? JSON.parse(staticEnvJson) : null;
     const env = Object.assign({}, staticEnv && typeof staticEnv === 'object' ? staticEnv : null, bindings);
     let props = { bindings };

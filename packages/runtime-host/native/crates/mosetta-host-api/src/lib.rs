@@ -15,7 +15,7 @@ pub mod traits;
 pub mod types;
 
 pub use error::EngineError;
-pub use grant::{GrantSpec, InvocationGrant};
+pub use grant::{CallScope, Delegations, GrantSpec, InvocationGrant};
 pub use limits::ExecutionLimits;
 pub use mock::{MockEngine, MockHandler, MockHostOps};
 pub use module::{ModuleEntry, ModuleFormat, ModuleGraph};

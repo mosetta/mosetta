@@ -7,11 +7,14 @@
 //!
 //! Strictly zero dependencies on `v8`.
 
+mod cache;
+mod delegations;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use dashmap::DashMap;
 use mosetta_host_api::{
-    BoxFuture, DynamicModuleInput, EngineError, HostOpRequest, HostOpResponse, HostOps,
+    BoxFuture, CallScope, DynamicModuleInput, EngineError, HostOpRequest, HostOpResponse, HostOps,
     HttpRequest, HttpResponseData, InvocationGrant, LogLevel, validate_outbound_url,
     validate_resolved_ips,
 };
@@ -31,6 +34,7 @@ use std::time::Duration;
 /// Payload passed to the registered dynamic isolate execution callback (`FactoryGate` `IWorkerLoader`).
 #[derive(Debug, Clone)]
 pub struct EvalDynamicCall {
+    pub parent: CallScope,
     pub worker_name: String,
     pub entry: String,
     pub modules: Option<BTreeMap<String, DynamicModuleInput>>,
@@ -38,6 +42,9 @@ pub struct EvalDynamicCall {
     pub props_json: Option<String>,
     pub project_id: Option<String>,
     pub db_namespace: Option<String>,
+    pub db_read_only: bool,
+    pub invoke_targets: Vec<String>,
+    pub owner_project_id: Option<String>,
     pub allow_outbound_fetch: bool,
     pub request: HttpRequest,
 }
@@ -47,8 +54,16 @@ pub type EvalDynamicCallback =
     Arc<dyn Fn(EvalDynamicCall) -> BoxFuture<'static, Result<HostOpResponse, EngineError>> + Send + Sync>;
 
 /// Optional nested worker invocation callback (wired by Stage 3 orchestrator).
-pub type InvokeWorkerCallback =
-    Arc<dyn Fn(&str, u64, &HttpRequest) -> BoxFuture<'static, Result<HttpResponseData, EngineError>> + Send + Sync>;
+pub type InvokeWorkerCallback = Arc<
+    dyn Fn(
+            &str,
+            u64,
+            &HttpRequest,
+            CallScope,
+        ) -> BoxFuture<'static, Result<HttpResponseData, EngineError>>
+        + Send
+        + Sync,
+>;
 
 /// Optional structured log sink callback (wired by `mosetta-rt` control plane).
 pub type LogSinkCallback = Arc<dyn Fn(&str, LogLevel, &str) + Send + Sync>;
@@ -147,6 +162,7 @@ impl Resolve for SsrfSafeResolver {
 /// Production [`HostOps`] implementation backed by real disk SQLite (`mosetta-sql`),
 /// real streaming object storage (`mosetta-storage`), scoped secrets, and SSRF-safe `reqwest`.
 pub struct RealHostOps {
+    cache: cache::ResponseCache,
     sql: Arc<SqlEngine>,
     storage: Arc<ObjectStore>,
     mutable_objects: SqlMutableObjects,
@@ -196,6 +212,7 @@ impl RealHostOps {
         let trusted_builder_max_response_bytes = config.trusted_builder_max_response_bytes;
 
         Ok(Arc::new(Self {
+            cache: cache::ResponseCache::default(),
             sql,
             storage,
             mutable_objects,
@@ -288,13 +305,13 @@ impl RealHostOps {
 
     fn resolve_trusted_internal_fetch(
         &self,
-        caller_project_id: &str,
+        grant: &InvocationGrant,
         raw_url: &str,
     ) -> Option<(String, Option<String>, bool)> {
-        if !caller_project_id.starts_with("sys:") {
+        if !grant.is_system() {
             return None;
         }
-        if caller_project_id == "sys:api"
+        if grant.scope().builder
             && Self::matches_origin_prefix(&self.config.trusted_builder_origins, raw_url)
         {
             return Some((raw_url.to_string(), None, true));
@@ -322,11 +339,11 @@ impl RealHostOps {
     async fn execute_fetch(
         &self,
         req: HttpRequest,
-        caller_project_id: &str,
+        grant: &InvocationGrant,
     ) -> Result<HttpResponseData, EngineError> {
         let (target_url, client, max_resp_bytes, override_host, validation_host) =
             if let Some((rewritten, host_hdr, is_builder)) =
-                self.resolve_trusted_internal_fetch(caller_project_id, &req.url)
+                self.resolve_trusted_internal_fetch(grant, &req.url)
             {
                 if is_builder {
                     (
@@ -436,6 +453,67 @@ impl RealHostOps {
     }
 }
 
+fn sql_error(error: mosetta_sql::SqlError, system: bool) -> EngineError {
+    use mosetta_sql::SqlError;
+    match error {
+        SqlError::Capacity => EngineError::EngineUnavailable("SQL capacity exhausted".into()),
+        SqlError::Cancelled => EngineError::Cancelled,
+        SqlError::Denied => EngineError::CapabilityRevoked {
+            reason: "SQL operation denied".into(),
+        },
+        SqlError::Limit(_) | SqlError::ReadOnlyOrFrozen => {
+            EngineError::HostOpError(error.to_string())
+        }
+        _ if system => EngineError::HostOpError(error.to_string()),
+        _ => EngineError::HostOpError(error.sqlite_code().unwrap_or("SQL operation failed").into()),
+    }
+}
+
+/// Resolve access once for every SQL entry point. The grant comes from the host,
+/// never from a worker name, the SQL text or a cached module's previous caller.
+fn sql_scope(
+    grant: &InvocationGrant,
+    requested: Option<&str>,
+    migration: bool,
+) -> Result<(String, mosetta_sql::SqlRequest), EngineError> {
+    let denied = || EngineError::CapabilityRevoked {
+        reason: "database operation not granted".into(),
+    };
+    grant.check_active()?;
+    let has = |op: &str| grant.spec().allowed_bindings.iter().any(|b| b == op);
+    // Existing DATABASE grants cover the project's public database API including migrations.
+    let full = has("DATABASE");
+    if !(full
+        || if migration {
+            has("DATABASE_MIGRATE")
+        } else {
+            has("DATABASE_READ") || has("DATABASE_WRITE")
+        })
+    {
+        return Err(denied());
+    }
+    let ns = mosetta_sql::normalize_namespace(requested.unwrap_or(&grant.spec().db_namespace))
+        .map_err(|_| denied())?;
+    let stop = grant.cancel_token();
+    let cancelled = move || stop.is_cancelled();
+    let req = if grant.is_system() {
+        mosetta_sql::SqlRequest::system(grant.deadline(), cancelled)
+    } else {
+        if requested.is_some() || ns != format!("app_{}", grant.spec().project_id) {
+            return Err(denied());
+        }
+        mosetta_sql::SqlRequest::guest(grant.deadline(), cancelled)
+    };
+    Ok((
+        ns,
+        if full || migration || has("DATABASE_WRITE") {
+            req
+        } else {
+            req.read_only()
+        },
+    ))
+}
+
 impl HostOps for RealHostOps {
     fn invoke<'a>(
         &'a self,
@@ -444,76 +522,49 @@ impl HostOps for RealHostOps {
     ) -> BoxFuture<'a, Result<HostOpResponse, EngineError>> {
         Box::pin(async move {
             grant.check_active()?;
-            let is_system = grant.spec().project_id.starts_with("sys:");
+            let is_system = grant.is_system();
             match op {
+                HostOpRequest::Cache {
+                    operation,
+                    url,
+                    response,
+                } => self.cache.op(grant, &operation, url, response).await,
                 HostOpRequest::DbQuery {
                     sql,
                     params,
                     namespace,
                 } => {
-                    grant.check_binding("DATABASE")?;
-                    let db_ns = if let Some(ref ns) = namespace {
-                        if !is_system {
-                            return Err(EngineError::CapabilityRevoked {
-                                reason: "cross-namespace SQL access is restricted to trusted system roles".into(),
-                            });
-                        }
-                        ns.as_str()
-                    } else {
-                        grant.spec().db_namespace.as_str()
-                    };
+                    let (db_ns, scope) = sql_scope(grant, namespace.as_deref(), false)?;
                     let qr = self
                         .sql
-                        .query_json(db_ns, &sql, &params)
+                        .query_response_scoped(&db_ns, &sql, &params, scope)
                         .await
-                        .map_err(|e| EngineError::HostOpError(e.to_string()))?;
-                    Ok(HostOpResponse::Json(qr.to_mosetta_json()))
+                        .map_err(|e| sql_error(e, is_system))?;
+                    Ok(HostOpResponse::Json(qr))
                 }
                 HostOpRequest::DbBatch {
                     statements,
                     namespace,
                 } => {
-                    grant.check_binding("DATABASE")?;
-                    let db_ns = if let Some(ref ns) = namespace {
-                        if !is_system {
-                            return Err(EngineError::CapabilityRevoked {
-                                reason: "cross-namespace SQL access is restricted to trusted system roles".into(),
-                            });
-                        }
-                        ns.as_str()
-                    } else {
-                        grant.spec().db_namespace.as_str()
-                    };
+                    let (db_ns, scope) = sql_scope(grant, namespace.as_deref(), false)?;
                     let qrs = self
                         .sql
-                        .batch_json(db_ns, &statements)
+                        .batch_response_scoped(&db_ns, &statements, scope)
                         .await
-                        .map_err(|e| EngineError::HostOpError(e.to_string()))?;
-                    let arr: Vec<JsonValue> = qrs.iter().map(|q| q.to_mosetta_json()).collect();
-                    Ok(HostOpResponse::Json(JsonValue::Array(arr)))
+                        .map_err(|e| sql_error(e, is_system))?;
+                    Ok(HostOpResponse::Json(qrs))
                 }
                 HostOpRequest::DbMigrate {
                     migrations,
                     namespace,
                 } => {
-                    grant.check_binding("DATABASE")?;
-                    let db_ns = if let Some(ref ns) = namespace {
-                        if !is_system {
-                            return Err(EngineError::CapabilityRevoked {
-                                reason: "cross-namespace SQL access is restricted to trusted system roles".into(),
-                            });
-                        }
-                        ns.as_str()
-                    } else {
-                        grant.spec().db_namespace.as_str()
-                    };
+                    let (db_ns, scope) = sql_scope(grant, namespace.as_deref(), true)?;
                     let applied = self
                         .sql
-                        .migrate(db_ns, migrations)
+                        .migrate_scoped(&db_ns, migrations, scope)
                         .await
-                        .map_err(|e| EngineError::HostOpError(e.to_string()))?;
-                    let arr: Vec<JsonValue> =
-                        applied.into_iter().map(JsonValue::String).collect();
+                        .map_err(|e| sql_error(e, is_system))?;
+                    let arr: Vec<JsonValue> = applied.into_iter().map(JsonValue::String).collect();
                     Ok(HostOpResponse::Json(JsonValue::Array(arr)))
                 }
                 HostOpRequest::StoreGet { bucket, key } => {
@@ -718,10 +769,21 @@ impl HostOps for RealHostOps {
                     request,
                 } => {
                     grant.check_binding("INVOKE")?;
+                    if !is_system && !delegations::allows(grant, &target_worker, &request) {
+                        return Err(EngineError::CapabilityRevoked {
+                            reason: "worker call not delegated".into(),
+                        });
+                    }
                     let handler = self.invoke_handler.lock().clone();
                     match handler {
                         Some(h) => {
-                            let resp = h(&target_worker, target_version, &request).await?;
+                            let resp = h(
+                                &target_worker,
+                                target_version,
+                                &request,
+                                grant.scope().clone(),
+                            )
+                            .await?;
                             Ok(HostOpResponse::Http(resp))
                         }
                         None => Err(EngineError::HostOpError(format!(
@@ -737,6 +799,9 @@ impl HostOps for RealHostOps {
                     props_json,
                     project_id,
                     db_namespace,
+                    db_read_only,
+                    invoke_targets,
+                    owner_project_id,
                     allow_outbound_fetch,
                     request,
                 } => {
@@ -750,6 +815,7 @@ impl HostOps for RealHostOps {
                     match handler {
                         Some(h) => {
                             h(EvalDynamicCall {
+                                parent: grant.scope().clone(),
                                 worker_name,
                                 entry,
                                 modules,
@@ -757,6 +823,9 @@ impl HostOps for RealHostOps {
                                 props_json,
                                 project_id,
                                 db_namespace,
+                                db_read_only,
+                                invoke_targets,
+                                owner_project_id,
                                 allow_outbound_fetch,
                                 request,
                             })
@@ -769,9 +838,7 @@ impl HostOps for RealHostOps {
                 }
                 HostOpRequest::Fetch { request, .. } => {
                     grant.consume_subrequest()?;
-                    let resp = self
-                        .execute_fetch(request, &grant.spec().project_id)
-                        .await?;
+                    let resp = self.execute_fetch(request, grant).await?;
                     Ok(HostOpResponse::Http(resp))
                 }
                 HostOpRequest::Log { level, message } => {

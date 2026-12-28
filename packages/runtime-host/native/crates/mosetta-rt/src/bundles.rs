@@ -452,9 +452,14 @@ pub fn seed_system_secrets_from_env(
 
 /// Wire the native dynamic sub-isolate executor (`FactoryGate` `IWorkerLoader`) into `RealHostOps`,
 /// backed by a bounded content-addressed `ModuleGraph` cache and the shared `Orchestrator`.
-pub fn wire_eval_dynamic_handler(host_ops: &RealHostOps, orchestrator: Arc<Orchestrator>) {
+pub fn wire_eval_dynamic_handler(
+    host_ops: &RealHostOps,
+    orchestrator: Arc<Orchestrator>,
+    project_limits: ExecutionLimits,
+) {
     let graph_cache: Arc<DashMap<String, Arc<ModuleGraph>>> = Arc::new(DashMap::new());
     host_ops.set_eval_dynamic_handler(Arc::new(move |call: EvalDynamicCall| {
+        let limits = project_limits.clone();
         let orch = orchestrator.clone();
         let cache = graph_cache.clone();
         Box::pin(async move {
@@ -465,6 +470,32 @@ pub fn wire_eval_dynamic_handler(host_ops: &RealHostOps, orchestrator: Arc<Orche
                 ));
             }
 
+            let project_id = call
+                .project_id
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| call.parent.quota.clone())
+                .unwrap_or_else(|| derive_project_id_from_worker_name(&worker_name));
+            let owner = call.owner_project_id.unwrap_or_else(|| project_id.clone());
+            if let Some(ns) = &call.db_namespace
+                && (ns.is_empty() || ns != &format!("app_{project_id}"))
+            {
+                return Err(EngineError::CapabilityRevoked {
+                    reason: "invalid database scope".into(),
+                });
+            }
+            // A warm hit must be for the loader's current site, database and static environment.
+            let mut key = Sha256::new();
+            for part in [
+                &*owner,
+                &project_id,
+                &worker_name,
+                &call.entry,
+                call.static_env_json.as_deref().unwrap_or_default(),
+            ] {
+                key.update(part.len().to_le_bytes());
+                key.update(part.as_bytes());
+            }
+            let graph_key = bytes_to_hex(&key.finalize());
             let graph = if let Some(raw_modules) = call.modules {
                 let mut modules = BTreeMap::new();
                 for (spec, input) in raw_modules {
@@ -486,57 +517,92 @@ pub fn wire_eval_dynamic_handler(host_ops: &RealHostOps, orchestrator: Arc<Orche
                         "EvalDynamic modules map must not be empty".into(),
                     ));
                 }
-                let mut g = ModuleGraph::multi_esm(worker_name.clone(), 1, call.entry, modules);
-                g.bindings = vec!["DATABASE".into(), "INVOKE".into()];
+                // A replacement under the same loader name must retire the previous
+                // cache scope. Hash only on the cold path, including the entry point.
+                let mut hash = Sha256::new();
+                hash.update(graph_key.as_bytes());
+                for (name, module) in &modules {
+                    hash.update([module.format as u8]);
+                    hash.update(name.len().to_le_bytes());
+                    hash.update(name.as_bytes());
+                    hash.update(module.source.len().to_le_bytes());
+                    hash.update(&module.source);
+                }
+                let version = u64::from_le_bytes(hash.finalize()[..8].try_into().unwrap());
+                let g = ModuleGraph::multi_esm(worker_name.clone(), version, call.entry, modules);
                 let arc = Arc::new(g);
                 if cache.len() >= MAX_DYNAMIC_GRAPH_CACHE
                     && let Some(first_key) = cache.iter().next().map(|e| e.key().clone())
                 {
                     cache.remove(&first_key);
                 }
-                cache.insert(worker_name.clone(), arc.clone());
+                cache.insert(graph_key, arc.clone());
                 arc
-            } else if let Some(cached) = cache.get(&worker_name) {
+            } else if let Some(cached) = cache.get(&graph_key) {
                 cached.value().clone()
             } else {
                 return Ok(HostOpResponse::Json(json!({ "cacheMiss": true })));
             };
 
-            let project_id = call
-                .project_id
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| derive_project_id_from_worker_name(&worker_name));
-            // Always route dynamic FactoryGate sub-isolates onto guest V8 worker lanes
-            // (non-`sys:` project_id) so nested `sys:platform` -> `EvalDynamic` calls can never
-            // contend for the parent system lane and deadlock.
-            let lane_project_id = if project_id.starts_with("sys:") {
-                format!("dyn:{}", project_id.trim_start_matches("sys:"))
-            } else {
-                project_id.clone()
-            };
+            // Capabilities are issued anew for every load, including graph-cache hits.
+            let mut allowed_bindings = vec!["INVOKE".to_owned()];
+            allowed_bindings.extend(
+                call.invoke_targets
+                    .into_iter()
+                    .map(|target| format!("INVOKE:{target}")),
+            );
+            if call.db_namespace.is_some() {
+                allowed_bindings.push(
+                    if call.db_read_only {
+                        "DATABASE_READ"
+                    } else {
+                        "DATABASE"
+                    }
+                    .into(),
+                );
+            }
+            if call.db_namespace.is_some() || call.parent.quota.is_some() {
+                allowed_bindings.push("CACHE".into());
+            }
             let db_namespace = call
                 .db_namespace
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| format!("app_{project_id}"));
 
-            let tenant = TenantKey::project(lane_project_id.clone(), worker_name.clone(), graph.version);
+            // A palette's database ID is not its site's admission account.
+            let tenant = TenantKey::project(owner, worker_name.clone(), graph.version);
 
-            let limits = ExecutionLimits::default();
             let grant_spec = GrantSpec {
                 invocation_id: String::new(),
-                project_id: lane_project_id,
+                project_id,
                 db_namespace,
                 default_bucket: "code".to_string(),
                 max_subrequests: limits.max_subrequests,
                 allow_outbound_fetch: call.allow_outbound_fetch,
-                allowed_bindings: graph.bindings.clone(),
+                allowed_bindings,
             };
 
-            let inv = OrchestratedInvocation::new(tenant, graph, call.request)
+            let delegations = call
+                .props_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .and_then(|props| {
+                    props.get("bindings")?.as_object().map(|bindings| {
+                        bindings
+                            .values()
+                            .filter(|val| val.get("__mosettaCap").is_some())
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .unwrap_or_default();
+            let mut inv = OrchestratedInvocation::new(tenant, graph, call.request)
                 .with_grant_spec(grant_spec)
                 .with_limits(limits)
+                .with_parent(call.parent)
                 .with_static_env_json(call.static_env_json)
                 .with_props_json(call.props_json);
+            inv.delegations = delegations.into();
 
             let out = orch
                 .invoke(inv)
@@ -558,9 +624,6 @@ fn derive_project_id_from_worker_name(worker_name: &str) -> String {
         && !pid.is_empty()
     {
         return pid.to_string();
-    }
-    if worker_name.starts_with("sys:") {
-        return "sys:action".to_string();
     }
     "dynamic".to_string()
 }

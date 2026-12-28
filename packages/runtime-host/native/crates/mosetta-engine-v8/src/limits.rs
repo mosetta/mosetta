@@ -247,7 +247,6 @@ mod macos_cpu {
         (std::mem::size_of::<ThreadBasicInfo>() / std::mem::size_of::<u32>()) as u32;
 
     unsafe extern "C" {
-        fn mach_thread_self() -> u32;
         fn thread_info(
             target_act: u32,
             flavor: u32,
@@ -257,8 +256,9 @@ mod macos_cpu {
     }
 
     pub fn current_mach_thread() -> u32 {
-        // SAFETY: `mach_thread_self` is a standard Mach syscall returning the calling thread port.
-        unsafe { mach_thread_self() }
+        // SAFETY: borrow the current pthread's port for the lifetime of the worker.
+        // mach_thread_self() would leak a new send right on every watchdog arm.
+        unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) }
     }
 
     pub fn thread_cpu_micros(port: u32) -> Option<u64> {
@@ -409,7 +409,7 @@ struct ArmedWatchdog {
     wall_start: Instant,
     wall_limit: Duration,
     cpu_reason: TerminationReason,
-    cancel: CancellationToken,
+    cancel: (CancellationToken, CancellationToken),
 }
 
 struct SharedWatchdog {
@@ -427,7 +427,7 @@ pub struct LaneWatchdog {
 }
 
 impl LaneWatchdog {
-    pub fn spawn(lane_idx: usize) -> Self {
+    pub fn spawn(lane_idx: usize) -> std::io::Result<Self> {
         let shared = Arc::new(SharedWatchdog {
             armed: Mutex::new(None),
             shutdown: AtomicBool::new(false),
@@ -443,7 +443,7 @@ impl LaneWatchdog {
                         return;
                     }
                     if let Some(active) = guard.as_ref() {
-                        let tripped = if active.cancel.is_cancelled() {
+                        let tripped = if active.cancel.0.is_cancelled() || active.cancel.1.is_cancelled() {
                             active.state.set_termination(TerminationReason::Cancelled);
                             active.isolate_handle.terminate_execution();
                             true
@@ -477,9 +477,8 @@ impl LaneWatchdog {
                         bg.cv.wait(&mut guard);
                     }
                 }
-            })
-            .ok();
-        Self { shared, join }
+            })?;
+        Ok(Self { shared, join: Some(join) })
     }
 
     pub fn arm(
@@ -489,7 +488,7 @@ impl LaneWatchdog {
         cpu_limit_ms: u64,
         wall_limit_ms: u64,
         cpu_reason: TerminationReason,
-        cancel: CancellationToken,
+        cancel: (CancellationToken, CancellationToken),
     ) -> WatchdogGuard<'_> {
         let thread_handle = ThreadCpuHandle::current();
         let start_cpu_us = thread_handle.cpu_time_us().unwrap_or(0);

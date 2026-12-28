@@ -33,7 +33,7 @@ mosetta-backup = { path = "crates/mosetta-backup" }
 v8 = "=158.1.0"
 
 # Embedded SQLite (bundled C SQLite, zero libsql-server/openworkers dependencies)
-rusqlite = { version = "0.37", features = ["bundled", "backup", "functions", "column_decltype"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup", "functions", "column_decltype", "limits", "hooks"] }
 crc32c = "0.6"
 
 # Async & concurrency

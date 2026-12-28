@@ -3,6 +3,52 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Instant;
+use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
+
+/// Exact capability descriptors issued by the trusted loader, independent of the JS heap.
+pub type Delegations = Arc<[serde_json::Value]>;
+
+/// Host-only metadata. No caller-selected string or serialized JS payload carries trust.
+#[derive(Clone, Debug)]
+pub struct CallScope {
+    pub delegations: Delegations,
+    pub cache_scope: Option<Arc<str>>,
+    pub system: bool,
+    pub builder: bool,
+    pub quota: Option<String>,
+    pub depth: u8,
+    /// A project lane is already held by an ancestor of this call.
+    pub has_project_ancestor: bool,
+    pub deadline: Option<Instant>,
+    pub cancel: CancellationToken,
+    pub children: Arc<Semaphore>,
+    pub foreground: Arc<AtomicBool>,
+    pub buffer_budget: Arc<std::sync::atomic::AtomicUsize>,
+    pub max_response_bytes: usize,
+}
+
+impl Default for CallScope {
+    fn default() -> Self {
+        let max_response_bytes = crate::ExecutionLimits::default().max_response_bytes;
+        Self {
+            delegations: Arc::default(),
+            cache_scope: None,
+            system: false,
+            builder: false,
+            quota: None,
+            depth: 0,
+            has_project_ancestor: false,
+            deadline: None,
+            cancel: CancellationToken::new(),
+            children: Arc::new(Semaphore::new(16)),
+            foreground: Arc::new(AtomicBool::new(true)),
+            buffer_budget: Arc::new(std::sync::atomic::AtomicUsize::new(max_response_bytes)),
+            max_response_bytes,
+        }
+    }
+}
 
 /// Serializable descriptor of the capabilities granted to a single invocation.
 ///
@@ -44,6 +90,8 @@ impl Default for GrantSpec {
 #[derive(Debug)]
 pub struct InvocationGrant {
     spec: GrantSpec,
+    scope: CallScope,
+    stop: CancellationToken,
     active: AtomicBool,
     subrequests_used: AtomicU32,
     revoked_reason: RwLock<Option<String>>,
@@ -51,8 +99,40 @@ pub struct InvocationGrant {
 
 impl InvocationGrant {
     pub fn new(spec: GrantSpec) -> Arc<Self> {
+        Self::scoped(spec, CallScope::default())
+    }
+
+    pub fn new_system(spec: GrantSpec) -> Arc<Self> {
+        Self::scoped(
+            spec,
+            CallScope {
+                system: true,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn scope(&self) -> &CallScope {
+        &self.scope
+    }
+    pub fn is_system(&self) -> bool {
+        self.scope.system
+    }
+    pub fn is_nested(&self) -> bool {
+        self.scope.depth != 0
+    }
+    pub fn cancel_token(&self) -> CancellationToken {
+        self.stop.clone()
+    }
+    pub fn deadline(&self) -> Option<Instant> {
+        self.scope.deadline
+    }
+
+    pub fn scoped(spec: GrantSpec, scope: CallScope) -> Arc<Self> {
         Arc::new(Self {
             spec,
+            stop: scope.cancel.child_token(),
+            scope,
             active: AtomicBool::new(true),
             subrequests_used: AtomicU32::new(0),
             revoked_reason: RwLock::new(None),
@@ -78,6 +158,10 @@ impl InvocationGrant {
     #[inline]
     pub fn is_active(&self) -> bool {
         self.active.load(Ordering::Acquire)
+            && !self.stop.is_cancelled()
+            && self
+                .deadline()
+                .is_none_or(|deadline| Instant::now() < deadline)
     }
 
     /// Atomically revoke all capabilities for this invocation.
@@ -88,6 +172,7 @@ impl InvocationGrant {
             .is_ok()
         {
             *self.revoked_reason.write() = Some(reason.into());
+            self.stop.cancel();
         }
     }
 

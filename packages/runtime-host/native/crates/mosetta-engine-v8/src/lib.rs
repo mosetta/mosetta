@@ -8,11 +8,17 @@
 #[cfg(feature = "v8")]
 mod bindings;
 #[cfg(feature = "v8")]
+mod code_cache;
+#[cfg(feature = "v8")]
 mod crypto;
 #[cfg(feature = "v8")]
 mod encoding;
 #[cfg(feature = "v8")]
+mod host_budget;
+#[cfg(feature = "v8")]
 mod limits;
+#[cfg(feature = "v8")]
+mod load;
 #[cfg(feature = "v8")]
 mod modules;
 #[cfg(feature = "v8")]
@@ -26,6 +32,15 @@ use mosetta_host_api::{
     BoxFuture, EngineError, EngineStats, HostOps, InvocationRequest, InvocationResponse, JsEngine,
 };
 use std::sync::Arc;
+
+/// Test-only heap sample after an explicit collection. Never enabled by default.
+#[cfg(feature = "heap-diagnostics")]
+#[derive(Debug, Clone, Copy)]
+pub struct HeapSample {
+    pub isolate_id: u64,
+    pub native_contexts: usize,
+    pub used_bytes: usize,
+}
 
 /// Configuration for [`V8Engine`].
 #[derive(Debug, Clone)]
@@ -50,6 +65,18 @@ impl Default for V8EngineConfig {
     }
 }
 
+/// Deployment policy. The host owns classification and grants; the engine only schedules them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct V8EngineOptions {
+    /// None keeps the even split. A positive count pins that many lanes to host work.
+    /// Zero shares all but one anchor lane per class, so nested calls can make progress.
+    pub system_threads: Option<usize>,
+    /// Create a new JS realm for every invocation, including overlapping calls and waitUntil.
+    pub fresh_context: bool,
+    /// Retain process-local V8 compilation data only, never instances or invocation state.
+    pub code_cache: bool,
+}
+
 /// Multi-threaded upstream `denoland/rusty_v8` execution engine.
 pub struct V8Engine {
     #[cfg(feature = "v8")]
@@ -60,19 +87,32 @@ pub struct V8Engine {
 
 impl V8Engine {
     pub fn new(config: V8EngineConfig) -> Result<Self, EngineError> {
+        Self::with_options(config, V8EngineOptions::default())
+    }
+
+    pub fn with_options(
+        config: V8EngineConfig,
+        options: V8EngineOptions,
+    ) -> Result<Self, EngineError> {
         #[cfg(feature = "v8")]
         {
             Ok(Self {
-                inner: worker::V8EngineInner::start(config)?,
+                inner: worker::V8EngineInner::start(config, options)?,
             })
         }
         #[cfg(not(feature = "v8"))]
         {
-            let _ = &config;
+            let _ = (config, options);
             Err(EngineError::EngineUnavailable(
                 "mosetta-engine-v8 was compiled without the `v8` feature".to_string(),
             ))
         }
+    }
+
+    /// For a quiescent one-lane test engine. No production requests trigger a forced GC.
+    #[cfg(feature = "heap-diagnostics")]
+    pub async fn sample_heap(&self) -> Option<HeapSample> {
+        self.inner.sample_heap().await
     }
 
     pub fn is_v8_enabled() -> bool {

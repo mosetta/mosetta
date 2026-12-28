@@ -20,9 +20,9 @@ pub use metrics::{OrchestratorMetrics, OrchestratorMetricsSnapshot};
 pub use mosetta_host_api::{AgingConfig, Priority};
 
 use mosetta_host_api::{
-    BodyStream, EngineError, EngineStats, ExecutionLimits, GrantSpec, HostOps, HttpRequest,
-    HttpResponseHead, InvocationGrant, InvocationRequest, InvocationResponse, InvocationStats,
-    JsEngine, ModuleGraph, ResponseBody,
+    BodyStream, CallScope, EngineError, EngineStats, ExecutionLimits, GrantSpec, HostOps,
+    HttpRequest, HttpResponseHead, InvocationGrant, InvocationRequest, InvocationResponse,
+    InvocationStats, JsEngine, ModuleGraph, ResponseBody,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,6 +55,8 @@ pub struct OrchestratedInvocation {
     /// handled by `sys:platform` fallback is charged against its `PoolClass::Project` quota rather
     /// than consuming a `PoolClass::System` slot needed by nested `sys:auth` / `sys:api` calls).
     pub admission_tenant: Option<TenantKey>,
+    parent: Option<CallScope>,
+    pub delegations: mosetta_host_api::Delegations,
     pub module: Arc<ModuleGraph>,
     pub request: HttpRequest,
     pub grant_spec: GrantSpec,
@@ -84,6 +86,8 @@ impl OrchestratedInvocation {
         Self {
             tenant,
             admission_tenant: None,
+            parent: None,
+            delegations: Arc::default(),
             module,
             request,
             grant_spec,
@@ -93,6 +97,13 @@ impl OrchestratedInvocation {
             static_env_json: None,
             props_json: None,
         }
+    }
+
+    /// Propagate deadlines and resource accounting, never the parent's permissions.
+    pub fn with_parent(mut self, parent: CallScope) -> Self {
+        self.cancel = parent.cancel.child_token();
+        self.parent = Some(parent);
+        self
     }
 
     pub fn with_admission_tenant(mut self, admission_tenant: TenantKey) -> Self {
@@ -159,10 +170,45 @@ impl OrchestratedResponse {
     /// Collect the full response body and return IMMEDIATELY without waiting for background
     /// `ctx.waitUntil(...)` tasks. Used by internal `INVOKE` / `EvalDynamic` bridges so HTTP
     /// responses are never delayed by background telemetry or async post-response work.
-    pub async fn into_buffered_response(
-        self,
-    ) -> Result<(HttpResponseHead, Vec<u8>), EngineError> {
-        let bytes = self.body.collect_bytes().await?;
+    pub async fn into_buffered_response(self) -> Result<(HttpResponseHead, Vec<u8>), EngineError> {
+        let scope = self.grant.scope();
+        let charge = |len: usize, total: usize| {
+            let limit = scope.max_response_bytes;
+            let err = || EngineError::ResponseSizeLimitExceeded {
+                limit_bytes: limit,
+                actual_bytes: total,
+            };
+            if total > limit {
+                return Err(err());
+            }
+            // fetch_update was renamed in Rust 1.99. Keep support for earlier stable toolchains.
+            #[allow(deprecated)]
+            scope
+                .buffer_budget
+                .fetch_update(
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Acquire,
+                    |remaining| remaining.checked_sub(len),
+                )
+                .map(|_| ())
+                .map_err(|_| err())
+        };
+        let bytes = match self.body {
+            ResponseBody::Empty => Vec::new(),
+            ResponseBody::Bytes(b) => {
+                charge(b.len(), b.len())?;
+                b
+            }
+            ResponseBody::Stream(mut stream) => {
+                let mut bytes = Vec::new();
+                while let Some(part) = stream.next_chunk().await {
+                    let part = part?;
+                    charge(part.len(), bytes.len().saturating_add(part.len()))?;
+                    bytes.extend_from_slice(&part);
+                }
+                bytes
+            }
+        };
         Ok((self.head, bytes))
     }
 }
@@ -272,16 +318,105 @@ impl Orchestrator {
     /// deterministic capability granting, and guaranteed revocation on finish/cancel/error.
     pub async fn invoke(
         &self,
-        inv: OrchestratedInvocation,
+        mut inv: OrchestratedInvocation,
     ) -> Result<OrchestratedResponse, OrchestratorError> {
         // 1. Fair admission (System pool isolated from Project pool + per-project concurrency cap + P0 > P1 > P2).
         //    When `admission_tenant` is set (e.g. guest site executed via `sys:platform`), charge
         //    admission against the incoming guest site's quota instead of `PoolClass::System`.
         let quota_tenant = inv.admission_tenant.as_ref().unwrap_or(&inv.tenant);
-        let permit = self
-            .admission
-            .acquire_with_priority(quota_tenant, inv.priority)
-            .await?;
+        let quota =
+            (quota_tenant.pool == PoolClass::Project).then(|| quota_tenant.project_id.clone());
+        let now = std::time::Instant::now();
+        let own_deadline = now
+            .checked_add(Duration::from_millis(inv.limits.wall_timeout_ms))
+            .ok_or_else(|| EngineError::Internal("invalid invocation timeout".into()))?;
+        let deadline = inv
+            .parent
+            .as_ref()
+            .and_then(|p| p.deadline)
+            .map_or(own_deadline, |t| t.min(own_deadline));
+        let timeout = || EngineError::WallTimeoutExceeded {
+            limit_ms: inv.limits.wall_timeout_ms,
+        };
+        if now >= deadline {
+            return Err(timeout().into());
+        }
+        let mut scope = CallScope {
+            delegations: inv.delegations,
+            cache_scope: inv
+                .grant_spec
+                .allowed_bindings
+                .iter()
+                .any(|b| b == "CACHE")
+                .then(|| {
+                    Arc::from(format!(
+                        "{:?}",
+                        (
+                            inv.tenant.pool,
+                            &quota,
+                            &inv.tenant.project_id,
+                            &inv.grant_spec.db_namespace,
+                            &inv.grant_spec.allowed_bindings,
+                            &inv.module.id,
+                            inv.module.version
+                        )
+                    ))
+                }),
+            system: inv.tenant.pool == PoolClass::System,
+            builder: inv.tenant.pool == PoolClass::System
+                && inv
+                    .grant_spec
+                    .allowed_bindings
+                    .iter()
+                    .any(|b| b == "BUILDER"),
+            cancel: inv.cancel.clone(),
+            deadline: Some(deadline),
+            quota,
+            max_response_bytes: inv.limits.max_response_bytes,
+            buffer_budget: Arc::new(std::sync::atomic::AtomicUsize::new(
+                inv.limits.max_response_bytes,
+            )),
+            ..CallScope::default()
+        };
+        let mut nested = None;
+        let mut shares_slot = false;
+        if let Some(parent) = inv.parent {
+            if parent.depth >= 8 {
+                return Err(EngineError::HostOpError("invocation depth exceeded".into()).into());
+            }
+            scope.depth = parent.depth + 1;
+            scope.has_project_ancestor = parent.has_project_ancestor || !parent.system;
+            scope.children = parent.children;
+            scope.buffer_budget = parent.buffer_budget;
+            scope.max_response_bytes = scope.max_response_bytes.min(parent.max_response_bytes);
+            shares_slot = scope.quota == parent.quota
+                && parent.foreground.load(std::sync::atomic::Ordering::Acquire);
+            // Never wait behind a sibling while holding its parent's slot.
+            nested =
+                Some(scope.children.clone().try_acquire_owned().map_err(|_| {
+                    EngineError::HostOpError("nested invocation limit reached".into())
+                })?);
+        }
+        let permit = if shares_slot {
+            None
+        } else {
+            tokio::select! {
+                biased;
+                _ = inv.cancel.cancelled() => return Err(EngineError::Cancelled.into()),
+                result = self.admission.acquire_with_priority(quota_tenant, inv.priority) => Some(result?),
+                _ = tokio::time::sleep_until(deadline.into()) => return Err(timeout().into()),
+            }
+        };
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(timeout().into());
+        }
+        inv.limits.wall_timeout_ms = remaining.as_millis().max(1) as u64;
+        if inv.cancel.is_cancelled() {
+            return Err(EngineError::Cancelled.into());
+        }
+        // Dropping the service future before headers must terminate outstanding engine work.
+        let abort = inv.cancel.clone().drop_guard();
 
         // 2. Synchronous warm-module lease + LRU tracking (approximate graph size in bytes)
         let approx_bytes: usize = inv
@@ -296,7 +431,9 @@ impl Orchestrator {
             .reserve(&inv.tenant, &inv.module.id, approx_bytes, self.engine.as_ref());
 
         // 3. Issue deterministic per-invocation grant bound to RAII lifecycle guard
-        let (grant, guard) = self.grants.issue(inv.grant_spec, permit, lease);
+        let (grant, guard) = self
+            .grants
+            .issue(inv.grant_spec, permit, nested, scope, lease);
 
         let engine_req = InvocationRequest::new(inv.module, inv.request)
             .with_grant(grant.clone())
@@ -307,13 +444,16 @@ impl Orchestrator {
             .with_props_json(inv.props_json);
 
         // 4. Invoke underlying engine
-        let resp: InvocationResponse = match self.engine.invoke(engine_req, self.host_ops.clone()).await {
-            Ok(r) => r,
-            Err(e) => {
-                guard.revoke_now(format!("engine invoke error: {e}"));
-                return Err(OrchestratorError::Engine(e));
-            }
-        };
+        let resp: InvocationResponse =
+            match self.engine.invoke(engine_req, self.host_ops.clone()).await {
+                Ok(r) => r,
+                Err(e) => {
+                    guard.revoke_now(format!("engine invoke error: {e}"));
+                    return Err(OrchestratorError::Engine(e));
+                }
+            };
+
+        abort.disarm();
 
         // 5. Bind guard lifetime to response streaming + waitUntil completion so the grant and
         //    admission slot stay active while streaming and are atomically revoked immediately on
@@ -336,6 +476,7 @@ impl Orchestrator {
                             _ = cancel_watch.cancelled() => {
                                 // Client disconnected or dropped stream: revoke grant immediately
                                 // and propagate cancellation to the producer isolate.
+                                guard_stream.grant().scope().cancel.cancel();
                                 guard_stream.revoke_now("client cancelled stream");
                                 inner_stream.cancel();
                                 break;
@@ -344,6 +485,7 @@ impl Orchestrator {
                                 match maybe_chunk {
                                     Some(Ok(chunk)) => {
                                         if chunk_tx.send(Ok(chunk)).await.is_err() {
+                                            guard_stream.grant().scope().cancel.cancel();
                                             guard_stream.revoke_now("stream receiver dropped");
                                             inner_stream.cancel();
                                             break;

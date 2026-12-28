@@ -1,17 +1,25 @@
-use crate::V8EngineConfig;
-use crate::bindings::{ActiveInvocation, ContextState, LoopCommand, install_web_api, make_uint8_array};
+use crate::bindings::{
+    ActiveInvocation, ContextState, LoopCommand, RuntimeCallbacks, install_web_api,
+    make_uint8_array,
+};
+use crate::code_cache::{CacheMetrics, CodeCache};
+use crate::host_budget::{HostBudget, PreparedReply, Reservation};
 use crate::limits::{
     IsolateLimitState, LaneWatchdog, NearHeapLimitContext, TerminationReason,
     make_bounded_allocator, near_heap_limit_callback,
 };
-use crate::modules::{dynamic_import_callback, format_tc_error, load_entrypoint};
+use crate::load::{LaneTicket, PoolLoad};
+use crate::modules::{ModuleRegistry, dynamic_import_callback, format_tc_error, load_entrypoint};
 use crate::platform::ensure_v8_initialized;
+use crate::{V8EngineConfig, V8EngineOptions};
 use mosetta_host_api::{
     AgingConfig, AgingPriorityQueue, BodyStream, BoxFuture, EngineError, EngineStats,
-    ExecutionLimits, HostOpResponse, HostOps, HttpResponseHead, InvocationGrant, InvocationRequest,
+    ExecutionLimits, HostOps, HttpResponseHead, InvocationGrant, InvocationRequest,
     InvocationResponse, InvocationStats, JsEngine, Priority, ResponseBody,
 };
 use parking_lot::Mutex;
+use sha2::{Digest, Sha256};
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::hash::{Hash, Hasher};
@@ -29,35 +37,84 @@ enum WorkerMessage {
         module_id: String,
         version: Option<u64>,
     },
+    #[cfg(feature = "heap-diagnostics")]
+    Sample(oneshot::Sender<Option<crate::HeapSample>>),
     Shutdown,
 }
 
 struct PendingInvoke {
     req: InvocationRequest,
+    submitted: Instant,
+    ticket: LaneTicket,
+    deadline: Instant,
     host_ops: Arc<dyn HostOps>,
     reply: oneshot::Sender<Result<InvocationResponse, EngineError>>,
 }
 
+type ActiveProject = Arc<Mutex<Option<(bool, String)>>>;
+
 struct WorkerLane {
     tx: mpsc::Sender<WorkerMessage>,
     in_flight: Arc<AtomicUsize>,
-    active_project: Arc<Mutex<Option<String>>>,
+    active_project: ActiveProject,
 }
 
+/// Separate realms when host authority changes, without keeping any live grant in the
+/// context cache. The digest is only a reuse key. Every HostOp still needs the live grant.
+fn authority_key(grant: &InvocationGrant) -> [u8; 32] {
+    let spec = grant.spec();
+    let scope = grant.scope();
+    let mut hash = Sha256::new();
+    // The same system module can serve several admission quotas. A storage
+    // capability, unlike a scheduling quota, changes its authority boundary.
+    let cache_enabled = spec.allowed_bindings.iter().any(|name| name == "CACHE");
+    let quota = if scope.system && !cache_enabled {
+        None
+    } else {
+        scope.quota.as_deref()
+    };
+    serde_json::to_writer(
+        &mut hash,
+        &(
+            &spec.project_id,
+            &spec.db_namespace,
+            &spec.default_bucket,
+            &spec.allowed_bindings,
+            spec.allow_outbound_fetch,
+            spec.max_subrequests,
+            scope.system,
+            scope.builder,
+            quota,
+            scope.delegations.as_ref(),
+            scope.cache_scope.as_deref(),
+        ),
+    )
+    .expect("serializing access scope into an in-memory digest");
+    hash.finalize().into()
+}
+
+/// Both the LRU and every active invocation hold this lease. The last lease releases all
+/// strong module handles, even if the cached version was replaced during a dynamic import.
 struct CachedContext {
-    key: (String, u64),
+    registry: Rc<ModuleRegistry>,
+    callbacks: RuntimeCallbacks,
+    authority: [u8; 32],
+    reusable: Cell<bool>,
     context: v8::Global<v8::Context>,
     state: Rc<ContextState>,
 }
 
 struct ManagedIsolate {
+    #[cfg(feature = "heap-diagnostics")]
+    isolate_id: u64,
+    contexts: VecDeque<Rc<CachedContext>>,
     isolate: v8::OwnedIsolate,
     limit_state: Arc<IsolateLimitState>,
     _near_heap_ctx: Box<NearHeapLimitContext>,
-    contexts: VecDeque<CachedContext>,
     heap_max_mb: usize,
     max_array_buffer_mb: usize,
     max_cached_contexts: usize,
+    eviction_epoch: u64,
 }
 
 impl ManagedIsolate {
@@ -66,6 +123,7 @@ impl ManagedIsolate {
         heap_max_mb: usize,
         max_array_buffer_mb: usize,
         max_cached_contexts: usize,
+        code_cache: Option<Arc<CacheMetrics>>,
     ) -> Self {
         let limit_state = IsolateLimitState::new(heap_max_mb, max_array_buffer_mb);
         let allocator = make_bounded_allocator(limit_state.clone());
@@ -76,6 +134,9 @@ impl ManagedIsolate {
             )
             .array_buffer_allocator(allocator);
         let mut isolate = v8::Isolate::new(params);
+        if let Some(metrics) = code_cache {
+            isolate.set_slot(Rc::new(CodeCache::new(metrics)));
+        }
         isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
         isolate.set_host_import_module_dynamically_callback(dynamic_import_callback);
 
@@ -86,14 +147,19 @@ impl ManagedIsolate {
         let raw_ctx_ptr = &*near_heap_ctx as *const NearHeapLimitContext as *mut c_void;
         isolate.add_near_heap_limit_callback(near_heap_limit_callback, raw_ctx_ptr);
 
+        #[cfg(feature = "heap-diagnostics")]
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         Self {
+            #[cfg(feature = "heap-diagnostics")]
+            isolate_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             isolate,
             limit_state,
             _near_heap_ctx: near_heap_ctx,
             contexts: VecDeque::new(),
             heap_max_mb,
             max_array_buffer_mb,
-            max_cached_contexts: max_cached_contexts.max(1),
+            max_cached_contexts,
+            eviction_epoch: 0,
         }
     }
 
@@ -105,49 +171,48 @@ impl ManagedIsolate {
     fn evict(&mut self, module_id: &str, version: Option<u64>) -> usize {
         let before = self.contexts.len();
         self.contexts.retain(|c| {
-            if c.key.0 != module_id {
-                return true;
-            }
-            match version {
-                Some(v) => c.key.1 != v,
-                None => false,
-            }
+            let graph = &c.registry.graph;
+            graph.id != module_id || version.is_some_and(|v| graph.version != v)
         });
         before - self.contexts.len()
     }
 
     fn find_cached(
         &mut self,
-        key: &(String, u64),
-    ) -> Option<(v8::Global<v8::Context>, Rc<ContextState>)> {
-        let pos = self.contexts.iter().position(|c| &c.key == key)?;
+        req: &InvocationRequest,
+        authority: [u8; 32],
+    ) -> Option<Rc<CachedContext>> {
+        let pos = self.contexts.iter().position(|entry| {
+            entry.reusable.get()
+                && entry.authority == authority
+                && (Arc::ptr_eq(&entry.registry.graph, &req.module)
+                    || entry.registry.graph == req.module)
+        })?;
         let entry = self.contexts.remove(pos)?;
-        let res = (entry.context.clone(), entry.state.clone());
-        self.contexts.push_back(entry);
-        Some(res)
+        self.contexts.push_back(entry.clone());
+        Some(entry)
     }
 
-    fn insert_cached(
-        &mut self,
-        key: (String, u64),
-        context: v8::Global<v8::Context>,
-        state: Rc<ContextState>,
-    ) -> isize {
-        let mut delta = 0isize;
-        if let Some(pos) = self.contexts.iter().position(|c| c.key == key) {
-            self.contexts.remove(pos);
-            delta -= 1;
+    fn insert_cached(&mut self, context: Rc<CachedContext>, metrics: &SharedEngineMetrics) {
+        if self.max_cached_contexts == 0 {
+            return;
         }
-        while self.contexts.len() >= self.max_cached_contexts {
+        if self.contexts.len() == self.max_cached_contexts {
             self.contexts.pop_front();
-            delta -= 1;
+        } else {
+            metrics.cached_contexts.fetch_add(1, Ordering::Relaxed);
         }
-        self.contexts.push_back(CachedContext {
-            key,
-            context,
-            state,
-        });
-        delta + 1
+        self.contexts.push_back(context);
+    }
+
+    fn prune_invalid(&mut self, metrics: &SharedEngineMetrics) {
+        let before = self.contexts.len();
+        self.contexts.retain(|entry| entry.reusable.get());
+        if self.contexts.len() < before {
+            metrics
+                .cached_contexts
+                .fetch_sub(before - self.contexts.len(), Ordering::Relaxed);
+        }
     }
 }
 
@@ -157,6 +222,9 @@ struct SharedEngineMetrics {
     context_cache_hits: AtomicU64,
     context_cache_misses: AtomicU64,
     cached_contexts: AtomicUsize,
+    eviction_epoch: AtomicU64,
+    code: Arc<CacheMetrics>,
+    load: Arc<Mutex<PoolLoad>>,
 }
 
 /// Multi-threaded upstream `denoland/rusty_v8` execution engine implementing [`JsEngine`].
@@ -164,13 +232,26 @@ pub struct V8EngineInner {
     lanes: Vec<WorkerLane>,
     max_concurrent_per_thread: usize,
     metrics: Arc<SharedEngineMetrics>,
+    system_threads: Option<usize>,
 }
 
 impl V8EngineInner {
-    pub fn start(config: V8EngineConfig) -> Result<Self, EngineError> {
+    pub fn start(config: V8EngineConfig, options: V8EngineOptions) -> Result<Self, EngineError> {
         let platform = ensure_v8_initialized();
         let worker_threads = config.worker_threads.max(1);
-        let max_cached = config.max_cached_contexts_per_thread.max(1);
+        if options
+            .system_threads
+            .is_some_and(|count| count >= worker_threads)
+        {
+            return Err(EngineError::EngineUnavailable(
+                "the fixed V8 split must leave at least one project lane".into(),
+            ));
+        }
+        let max_cached = if options.fresh_context {
+            0
+        } else {
+            config.max_cached_contexts_per_thread.max(1)
+        };
         let max_concurrent = config.max_concurrent_per_thread.max(1);
         let metrics = Arc::new(SharedEngineMetrics {
             total_invocations: AtomicU64::new(0),
@@ -178,6 +259,9 @@ impl V8EngineInner {
             context_cache_hits: AtomicU64::new(0),
             context_cache_misses: AtomicU64::new(0),
             cached_contexts: AtomicUsize::new(0),
+            eviction_epoch: AtomicU64::new(0),
+            code: Arc::default(),
+            load: Arc::new(Mutex::new(PoolLoad::new(worker_threads))),
         });
 
         let mut lanes = Vec::with_capacity(worker_threads);
@@ -189,16 +273,20 @@ impl V8EngineInner {
             let active_project_bg = active_project.clone();
             let metrics_bg = metrics.clone();
             let platform_bg = platform.clone();
+            let watchdog = LaneWatchdog::spawn(idx).map_err(|e| {
+                EngineError::EngineUnavailable(format!("V8 watchdog unavailable: {e}"))
+            })?;
             std::thread::Builder::new()
                 .name(format!("mosetta-v8-{idx}"))
                 .spawn(move || {
                     worker_thread_main(
-                        idx,
+                        watchdog,
                         rx,
                         in_flight_bg,
                         active_project_bg,
                         metrics_bg,
                         max_cached,
+                        options.code_cache,
                         max_concurrent,
                         platform_bg,
                     );
@@ -215,24 +303,27 @@ impl V8EngineInner {
             lanes,
             max_concurrent_per_thread: max_concurrent,
             metrics,
+            system_threads: options.system_threads,
         })
     }
 
-    fn select_lane(&self, module_id: &str, project_id: &str) -> usize {
-        let n = self.lanes.len();
-        // Partition lanes when `n >= 2` so trusted `sys:*` platform workers never starve
-        // guest/project isolates spawned via `EvalDynamic` (`FactoryGate`) and vice versa.
-        let (start, count) = if n >= 2 {
-            let sys_count = (n / 2).max(1);
-            if project_id.starts_with("sys:") {
-                (0, sys_count)
-            } else {
-                (sys_count, n - sys_count)
-            }
-        } else {
-            (0, n)
-        };
+    #[cfg(feature = "heap-diagnostics")]
+    pub async fn sample_heap(&self) -> Option<crate::HeapSample> {
+        let (tx, rx) = oneshot::channel();
+        self.lanes[0]
+            .tx
+            .send(WorkerMessage::Sample(tx))
+            .await
+            .ok()?;
+        rx.await.ok()?
+    }
 
+    fn select_lane(&self, module_id: &str, grant: &InvocationGrant) -> usize {
+        let n = self.lanes.len();
+        let system = grant.is_system();
+        let dynamic = self.system_threads == Some(0);
+        let project_id = &grant.spec().project_id;
+        let (start, count) = lane_range(n, self.system_threads, system);
         let mut h = std::collections::hash_map::DefaultHasher::new();
         module_id.hash(&mut h);
         let preferred = start + ((h.finish() as usize) % count);
@@ -257,14 +348,14 @@ impl V8EngineInner {
         for offset in 0..count {
             let idx = start + ((preferred - start + offset) % count);
             let load = self.lanes[idx].in_flight.load(Ordering::Acquire);
-            if load >= self.max_concurrent_per_thread {
+            if load >= self.max_concurrent_per_thread && !needs_continuation_slot(grant) {
                 continue;
             }
             let same_proj = self.lanes[idx]
                 .active_project
                 .lock()
-                .as_deref()
-                == Some(project_id);
+                .as_ref()
+                .is_some_and(|(class, id)| *class == system && (system || id == project_id));
             if same_proj {
                 match best_same {
                     None => best_same = Some((idx, load)),
@@ -275,6 +366,12 @@ impl V8EngineInner {
         }
         if let Some((idx, _)) = best_same {
             return idx;
+        }
+
+        // A continuation must never queue behind the suspended parent class. In shared
+        // mode only the two anchors cannot have been borrowed by the other class.
+        if dynamic && grant.is_nested() {
+            return if system { 0 } else { n - 1 };
         }
 
         // 4. Fallback: overall least-loaded lane in this partition
@@ -292,6 +389,20 @@ impl V8EngineInner {
     }
 }
 
+/// Fixed splits pin lanes. In shared mode the middle lanes can execute either class once
+/// idle; a single dedicated lane on each side prevents cross-class circular queue waits.
+fn lane_range(n: usize, system_threads: Option<usize>, system: bool) -> (usize, usize) {
+    if n < 2 {
+        return (0, 1);
+    }
+    match (system_threads.unwrap_or(n / 2), system) {
+        (0, true) => (0, n - 1),
+        (0, false) => (1, n - 1),
+        (split, true) => (0, split),
+        (split, false) => (split, n - split),
+    }
+}
+
 impl JsEngine for V8EngineInner {
     fn name(&self) -> &'static str {
         "v8"
@@ -303,47 +414,79 @@ impl JsEngine for V8EngineInner {
         host_ops: Arc<dyn HostOps>,
     ) -> BoxFuture<'_, Result<InvocationResponse, EngineError>> {
         Box::pin(async move {
-            self.metrics.total_invocations.fetch_add(1, Ordering::Relaxed);
-            let lane_idx = self.select_lane(&req.module.id, &req.grant.spec().project_id);
+            self.metrics
+                .total_invocations
+                .fetch_add(1, Ordering::Relaxed);
+            let lane_idx = self.select_lane(&req.module.id, &req.grant);
             let lane = &self.lanes[lane_idx];
-            lane.in_flight.fetch_add(1, Ordering::AcqRel);
-
-            let (reply_tx, reply_rx) = oneshot::channel();
-            let msg = WorkerMessage::Invoke(Box::new(PendingInvoke {
-                req,
-                host_ops,
-                reply: reply_tx,
-            }));
-            if lane.tx.send(msg).await.is_err() {
-                lane.in_flight.fetch_sub(1, Ordering::AcqRel);
+            let mut req = req;
+            let submitted = Instant::now();
+            let limit_ms = req.limits.wall_timeout_ms;
+            let deadline = submitted
+                .checked_add(Duration::from_millis(limit_ms))
+                .map(|d| req.grant.deadline().map_or(d, |parent| parent.min(d)))
+                .ok_or_else(|| EngineError::EngineUnavailable("invalid V8 deadline".into()))?;
+            let grant = req.grant.clone();
+            req.cancel = req.cancel.child_token();
+            let cancelled = req.cancel.clone();
+            // Dropping invoke before receiving the response must also stop V8/HostOps.
+            // Once headers are delivered BodyStream and waitUntil own their lifetimes.
+            let guard = cancelled.clone().drop_guard();
+            let ticket = LaneTicket::enqueue(&self.metrics.load, lane_idx);
+            let submit = async {
+                let permit = lane.tx.reserve().await.map_err(|_| {
+                    EngineError::EngineUnavailable("V8 worker thread stopped".into())
+                })?;
+                let (reply, reply_rx) = oneshot::channel();
+                lane.in_flight.fetch_add(1, Ordering::AcqRel);
+                permit.send(WorkerMessage::Invoke(Box::new(PendingInvoke {
+                    req,
+                    host_ops,
+                    reply,
+                    submitted,
+                    deadline,
+                    ticket,
+                })));
+                reply_rx
+                    .await
+                    .map_err(|_| EngineError::Internal("V8 worker dropped reply channel".into()))?
+            };
+            let result = tokio::select! {
+                biased;
+                response = submit => response,
+                _ = cancelled.cancelled() => Err(EngineError::Cancelled),
+                _ = tokio::time::sleep_until(deadline.into()) => Err(EngineError::WallTimeoutExceeded { limit_ms }),
+            };
+            if result.is_ok() {
+                guard.disarm();
+            } else {
+                grant.revoke("V8 invocation stopped");
                 self.metrics.total_errors.fetch_add(1, Ordering::Relaxed);
-                return Err(EngineError::EngineUnavailable("V8 worker thread stopped".into()));
             }
-            match reply_rx.await {
-                Ok(Ok(resp)) => Ok(resp),
-                Ok(Err(e)) => {
-                    self.metrics.total_errors.fetch_add(1, Ordering::Relaxed);
-                    Err(e)
-                }
-                Err(_) => {
-                    self.metrics.total_errors.fetch_add(1, Ordering::Relaxed);
-                    Err(EngineError::Internal("V8 worker dropped reply channel".into()))
-                }
-            }
+            result
         })
     }
 
     fn evict_module(&self, module_id: &str, version: Option<u64>) {
         for lane in &self.lanes {
-            let _ = lane.tx.try_send(WorkerMessage::Evict {
-                module_id: module_id.to_string(),
-                version,
-            });
+            if lane
+                .tx
+                .try_send(WorkerMessage::Evict {
+                    module_id: module_id.to_string(),
+                    version,
+                })
+                .is_err()
+            {
+                // Invalidation must not disappear when the bounded channel is full.
+                // Fall back to a coarse LRU reset before the next admission.
+                self.metrics.eviction_epoch.fetch_add(1, Ordering::Release);
+                break;
+            }
         }
     }
 
     fn stats(&self) -> EngineStats {
-        EngineStats {
+        let mut stats = EngineStats {
             engine_name: "v8".to_string(),
             worker_threads: self.lanes.len(),
             total_invocations: self.metrics.total_invocations.load(Ordering::Relaxed),
@@ -351,7 +494,13 @@ impl JsEngine for V8EngineInner {
             context_cache_hits: self.metrics.context_cache_hits.load(Ordering::Relaxed),
             context_cache_misses: self.metrics.context_cache_misses.load(Ordering::Relaxed),
             cached_contexts: self.metrics.cached_contexts.load(Ordering::Relaxed),
-        }
+            code_cache_hits: self.metrics.code.hits.load(Ordering::Relaxed),
+            code_cache_misses: self.metrics.code.misses.load(Ordering::Relaxed),
+            code_cache_bytes: self.metrics.code.bytes.load(Ordering::Relaxed),
+            ..Default::default()
+        };
+        self.metrics.load.lock().snapshot(&mut stats);
+        stats
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {
@@ -371,7 +520,8 @@ enum AsyncEvent {
     HostOpDone {
         inv_id: u64,
         op_id: u64,
-        result: Result<HostOpResponse, EngineError>,
+        result: Result<PreparedReply, EngineError>,
+        reservation: Reservation,
     },
     StreamWriteDone {
         inv_id: u64,
@@ -383,6 +533,7 @@ enum AsyncEvent {
 }
 
 struct LiveInvocation {
+    _ticket: LaneTicket,
     inv_id: u64,
     project_id: String,
     priority: Priority,
@@ -392,8 +543,8 @@ struct LiveInvocation {
     cancel: CancellationToken,
     stream_cancel: CancellationToken,
     stream_cancel_notified: bool,
-    context_global: v8::Global<v8::Context>,
-    ctx_state: Rc<ContextState>,
+    realm: Rc<CachedContext>,
+    host_tasks: HashMap<u64, AbortHandle>,
     cache_hit: bool,
     wall_start: Instant,
     wall_deadline: Instant,
@@ -404,7 +555,7 @@ struct LiveInvocation {
     buffered_head: Option<HttpResponseHead>,
     buffered_bytes: Vec<u8>,
     is_streaming: bool,
-    timers: HashMap<u64, AbortHandle>,
+    timers: HashMap<u64, (AbortHandle, bool)>,
     stream_writes: HashMap<u64, AbortHandle>,
     watchers: Vec<AbortHandle>,
     done: Option<(bool, String)>,
@@ -430,8 +581,32 @@ impl LiveInvocation {
         }
     }
 
+    fn stop_reason(&self, now: Instant) -> Option<EngineError> {
+        if self.cpu_used_us > self.limits.request_cpu_ms.saturating_mul(1_000) {
+            Some(EngineError::CpuLimitExceeded {
+                limit_ms: self.limits.request_cpu_ms,
+                used_ms: self.cpu_used_us.div_ceil(1_000),
+            })
+        } else if now >= self.wall_deadline {
+            Some(EngineError::WallTimeoutExceeded {
+                limit_ms: self.limits.wall_timeout_ms,
+            })
+        } else if self.cancel.is_cancelled() || !self.grant.is_active() {
+            Some(EngineError::Cancelled)
+        } else {
+            None
+        }
+    }
+
     fn cleanup_handles(&mut self) {
-        for (_, h) in self.timers.drain() {
+        if !self.host_tasks.is_empty() || !self.timers.is_empty() {
+            // The JS callbacks for aborted, unawaited operations will never be resolved.
+            self.realm.reusable.set(false);
+        }
+        for (_, h) in self.host_tasks.drain() {
+            h.abort();
+        }
+        for (_, (h, _)) in self.timers.drain() {
             h.abort();
         }
         for (_, h) in self.stream_writes.drain() {
@@ -440,10 +615,23 @@ impl LiveInvocation {
         for w in self.watchers.drain(..) {
             w.abort();
         }
-        self.ctx_state.active.borrow_mut().remove(&self.inv_id);
+        self.realm.state.active.borrow_mut().remove(&self.inv_id);
     }
 
     fn finish_with_error(mut self, err: EngineError) {
+        // A stopped invocation may have installed an unresolved promise in module scope.
+        // Retire just that realm. Other active users keep their leases until completion.
+        self.realm.reusable.set(false);
+        tracing::debug!(
+            cpu_us = self.cpu_used_us,
+            elapsed_us = self.wall_start.elapsed().as_micros() as u64,
+            outstanding_ops = self.host_tasks.len(),
+            context_hit = self.cache_hit,
+            cpu_limit_ms = self.limits.request_cpu_ms,
+            wall_limit_ms = self.limits.wall_timeout_ms,
+            status = err.http_status(),
+            "V8 invocation aborted"
+        );
         self.cleanup_handles();
         self.grant.revoke(err.to_string());
         if let Some(tx) = self.stream_tx_opt.take() {
@@ -528,16 +716,16 @@ fn termination_to_error(
 
 #[allow(clippy::too_many_arguments)]
 fn worker_thread_main(
-    lane_idx: usize,
+    watchdog: LaneWatchdog,
     mut rx: mpsc::Receiver<WorkerMessage>,
     in_flight: Arc<AtomicUsize>,
-    active_project: Arc<Mutex<Option<String>>>,
+    active_project: ActiveProject,
     metrics: Arc<SharedEngineMetrics>,
     max_cached_contexts: usize,
+    code_cache: bool,
     max_concurrent: usize,
     platform: v8::SharedRef<v8::Platform>,
 ) {
-    let watchdog = LaneWatchdog::spawn(lane_idx);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -558,9 +746,30 @@ fn worker_thread_main(
         platform_pump.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
+            // Do not let an always-ready event queue starve the deadline or admit another
+            // caller into a stale realm before processing a cancellation.
+            if !active.is_empty() {
+                let now = Instant::now();
+                let expired: Vec<_> = active.iter().filter_map(|(&id, inv)| {
+                    inv.stop_reason(now).map(|err| (id, err))
+                }).collect();
+                for (id, err) in expired {
+                    if let Some(inv) = active.remove(&id) {
+                        inv.finish_with_error(err);
+                        in_flight.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+                if active.is_empty() {
+                    *active_project.lock() = None;
+                }
+            }
+            if let Some(m) = &mut managed {
+                m.prune_invalid(&metrics);
+            }
             // 1. Drain any pending invocations that can now enter the isolate in P0 > P1 > P2 order
             while let Some(queued) = pending.pop_matching(Instant::now(), |item| {
-                can_accept_now(&managed, &active, max_concurrent, &item.req)
+                item.reply.is_closed() || !item.req.grant.is_active()
+                    || can_accept_now(&managed, &active, max_concurrent, &item.req)
             }) {
                 let inv_id = next_inv_id;
                 next_inv_id = next_inv_id.wrapping_add(1).max(1);
@@ -573,6 +782,7 @@ fn worker_thread_main(
                     &active_project,
                     &metrics,
                     max_cached_contexts,
+                    code_cache,
                     &platform,
                     &watchdog,
                     &cmd_tx,
@@ -588,6 +798,18 @@ fn worker_thread_main(
                     break;
                 };
                 match msg {
+                    #[cfg(feature = "heap-diagnostics")]
+                    WorkerMessage::Sample(reply) => {
+                        let _ = reply.send(managed.as_mut().map(|m| {
+                            m.isolate.low_memory_notification();
+                            let stats = m.isolate.get_heap_statistics();
+                            crate::HeapSample {
+                                isolate_id: m.isolate_id,
+                                native_contexts: stats.number_of_native_contexts(),
+                                used_bytes: stats.used_heap_size(),
+                            }
+                        }));
+                    }
                     WorkerMessage::Shutdown => {
                         if let Some(m) = managed.take() {
                             metrics
@@ -667,7 +889,7 @@ fn worker_thread_main(
                         );
                     }
                 }
-                maybe_msg = rx.recv(), if pending.len() < 256 => {
+                maybe_msg = rx.recv() => {
                     match maybe_msg {
                         None | Some(WorkerMessage::Shutdown) => {
                             for (_, inv) in active.drain() {
@@ -687,6 +909,10 @@ fn worker_thread_main(
                             }
                             break;
                         }
+                        #[cfg(feature = "heap-diagnostics")]
+                        Some(WorkerMessage::Sample(reply)) => {
+                            let _ = reply.send(None);
+                        }
                         Some(WorkerMessage::Evict { module_id, version }) => {
                             if let Some(m) = managed.as_mut() {
                                 let removed = m.evict(&module_id, version);
@@ -695,7 +921,7 @@ fn worker_thread_main(
                         }
                         Some(WorkerMessage::Invoke(item)) => {
                             if can_accept_now(&managed, &active, max_concurrent, &item.req)
-                                && (pending.is_empty() || item.req.priority == Priority::Critical)
+                                && (pending.is_empty() || item.req.grant.is_nested() || item.req.priority == Priority::Critical)
                             {
                                 let inv_id = next_inv_id;
                                 next_inv_id = next_inv_id.wrapping_add(1).max(1);
@@ -708,12 +934,22 @@ fn worker_thread_main(
                                     &active_project,
                                     &metrics,
                                     max_cached_contexts,
+                                    code_cache,
                                     &platform,
                                     &watchdog,
                                     &cmd_tx,
                                     &mut cmd_rx,
                                     &evt_tx,
                                 );
+                            } else if pending.len() >= 256
+                                || nested_wait_would_block(&active, &item.req.grant)
+                            {
+                                // Never queue a dependent invocation behind its own suspended
+                                // parent if concurrent admission would cross tenant/heap bounds.
+                                let reason = "no compatible V8 lane available";
+                                item.req.grant.revoke(reason);
+                                let _ = item.reply.send(Err(EngineError::EngineUnavailable(reason.into())));
+                                in_flight.fetch_sub(1, Ordering::AcqRel);
                             } else {
                                 let prio = item.req.priority;
                                 pending.push(prio, *item);
@@ -722,41 +958,35 @@ fn worker_thread_main(
                     }
                 }
                 _ = tokio::time::sleep_until(tokio::time::Instant::from_std(earliest_deadline)) => {
-                    let now = Instant::now();
-                    let expired: Vec<u64> = active
-                        .iter()
-                        .filter(|(_, inv)| now >= inv.wall_deadline)
-                        .map(|(id, _)| *id)
-                        .collect();
-                    for inv_id in expired {
-                        if let Some(inv) = active.remove(&inv_id) {
-                            let limit_ms = inv.limits.wall_timeout_ms;
-                            inv.finish_with_error(EngineError::WallTimeoutExceeded { limit_ms });
-                            in_flight.fetch_sub(1, Ordering::AcqRel);
-                        }
-                    }
-                    if active.is_empty() {
-                        *active_project.lock() = None;
-                    }
+                    // Expire before the next admission.
                 }
                 _ = platform_pump.tick() => {
-                    if let Some(m) = managed.as_mut() {
+                    // A platform task (e.g. WebAssembly.compile) may resolve untrusted JS.
+                    // Charge the checkpoint just like an ordinary async continuation.
+                    let active_ids: Vec<u64> = active.keys().copied().collect();
+                    for inv_id in active_ids {
+                        let Some(m) = managed.as_mut() else { break; };
+                        let Some(inv) = active.get_mut(&inv_id) else { continue; };
+                        let wd = watchdog.arm(
+                            m.isolate.thread_safe_handle(),
+                            m.limit_state.clone(),
+                            inv.remaining_cpu_ms(),
+                            inv.remaining_wall_ms(),
+                            TerminationReason::RequestCpuLimit,
+                            (inv.cancel.clone(), inv.grant.cancel_token()),
+                        );
+                        inv.realm.state.current_inv.set(Some(inv_id));
                         while v8::Platform::pump_message_loop(&platform, &m.isolate, false) {}
-                        // Pump microtasks for active contexts (e.g. WebAssembly.compile resolution)
-                        let active_ids: Vec<u64> = active.keys().copied().collect();
-                        for inv_id in active_ids {
-                            if let Some(inv) = active.get(&inv_id) {
-                                inv.ctx_state.current_inv.set(Some(inv_id));
-                                {
-                                    v8::scope!(let handle_scope, &mut m.isolate);
-                                    let ctx = v8::Local::new(handle_scope, &inv.context_global);
-                                    let scope = &mut v8::ContextScope::new(handle_scope, ctx);
-                                    scope.perform_microtask_checkpoint();
-                                }
-                                inv.ctx_state.current_inv.set(None);
-                            }
+                        {
+                            v8::scope!(let handle_scope, &mut m.isolate);
+                            let ctx = v8::Local::new(handle_scope, &inv.realm.context);
+                            let scope = &mut v8::ContextScope::new(handle_scope, ctx);
+                            scope.perform_microtask_checkpoint();
                         }
-                        drain_loop_commands(&mut active, &in_flight, &active_project, &mut cmd_rx, &evt_tx);
+                        inv.realm.state.current_inv.set(None);
+                        inv.cpu_used_us = inv.cpu_used_us.saturating_add(wd.disarm());
+                        check_after_slice(inv_id, &mut managed, &mut active, &in_flight,
+                            &active_project, &metrics, &mut cmd_rx, &evt_tx);
                     }
                 }
             }
@@ -776,6 +1006,17 @@ fn async_event_priority(evt: &AsyncEvent, active: &HashMap<u64, LiveInvocation>)
     }
 }
 
+fn needs_continuation_slot(grant: &InvocationGrant) -> bool {
+    grant.is_nested() && (grant.is_system() || grant.scope().has_project_ancestor)
+}
+
+/// A first project call from the system pool may wait its turn on a project lane.
+/// Waiting behind an ancestor (possibly at another depth) would form a cycle.
+fn nested_wait_would_block(active: &HashMap<u64, LiveInvocation>, grant: &InvocationGrant) -> bool {
+    needs_continuation_slot(grant)
+        || (grant.is_nested() && active.values().any(|inv| inv.grant.is_system()))
+}
+
 fn can_accept_now(
     managed: &Option<ManagedIsolate>,
     active: &HashMap<u64, LiveInvocation>,
@@ -785,12 +1026,13 @@ fn can_accept_now(
     if active.is_empty() {
         return true;
     }
-    // Count only foreground invocations (still producing HTTP response head/body) against
-    // `max_concurrent` so background `ctx.waitUntil` tasks cannot stall incoming HTTP requests
-    // or nested `sys:*` calls, while keeping a hard cap on total active tasks for memory safety.
+    // A parent's foreground slot must not prevent its own child from running. A bounded
+    // overflow for host-authorized children preserves progress without trusting JS hints.
     let foreground = active.values().filter(|inv| inv.is_foreground()).count();
     let max_total = max_concurrent.saturating_mul(8).max(128);
-    if foreground >= max_concurrent || active.len() >= max_total {
+    if (foreground >= max_concurrent && !needs_continuation_slot(&req.grant))
+        || active.len() >= max_total
+    {
         return false;
     }
     let Some(m) = managed.as_ref() else {
@@ -800,9 +1042,9 @@ fn can_accept_now(
         return false;
     }
     let incoming_proj = &req.grant.spec().project_id;
-    let incoming_sys = incoming_proj.starts_with("sys:");
     active.values().all(|inv| {
-        &inv.project_id == incoming_proj || (incoming_sys && inv.project_id.starts_with("sys:"))
+        inv.grant.is_system() == req.grant.is_system()
+            && (req.grant.is_system() || &inv.project_id == incoming_proj)
     })
 }
 
@@ -813,9 +1055,10 @@ fn start_invocation(
     managed: &mut Option<ManagedIsolate>,
     active: &mut HashMap<u64, LiveInvocation>,
     in_flight: &Arc<AtomicUsize>,
-    active_project: &Arc<Mutex<Option<String>>>,
+    active_project: &ActiveProject,
     metrics: &Arc<SharedEngineMetrics>,
     max_cached_contexts: usize,
+    code_cache: bool,
     platform: &v8::SharedRef<v8::Platform>,
     watchdog: &LaneWatchdog,
     cmd_tx: &mpsc::UnboundedSender<LoopCommand>,
@@ -824,9 +1067,13 @@ fn start_invocation(
 ) {
     let PendingInvoke {
         req,
+        submitted,
+        deadline: wall_deadline,
+        mut ticket,
         host_ops,
         reply,
     } = item;
+    ticket.admit();
     let wall_start = Instant::now();
     let priority = req.priority;
     let limits = req.limits.clone();
@@ -834,7 +1081,15 @@ fn start_invocation(
     let cancel = req.cancel.clone();
     let project_id = grant.spec().project_id.clone();
 
-    if cancel.is_cancelled() {
+    if wall_start >= wall_deadline {
+        grant.revoke("expired in V8 queue");
+        let _ = reply.send(Err(EngineError::WallTimeoutExceeded {
+            limit_ms: limits.wall_timeout_ms,
+        }));
+        in_flight.fetch_sub(1, Ordering::AcqRel);
+        return;
+    }
+    if cancel.is_cancelled() || !grant.is_active() || reply.is_closed() {
         grant.revoke("cancelled before start");
         let _ = reply.send(Err(EngineError::Cancelled));
         in_flight.fetch_sub(1, Ordering::AcqRel);
@@ -858,91 +1113,120 @@ fn start_invocation(
             limits.heap_max_mb,
             limits.max_array_buffer_mb,
             max_cached_contexts,
+            code_cache.then(|| metrics.code.clone()),
         ));
     }
 
     let m = managed.as_mut().unwrap();
+    let epoch = metrics.eviction_epoch.load(Ordering::Acquire);
+    if m.eviction_epoch != epoch {
+        metrics
+            .cached_contexts
+            .fetch_sub(m.contexts.len(), Ordering::Relaxed);
+        m.contexts.clear();
+        m.eviction_epoch = epoch;
+    }
     m.limit_state.clear_termination();
     m.isolate.cancel_terminate_execution();
 
-    let cache_key = (req.module.id.clone(), req.module.version);
-
     // 1. Lookup or compile + evaluate module context under startup CPU budget
-    let (context_global, ctx_state, cache_hit) =
-        if let Some((ctx, st)) = m.find_cached(&cache_key) {
-            metrics.context_cache_hits.fetch_add(1, Ordering::Relaxed);
-            (ctx, st, true)
-        } else {
-            metrics.context_cache_misses.fetch_add(1, Ordering::Relaxed);
-            let wd = watchdog.arm(
-                m.isolate.thread_safe_handle(),
-                m.limit_state.clone(),
-                limits.startup_cpu_ms,
-                limits.wall_timeout_ms,
-                TerminationReason::StartupCpuLimit,
-                cancel.clone(),
-            );
-            let load_res = {
-                v8::scope!(let handle_scope, &mut m.isolate);
-                let ctx = v8::Context::new(handle_scope, Default::default());
-                let scope = &mut v8::ContextScope::new(handle_scope, ctx);
-                match install_web_api(scope) {
-                    Ok(state) => match load_entrypoint(scope, req.module.clone()) {
-                        Ok(()) => Ok((v8::Global::new(scope, ctx), state)),
-                        Err(e) => Err(e),
-                    },
+    let authority = if m.max_cached_contexts == 0 {
+        [0; 32]
+    } else {
+        authority_key(&grant)
+    };
+    let (realm, cache_hit) = if let Some(realm) = m.find_cached(&req, authority) {
+        metrics.context_cache_hits.fetch_add(1, Ordering::Relaxed);
+        (realm, true)
+    } else {
+        metrics.context_cache_misses.fetch_add(1, Ordering::Relaxed);
+        let wd = watchdog.arm(
+            m.isolate.thread_safe_handle(),
+            m.limit_state.clone(),
+            limits.startup_cpu_ms,
+            wall_deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u64,
+            TerminationReason::StartupCpuLimit,
+            (cancel.clone(), grant.cancel_token()),
+        );
+        let load_res = {
+            v8::scope!(let handle_scope, &mut m.isolate);
+            let ctx = v8::Context::new(handle_scope, Default::default());
+            let scope = &mut v8::ContextScope::new(handle_scope, ctx);
+            match install_web_api(scope) {
+                Ok((state, callbacks)) => match load_entrypoint(scope, req.module.clone()) {
+                    Ok(registry) => Ok(Rc::new(CachedContext {
+                        registry,
+                        callbacks,
+                        authority,
+                        reusable: Cell::new(true),
+                        context: v8::Global::new(scope, ctx),
+                        state,
+                    })),
                     Err(e) => Err(e),
-                }
-            };
-            let used_us = wd.disarm();
-            let term = m.limit_state.termination();
-            let oom = m.limit_state.oom_triggered.load(Ordering::Acquire);
-            if oom || term != TerminationReason::None {
-                let err = if oom {
-                    EngineError::MemoryLimitExceeded {
-                        limit_mb: limits.heap_max_mb.min(limits.max_array_buffer_mb),
-                    }
-                } else {
-                    termination_to_error(term, &limits, used_us, "Startup terminated".into())
-                };
-                grant.revoke("startup terminated");
-                let _ = reply.send(Err(err.clone()));
-                in_flight.fetch_sub(1, Ordering::AcqRel);
-                poison_and_drain(managed, active, in_flight, active_project, metrics, err);
-                return;
-            }
-            match load_res {
-                Ok((ctx, state)) => {
-                    let delta = m.insert_cached(cache_key, ctx.clone(), state.clone());
-                    if delta > 0 {
-                        metrics
-                            .cached_contexts
-                            .fetch_add(delta as usize, Ordering::Relaxed);
-                    } else if delta < 0 {
-                        metrics
-                            .cached_contexts
-                            .fetch_sub((-delta) as usize, Ordering::Relaxed);
-                    }
-                    (ctx, state, false)
-                }
-                Err(e) => {
-                    grant.revoke("module load failed");
-                    let _ = reply.send(Err(e.clone()));
-                    in_flight.fetch_sub(1, Ordering::AcqRel);
-                    if m.limit_state.is_poisoned() {
-                        poison_and_drain(managed, active, in_flight, active_project, metrics, e);
-                    }
-                    return;
-                }
+                },
+                Err(e) => Err(e),
             }
         };
+        let used_us = wd.disarm();
+        tracing::debug!(
+            startup_cpu_us = used_us,
+            startup_wall_us = wall_start.elapsed().as_micros() as u64,
+            queue_us = wall_start.duration_since(submitted).as_micros() as u64,
+            system = grant.is_system(),
+            nested = grant.is_nested(),
+            "V8 module initialization"
+        );
+        let term = m.limit_state.termination();
+        let oom = m.limit_state.oom_triggered.load(Ordering::Acquire);
+        if oom || term != TerminationReason::None {
+            let err = if oom {
+                EngineError::MemoryLimitExceeded {
+                    limit_mb: limits.heap_max_mb.min(limits.max_array_buffer_mb),
+                }
+            } else {
+                termination_to_error(term, &limits, used_us, "Startup terminated".into())
+            };
+            grant.revoke("startup terminated");
+            let _ = reply.send(Err(err.clone()));
+            in_flight.fetch_sub(1, Ordering::AcqRel);
+            poison_and_drain(managed, active, in_flight, active_project, metrics, err);
+            return;
+        }
+        if used_us > limits.startup_cpu_ms.saturating_mul(1_000) {
+            grant.revoke("startup CPU exhausted");
+            let _ = reply.send(Err(EngineError::StartupCpuLimitExceeded {
+                limit_ms: limits.startup_cpu_ms,
+            }));
+            in_flight.fetch_sub(1, Ordering::AcqRel);
+            return;
+        }
+        match load_res {
+            Ok(realm) => {
+                m.insert_cached(realm.clone(), metrics);
+                (realm, false)
+            }
+            Err(e) => {
+                grant.revoke("module load failed");
+                let _ = reply.send(Err(e.clone()));
+                in_flight.fetch_sub(1, Ordering::AcqRel);
+                if m.limit_state.is_poisoned() {
+                    poison_and_drain(managed, active, in_flight, active_project, metrics, e);
+                }
+                return;
+            }
+        }
+    };
 
     // 2. Register active invocation inside ContextState + spawn cancel watchers
+    let ctx_state = &realm.state;
     ctx_state.active.borrow_mut().insert(
         inv_id,
         ActiveInvocation {
             cmd_tx: cmd_tx.clone(),
             grant: grant.clone(),
+            budget: HostBudget::new(&limits, &grant),
             host_ops: host_ops.clone(),
         },
     );
@@ -951,10 +1235,11 @@ fn start_invocation(
     let mut watchers = Vec::with_capacity(2);
     {
         let c = cancel.clone();
+        let stopped = grant.cancel_token();
         let tx = evt_tx.clone();
         watchers.push(
             tokio::task::spawn_local(async move {
-                c.cancelled().await;
+                tokio::select! { _ = c.cancelled() => {}, _ = stopped.cancelled() => {} }
                 let _ = tx.send(AsyncEvent::RequestCancelled(inv_id));
             })
             .abort_handle(),
@@ -972,8 +1257,8 @@ fn start_invocation(
         );
     }
 
-    let wall_deadline = wall_start + Duration::from_millis(limits.wall_timeout_ms);
     let mut live = LiveInvocation {
+        _ticket: ticket,
         inv_id,
         project_id: project_id.clone(),
         priority,
@@ -983,8 +1268,8 @@ fn start_invocation(
         cancel: cancel.clone(),
         stream_cancel,
         stream_cancel_notified: false,
-        context_global: context_global.clone(),
-        ctx_state: ctx_state.clone(),
+        realm: realm.clone(),
+        host_tasks: HashMap::new(),
         cache_hit,
         wall_start,
         wall_deadline,
@@ -1001,8 +1286,13 @@ fn start_invocation(
         done: None,
     };
 
+    if let Some(err) = live.stop_reason(Instant::now()) {
+        live.finish_with_error(err);
+        in_flight.fetch_sub(1, Ordering::AcqRel);
+        return;
+    }
     if active.is_empty() {
-        *active_project.lock() = Some(project_id);
+        *active_project.lock() = Some((live.grant.is_system(), project_id));
     }
 
     // 3. Dispatch synchronous slice in V8 under request watchdog
@@ -1013,7 +1303,7 @@ fn start_invocation(
     })
     .to_string();
     let bindings_json =
-        serde_json::to_string(&req.module.bindings).unwrap_or_else(|_| "[]".into());
+        serde_json::to_string(&req.grant.spec().allowed_bindings).unwrap_or_else(|_| "[]".into());
     let static_env_json = req.static_env_json.unwrap_or_default();
     let props_json = req.props_json.unwrap_or_default();
     let req_body = req.request.body;
@@ -1024,46 +1314,48 @@ fn start_invocation(
         live.remaining_cpu_ms(),
         live.remaining_wall_ms().max(1),
         TerminationReason::RequestCpuLimit,
-        cancel,
+        (cancel, live.grant.cancel_token()),
     );
     ctx_state.current_inv.set(Some(inv_id));
     let dispatch_err: Option<String> = {
         v8::scope!(let handle_scope, &mut m.isolate);
-        let ctx = v8::Local::new(handle_scope, &context_global);
+        let ctx = v8::Local::new(handle_scope, &realm.context);
         let scope = &mut v8::ContextScope::new(handle_scope, ctx);
         v8::tc_scope!(let tc, scope);
         let global = ctx.global(tc);
-        let fn_key = v8::String::new(tc, "__mosettaDispatch").unwrap();
-        let dispatch_val = global.get(tc, fn_key.into());
-        match dispatch_val.and_then(|v| v8::Local::<v8::Function>::try_from(v).ok()) {
-            Some(func) => {
-                let a_id = v8::Number::new(tc, inv_id as f64);
-                let a0 = v8::String::new(tc, &req_meta_json).unwrap();
-                let a1 = make_uint8_array(tc, req_body);
-                let a2 = v8::String::new(tc, &bindings_json).unwrap();
-                let a3 = v8::String::new(tc, &static_env_json).unwrap();
-                let a4 = v8::String::new(tc, &props_json).unwrap();
-                let res = func.call(
-                    tc,
-                    global.into(),
-                    &[
-                        a_id.into(),
-                        a0.into(),
-                        a1.into(),
-                        a2.into(),
-                        a3.into(),
-                        a4.into(),
-                    ],
-                );
-                tc.perform_microtask_checkpoint();
-                if res.is_none() || tc.has_caught() {
-                    Some(format_tc_error(tc, "Dispatch threw synchronously"))
-                } else {
-                    None
-                }
+        let func = v8::Local::new(tc, &realm.callbacks.dispatch);
+        let result = {
+            let a_id = v8::Number::new(tc, inv_id as f64);
+            let a0 = v8::String::new(tc, &req_meta_json).unwrap();
+            let a1 = make_uint8_array(tc, req_body);
+            let a2 = v8::String::new(tc, &bindings_json).unwrap();
+            let a3 = v8::String::new(tc, &static_env_json).unwrap();
+            let a4 = v8::String::new(tc, &props_json).unwrap();
+            let reusable_adapters = v8::Boolean::new(tc, live.grant.is_system());
+            let res = func.call(
+                tc,
+                global.into(),
+                &[
+                    a_id.into(),
+                    a0.into(),
+                    a1.into(),
+                    a2.into(),
+                    a3.into(),
+                    a4.into(),
+                    reusable_adapters.into(),
+                ],
+            );
+            tc.perform_microtask_checkpoint();
+            if res.is_none() || tc.has_caught() {
+                Some(format_tc_error(tc, "Dispatch threw synchronously"))
+            } else {
+                None
             }
-            None => Some("Missing __mosettaDispatch runtime entrypoint".to_string()),
-        }
+        };
+        // Async continuations already captured their own data. The host stack must not
+        // retain the dispatch map while selecting the next invocation or JS realm.
+        tc.set_continuation_preserved_embedder_data(v8::undefined(tc).into());
+        result
     };
     ctx_state.current_inv.set(None);
     while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
@@ -1078,15 +1370,28 @@ fn start_invocation(
                 limit_mb: limits.heap_max_mb.min(limits.max_array_buffer_mb),
             }
         } else {
-            termination_to_error(term, &limits, live.cpu_used_us, "Execution terminated".into())
+            termination_to_error(
+                term,
+                &limits,
+                live.cpu_used_us,
+                "Execution terminated".into(),
+            )
         };
         live.finish_with_error(err.clone());
         in_flight.fetch_sub(1, Ordering::AcqRel);
         poison_and_drain(managed, active, in_flight, active_project, metrics, err);
+        while cmd_rx.try_recv().is_ok() {}
         return;
     }
 
+    if let Some(err) = live.stop_reason(Instant::now()) {
+        live.finish_with_error(err);
+        in_flight.fetch_sub(1, Ordering::AcqRel);
+        drain_loop_commands(active, in_flight, active_project, cmd_rx, evt_tx);
+        return;
+    }
     if let Some(err) = dispatch_err {
+        live.realm.reusable.set(false);
         live.done = Some((false, err));
     }
     active.insert(inv_id, live);
@@ -1099,7 +1404,7 @@ fn handle_async_event(
     managed: &mut Option<ManagedIsolate>,
     active: &mut HashMap<u64, LiveInvocation>,
     in_flight: &Arc<AtomicUsize>,
-    active_project: &Arc<Mutex<Option<String>>>,
+    active_project: &ActiveProject,
     metrics: &Arc<SharedEngineMetrics>,
     platform: &v8::SharedRef<v8::Platform>,
     watchdog: &LaneWatchdog,
@@ -1127,11 +1432,11 @@ fn handle_async_event(
                 return;
             }
             inv.stream_cancel_notified = true;
+            inv.realm.reusable.set(false);
             for (_, h) in inv.stream_writes.drain() {
                 h.abort();
             }
             inv.stream_tx_opt = None;
-            inv.grant.revoke("response stream cancelled");
 
             let wd = watchdog.arm(
                 m.isolate.thread_safe_handle(),
@@ -1139,28 +1444,25 @@ fn handle_async_event(
                 inv.remaining_cpu_ms(),
                 inv.remaining_wall_ms().max(1),
                 TerminationReason::RequestCpuLimit,
-                inv.cancel.clone(),
+                (inv.cancel.clone(), inv.grant.cancel_token()),
             );
-            inv.ctx_state.current_inv.set(Some(inv_id));
+            inv.realm.state.current_inv.set(Some(inv_id));
             {
                 v8::scope!(let handle_scope, &mut m.isolate);
-                let ctx = v8::Local::new(handle_scope, &inv.context_global);
+                let ctx = v8::Local::new(handle_scope, &inv.realm.context);
                 let scope = &mut v8::ContextScope::new(handle_scope, ctx);
                 let global = ctx.global(scope);
-                let key = v8::String::new(scope, "__mosettaCancelActive").unwrap();
-                if let Some(func) = global
-                    .get(scope, key.into())
-                    .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
-                {
-                    let id_v8 = v8::Number::new(scope, inv_id as f64);
-                    let reason = v8::String::new(scope, "Response cancelled").unwrap();
-                    let _ = func.call(scope, global.into(), &[id_v8.into(), reason.into()]);
-                    scope.perform_microtask_checkpoint();
-                }
+                let func = v8::Local::new(scope, &inv.realm.callbacks.cancel);
+                let id_v8 = v8::Number::new(scope, inv_id as f64);
+                let reason = v8::String::new(scope, "Response cancelled").unwrap();
+                let _ = func.call(scope, global.into(), &[id_v8.into(), reason.into()]);
+                scope.perform_microtask_checkpoint();
             }
-            inv.ctx_state.current_inv.set(None);
+            inv.realm.state.current_inv.set(None);
+            while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
             let used_us = wd.disarm();
             inv.cpu_used_us = inv.cpu_used_us.saturating_add(used_us);
+            inv.grant.revoke("response stream cancelled");
             check_after_slice(
                 inv_id,
                 managed,
@@ -1168,7 +1470,6 @@ fn handle_async_event(
                 in_flight,
                 active_project,
                 metrics,
-                platform,
                 cmd_rx,
                 evt_tx,
             );
@@ -1180,31 +1481,34 @@ fn handle_async_event(
             let Some(inv) = active.get_mut(&inv_id) else {
                 return;
             };
+            match inv.timers.get(&timer_id) {
+                None => return,
+                Some((_, false)) => {
+                    inv.timers.remove(&timer_id);
+                }
+                Some((_, true)) => {}
+            }
             let wd = watchdog.arm(
                 m.isolate.thread_safe_handle(),
                 m.limit_state.clone(),
                 inv.remaining_cpu_ms(),
                 inv.remaining_wall_ms().max(1),
                 TerminationReason::RequestCpuLimit,
-                inv.cancel.clone(),
+                (inv.cancel.clone(), inv.grant.cancel_token()),
             );
-            inv.ctx_state.current_inv.set(Some(inv_id));
+            inv.realm.state.current_inv.set(Some(inv_id));
             {
                 v8::scope!(let handle_scope, &mut m.isolate);
-                let ctx = v8::Local::new(handle_scope, &inv.context_global);
+                let ctx = v8::Local::new(handle_scope, &inv.realm.context);
                 let scope = &mut v8::ContextScope::new(handle_scope, ctx);
                 let global = ctx.global(scope);
-                let key = v8::String::new(scope, "__mosettaFireTimer").unwrap();
-                if let Some(func) = global
-                    .get(scope, key.into())
-                    .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
-                {
-                    let arg = v8::Number::new(scope, timer_id as f64);
-                    let _ = func.call(scope, global.into(), &[arg.into()]);
-                    scope.perform_microtask_checkpoint();
-                }
+                let func = v8::Local::new(scope, &inv.realm.callbacks.timer);
+                let arg = v8::Number::new(scope, timer_id as f64);
+                let _ = func.call(scope, global.into(), &[arg.into()]);
+                scope.perform_microtask_checkpoint();
             }
-            inv.ctx_state.current_inv.set(None);
+            inv.realm.state.current_inv.set(None);
+            while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
             let used_us = wd.disarm();
             inv.cpu_used_us = inv.cpu_used_us.saturating_add(used_us);
             check_after_slice(
@@ -1214,7 +1518,6 @@ fn handle_async_event(
                 in_flight,
                 active_project,
                 metrics,
-                platform,
                 cmd_rx,
                 evt_tx,
             );
@@ -1223,76 +1526,63 @@ fn handle_async_event(
             inv_id,
             op_id,
             result,
+            reservation,
         } => {
+            drop(reservation);
+            if let Err(err @ EngineError::ResponseSizeLimitExceeded { .. }) = result {
+                if let Some(inv) = active.remove(&inv_id) {
+                    inv.finish_with_error(err);
+                    in_flight.fetch_sub(1, Ordering::AcqRel);
+                    if active.is_empty() {
+                        *active_project.lock() = None;
+                    }
+                }
+                return;
+            }
             let Some(m) = managed.as_mut() else {
                 return;
             };
             let Some(inv) = active.get_mut(&inv_id) else {
                 return;
             };
+            inv.host_tasks.remove(&op_id);
             let wd = watchdog.arm(
                 m.isolate.thread_safe_handle(),
                 m.limit_state.clone(),
                 inv.remaining_cpu_ms(),
                 inv.remaining_wall_ms().max(1),
                 TerminationReason::RequestCpuLimit,
-                inv.cancel.clone(),
+                (inv.cancel.clone(), inv.grant.cancel_token()),
             );
-            inv.ctx_state.current_inv.set(Some(inv_id));
+            inv.realm.state.current_inv.set(Some(inv_id));
             {
                 v8::scope!(let handle_scope, &mut m.isolate);
-                let ctx = v8::Local::new(handle_scope, &inv.context_global);
+                let ctx = v8::Local::new(handle_scope, &inv.realm.context);
                 let scope = &mut v8::ContextScope::new(handle_scope, ctx);
                 let global = ctx.global(scope);
-                let key = v8::String::new(scope, "__mosettaResolveHostOp").unwrap();
-                if let Some(func) = global
-                    .get(scope, key.into())
-                    .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
-                {
-                    let id_v8 = v8::Number::new(scope, op_id as f64);
-                    let (ok_v8, json_v8, bytes_v8) = match result {
-                        Ok(HostOpResponse::Json(v)) => (
-                            v8::Boolean::new(scope, true),
-                            v8::String::new(scope, &v.to_string()).unwrap(),
-                            make_uint8_array(scope, Vec::new()),
-                        ),
-                        Ok(HostOpResponse::Bytes(opt)) => (
-                            v8::Boolean::new(scope, true),
-                            v8::String::new(scope, "null").unwrap(),
-                            make_uint8_array(scope, opt.unwrap_or_default()),
-                        ),
-                        Ok(HostOpResponse::Http(resp)) => {
-                            let meta = serde_json::json!({
-                                "status": resp.status,
-                                "headers": resp.headers,
-                            })
-                            .to_string();
-                            (
-                                v8::Boolean::new(scope, true),
-                                v8::String::new(scope, &meta).unwrap(),
-                                make_uint8_array(scope, resp.body),
-                            )
-                        }
-                        Ok(HostOpResponse::Ok) => (
-                            v8::Boolean::new(scope, true),
-                            v8::String::new(scope, "null").unwrap(),
-                            make_uint8_array(scope, Vec::new()),
-                        ),
-                        Err(e) => (
-                            v8::Boolean::new(scope, false),
-                            v8::String::new(scope, &format!("TypeError:{e}")).unwrap(),
-                            make_uint8_array(scope, Vec::new()),
-                        ),
-                    };
-                    let _ = func.call(
-                        scope,
-                        global.into(),
-                        &[id_v8.into(), ok_v8.into(), json_v8.into(), bytes_v8.into()],
-                    );
-                    scope.perform_microtask_checkpoint();
-                }
+                let func = v8::Local::new(scope, &inv.realm.callbacks.host_result);
+                let id_v8 = v8::Number::new(scope, op_id as f64);
+                let (ok_v8, json_v8, bytes_v8) = match result {
+                    Ok(reply) => (
+                        v8::Boolean::new(scope, true),
+                        v8::String::new(scope, &reply.json).unwrap(),
+                        make_uint8_array(scope, reply.body),
+                    ),
+                    Err(e) => (
+                        v8::Boolean::new(scope, false),
+                        v8::String::new(scope, &format!("TypeError:{e}")).unwrap(),
+                        make_uint8_array(scope, Vec::new()),
+                    ),
+                };
+                let _ = func.call(
+                    scope,
+                    global.into(),
+                    &[id_v8.into(), ok_v8.into(), json_v8.into(), bytes_v8.into()],
+                );
+                scope.perform_microtask_checkpoint();
             }
-            inv.ctx_state.current_inv.set(None);
+            inv.realm.state.current_inv.set(None);
+            while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
             let used_us = wd.disarm();
             inv.cpu_used_us = inv.cpu_used_us.saturating_add(used_us);
             check_after_slice(
@@ -1302,7 +1592,6 @@ fn handle_async_event(
                 in_flight,
                 active_project,
                 metrics,
-                platform,
                 cmd_rx,
                 evt_tx,
             );
@@ -1325,26 +1614,22 @@ fn handle_async_event(
                 inv.remaining_cpu_ms(),
                 inv.remaining_wall_ms().max(1),
                 TerminationReason::RequestCpuLimit,
-                inv.cancel.clone(),
+                (inv.cancel.clone(), inv.grant.cancel_token()),
             );
-            inv.ctx_state.current_inv.set(Some(inv_id));
+            inv.realm.state.current_inv.set(Some(inv_id));
             {
                 v8::scope!(let handle_scope, &mut m.isolate);
-                let ctx = v8::Local::new(handle_scope, &inv.context_global);
+                let ctx = v8::Local::new(handle_scope, &inv.realm.context);
                 let scope = &mut v8::ContextScope::new(handle_scope, ctx);
                 let global = ctx.global(scope);
-                let key = v8::String::new(scope, "__mosettaResolveStreamWrite").unwrap();
-                if let Some(func) = global
-                    .get(scope, key.into())
-                    .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
-                {
-                    let id_v8 = v8::Number::new(scope, write_id as f64);
-                    let ok_v8 = v8::Boolean::new(scope, ok);
-                    let _ = func.call(scope, global.into(), &[id_v8.into(), ok_v8.into()]);
-                    scope.perform_microtask_checkpoint();
-                }
+                let func = v8::Local::new(scope, &inv.realm.callbacks.stream_result);
+                let id_v8 = v8::Number::new(scope, write_id as f64);
+                let ok_v8 = v8::Boolean::new(scope, ok);
+                let _ = func.call(scope, global.into(), &[id_v8.into(), ok_v8.into()]);
+                scope.perform_microtask_checkpoint();
             }
-            inv.ctx_state.current_inv.set(None);
+            inv.realm.state.current_inv.set(None);
+            while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
             let used_us = wd.disarm();
             inv.cpu_used_us = inv.cpu_used_us.saturating_add(used_us);
             check_after_slice(
@@ -1354,7 +1639,6 @@ fn handle_async_event(
                 in_flight,
                 active_project,
                 metrics,
-                platform,
                 cmd_rx,
                 evt_tx,
             );
@@ -1368,14 +1652,12 @@ fn check_after_slice(
     managed: &mut Option<ManagedIsolate>,
     active: &mut HashMap<u64, LiveInvocation>,
     in_flight: &Arc<AtomicUsize>,
-    active_project: &Arc<Mutex<Option<String>>>,
+    active_project: &ActiveProject,
     metrics: &Arc<SharedEngineMetrics>,
-    platform: &v8::SharedRef<v8::Platform>,
     cmd_rx: &mut mpsc::UnboundedReceiver<LoopCommand>,
     evt_tx: &mpsc::UnboundedSender<AsyncEvent>,
 ) {
     if let Some(m) = managed.as_mut() {
-        while v8::Platform::pump_message_loop(platform, &m.isolate, false) {}
         let term = m.limit_state.termination();
         let oom = m.limit_state.oom_triggered.load(Ordering::Acquire);
         if oom || term != TerminationReason::None {
@@ -1396,24 +1678,17 @@ fn check_after_slice(
                 EngineError::Internal("Execution terminated".into())
             };
             poison_and_drain(managed, active, in_flight, active_project, metrics, err);
+            while cmd_rx.try_recv().is_ok() {}
             return;
         }
-        // Also enforce cumulative CPU budget across multiple async turns
-        if let Some(inv) = active.get(&inv_id) {
-            let budget_us = inv.limits.request_cpu_ms.saturating_mul(1_000);
-            if inv.cpu_used_us > budget_us {
-                let err = EngineError::CpuLimitExceeded {
-                    limit_ms: inv.limits.request_cpu_ms,
-                    used_ms: inv.cpu_used_us / 1_000,
-                };
-                if let Some(removed) = active.remove(&inv_id) {
-                    removed.finish_with_error(err);
-                    in_flight.fetch_sub(1, Ordering::AcqRel);
-                }
-                if active.is_empty() {
-                    *active_project.lock() = None;
-                }
-            }
+        // A cumulative CPU overrun between turns need not terminate the isolate.
+        if let Some(err) = active
+            .get(&inv_id)
+            .and_then(|inv| inv.stop_reason(Instant::now()))
+            && let Some(removed) = active.remove(&inv_id)
+        {
+            removed.finish_with_error(err);
+            in_flight.fetch_sub(1, Ordering::AcqRel);
         }
     }
     drain_loop_commands(active, in_flight, active_project, cmd_rx, evt_tx);
@@ -1422,7 +1697,7 @@ fn check_after_slice(
 fn drain_loop_commands(
     active: &mut HashMap<u64, LiveInvocation>,
     in_flight: &Arc<AtomicUsize>,
-    active_project: &Arc<Mutex<Option<String>>>,
+    active_project: &ActiveProject,
     cmd_rx: &mut mpsc::UnboundedReceiver<LoopCommand>,
     evt_tx: &mpsc::UnboundedSender<AsyncEvent>,
 ) {
@@ -1436,7 +1711,7 @@ fn drain_loop_commands(
                 repeat,
             } => {
                 if let Some(inv) = active.get_mut(&inv_id) {
-                    if let Some(prev) = inv.timers.remove(&id) {
+                    if let Some((prev, _)) = inv.timers.remove(&id) {
                         prev.abort();
                     }
                     let tx = evt_tx.clone();
@@ -1465,37 +1740,44 @@ fn drain_loop_commands(
                             });
                         }
                     });
-                    inv.timers.insert(id, handle.abort_handle());
+                    inv.timers.insert(id, (handle.abort_handle(), repeat));
                 }
             }
             LoopCommand::CancelTimer { inv_id, id } => {
                 if let Some(inv) = active.get_mut(&inv_id)
-                    && let Some(h) = inv.timers.remove(&id)
+                    && let Some((h, _)) = inv.timers.remove(&id)
                 {
                     h.abort();
                 }
             }
-            LoopCommand::StartHostOp { inv_id, id, op } => {
-                if let Some(inv) = active.get(&inv_id) {
+            LoopCommand::StartHostOp {
+                inv_id,
+                id,
+                op,
+                mut reservation,
+            } => {
+                if let Some(inv) = active.get_mut(&inv_id) {
                     let tx = evt_tx.clone();
                     let host = inv.host_ops.clone();
                     let g = inv.grant.clone();
-                    tokio::task::spawn_local(async move {
-                        let result = host.invoke(&g, *op).await;
+                    let handle = tokio::task::spawn_local(async move {
+                        let result = if g.is_active() {
+                            host.invoke(&g, *op)
+                                .await
+                                .and_then(|value| reservation.prepare(value))
+                        } else {
+                            Err(EngineError::Cancelled)
+                        };
                         let _ = tx.send(AsyncEvent::HostOpDone {
                             inv_id,
                             op_id: id,
                             result,
+                            reservation,
                         });
                     });
-                } else {
-                    let _ = evt_tx.send(AsyncEvent::HostOpDone {
-                        inv_id,
-                        op_id: id,
-                        result: Err(EngineError::HostOpError(format!(
-                            "host op references inactive invocation {inv_id}"
-                        ))),
-                    });
+                    if let Some(previous) = inv.host_tasks.insert(id, handle.abort_handle()) {
+                        previous.abort();
+                    }
                 }
             }
             LoopCommand::StreamHead {
@@ -1691,7 +1973,7 @@ fn poison_and_drain(
     managed: &mut Option<ManagedIsolate>,
     active: &mut HashMap<u64, LiveInvocation>,
     in_flight: &Arc<AtomicUsize>,
-    active_project: &Arc<Mutex<Option<String>>>,
+    active_project: &ActiveProject,
     metrics: &Arc<SharedEngineMetrics>,
     err: EngineError,
 ) {

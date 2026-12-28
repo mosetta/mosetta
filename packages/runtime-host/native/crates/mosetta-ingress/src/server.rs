@@ -1844,6 +1844,13 @@ async fn handle_internal(
                     "total_groups": sql_metrics.total_groups,
                     "max_group_size": sql_metrics.max_group_size,
                     "total_reads": sql_metrics.total_reads,
+                    "scoped_queue_wait_us": sql_metrics.scoped_queue_wait_us,
+                    "scoped_statements_us": sql_metrics.scoped_statements_us,
+                    "scoped_rejections": sql_metrics.scoped_rejections,
+                    "scoped_cancellations": sql_metrics.scoped_cancellations,
+                    "scoped_requests": sql_metrics.scoped_requests,
+                    "scoped_active_requests": sql_metrics.scoped_active_requests,
+                    "scoped_active_bytes": sql_metrics.scoped_active_bytes,
                 },
                 "storage": {
                     "root": state.storage.root().display().to_string(),

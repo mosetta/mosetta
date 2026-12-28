@@ -3,6 +3,18 @@ use thiserror::Error;
 /// Errors produced by `mosetta-sql`.
 #[derive(Debug, Error)]
 pub enum SqlError {
+    #[error("SQL operation cancelled or deadline exceeded")]
+    Cancelled,
+
+    #[error("SQL operation exceeded {0} limit")]
+    Limit(&'static str),
+
+    #[error("SQL capacity exhausted")]
+    Capacity,
+
+    #[error("SQL operation not permitted")]
+    Denied,
+
     #[error("invalid database namespace '{0}'")]
     InvalidNamespace(String),
 
@@ -71,6 +83,7 @@ pub fn sqlite_error_code_string(err: &rusqlite::Error) -> Option<String> {
     if let rusqlite::Error::SqliteFailure(ffi_err, _) = err {
         let s = match ffi_err.code {
             rusqlite::ErrorCode::ConstraintViolation => "SQLITE_CONSTRAINT",
+            rusqlite::ErrorCode::AuthorizationForStatementDenied => "SQLITE_AUTH",
             rusqlite::ErrorCode::DatabaseBusy => "SQLITE_BUSY",
             rusqlite::ErrorCode::DatabaseLocked => "SQLITE_LOCKED",
             rusqlite::ErrorCode::ReadOnly => "SQLITE_READONLY",

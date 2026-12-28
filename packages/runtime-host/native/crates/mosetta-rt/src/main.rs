@@ -1,4 +1,5 @@
 mod bundles;
+mod policy;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use http_body_util::{BodyExt, Empty};
@@ -397,15 +398,27 @@ fn acme_config_from_env(data_dir: &std::path::Path, projects_domain: &str) -> Re
                 wildcard_base_domain: wildcard_base,
             }
         }
-        _ => AcmeMode::Http01,
+        "http01" | "http-01" => AcmeMode::Http01,
+        _ => {
+            return Err(anyhow!(
+                "Unknown ACME_MODE. Use http01, cloudflare or local-ca"
+            ));
+        }
     };
 
     let certs_dir = env_nonempty("MOSETTA_CERTS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| data_dir.join("certs"));
 
+    let dns_delay = env_nonempty("ACME_DNS_PROPAGATION_SECS")
+        .unwrap_or_else(|| "20".into())
+        .parse::<u64>()
+        .ok()
+        .filter(|s| (15..=300).contains(s))
+        .ok_or_else(|| anyhow!("ACME_DNS_PROPAGATION_SECS must be 15..300 seconds"))?;
     Ok(AcmeConfig {
         mode,
+        dns_propagation_delay: Duration::from_secs(dns_delay),
         directory_url: env_nonempty("ACME_DIRECTORY_URL")
             .unwrap_or_else(|| LETS_ENCRYPT_PRODUCTION_DIRECTORY.to_string()),
         contact_email: env_nonempty("ACME_EMAIL"),
@@ -418,6 +431,8 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     use std::io::Write as _;
     use tokio_util::sync::CancellationToken;
 
+    let worker_threads = opts.workers.max(2);
+    let policy = policy::RuntimePolicy::read(worker_threads, env_nonempty)?;
     std::fs::create_dir_all(&opts.data_dir)?;
     std::fs::create_dir_all(&opts.sql_dir)?;
     std::fs::create_dir_all(&opts.storage_dir)?;
@@ -453,8 +468,7 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     let mut trusted_internal_origins = Vec::new();
     let mut trusted_builder_origins = Vec::new();
     if let Some(builder_url) = env_nonempty("BUILDER_URL") {
-        trusted_builder_origins.push(builder_url.clone());
-        trusted_internal_origins.push(builder_url);
+        trusted_builder_origins.push(builder_url);
     }
     if let Some(ch_url) = env_nonempty("CLICKHOUSE_URL") {
         trusted_internal_origins.push(ch_url);
@@ -525,13 +539,15 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         );
     }
 
-    let worker_threads = opts.workers.max(2);
     let engine: Arc<dyn JsEngine> = if !opts.force_mock && V8Engine::is_v8_enabled() {
-        Arc::new(V8Engine::new(V8EngineConfig {
-            worker_threads,
-            max_cached_contexts_per_thread: 32,
-            max_concurrent_per_thread: 16,
-        })?)
+        Arc::new(V8Engine::with_options(
+            V8EngineConfig {
+                worker_threads,
+                max_cached_contexts_per_thread: 32,
+                max_concurrent_per_thread: 16,
+            },
+            policy.engine,
+        )?)
     } else {
         Arc::new(MockEngine::new())
     };
@@ -549,7 +565,11 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         },
     );
 
-    let resolver = DynamicModuleResolver::new();
+    let resolver = DynamicModuleResolver::with_limits(
+        policy.system,
+        policy.project.clone(),
+        opts.disable_edge_cache,
+    );
     let event_log = Arc::new(ControlEventLog::new());
     let shutdown_trigger = CancellationToken::new();
 
@@ -579,13 +599,13 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     .await?;
 
     // Wire native dynamic sub-isolate execution (`FactoryGate` `IWorkerLoader`) into `RealHostOps`.
-    bundles::wire_eval_dynamic_handler(&real_host_ops, orchestrator.clone());
+    bundles::wire_eval_dynamic_handler(&real_host_ops, orchestrator.clone(), policy.project);
 
     // Wire zero-hop inter-worker `env.INVOKE.fetch(...)` callback into `RealHostOps`.
     {
         let invoke_orch = orchestrator.clone();
         let invoke_resolver = resolver.clone();
-        real_host_ops.set_invoke_handler(Arc::new(move |target_worker, _version, req| {
+        real_host_ops.set_invoke_handler(Arc::new(move |target_worker, _version, req, parent| {
             let orch = invoke_orch.clone();
             let res = invoke_resolver.clone();
             let target = target_worker.to_string();
@@ -598,7 +618,8 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
                 };
                 let inv = OrchestratedInvocation::new(resolved.tenant, resolved.module, http_req)
                     .with_grant_spec(resolved.grant_spec)
-                    .with_limits(resolved.limits);
+                    .with_limits(resolved.limits)
+                    .with_parent(parent);
                 let out = orch
                     .invoke(inv)
                     .await

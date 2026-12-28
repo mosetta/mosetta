@@ -118,7 +118,6 @@ export function createNativeServePlatform(opts: {
     scheme: cfg.scheme,
     internalSecret: cfg.internalSecret,
     runnerPool,
-    cache: () => null,
     databaseGrant: nativeDatabaseGrant,
     clientIp: nativeClientIp,
     platformConfig: (o) => authorities.platformConfigOf(o),

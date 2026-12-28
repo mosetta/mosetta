@@ -1,3 +1,4 @@
+import { ProjectPermissionCatalogues } from '@mosetta/host-platform/permissions';
 import { IdentityHostAccess } from '@mosetta/auth-service/consumer';
 import type { IRootSourceAdmission } from '@mosetta/host-platform/bridges';
 import {
@@ -43,6 +44,7 @@ import type { INativeRealConfig, INativeRealEnv } from './nativeTypes';
 
 interface IPlatformRuntimeState {
   readonly cfg: INativeRealConfig;
+  readonly permissions: ProjectPermissionCatalogues;
   readonly runnerPool: PlatformRunnerPool;
   readonly cabinetCache: HostRunnerCache;
   cabinetId: { readonly value: string | undefined; readonly at: number } | null;
@@ -50,11 +52,11 @@ interface IPlatformRuntimeState {
 
 let runtimeState: IPlatformRuntimeState | null = null;
 
-async function ensureState(env: INativeRealEnv, loopbackFetch: typeof fetch): Promise<IPlatformRuntimeState> {
+function ensureState(cfg: INativeRealConfig, loopbackFetch: typeof fetch): IPlatformRuntimeState {
   if (runtimeState) return runtimeState;
-  const cfg = await loadNativeRealConfig(env.SECRETS);
   runtimeState = {
     cfg,
+    permissions: new ProjectPermissionCatalogues(loopbackFetch),
     runnerPool: new PlatformRunnerPool(),
     cabinetCache: new HostRunnerCache(loopbackFetch),
     cabinetId: null,
@@ -139,6 +141,7 @@ function buildPreparedPlatform(opts: {
   const platformFetcher = { fetch: (req: Request) => handlePlatformDirect(req) };
   const loader = env.LOADER ? new NativeWorkerLoader(env.LOADER) : undefined;
   const authorities = new NativePlatformAuthorities({
+    permissions: state.permissions,
     config: cfg,
     providers,
     registryDb,
@@ -221,13 +224,14 @@ export async function handleRealPlatformRequest(
 ): Promise<Response> {
   const cfg = runtimeState?.cfg ?? await loadNativeRealConfig(env.SECRETS);
   const loopbackFetch = createNativeLoopbackFetch(cfg, env.STORE, env.INVOKE);
-  const state = await ensureState(env, loopbackFetch);
+  const state = ensureState(cfg, loopbackFetch);
   const cabinetId = await resolveCabinetId(state, env);
   const waitUntil = ctx?.waitUntil ? (work: Promise<unknown>) => ctx.waitUntil!(work) : undefined;
   const prepared = buildPreparedPlatform({ state, env, loopbackFetch, cabinetId, waitUntil });
 
   const url = new URL(request.url);
   if (url.pathname.startsWith('/__mosetta_rt_cap__/')) {
+    if (url.origin !== 'https://cap.internal') return new Response('Forbidden', { status: 403 });
     return handleNativeCapabilityRequest(request, prepared.platformExports);
   }
   if (url.pathname.startsWith('/internal/')) {

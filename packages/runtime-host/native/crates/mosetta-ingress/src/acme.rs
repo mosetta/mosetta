@@ -95,6 +95,8 @@ pub struct AcmeConfig {
     /// Sliding-window global order cap to protect ACME quotas.
     pub max_orders_per_window: usize,
     pub rate_limit_window: Duration,
+    /// Wait after publishing a DNS-01 proof before asking the CA to resolve it.
+    pub dns_propagation_delay: Duration,
     /// Challenge & order polling interval/timeout.
     pub challenge_poll_interval: Duration,
     pub challenge_timeout: Duration,
@@ -120,6 +122,7 @@ impl Default for AcmeConfig {
             max_backoff: Duration::from_secs(300),
             max_orders_per_window: 20,
             rate_limit_window: Duration::from_secs(60),
+            dns_propagation_delay: Duration::from_secs(20),
             challenge_poll_interval: Duration::from_millis(250),
             challenge_timeout: Duration::from_secs(60),
             local_ca_cert_ttl: Duration::from_secs(90 * 86_400),
@@ -821,6 +824,9 @@ impl AcmeManager {
                     zone_id,
                     record_id,
                 ));
+                // The API acknowledges the write before the TXT record is visible to
+                // the CA. An early validation can invalidate the entire authorization.
+                tokio::time::sleep(self.config.dns_propagation_delay).await;
             }
 
             // Trigger challenge validation on ACME server

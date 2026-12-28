@@ -4,6 +4,14 @@
 (function (globalThis) {
   'use strict';
 
+  // The last bootstrap removes native globals before any worker code runs.
+  const {
+    __nativeGetAsyncCtx, __nativeSetAsyncCtx, __nativeSetTimer, __nativeClearTimer,
+    __nativeNowMs, __nativeLog, __nativeDecoderCreate, __nativeDecoderDecode,
+    __nativeStructuredClone, __nativeUrlParse, __nativeUrlMutate,
+    __nativeUrlPatternCompile, __nativeUrlPatternExec,
+  } = globalThis;
+
   globalThis.self = globalThis;
   globalThis.global = globalThis;
 

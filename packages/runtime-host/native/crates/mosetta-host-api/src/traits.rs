@@ -27,6 +27,11 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", content = "payload", rename_all = "snake_case")]
 pub enum HostOpRequest {
+    Cache {
+        operation: String,
+        url: String,
+        response: Option<HttpResponseData>,
+    },
     DbQuery {
         sql: String,
         #[serde(default)]
@@ -95,6 +100,12 @@ pub enum HostOpRequest {
         #[serde(default)]
         db_namespace: Option<String>,
         #[serde(default)]
+        db_read_only: bool,
+        #[serde(default)]
+        invoke_targets: Vec<String>,
+        #[serde(default)]
+        owner_project_id: Option<String>,
+        #[serde(default)]
         allow_outbound_fetch: bool,
         request: HttpRequest,
     },
@@ -132,6 +143,7 @@ pub trait HostOps: Send + Sync + 'static {
 
 /// Runtime telemetry snapshot exposed by a [`JsEngine`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct EngineStats {
     pub engine_name: String,
     pub worker_threads: usize,
@@ -140,6 +152,20 @@ pub struct EngineStats {
     pub context_cache_hits: u64,
     pub context_cache_misses: u64,
     pub cached_contexts: usize,
+    /// Calls waiting for the engine, including channel backpressure.
+    pub queued_invocations: usize,
+    pub peak_queued_invocations: usize,
+    /// No live invocations on these lanes (I/O and waitUntil count as active).
+    pub idle_lanes: usize,
+    /// Sum of idle lane time while any call is queued, including incompatible lanes.
+    pub idle_while_queued_us: u64,
+    /// Sum of queued time over all calls, including calls cancelled before admission.
+    pub queue_wait_us: u64,
+    /// V8 accepted the cached compilation data for one ESM script.
+    pub code_cache_hits: u64,
+    pub code_cache_misses: u64,
+    /// Bytes of serialized compilation data currently retained by all isolates.
+    pub code_cache_bytes: usize,
 }
 
 /// Abstract JavaScript execution engine.

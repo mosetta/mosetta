@@ -47,7 +47,7 @@ use tokio_util::sync::CancellationToken;
 struct MockCloudflareDns {
     expected_token: String,
     zones: HashMap<String, String>,
-    txt_records: DashMap<String, (String, String)>, // record_id -> (name, content)
+    txt_records: DashMap<String, (String, String, tokio::time::Instant)>, // id -> (name, content, visible_at)
     created_count: AtomicU64,
     deleted_count: AtomicU64,
     addr: SocketAddr,
@@ -99,9 +99,12 @@ impl MockCloudflareDns {
     }
 
     fn has_txt(&self, name: &str, expected_content: &str) -> bool {
-        self.txt_records
-            .iter()
-            .any(|e| e.value().0 == name && e.value().1 == expected_content)
+        self.txt_records.iter().any(|e| {
+            let (record, value, visible_at) = e.value();
+            record == name
+                && value == expected_content
+                && tokio::time::Instant::now() >= *visible_at
+        })
     }
 
     async fn handle(&self, req: Request<Incoming>) -> Response<Full<Bytes>> {
@@ -136,8 +139,14 @@ impl MockCloudflareDns {
             let val: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
             let name = val["name"].as_str().unwrap_or("").to_string();
             let content = val["content"].as_str().unwrap_or("").to_string();
-            let id = format!("rec-{}", self.created_count.fetch_add(1, Ordering::Relaxed) + 1);
-            self.txt_records.insert(id.clone(), (name, content));
+            let id = format!(
+                "rec-{}",
+                self.created_count.fetch_add(1, Ordering::Relaxed) + 1
+            );
+            // The API returns success immediately, but the CA sees the record later.
+            let visible_at = tokio::time::Instant::now() + Duration::from_millis(100);
+            self.txt_records
+                .insert(id.clone(), (name, content, visible_at));
             return json_resp(
                 StatusCode::OK,
                 json!({ "success": true, "result": { "id": id } }),
@@ -827,7 +836,9 @@ async fn acme_cloudflare_dns01_wildcard_issuance_reuses_wildcard_and_cleans_up_t
     let cf_dns = MockCloudflareDns::start("cf-secret-token-123", "mosetta.link").await;
     let mock_acme = MockAcmeServer::start(None, Some(cf_dns.clone()), Duration::ZERO).await;
 
+    assert!(AcmeConfig::default().dns_propagation_delay >= Duration::from_secs(15));
     let acme_cfg = AcmeConfig {
+        dns_propagation_delay: Duration::from_millis(120),
         mode: AcmeMode::CloudflareDns01 {
             api_token: "cf-secret-token-123".to_string(),
             api_base: cf_dns.base_url(),

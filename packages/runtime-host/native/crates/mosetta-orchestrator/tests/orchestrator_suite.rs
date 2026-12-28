@@ -496,3 +496,77 @@ async fn priority_p0_preempts_p1_p2_storm_and_p2_ages_without_starvation() {
 
     orch.shutdown().await;
 }
+
+#[tokio::test]
+async fn nested_calls_share_foreground_only_and_bound_streams_and_queue_wait() {
+    let orch = Orchestrator::new(
+        Arc::new(SlowStreamEngine),
+        MockHostOps::new(),
+        OrchestratorConfig {
+            admission: FairAdmissionConfig {
+                max_inflight_per_project: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    let make = |project| {
+        OrchestratedInvocation::new(
+            TenantKey::project(project, "main", 1),
+            Arc::new(ModuleGraph::single_esm(
+                "shared",
+                1,
+                "index.js",
+                "export default {}",
+            )),
+            HttpRequest::get("https://local/"),
+        )
+    };
+    let root = orch.invoke(make("a")).await.unwrap();
+    let parent = root.grant.scope();
+    let mut nested = make("a").with_parent(parent.clone());
+    nested.limits.max_response_bytes = 5;
+    let child = orch.invoke(nested).await.unwrap();
+    assert_eq!(orch.metrics().prj_inflight, 1);
+    assert!(matches!(
+        child.into_buffered_response().await,
+        Err(EngineError::ResponseSizeLimitExceeded { .. })
+    ));
+    let neighbor = orch
+        .invoke(make("b").with_parent(parent.clone()))
+        .await
+        .unwrap();
+    assert_eq!(orch.metrics().prj_inflight, 2);
+    let mut queued = make("b").with_parent(parent.clone());
+    queued.limits.wall_timeout_ms = 20;
+    assert!(matches!(
+        orch.invoke(queued).await,
+        Err(OrchestratorError::Engine(
+            EngineError::WallTimeoutExceeded { .. }
+        ))
+    ));
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        tokio::task::yield_now().await;
+        stop.cancel();
+    });
+    assert!(matches!(
+        orch.invoke(make("a").with_cancel(cancel)).await,
+        Err(OrchestratorError::Engine(EngineError::Cancelled))
+    ));
+    let mut deep = parent.clone();
+    deep.depth = 8;
+    assert!(orch.invoke(make("a").with_parent(deep)).await.is_err());
+    drop(neighbor);
+    drop(root);
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while orch.metrics().active_grants > 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(orch.metrics().prj_inflight, 0);
+    assert_eq!(orch.metrics().grants_issued, orch.metrics().grants_revoked);
+}

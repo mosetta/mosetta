@@ -1,4 +1,6 @@
+import { paletteDatabaseScope } from '@mosetta/host-platform/platform';
 import type { IWorkerCode, IWorkerLoader, IWorkerStub } from '@mosetta/server/types';
+import { RuntimeHostError } from '../../errors/runtimeHostError';
 import { encodeBase64Bytes } from '../sqlAdapter';
 import type { INativeDynamicModuleInput, INativeLoaderBinding } from './nativeTypes';
 
@@ -29,47 +31,62 @@ interface ISerializedProps {
   readonly propsJson: string | null;
   readonly projectId: string | null;
   readonly dbNamespace: string | null;
+  readonly dbReadOnly?: boolean;
+  readonly ownerProjectId?: string;
+}
+
+function plainValue(value: unknown): unknown {
+  if (value && typeof value === 'object' && '__mosettaCap' in value) {
+    throw new RuntimeHostError('CAPABILITY_FORBIDDEN', 'Unregistered capability');
+  }
+  return value;
 }
 
 function serializeBindings(rawBindings: unknown): {
   readonly serialized: Record<string, unknown>;
   readonly projectId: string | null;
   readonly dbNamespace: string | null;
+  readonly dbReadOnly?: boolean;
+  readonly ownerProjectId?: string;
 } {
   const serialized: Record<string, unknown> = {};
   let projectId: string | null = null;
   let dbNamespace: string | null = null;
+  let scope: ReturnType<typeof paletteDatabaseScope>;
   if (!rawBindings || typeof rawBindings !== 'object' || Array.isArray(rawBindings)) {
     return { serialized, projectId, dbNamespace };
   }
   for (const [key, value] of Object.entries(rawBindings as Record<string, unknown>)) {
     if (value === undefined) continue;
-    const cap = getCapDescriptor(value);
+    const db = value && typeof value === 'object' ? paletteDatabaseScope(value) : undefined;
+    const cap: ICapDescriptor | null = db ? { __mosettaCap: 'database', project: db.databaseId } : getCapDescriptor(value);
     if (cap) {
       if (cap.__mosettaCap === 'database' && cap.project) {
+        if (projectId) throw new RuntimeHostError('CAPABILITY_FORBIDDEN', 'Ambiguous database grants');
+        scope = db;
         projectId = cap.project;
         dbNamespace = `app_${cap.project}`;
       }
       serialized[key] = cap;
     } else if (typeof value !== 'function') {
-      serialized[key] = value;
+      serialized[key] = plainValue(value);
     }
   }
-  return { serialized, projectId, dbNamespace };
+  return { serialized, projectId, dbNamespace, ...(scope ? { dbReadOnly: scope.readOnly, ownerProjectId: scope.projectId } : {}) };
 }
 
 function serializeProps(props: Record<string, unknown> | undefined): ISerializedProps {
   if (!props || typeof props !== 'object') {
     return { propsJson: null, projectId: null, dbNamespace: null };
   }
-  const { serialized, projectId, dbNamespace } = serializeBindings(props.bindings);
+  const { serialized, ...grant } = serializeBindings(props.bindings);
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(props)) {
     if (key === 'bindings' || typeof value === 'function' || value === undefined) continue;
     out[key] = value;
   }
   out.bindings = serialized;
-  return { propsJson: JSON.stringify(out), projectId, dbNamespace };
+  return { propsJson: JSON.stringify(out), ...grant };
 }
 
 function serializeModules(code: IWorkerCode): Record<string, INativeDynamicModuleInput> {
@@ -105,7 +122,7 @@ export class NativeWorkerLoader implements IWorkerLoader {
     return {
       getEntrypoint: (_entrypoint?: string, options?: { readonly props: Record<string, unknown> }) => ({
         fetch: async (request: Request): Promise<Response> => {
-          const { propsJson, projectId, dbNamespace } = serializeProps(options?.props);
+          const grant = serializeProps(options?.props);
           const cached = this.knownStaticMeta.get(name);
           const hasBody = request.method !== 'GET' && request.method !== 'HEAD' && request.body !== null;
           const backupReq = cached && hasBody ? request.clone() : null;
@@ -117,9 +134,7 @@ export class NativeWorkerLoader implements IWorkerLoader {
                 entry: cached.entry,
                 modules: null,
                 staticEnvJson: cached.staticEnvJson,
-                propsJson,
-                projectId,
-                dbNamespace,
+                ...grant,
                 allowOutboundFetch: cached.allowOutboundFetch,
               },
               request,
@@ -139,9 +154,7 @@ export class NativeWorkerLoader implements IWorkerLoader {
               entry,
               modules: serializeModules(code),
               staticEnvJson,
-              propsJson,
-              projectId,
-              dbNamespace,
+              ...grant,
               allowOutboundFetch,
             },
             backupReq ?? request,

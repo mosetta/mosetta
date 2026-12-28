@@ -201,7 +201,11 @@ pub struct InvocationRequest {
 impl InvocationRequest {
     pub fn new(module: Arc<ModuleGraph>, request: HttpRequest) -> Self {
         let limits = ExecutionLimits::default();
-        let grant = InvocationGrant::for_project("default", limits.max_subrequests);
+        let grant = InvocationGrant::new(crate::GrantSpec {
+            allowed_bindings: module.bindings.clone(),
+            max_subrequests: limits.max_subrequests,
+            ..Default::default()
+        });
         Self {
             module,
             request,

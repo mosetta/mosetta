@@ -1,0 +1,836 @@
+#![cfg(feature = "v8")]
+
+use mosetta_engine_v8::{V8Engine, V8EngineConfig, V8EngineOptions};
+use mosetta_host_api::{
+    BoxFuture, CallScope, EngineError, GrantSpec, HostOpRequest, HostOpResponse, HostOps,
+    HttpRequest, InvocationGrant, InvocationRequest, InvocationStats, JsEngine, MockHostOps,
+    ModuleEntry, ModuleGraph,
+};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+
+fn engine(
+    threads: usize,
+    slots: usize,
+    concurrency: usize,
+    options: V8EngineOptions,
+) -> Arc<V8Engine> {
+    Arc::new(
+        V8Engine::with_options(
+            V8EngineConfig {
+                worker_threads: threads,
+                max_cached_contexts_per_thread: slots,
+                max_concurrent_per_thread: concurrency,
+            },
+            options,
+        )
+        .unwrap(),
+    )
+}
+
+fn esm(name: &str, code: &str) -> Arc<ModuleGraph> {
+    Arc::new(ModuleGraph::single_esm(name, 1, "index.mjs", code))
+}
+
+fn request(graph: &Arc<ModuleGraph>, path: &str) -> InvocationRequest {
+    InvocationRequest::new(
+        graph.clone(),
+        HttpRequest::get(format!("https://worker.invalid/{path}")),
+    )
+}
+
+async fn run(
+    engine: &V8Engine,
+    req: InvocationRequest,
+) -> Result<(String, InvocationStats), EngineError> {
+    let (head, data, stats) = engine
+        .invoke(req, MockHostOps::new())
+        .await?
+        .into_buffered()
+        .await?;
+    assert_eq!(head.status, 200);
+    Ok((String::from_utf8(data).unwrap(), stats))
+}
+
+fn scope(project: &str, system: bool, depth: u8) -> Arc<InvocationGrant> {
+    InvocationGrant::scoped(
+        GrantSpec {
+            project_id: project.into(),
+            ..Default::default()
+        },
+        CallScope {
+            system,
+            depth,
+            has_project_ancestor: depth > 0,
+            ..Default::default()
+        },
+    )
+}
+
+const COUNT: &str = r#"
+let count = 0;
+export default {async fetch(){
+    const counter = ++count;
+    const id = globalThis.serial = (globalThis.serial ?? 0) + 1;
+    const proto = Object.prototype.serial = (Object.prototype.serial ?? 0) + 1;
+    await new Promise(r=>setTimeout(r, 2));
+    return new Response('a' + counter + id + proto);
+}};
+"#;
+
+#[tokio::test]
+async fn fresh_realms_rebind_state_on_overlap_code_change_and_rollback() {
+    for code_cache in [false, true] {
+        let engine = engine(
+            1,
+            4,
+            4,
+            V8EngineOptions {
+                fresh_context: true,
+                code_cache,
+                ..Default::default()
+            },
+        );
+        let a = esm("module", COUNT);
+        // Same length, specifier and graph identity. V8 alone cannot validate the source.
+        let b = esm("module", &COUNT.replace("'a'", "'b'"));
+        let (one, two) = tokio::join!(
+            run(&engine, request(&a, "one")),
+            run(&engine, request(&a, "two"))
+        );
+        for result in [one, two] {
+            let (body, stats) = result.unwrap();
+            assert_eq!(body, "a111");
+            assert!(!stats.context_cache_hit);
+        }
+        assert_eq!(run(&engine, request(&b, "")).await.unwrap().0, "b111");
+        assert_eq!(run(&engine, request(&a, "")).await.unwrap().0, "a111");
+        let stats = engine.stats();
+        assert_eq!(stats.cached_contexts, 0);
+        assert_eq!(stats.code_cache_hits, if code_cache { 2 } else { 0 });
+        assert_eq!(stats.code_cache_misses, if code_cache { 2 } else { 0 });
+        assert_eq!(stats.code_cache_bytes > 0, code_cache);
+        engine.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn warm_reuse_requires_both_project_and_class_even_for_identical_graph() {
+    let engine = engine(1, 8, 3, Default::default());
+    let graph = esm("shared", COUNT);
+    for (project, system, expected) in [
+        ("one", false, "a111"),
+        ("two", false, "a111"),
+        ("one", true, "a111"),
+        ("one", false, "a222"),
+    ] {
+        let (body, stats) = run(
+            &engine,
+            request(&graph, "").with_grant(scope(project, system, 0)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(body, expected);
+        assert_eq!(stats.context_cache_hit, expected == "a222");
+    }
+    engine.shutdown().await;
+}
+
+const STUCK: &str = r#"
+let pending;
+export default {async fetch(req,env){
+    if(req.url.endsWith('/cpu')) {
+        pending = new Promise(()=>{});
+        for(let n=0;n<160;n++) {
+            const until = performance.now() + 0.5;
+            while(performance.now() < until) {}
+            await new Promise(r=>setTimeout(r,1));
+        }
+    }
+    if(req.url.endsWith('/wall')) pending = new Promise(()=>{});
+    if(req.url.endsWith('/host')) pending = env.SECRETS.get('KEY');
+    if(pending) await pending;
+    return new Response('ok');
+}};
+"#;
+
+#[tokio::test]
+async fn cumulative_cpu_or_wall_expiry_never_reuses_pending_module_promise() {
+    let engine = engine(1, 8, 4, Default::default());
+    let graph = esm("same", STUCK);
+    for cause in ["cpu", "wall"] {
+        run(&engine, request(&graph, "ok")).await.unwrap();
+        let mut req = request(&graph, cause);
+        req.limits.request_cpu_ms = 12;
+        req.limits.wall_timeout_ms = if cause == "cpu" { 1500 } else { 40 };
+        let err = run(&engine, req).await.unwrap_err();
+        match cause {
+            "cpu" => assert!(
+                matches!(err, EngineError::CpuLimitExceeded { .. }),
+                "{err:?}"
+            ),
+            _ => assert!(
+                matches!(err, EngineError::WallTimeoutExceeded { .. }),
+                "{err:?}"
+            ),
+        }
+        for expected_hit in [false, true] {
+            let (body, stats) =
+                timeout(Duration::from_secs(1), run(&engine, request(&graph, "ok")))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(body, "ok");
+            assert_eq!(stats.context_cache_hit, expected_hit);
+        }
+    }
+    engine.shutdown().await;
+}
+
+#[derive(Default)]
+struct WaitingHost {
+    started: CancellationToken,
+    dropped: CancellationToken,
+}
+
+impl HostOps for WaitingHost {
+    fn invoke<'a>(
+        &'a self,
+        _: &'a InvocationGrant,
+        _: HostOpRequest,
+    ) -> BoxFuture<'a, Result<HostOpResponse, EngineError>> {
+        Box::pin(async move {
+            let _on_drop = self.dropped.clone().drop_guard();
+            self.started.cancel();
+            std::future::pending().await
+        })
+    }
+}
+
+async fn block(
+    engine: &Arc<V8Engine>,
+    graph: &Arc<ModuleGraph>,
+    grant: Arc<InvocationGrant>,
+) -> (
+    Arc<WaitingHost>,
+    tokio::task::JoinHandle<Result<(), EngineError>>,
+) {
+    let host = Arc::new(WaitingHost::default());
+    let waiting = host.clone();
+    let engine = engine.clone();
+    let req = request(graph, "host").with_grant(grant);
+    let task = tokio::spawn(async move {
+        engine
+            .invoke(req, waiting)
+            .await?
+            .into_buffered()
+            .await
+            .map(|_| ())
+    });
+    timeout(Duration::from_secs(1), host.started.cancelled())
+        .await
+        .unwrap();
+    (host, task)
+}
+
+#[tokio::test]
+async fn cancellation_aborts_pending_host_future_and_discards_the_realm() {
+    let engine = engine(1, 2, 4, Default::default());
+    let graph = esm("holding", STUCK);
+    for dropped_caller in [true, false] {
+        let grant = scope("default", false, 0);
+        let (host, task) = block(&engine, &graph, grant.clone()).await;
+        if dropped_caller {
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+        } else {
+            grant.revoke("request stopped");
+            assert_eq!(task.await.unwrap().unwrap_err(), EngineError::Cancelled);
+        }
+        timeout(Duration::from_secs(1), host.dropped.cancelled())
+            .await
+            .unwrap();
+        assert!(!grant.is_active());
+        let (body, stats) = run(&engine, request(&graph, "ok")).await.unwrap();
+        assert_eq!(body, "ok");
+        assert!(!stats.context_cache_hit);
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn nested_progress_under_saturation_and_incompatible_admission() {
+    for split in [None, Some(0), Some(1)] {
+        let engine = engine(
+            2,
+            4,
+            1,
+            V8EngineOptions {
+                system_threads: split,
+                ..Default::default()
+            },
+        );
+        let wait = esm("parent", STUCK);
+        let graph = esm("continuation", COUNT);
+        let user = scope("one", false, 0);
+        let sys = scope("platform", true, 0);
+        let (_, a) = block(&engine, &wait, user.clone()).await;
+        let (_, b) = block(&engine, &wait, sys.clone()).await;
+        for (name, system, depth) in [("one", false, 1), ("auth", true, 2), ("one", false, 3)] {
+            let req = request(&graph, "").with_grant(scope(name, system, depth));
+            let (body, _) = timeout(Duration::from_secs(1), run(&engine, req))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(body, if depth == 3 { "a222" } else { "a111" });
+        }
+        let incompatible = request(&graph, "").with_grant(scope("other", false, 1));
+        let err = timeout(Duration::from_secs(1), run(&engine, incompatible))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(err, EngineError::EngineUnavailable(_)));
+        let queued = request(&graph, "").with_grant(InvocationGrant::scoped(
+            GrantSpec::default(),
+            CallScope {
+                deadline: Some(Instant::now() + Duration::from_millis(35)),
+                ..Default::default()
+            },
+        ));
+        let err = timeout(Duration::from_secs(1), run(&engine, queued))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(err, EngineError::WallTimeoutExceeded { .. }));
+        assert!(user.is_active() && sys.is_active());
+        user.revoke("done");
+        sys.revoke("done");
+        assert_eq!(a.await.unwrap().unwrap_err(), EngineError::Cancelled);
+        assert_eq!(b.await.unwrap().unwrap_err(), EngineError::Cancelled);
+        engine.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn evicted_stream_and_wait_until_can_still_import_from_original_graph() {
+    let engine = engine(1, 1, 4, Default::default());
+    let mut modules = BTreeMap::new();
+    modules.insert(
+        "index.mjs".into(),
+        ModuleEntry::esm(
+            r#"
+    export default {fetch(request,env,ctx){
+        const later = async (delay, path) => {
+            await new Promise(r=>setTimeout(r,delay));
+            return (await import(path)).default;
+        };
+        ctx.waitUntil(later(40,"./background.mjs").then(result=>env.DATABASE.query(result, [])));
+        return new Response(new ReadableStream({
+            async start(controller) {
+                controller.enqueue(new TextEncoder().encode(await later(20,"./stream.mjs")));
+                controller.close();
+            }
+        }));
+    }};
+    "#,
+        ),
+    );
+    modules.insert(
+        "background.mjs".into(),
+        ModuleEntry::esm("export default 'SELECT 1'"),
+    );
+    modules.insert(
+        "stream.mjs".into(),
+        ModuleEntry::esm("export default 'old stream'"),
+    );
+    let old = Arc::new(ModuleGraph::multi_esm("stream", 1, "index.mjs", modules));
+    let host = MockHostOps::new();
+    let response = engine
+        .invoke(request(&old, ""), host.clone())
+        .await
+        .unwrap();
+    engine.evict_module("stream", Some(1));
+    let new = Arc::new(ModuleGraph::single_esm("stream", 2, "index.mjs", COUNT));
+    assert_eq!(run(&engine, request(&new, "")).await.unwrap().0, "a111");
+    let (_, data, stats) = response.into_buffered().await.unwrap();
+    assert_eq!(data, b"old stream");
+    assert_eq!(stats.wait_until_count, 1);
+    assert_eq!(host.recorded_sql_queries().len(), 1);
+    assert!(
+        run(&engine, request(&new, ""))
+            .await
+            .unwrap()
+            .1
+            .context_cache_hit
+    );
+    engine.shutdown().await;
+}
+
+#[cfg(feature = "heap-diagnostics")]
+#[tokio::test]
+async fn failed_initialization_versions_and_eviction_release_contexts_within_one_isolate() {
+    let engine = engine(1, 2, 3, Default::default());
+    let mut original = None;
+    for version in 1..=64 {
+        for code in ["throw new Error('init'); export default {};", COUNT] {
+            let graph = Arc::new(ModuleGraph::single_esm("entry", version, "index.mjs", code));
+            let result = run(&engine, request(&graph, "")).await;
+            if code == COUNT {
+                let (body, stats) = result.unwrap();
+                assert_eq!(body, "a111");
+                assert!(!stats.context_cache_hit);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+        if version % 3 == 0 {
+            engine.evict_module("entry", None);
+        }
+        if version == 1 || version % 8 == 0 {
+            let heap = engine.sample_heap().await.unwrap();
+            assert_eq!(heap.isolate_id, *original.get_or_insert(heap.isolate_id));
+            assert!(heap.native_contexts <= 2, "{heap:?}");
+        }
+    }
+    engine.shutdown().await;
+}
+
+/// A real await chain over the V8 → host → V8 interface. Substitute a deterministic
+/// host binding for network/auth/SQL so the scheduler can be tested independently.
+#[derive(Clone)]
+struct DependencyChain {
+    engine: Arc<V8Engine>,
+    project: String,
+    guest: Arc<ModuleGraph>,
+    capability: Arc<ModuleGraph>,
+}
+
+impl HostOps for DependencyChain {
+    fn invoke<'a>(
+        &'a self,
+        grant: &'a InvocationGrant,
+        _: HostOpRequest,
+    ) -> BoxFuture<'a, Result<HostOpResponse, EngineError>> {
+        Box::pin(async move {
+            let parent = grant.scope();
+            let (id, module, system) = match parent.depth {
+                0 => (self.project.as_str(), &self.guest, false),
+                1 => ("capability", &self.capability, true),
+                _ => unreachable!(),
+            };
+            let child = InvocationGrant::scoped(
+                GrantSpec {
+                    project_id: id.into(),
+                    ..Default::default()
+                },
+                CallScope {
+                    depth: parent.depth + 1,
+                    has_project_ancestor: parent.has_project_ancestor || !parent.system,
+                    cancel: grant.cancel_token(),
+                    children: parent.children.clone(),
+                    system,
+                    ..Default::default()
+                },
+            );
+            let req = request(module, &self.project).with_grant(child);
+            let (_, bytes, _) = self
+                .engine
+                .invoke(req, Arc::new(self.clone()))
+                .await?
+                .into_buffered()
+                .await?;
+            Ok(HostOpResponse::Json(
+                serde_json::json!({"value": String::from_utf8(bytes).unwrap()}),
+            ))
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn platform_guest_capability_progress_with_24_projects_across_splits() {
+    let dispatcher = r#"
+    export default { async fetch(req,env,ctx) {
+        const child = await env.DATABASE.query('SELECT 1', []);
+        ctx.waitUntil(new Promise(resolve=>setTimeout(resolve,1)));
+        return new Response(child.value);
+    }};
+    "#;
+    let platform = esm("platform", dispatcher);
+    let guest = esm("guest", dispatcher);
+    let capability = esm(
+        "capability",
+        r#"
+    export default { async fetch(req) {
+        await new Promise(resolve=>setTimeout(resolve,4));
+        return new Response(req.url.split('/').pop());
+    }};
+    "#,
+    );
+    for (threads, split) in [(6, 3), (6, 2), (6, 1), (6, 0), (2, 0)] {
+        let engine = engine(
+            threads,
+            8,
+            8,
+            V8EngineOptions {
+                system_threads: Some(split),
+                ..Default::default()
+            },
+        );
+        let jobs = (0..24).map(|index| {
+            let project = format!("project-{index}");
+            let chain = Arc::new(DependencyChain {
+                engine: engine.clone(),
+                project: project.clone(),
+                guest: guest.clone(),
+                capability: capability.clone(),
+            });
+            let req = request(&platform, &project).with_grant(scope("platform", true, 0));
+            let engine = engine.clone();
+            async move {
+                let (_, bytes, stats) = engine
+                    .invoke(req, chain)
+                    .await
+                    .unwrap_or_else(|err| {
+                        panic!("threads={threads} split={split} {project}: {err:?}")
+                    })
+                    .into_buffered()
+                    .await
+                    .unwrap();
+                assert_eq!(bytes, project.as_bytes());
+                assert_eq!(stats.wait_until_count, 1);
+            }
+        });
+        timeout(Duration::from_secs(2), futures::future::join_all(jobs))
+            .await
+            .unwrap();
+        let stats = engine.stats();
+        assert_eq!(stats.total_invocations, 72);
+        assert_eq!(stats.total_errors, 0);
+        assert_eq!(stats.queued_invocations, 0);
+        assert!(stats.peak_queued_invocations > 0);
+        assert!(stats.queue_wait_us > 0);
+        engine.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn stale_bindings_cannot_reuse_grants_and_host_adapters_use_current_grant() {
+    let engine = engine(1, 8, 4, Default::default());
+    let graph = esm(
+        "bindings",
+        r#"
+        let saved;
+        export default { async fetch(req, env) {
+            if (req.url.endsWith('/save')) {
+                saved = env.DATABASE;
+                return new Response('saved');
+            }
+            if (!saved) return new Response('none');
+            try {
+                await saved.query('SELECT 1', []);
+                return new Response('allowed');
+            } catch {
+                return new Response('denied');
+            }
+        }};
+    "#,
+    );
+    for system in [false, true] {
+        let host = MockHostOps::new();
+        let save = request(&graph, "save").with_grant(scope("shared", system, 0));
+        let (_, body, _) = engine
+            .invoke(save, host.clone())
+            .await
+            .unwrap()
+            .into_buffered()
+            .await
+            .unwrap();
+        assert_eq!(body, b"saved");
+        let current_host = MockHostOps::new();
+        let reuse = request(&graph, "reuse").with_grant(scope("shared", system, 0));
+        let (_, body, stats) = engine
+            .invoke(reuse, current_host.clone())
+            .await
+            .unwrap()
+            .into_buffered()
+            .await
+            .unwrap();
+        assert!(stats.context_cache_hit);
+        assert_eq!(
+            String::from_utf8(body).unwrap(),
+            if system { "allowed" } else { "denied" }
+        );
+        assert!(host.recorded_sql_queries().is_empty());
+        assert_eq!(
+            current_host.recorded_sql_queries().len(),
+            usize::from(system)
+        );
+        let reduced = InvocationGrant::scoped(
+            GrantSpec {
+                project_id: "shared".into(),
+                allowed_bindings: vec![],
+                ..Default::default()
+            },
+            CallScope {
+                system,
+                ..Default::default()
+            },
+        );
+        let (body, stats) = run(&engine, request(&graph, "reuse").with_grant(reduced))
+            .await
+            .unwrap();
+        assert_eq!(body, "none");
+        assert!(!stats.context_cache_hit);
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn overlapping_bindings_never_charge_the_request_that_created_them() {
+    let engine = engine(1, 4, 3, Default::default());
+    let graph = esm(
+        "binding-overlap",
+        r#"
+        let saved;
+        export default { async fetch(req, env, ctx) {
+            if (req.url.endsWith('/save')) {
+                saved = env.DATABASE;
+                ctx.waitUntil(env.SECRETS.get('hold'));
+                return new Response('saved');
+            }
+            try {
+                await saved.query('SELECT 1', []);
+                return new Response('allowed');
+            } catch {
+                return new Response('denied');
+            }
+        }};
+    "#,
+    );
+    for system in [false, true] {
+        let host = Arc::new(WaitingHost::default());
+        let grant = scope("shared", system, 0);
+        let first = engine
+            .invoke(
+                request(&graph, "save").with_grant(grant.clone()),
+                host.clone(),
+            )
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(1), host.started.cancelled())
+            .await
+            .unwrap();
+        let current = MockHostOps::new();
+        let reuse = request(&graph, "reuse").with_grant(scope("shared", system, 0));
+        let (_, body, stats) = timeout(
+            Duration::from_secs(1),
+            engine.invoke(reuse, current.clone()),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .into_buffered()
+        .await
+        .unwrap();
+        assert!(stats.context_cache_hit);
+        assert_eq!(
+            String::from_utf8(body).unwrap(),
+            if system { "allowed" } else { "denied" }
+        );
+        assert_eq!(current.recorded_sql_queries().len(), usize::from(system));
+        grant.revoke("done");
+        assert_eq!(
+            first.completion.await.unwrap().unwrap_err(),
+            EngineError::Cancelled
+        );
+        timeout(Duration::from_secs(1), host.dropped.cancelled())
+            .await
+            .unwrap();
+    }
+    engine.shutdown().await;
+}
+
+struct SizedResponse(Result<HostOpResponse, EngineError>);
+impl HostOps for SizedResponse {
+    fn invoke<'a>(
+        &'a self,
+        _: &'a InvocationGrant,
+        _: HostOpRequest,
+    ) -> BoxFuture<'a, Result<HostOpResponse, EngineError>> {
+        Box::pin(async move { self.0.clone() })
+    }
+}
+
+fn with_cache(graph: &Arc<ModuleGraph>) -> InvocationRequest {
+    let mut spec = GrantSpec::default();
+    spec.allowed_bindings.push("CACHE".into());
+    request(graph, "").with_grant(InvocationGrant::new(spec))
+}
+
+#[tokio::test]
+async fn host_response_bounds_apply_to_cache_bytes_json_and_nested_failures() {
+    let engine = engine(1, 4, 3, Default::default());
+    let graph = esm(
+        "size",
+        r#"
+        export default { async fetch(req,env) {
+            try {
+                await caches.default.match('https://test.invalid/');
+            } catch {
+                return new Response('hidden');
+            }
+            return new Response('ok');
+        }};
+    "#,
+    );
+    for n in [31usize, 32, 33] {
+        for reply in [
+            HostOpResponse::Http(mosetta_host_api::HttpResponseData {
+                status: 200,
+                headers: vec![],
+                body: vec![97; n],
+            }),
+            HostOpResponse::Bytes(Some(vec![97; n])),
+            HostOpResponse::Json(serde_json::json!("a".repeat(n - 2))),
+        ] {
+            let mut req = with_cache(&graph);
+            req.limits.max_response_bytes = 32;
+            let result = engine.invoke(req, Arc::new(SizedResponse(Ok(reply)))).await;
+            if n <= 32 {
+                assert_eq!(result.unwrap().into_buffered().await.unwrap().1, b"ok");
+            } else {
+                let err = result.err().unwrap();
+                assert_eq!(
+                    err,
+                    EngineError::ResponseSizeLimitExceeded {
+                        limit_bytes: 32,
+                        actual_bytes: 33
+                    }
+                );
+                assert_eq!(err.http_status(), 502);
+            }
+        }
+    }
+    let expected = EngineError::ResponseSizeLimitExceeded {
+        limit_bytes: 17,
+        actual_bytes: 18,
+    };
+    let result = engine
+        .invoke(
+            with_cache(&graph),
+            Arc::new(SizedResponse(Err(expected.clone()))),
+        )
+        .await;
+    assert_eq!(result.err().unwrap(), expected);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn excessive_cache_writes_and_pending_bursts_are_bounded() {
+    let engine = engine(1, 2, 3, Default::default());
+    let graph = esm(
+        "burst",
+        r#"
+        export default { async fetch(req,env) {
+            const results = await Promise.allSettled(Array.from({length:129},()=>env.SECRETS.get('KEY')));
+            const rejected = results.filter(r=>r.status==='rejected').length;
+            const ok = await env.SECRETS.get('KEY');
+            const stored = await env.CACHE.set('big','a'.repeat(2<<20),10);
+            return new Response(rejected+':'+ok+':'+stored);
+        }};
+    "#,
+    );
+    let host = MockHostOps::new();
+    host.set_secret("default", "KEY", "value");
+    let (_, body, _) = engine
+        .invoke(with_cache(&graph), host)
+        .await
+        .unwrap()
+        .into_buffered()
+        .await
+        .unwrap();
+    assert_eq!(body, b"1:value:false");
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn delegation_changes_and_cache_boundaries_partition_contexts() {
+    let engine = engine(1, 32, 3, Default::default());
+    let guest = esm("guest-code", COUNT);
+    let system = esm("system-code", COUNT);
+    for i in 0..16 {
+        let quota = Some(format!("q-{i}"));
+        for (graph, is_system, cache) in [
+            (&guest, false, false),
+            (&system, true, false),
+            (&system, true, true),
+        ] {
+            let mut spec = GrantSpec::default();
+            if cache {
+                spec.allowed_bindings.push("CACHE".into());
+            }
+            let grant = InvocationGrant::scoped(
+                spec,
+                CallScope {
+                    system: is_system,
+                    quota: if is_system { quota.clone() } else { None },
+                    delegations: if is_system {
+                        Arc::default()
+                    } else {
+                        Arc::from([serde_json::json!({"store":i})])
+                    },
+                    ..Default::default()
+                },
+            );
+            let (_, stats) = run(&engine, request(graph, "").with_grant(grant))
+                .await
+                .unwrap();
+            assert_eq!(stats.context_cache_hit, is_system && !cache && i > 0);
+        }
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn private_callbacks_are_removed_before_module_evaluation_and_cannot_be_replaced() {
+    let engine = engine(1, 2, 3, Default::default());
+    let graph = esm(
+        "private",
+        r#"
+        const names = [
+            '__nativeGetAsyncCtx','__nativeSetAsyncCtx','__nativeHostOpStart','__nativeInvocationDone',
+            '__nativeStreamHead','__nativeStreamChunk','__nativeStreamEnd','__nativeStreamError',
+            '__nativeSetTimer','__nativeClearTimer','__mosettaDispatch','__mosettaCancelActive',
+            '__mosettaResolveHostOp','__mosettaResolveStreamWrite','__mosettaFireTimer'
+        ];
+        if (names.some(name=>name in globalThis) || Object.getOwnPropertyNames(globalThis).some(k=>k.startsWith('__native'))) {
+            throw new Error('internal callback on global object');
+        }
+        for(const name of names) globalThis[name]=()=>{ throw new Error('intercepted'); };
+        export default {async fetch(req,env) {
+            await new Promise(r=>setTimeout(r,1));
+            const value=await env.SECRETS.get('key');
+            return new Response(value);
+        }};
+    "#,
+    );
+    let host = MockHostOps::new();
+    host.set_secret("default", "key", "ok");
+    for warm in [false, true] {
+        let (_, body, stats) = engine
+            .invoke(request(&graph, ""), host.clone())
+            .await
+            .unwrap()
+            .into_buffered()
+            .await
+            .unwrap();
+        assert_eq!(body, b"ok");
+        assert_eq!(stats.context_cache_hit, warm);
+    }
+    engine.shutdown().await;
+}
