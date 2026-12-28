@@ -195,7 +195,9 @@ impl SqlEngine {
             let victim = if !kind.is_pinned() && count >= self.config.max_open_dbs {
                 let key = map
                     .iter()
-                    .filter(|(k, db)| *k != "registry" && Arc::strong_count(db) == 1)
+                    .filter(|(k, db)| {
+                        *k != "registry" && Arc::strong_count(db) == 1 && !db.has_active_reads()
+                    })
                     .min_by_key(|(_, db)| db.last_used_ms())
                     .map(|(k, _)| k.clone())
                     .ok_or(SqlError::Capacity)?;
@@ -709,5 +711,121 @@ mod tests {
         assert!(!cold.is_finished());
         blocker.execute_batch("ROLLBACK").unwrap();
         cold.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelled_blocking_read_protects_db_from_lru_eviction_until_job_exits() {
+        use rusqlite::functions::FunctionFlags;
+        use tokio::sync::oneshot;
+
+        let dir = TempDir::new().unwrap();
+        let mut cfg = SqlEngineConfig::new(dir.path());
+        cfg.max_open_dbs = 1;
+        cfg.readers_per_db = 1;
+        cfg.high_priority_readers_per_db = 1;
+        let engine = SqlEngine::open_primary(cfg).unwrap();
+
+        // Warm app_a normal reader pool so we can attach a test-only SQLite UDF barrier.
+        engine.query_json("app_a", "SELECT 1", &[]).await.unwrap();
+
+        let (entered_tx, entered_rx) = oneshot::channel::<()>();
+        let entered_tx = Mutex::new(Some(entered_tx));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let release_udf = release.clone();
+        {
+            let map = engine.dbs.lock();
+            let db_a = map.get("app_a").expect("app_a must be cached");
+            db_a.with_first_normal_reader_conn(|conn| {
+                conn.create_scalar_function(
+                    "test_lru_barrier",
+                    0,
+                    FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+                    move |_| {
+                        if let Some(tx) = entered_tx.lock().take() {
+                            let _ = tx.send(());
+                        }
+                        let (lock, cv) = &*release_udf;
+                        let mut released = lock.lock();
+                        while !*released {
+                            let res = cv.wait_for(&mut released, Duration::from_secs(5));
+                            assert!(!res.timed_out(), "SQLite test barrier timed out");
+                        }
+                        Ok(1i64)
+                    },
+                )
+                .unwrap();
+            });
+        }
+
+        // Start a read on app_a and wait deterministically until spawn_blocking enters SQLite.
+        let read_task = {
+            let engine = engine.clone();
+            tokio::spawn(async move {
+                engine
+                    .query_json("app_a", "SELECT test_lru_barrier()", &[])
+                    .await
+            })
+        };
+        tokio::time::timeout(Duration::from_secs(5), entered_rx)
+            .await
+            .expect("timed out waiting for blocking read to enter SQLite")
+            .expect("entered channel dropped");
+
+        // Cancel the awaiting task so its Arc<NamespaceDb> is released while spawn_blocking runs.
+        read_task.abort();
+        let join_err = read_task
+            .await
+            .expect_err("aborted task should return JoinError");
+        assert!(join_err.is_cancelled());
+
+        // Verify Arc<NamespaceDb> strong count dropped back to 1 while active blocking read remains.
+        {
+            let map = engine.dbs.lock();
+            let db_a = map.get("app_a").expect("app_a must remain open");
+            assert_eq!(Arc::strong_count(db_a), 1);
+            assert!(db_a.has_active_reads());
+        }
+
+        // Opening a second DB with max_open_dbs=1 must fail with Capacity instead of evicting app_a.
+        let err = engine
+            .query_json("app_b", "SELECT 2", &[])
+            .await
+            .expect_err("second DB must fail with Capacity while app_a blocking read is active");
+        assert!(
+            matches!(err, SqlError::Capacity),
+            "expected Capacity, got {err:?}"
+        );
+        assert_eq!(engine.open_namespaces(), vec!["app_a".to_string()]);
+        assert_eq!(engine.metrics_snapshot().total_evictions, 0);
+
+        // Release the SQLite barrier and wait deterministically until the blocking job exits.
+        {
+            let (lock, cv) = &*release;
+            *lock.lock() = true;
+            cv.notify_all();
+        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let active = {
+                    let map = engine.dbs.lock();
+                    map.get("app_a").is_some_and(|db| db.has_active_reads())
+                };
+                if !active {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("timed out waiting for cancelled blocking read to finish");
+
+        // Now app_a can be evicted cleanly and opening/querying app_b succeeds.
+        let qr = engine
+            .query_json("app_b", "SELECT 2", &[])
+            .await
+            .expect("second DB should open and query after blocking read exits");
+        assert_eq!(qr.rows, vec![vec![crate::types::SqlValue::Integer(2)]]);
+        assert_eq!(engine.open_namespaces(), vec!["app_b".to_string()]);
+        assert_eq!(engine.metrics_snapshot().total_evictions, 1);
     }
 }

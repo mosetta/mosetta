@@ -285,12 +285,29 @@ enum ReplicaState {
     NeedsSnapshot,
 }
 
+struct ActiveReadGuard(Arc<AtomicUsize>);
+
+impl ActiveReadGuard {
+    fn enter(counter: &Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self(counter.clone())
+    }
+}
+
+impl Drop for ActiveReadGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
 /// Pooled `READ_ONLY` SQLite connections with prepared statement caching and `P0 > P1 > P2`
 /// priority-aging scheduling.
 struct ReaderPool {
     path: PathBuf,
     busy_timeout: Duration,
     stmt_cache_capacity: usize,
+    closed: Arc<AtomicBool>,
+    active_reads: Arc<AtomicUsize>,
     high_sem: Arc<PrioritySemaphore>,
     high_conns: ReaderConnections,
     normal_sem: Arc<PrioritySemaphore>,
@@ -317,6 +334,8 @@ impl ReaderPool {
             path,
             busy_timeout,
             stmt_cache_capacity,
+            closed: Arc::new(AtomicBool::new(false)),
+            active_reads: Arc::new(AtomicUsize::new(0)),
             high_sem: PrioritySemaphore::new(high_count.max(1), aging),
             high_conns: Arc::new(Mutex::new(high_conns)),
             normal_sem: PrioritySemaphore::new(normal_count.max(1), aging),
@@ -325,9 +344,29 @@ impl ReaderPool {
         })
     }
 
+    fn has_active_reads(&self) -> bool {
+        self.active_reads.load(Ordering::Acquire) > 0
+    }
+
+    /// Drop idle pooled connections (e.g. before replica snapshot/promotion) while keeping
+    /// the pool open for subsequent reads.
     fn clear(&self) {
-        self.normal_conns.lock().clear();
-        self.high_conns.lock().clear();
+        let normal = std::mem::take(&mut *self.normal_conns.lock());
+        let high = std::mem::take(&mut *self.high_conns.lock());
+        drop(normal);
+        drop(high);
+    }
+
+    /// Terminally close the reader pool: reject future/queued reads, drop pooled connections,
+    /// and prevent any already-active read from returning its connection back into the pool.
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.high_sem.close();
+        self.normal_sem.close();
+        let normal = std::mem::take(&mut *self.normal_conns.lock());
+        let high = std::mem::take(&mut *self.high_conns.lock());
+        drop(normal);
+        drop(high);
     }
 
     /// Attempt to execute a single read-only query.
@@ -340,6 +379,9 @@ impl ReaderPool {
         priority: QueryPriority,
         scope: Option<Arc<Scope>>,
     ) -> Result<Option<QueryResult>, SqlError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(SqlError::Closed);
+        }
         let t_enq = Instant::now();
         let p: Priority = priority.into();
         let (permit, pool) = if p == Priority::Critical {
@@ -371,9 +413,12 @@ impl ReaderPool {
         let busy_timeout = self.busy_timeout;
         let stmt_cache_capacity = self.stmt_cache_capacity;
         let apply_lock = self.replica_apply_lock.clone();
+        let closed = self.closed.clone();
+        let active = ActiveReadGuard::enter(&self.active_reads);
 
         tokio::task::spawn_blocking(move || {
             // Cancellation drops the JoinHandle but not the blocking SQLite job.
+            let _active = active;
             let _permit = permit;
             let replica_state = apply_lock.read();
             if *replica_state != ReplicaState::Ready {
@@ -382,13 +427,23 @@ impl ReaderPool {
             if let Some(scope) = &scope {
                 scope.check()?;
             }
-            let pooled = pool.lock().pop();
+            let pooled = {
+                let mut guard = pool.lock();
+                if closed.load(Ordering::Acquire) {
+                    return Err(SqlError::Closed);
+                }
+                guard.pop()
+            };
             let (conn, mut policy) = match pooled {
                 Some(c) => c,
-                None => (
-                    open_readonly_conn(&path, busy_timeout, stmt_cache_capacity)?,
-                    StatementPolicy::default(),
-                ),
+                None => {
+                    let conn = open_readonly_conn(&path, busy_timeout, stmt_cache_capacity)?;
+                    if closed.load(Ordering::Acquire) {
+                        drop(conn);
+                        return Err(SqlError::Closed);
+                    }
+                    (conn, StatementPolicy::default())
+                }
             };
 
             let t_stmt = Instant::now();
@@ -399,7 +454,16 @@ impl ReaderPool {
                 });
             let statements_us = t_stmt.elapsed().as_micros() as u64;
 
-            pool.lock().push((conn, policy));
+            let dropped_conn = {
+                let mut guard = pool.lock();
+                if closed.load(Ordering::Acquire) {
+                    Some((conn, policy))
+                } else {
+                    guard.push((conn, policy));
+                    None
+                }
+            };
+            drop(dropped_conn);
             if let Some(scope) = &scope {
                 scope.check()?;
             }
@@ -604,6 +668,16 @@ impl NamespaceDb {
         self.last_used_ms.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn has_active_reads(&self) -> bool {
+        self.readers.has_active_reads()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_first_normal_reader_conn<R>(&self, f: impl FnOnce(&Connection) -> R) -> R {
+        let conns = self.readers.normal_conns.lock();
+        f(&conns[0].0)
+    }
+
     pub fn role(&self) -> DbRole {
         *self.role.lock()
     }
@@ -755,6 +829,9 @@ impl NamespaceDb {
     ) -> Result<QueryResult, SqlError> {
         if let Some(scope) = &scope {
             scope.check()?;
+        }
+        if self.closed.load(Ordering::Acquire) {
+            return Err(SqlError::Closed);
         }
         self.touch();
         if let ReadConsistency::Strong {
@@ -1186,7 +1263,7 @@ impl NamespaceDb {
             return;
         }
         // Close reader connections first so `wal_checkpoint(TRUNCATE)` can truncate the WAL cleanly.
-        self.readers.clear();
+        self.readers.close();
         if let Some(queue) = self.writer_queue.lock().take() {
             let (tx, _rx) = oneshot::channel();
             queue.push_control(ControlCommand::Shutdown { reply: tx });
@@ -2205,4 +2282,221 @@ fn epoch_millis() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::functions::FunctionFlags;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn active_read_blocked_on_barrier_finishes_after_close_without_re_pooling_and_queued_waiter_fails_closed()
+     {
+        let dir = TempDir::new().unwrap();
+        let mut cfg = SqlEngineConfig::new(dir.path());
+        cfg.readers_per_db = 1;
+        cfg.high_priority_readers_per_db = 1;
+        let metrics = Arc::new(SharedSqlMetrics::default());
+        let budget = WalHistoryBudget::new(cfg.wal_history_max_bytes);
+        let db = Arc::new(
+            NamespaceDb::open_primary(
+                "app_unit_close".into(),
+                dir.path().join("app_unit_close.sqlite"),
+                cfg,
+                metrics,
+                budget,
+                1,
+                0,
+            )
+            .unwrap(),
+        );
+
+        // Warm normal pool, verify clear() drops pooled conns without closing pool.
+        db.query(
+            PreparedSql::new("SELECT 1", vec![]),
+            QueryPriority::Normal,
+            ReadConsistency::Eventual,
+        )
+        .await
+        .unwrap();
+        assert_eq!(db.readers.normal_conns.lock().len(), 1);
+        db.readers.clear();
+        assert!(db.readers.normal_conns.lock().is_empty());
+        assert!(!db.readers.closed.load(Ordering::Acquire));
+
+        // Re-warm and attach a test-only SQLite scalar function on the pooled reader connection
+        // so the active read blocks deterministically inside SQLite with zero sleeps/prod hooks.
+        db.query(
+            PreparedSql::new("SELECT 1", vec![]),
+            QueryPriority::Normal,
+            ReadConsistency::Eventual,
+        )
+        .await
+        .unwrap();
+
+        let (entered_tx, entered_rx) = oneshot::channel::<()>();
+        let entered_tx = Mutex::new(Some(entered_tx));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let release_udf = release.clone();
+        {
+            let conns = db.readers.normal_conns.lock();
+            assert_eq!(conns.len(), 1);
+            conns[0]
+                .0
+                .create_scalar_function(
+                    "test_barrier",
+                    0,
+                    FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+                    move |_| {
+                        if let Some(tx) = entered_tx.lock().take() {
+                            let _ = tx.send(());
+                        }
+                        let (lock, cv) = &*release_udf;
+                        let mut released = lock.lock();
+                        while !*released {
+                            let res = cv.wait_for(&mut released, Duration::from_secs(5));
+                            assert!(
+                                !res.timed_out(),
+                                "test barrier timed out waiting for release"
+                            );
+                        }
+                        Ok(42i64)
+                    },
+                )
+                .unwrap();
+        }
+
+        // Start the active read and wait deterministically until it is inside SQLite execution.
+        let db_active = db.clone();
+        let active_task = tokio::spawn(async move {
+            db_active
+                .query(
+                    PreparedSql::new("SELECT test_barrier()", vec![]),
+                    QueryPriority::Normal,
+                    ReadConsistency::Eventual,
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), entered_rx)
+            .await
+            .expect("timed out waiting for active reader to enter SQLite")
+            .expect("entered channel dropped");
+
+        // Enqueue a second normal read and wait deterministically until it is queued on normal_sem.
+        let db_queued = db.clone();
+        let queued_task = tokio::spawn(async move {
+            db_queued
+                .query(
+                    PreparedSql::new("SELECT 2", vec![]),
+                    QueryPriority::Normal,
+                    ReadConsistency::Eventual,
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while db.readers.normal_sem.waiting_count() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("timed out waiting for queued reader to block on normal_sem");
+
+        // Terminally close the NamespaceDb while active_task is blocked inside SQLite.
+        let db_close = db.clone();
+        tokio::task::spawn_blocking(move || db_close.close_sync())
+            .await
+            .unwrap();
+
+        // Queued waiter must fail closed immediately even before active_task is released.
+        let queued_err = tokio::time::timeout(Duration::from_secs(5), queued_task)
+            .await
+            .expect("queued waiter did not wake on close")
+            .unwrap()
+            .expect_err("queued reader waiter must fail closed");
+        assert!(matches!(queued_err, SqlError::Closed), "got {queued_err:?}");
+        assert!(!active_task.is_finished());
+
+        // Release the barrier and confirm the already-active read finishes cleanly without re-pooling.
+        {
+            let (lock, cv) = &*release;
+            *lock.lock() = true;
+            cv.notify_all();
+        }
+        let qr = tokio::time::timeout(Duration::from_secs(5), active_task)
+            .await
+            .expect("active read did not finish after barrier release")
+            .unwrap()
+            .expect("active read must succeed");
+        assert_eq!(qr.rows, vec![vec![SqlValue::Integer(42)]]);
+
+        assert!(db.readers.closed.load(Ordering::Acquire));
+        assert!(
+            db.readers.normal_conns.lock().is_empty(),
+            "finished active read must not push conn back into closed pool"
+        );
+        assert!(db.readers.high_conns.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn held_permit_waiter_fails_closed_on_terminal_close_without_opening_conn() {
+        let dir = TempDir::new().unwrap();
+        let mut cfg = SqlEngineConfig::new(dir.path());
+        cfg.readers_per_db = 1;
+        cfg.high_priority_readers_per_db = 1;
+        let metrics = Arc::new(SharedSqlMetrics::default());
+        let budget = WalHistoryBudget::new(cfg.wal_history_max_bytes);
+        let db = Arc::new(
+            NamespaceDb::open_primary(
+                "app_unit_permit".into(),
+                dir.path().join("app_unit_permit.sqlite"),
+                cfg,
+                metrics,
+                budget,
+                1,
+                0,
+            )
+            .unwrap(),
+        );
+
+        let permit = db
+            .readers
+            .normal_sem
+            .try_acquire(Priority::Normal)
+            .expect("single normal permit available");
+
+        let db_waiter = db.clone();
+        let waiter = tokio::spawn(async move {
+            db_waiter
+                .query(
+                    PreparedSql::new("SELECT 1", vec![]),
+                    QueryPriority::Normal,
+                    ReadConsistency::Eventual,
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while db.readers.normal_sem.waiting_count() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("waiter did not enqueue on normal_sem");
+
+        let db_close = db.clone();
+        tokio::task::spawn_blocking(move || db_close.close_sync())
+            .await
+            .unwrap();
+
+        let err = tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .expect("waiter did not fail on close")
+            .unwrap()
+            .expect_err("waiter must fail closed");
+        assert!(matches!(err, SqlError::Closed), "got {err:?}");
+
+        drop(permit);
+        assert!(db.readers.normal_conns.lock().is_empty());
+        assert!(db.readers.high_conns.lock().is_empty());
+    }
 }
