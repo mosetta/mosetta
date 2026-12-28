@@ -536,7 +536,8 @@ pub fn wire_eval_dynamic_handler(
                     hash.update(&module.source);
                 }
                 let version = u64::from_le_bytes(hash.finalize()[..8].try_into().unwrap());
-                let g = ModuleGraph::multi_esm(worker_name.clone(), version, call.entry, modules);
+                let mut g = ModuleGraph::multi_esm(worker_name.clone(), version, call.entry, modules);
+                g.share_js_sources();
                 let arc = Arc::new(g);
                 if cache.len() >= MAX_DYNAMIC_GRAPH_CACHE
                     && let Some(first_key) = cache.iter().next().map(|e| e.key().clone())

@@ -142,7 +142,7 @@ fn compile_entry_module<'s>(
             create_default_synthetic_module(scope, registry, specifier, val.into())
         }
         ModuleFormat::Bytes => {
-            let store = v8::ArrayBuffer::new_backing_store_from_vec(entry.source.clone()).make_shared();
+            let store = v8::ArrayBuffer::new_backing_store_from_vec(entry.source.to_vec()).make_shared();
             let ab = v8::ArrayBuffer::with_backing_store(scope, &store);
             let u8a = v8::Uint8Array::new(scope, ab, 0, entry.source.len())
                 .ok_or_else(|| "Failed to create Uint8Array".to_string())?;

@@ -2036,6 +2036,7 @@ async fn handle_internal(
                 },
                 "orchestrator": orch_metrics,
                 "engine": engine_stats,
+                "js_sources": mosetta_host_api::module::shared_js_source_stats(),
                 "edge_cache": cache_stats,
                 "compression": compression_stats,
                 "nodeState": node_state,

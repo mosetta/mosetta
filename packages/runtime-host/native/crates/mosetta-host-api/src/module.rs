@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod shared;
+pub use shared::{ModuleSource, SharedJsSourceStats, shared_js_source_stats};
+
 /// Source format of a single module inside a [`ModuleGraph`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,49 +26,49 @@ pub enum ModuleFormat {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleEntry {
     pub format: ModuleFormat,
-    pub source: Vec<u8>,
+    pub source: ModuleSource,
 }
 
 impl ModuleEntry {
     pub fn esm(source: impl Into<String>) -> Self {
         Self {
             format: ModuleFormat::Esm,
-            source: source.into().into_bytes(),
+            source: source.into().into_bytes().into(),
         }
     }
 
     pub fn classic(source: impl Into<String>) -> Self {
         Self {
             format: ModuleFormat::Classic,
-            source: source.into().into_bytes(),
+            source: source.into().into_bytes().into(),
         }
     }
 
     pub fn json(source: impl Into<String>) -> Self {
         Self {
             format: ModuleFormat::Json,
-            source: source.into().into_bytes(),
+            source: source.into().into_bytes().into(),
         }
     }
 
     pub fn text(source: impl Into<String>) -> Self {
         Self {
             format: ModuleFormat::Text,
-            source: source.into().into_bytes(),
+            source: source.into().into_bytes().into(),
         }
     }
 
     pub fn wasm(bytes: impl Into<Vec<u8>>) -> Self {
         Self {
             format: ModuleFormat::Wasm,
-            source: bytes.into(),
+            source: ModuleSource::from(bytes.into()),
         }
     }
 
     pub fn bytes(bytes: impl Into<Vec<u8>>) -> Self {
         Self {
             format: ModuleFormat::Bytes,
-            source: bytes.into(),
+            source: ModuleSource::from(bytes.into()),
         }
     }
 

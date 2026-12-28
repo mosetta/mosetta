@@ -1073,11 +1073,10 @@ async fn wasm_cache_does_not_publish_failed_modules_or_reuse_the_stale_version()
         .await
         .unwrap();
     let mut req = wasm_request("m", 1, "owner", 7, 0);
-    Arc::make_mut(&mut req.module)
-        .modules
-        .get_mut("state.wasm")
-        .unwrap()
-        .source[0] = 1;
+    let entry = Arc::make_mut(&mut req.module).modules.get_mut("state.wasm").unwrap();
+    let mut bytes = entry.source.to_vec();
+    bytes[0] = 1;
+    *entry = ModuleEntry::wasm(bytes);
     assert!(matches!(
         run(&engine, req).await,
         Err(EngineError::ModuleLoadError(_))
@@ -1106,5 +1105,35 @@ async fn wasm_cache_outlives_producing_isolate_but_never_carries_live_objects() 
     }
     assert_eq!(engine.stats().wasm_cache_hits, 2);
     assert_eq!(engine.stats().wasm_cache_misses, 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn shared_js_sources_do_not_transfer_a_revoked_grant_to_a_neighbor() {
+    let engine = engine(4, 4, 4, Default::default());
+    let graph = |id: &str| {
+        let code = format!("{STUCK}\n/*{}*/", "x".repeat(5000));
+        let mut graph = ModuleGraph::single_esm(id, 1, "index.mjs", code);
+        graph.share_js_sources();
+        Arc::new(graph)
+    };
+    let a = graph("project-a");
+    let b = graph("project-b");
+    assert_eq!(
+        a.modules["index.mjs"].source.as_ptr() == b.modules["index.mjs"].source.as_ptr(),
+        mosetta_host_api::module::shared_js_source_stats().enabled
+    );
+    let grant = scope("a", false, 0);
+    let (host, job) = block(&engine, &a, grant.clone()).await;
+    let neighbor = || run(&engine, request(&b, "ok").with_grant(scope("b", false, 0)));
+    assert_eq!(neighbor().await.unwrap().0, "ok");
+    engine.evict_module("project-a", None);
+    drop(a);
+    grant.revoke("project-a revoked");
+    assert_eq!(job.await.unwrap().unwrap_err(), EngineError::Cancelled);
+    timeout(Duration::from_secs(1), host.dropped.cancelled())
+        .await
+        .unwrap();
+    assert_eq!(neighbor().await.unwrap().0, "ok");
     engine.shutdown().await;
 }

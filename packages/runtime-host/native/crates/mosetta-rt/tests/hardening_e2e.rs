@@ -924,3 +924,137 @@ async fn replica_reads_signed_objects_without_a_local_copy_or_write_access() {
     node.shutdown().await;
     assert!(ops.invoke(&grant, get()).await.is_err());
 }
+
+#[tokio::test]
+async fn shared_js_sources_do_not_share_deployment_scope_permissions_or_js_state() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("shared");
+    let platform = r#"
+export default { async fetch(req, env) {
+    const q = new URL(req.url).searchParams;
+    const owner = q.get('owner');
+    const entry = owner + '/index.js';
+    const action = req.method === 'POST';
+    const source = '/*' + 'x'.repeat(5000) + '*/' + `
+       let n=0;
+       export default { async fetch(request, bindings) {
+         const owner = new URL(request.url).searchParams.get('owner');
+         if (globalThis.last && globalThis.last !== owner) throw Error('shared state');
+         globalThis.last=owner;
+         const count=++n;
+         let wrote=false;
+         if(request.method==='POST'){
+           try {
+             await bindings.DATABASE.query('CREATE TABLE IF NOT EXISTS entries(id TEXT)');
+             await bindings.DATABASE.query('INSERT INTO entries VALUES (?)',[owner]);
+             wrote=true;
+           } catch {}
+         }
+         return Response.json({owner,count,wrote,version:${q.get('version') || '1'}});
+       }}
+       //# sourceMappingURL=main.mjs.map
+    `;
+    const response=await env.LOADER.eval({
+        workerName: action?'action':'ssr',
+        ownerProjectId:owner, projectId:owner, entry,
+        dbNamespace:'app_'+owner,dbReadOnly:q.has('readonly'),
+        contextPolicy:q.has('isolated')?'isolated':'reusable',
+        modules:q.has('warm')?null:{[entry]:{kind:'esm',source}},
+    },req);
+    return response.cacheMiss ? new Response('miss',{status:404}) : response;
+}};
+"#;
+    let common = "export default { fetch(){ return new Response('ok'); } };";
+    write_verified_bundle_set(&dir, platform, common, common);
+    for enabled in [false, true] {
+        let rt = SpawnedRt::spawn(
+            &tmp.path().join(format!("data-{enabled}")),
+            &["--bundles-dir", dir.to_str().unwrap()],
+            &[("MOSETTA_RT_SHARE_JS_SOURCES", u8::from(enabled).to_string())],
+        );
+        let client = reqwest::Client::new();
+        let invoke = |query: &str, action: bool| {
+            let url = format!("http://{}/?{query}", rt.http_addr);
+            let req = if action {
+                client.post(url)
+            } else {
+                client.get(url)
+            };
+            req.header("host", "platform.mosetta.link")
+        };
+        let load = |query: &str, action: bool| {
+            let req = invoke(query, action);
+            async move {
+                let resp = req.send().await.unwrap();
+                let status = resp.status();
+                let body = resp.text().await.unwrap();
+                assert_eq!(status, 200, "{body}");
+                serde_json::from_str::<JsonValue>(&body).unwrap()
+            }
+        };
+        assert_eq!(load("owner=a", false).await["count"], 1);
+        // Existing physical bytes cannot authorize another owner's empty graph.
+        assert_eq!(
+            invoke("owner=b&warm", false).send().await.unwrap().status(),
+            404
+        );
+        assert_eq!(load("owner=b", false).await["count"], 1);
+        assert_eq!(load("owner=a&warm&isolated", false).await["count"], 1);
+        assert_eq!(load("owner=a&version=2", false).await["version"], 2);
+        assert_eq!(load("owner=b&warm", false).await["version"], 1);
+        assert_eq!(load("owner=a&version=1", false).await["version"], 1);
+        assert_eq!(load("owner=a", true).await["wrote"], true);
+        assert_eq!(load("owner=b&readonly", true).await["wrote"], false);
+        assert_eq!(load("owner=a&readonly&warm", true).await["wrote"], false);
+        assert_eq!(load("owner=b&warm&isolated", true).await["count"], 1);
+
+        let health = client
+            .get(format!(
+                "http://{}/__mosetta_vps_health__",
+                rt.internal_addr
+            ))
+            .send()
+            .await
+            .unwrap();
+        let health: JsonValue = serde_json::from_str(&health.text().await.unwrap()).unwrap();
+        let pool = &health["js_sources"];
+        assert_eq!(pool["enabled"], enabled);
+        assert_eq!(pool["hits"].as_u64().unwrap() >= 4, enabled);
+        rt.shutdown().await;
+    }
+}
+
+#[test]
+fn shared_js_sources_require_integrity_of_each_copy_even_when_loaded() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("integrity");
+    let good = format!("/*{}*/ export default {{}};", "x".repeat(5000));
+    let bad = good.replacen('x', "y", 1);
+    write_verified_bundle_set(&dir, &good, &bad, &good);
+    // The second artifact now matches the already loaded platform source,
+    // but no longer matches its own signed manifest.
+    std::fs::write(dir.join("api.mjs"), &good).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mosetta-rt"))
+        .env("MOSETTA_RT_SHARE_JS_SOURCES", "1")
+        .args([
+            "serve",
+            "--profile",
+            "stage",
+            "--public",
+            "127.0.0.1:0",
+            "--internal",
+            "127.0.0.1:0",
+            "--data-dir",
+            tmp.path().to_str().unwrap(),
+            "--bundles-dir",
+            dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        message.contains("SHA-256 mismatch for 'api.mjs'"),
+        "{message}"
+    );
+}

@@ -287,6 +287,7 @@ impl DynamicModuleResolver {
         if let Some(bindings) = req.bindings {
             graph.bindings = bindings;
         }
+        graph.share_js_sources();
         let module = Arc::new(graph);
         let defaults = match &target {
             ParsedTenantTarget::System(_) => {
@@ -601,7 +602,7 @@ impl DeployModuleEntryInput {
                 };
                 Ok(ModuleEntry {
                     format: fmt,
-                    source: bytes,
+                    source: bytes.into(),
                 })
             }
         }
