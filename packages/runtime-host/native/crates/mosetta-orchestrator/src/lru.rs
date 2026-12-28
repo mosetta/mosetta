@@ -1,4 +1,4 @@
-use crate::key::TenantKey;
+use crate::key::{PoolClass, TenantKey};
 use crate::metrics::OrchestratorMetrics;
 use mosetta_host_api::JsEngine;
 use parking_lot::Mutex;
@@ -33,9 +33,41 @@ impl Default for LruConfig {
 }
 
 #[derive(Debug)]
+struct EvictVictim {
+    module_id: String,
+    version: u64,
+    owner: Option<(bool, String)>,
+}
+
+impl EvictVictim {
+    fn from_entry(entry: WarmModuleEntry) -> Self {
+        let system = entry.key.pool == PoolClass::System;
+        Self {
+            module_id: entry.module_id,
+            version: entry.key.version,
+            owner: entry.engine_owner.map(|owner| (system, owner)),
+        }
+    }
+
+    fn evict(self, engine: &dyn JsEngine) {
+        match self.owner {
+            Some((system, owner)) => {
+                engine.evict_module_for_owner(&self.module_id, Some(self.version), system, &owner);
+            }
+            None => engine.evict_module(&self.module_id, Some(self.version)),
+        }
+    }
+}
+
+#[derive(Debug)]
 struct WarmModuleEntry {
     key: TenantKey,
     module_id: String,
+    /// Exact engine owner matching `grant_owner_fingerprint` (`None` if multiple owners shared
+    /// this `TenantKey`, forcing fail-closed full module eviction so no target context is missed).
+    engine_owner: Option<String>,
+    /// Grant `project_id` (`None` if multiple grant projects shared this `TenantKey`).
+    grant_project_id: Option<String>,
     approx_bytes: usize,
     active_refs: usize,
     last_used: Instant,
@@ -126,9 +158,30 @@ impl ModuleLruTracker {
         approx_bytes: usize,
         engine: &dyn JsEngine,
     ) -> ModuleLease {
+        self.reserve_for_owner(
+            key,
+            module_id,
+            &key.project_id,
+            &key.project_id,
+            approx_bytes,
+            engine,
+        )
+    }
+
+    /// Reserve a module lease recording the exact engine owner (`grant_owner_fingerprint` input)
+    /// and grant `project_id` so LRU/TTL and project invalidation always address the real V8 owner.
+    pub fn reserve_for_owner(
+        self: &Arc<Self>,
+        key: &TenantKey,
+        module_id: &str,
+        engine_owner: &str,
+        grant_project_id: &str,
+        approx_bytes: usize,
+        engine: &dyn JsEngine,
+    ) -> ModuleLease {
         let canonical = key.canonical_key();
         let now = Instant::now();
-        let mut to_evict: Vec<(String, u64)> = Vec::new();
+        let mut to_evict: Vec<EvictVictim> = Vec::new();
         let (assigned_lane, is_warm_hit);
 
         {
@@ -139,6 +192,12 @@ impl ModuleLruTracker {
                 is_warm_hit = true;
                 entry.active_refs += 1;
                 entry.last_used = now;
+                if entry.engine_owner.as_deref() != Some(engine_owner) {
+                    entry.engine_owner = None;
+                }
+                if entry.grant_project_id.as_deref() != Some(grant_project_id) {
+                    entry.grant_project_id = None;
+                }
                 let pref = entry.preferred_lane;
                 assigned_lane = select_lane_with_spill(&inner.lane_loads, pref);
                 inner.lane_loads[assigned_lane] += 1;
@@ -158,6 +217,8 @@ impl ModuleLruTracker {
                     WarmModuleEntry {
                         key: key.clone(),
                         module_id: module_id.to_string(),
+                        engine_owner: Some(engine_owner.to_string()),
+                        grant_project_id: Some(grant_project_id.to_string()),
                         approx_bytes: bytes,
                         active_refs: 1,
                         last_used: now,
@@ -177,8 +238,8 @@ impl ModuleLruTracker {
             self.metrics.cold_starts.fetch_add(1, Ordering::Relaxed);
         }
 
-        for (mod_id, ver) in to_evict {
-            engine.evict_module(&mod_id, Some(ver));
+        for v in to_evict {
+            v.evict(engine);
             self.metrics.lru_evictions.fetch_add(1, Ordering::Relaxed);
         }
 
@@ -209,7 +270,7 @@ impl ModuleLruTracker {
 
     /// Deterministic sweep variant accepting an explicit `now` timestamp (useful for tests).
     pub fn evict_idle_at(&self, engine: &dyn JsEngine, now: Instant) -> usize {
-        let mut to_evict: Vec<(String, u64)> = Vec::new();
+        let mut to_evict: Vec<EvictVictim> = Vec::new();
         {
             let mut inner = self.inner.lock();
             // 1. Evict TTL-expired idle modules
@@ -230,7 +291,7 @@ impl ModuleLruTracker {
                 if let Some(entry) = inner.entries.remove(&k) {
                     inner.total_bytes = inner.total_bytes.saturating_sub(entry.approx_bytes);
                     inner.order.retain(|item| item != &k);
-                    to_evict.push((entry.module_id, entry.key.version));
+                    to_evict.push(EvictVictim::from_entry(entry));
                 }
             }
 
@@ -239,8 +300,8 @@ impl ModuleLruTracker {
         }
 
         let evicted = to_evict.len();
-        for (mod_id, ver) in to_evict {
-            engine.evict_module(&mod_id, Some(ver));
+        for v in to_evict {
+            v.evict(engine);
         }
         if evicted > 0 {
             self.metrics
@@ -251,27 +312,37 @@ impl ModuleLruTracker {
     }
 
     /// Immediately invalidate all cached modules belonging to `project_id`.
+    ///
+    /// Matches by tenant `project_id`, resolved `engine_owner`, or `grant_project_id` (and fails
+    /// closed to full module eviction when an entry's owner became ambiguous across invocations)
+    /// so explicit invalidation never misses a target context.
     pub fn invalidate_project(&self, project_id: &str, engine: &dyn JsEngine) -> usize {
-        let mut to_evict: Vec<(String, u64)> = Vec::new();
+        let mut to_evict: Vec<EvictVictim> = Vec::new();
         {
             let mut inner = self.inner.lock();
             let matched: Vec<String> = inner
                 .entries
                 .iter()
-                .filter(|(_, e)| e.key.project_id == project_id)
+                .filter(|(_, e)| {
+                    e.key.project_id == project_id
+                        || e.engine_owner.as_deref() == Some(project_id)
+                        || e.grant_project_id.as_deref() == Some(project_id)
+                        || e.engine_owner.is_none()
+                        || e.grant_project_id.is_none()
+                })
                 .map(|(k, _)| k.clone())
                 .collect();
             for k in matched {
                 if let Some(entry) = inner.entries.remove(&k) {
                     inner.total_bytes = inner.total_bytes.saturating_sub(entry.approx_bytes);
                     inner.order.retain(|item| item != &k);
-                    to_evict.push((entry.module_id, entry.key.version));
+                    to_evict.push(EvictVictim::from_entry(entry));
                 }
             }
         }
         let count = to_evict.len();
-        for (mod_id, ver) in to_evict {
-            engine.evict_module(&mod_id, Some(ver));
+        for v in to_evict {
+            v.evict(engine);
         }
         if count > 0 {
             self.metrics
@@ -342,7 +413,7 @@ fn collect_lru_victims(
     inner: &mut LruInner,
     config: &LruConfig,
     _now: Instant,
-    out: &mut Vec<(String, u64)>,
+    out: &mut Vec<EvictVictim>,
 ) {
     let max_entries = config.max_warm_modules.max(1);
     let max_bytes = config.max_warm_bytes.max(1);
@@ -361,7 +432,7 @@ fn collect_lru_victims(
             inner.order.remove(cursor);
             if let Some(entry) = inner.entries.remove(&key) {
                 inner.total_bytes = inner.total_bytes.saturating_sub(entry.approx_bytes);
-                out.push((entry.module_id, entry.key.version));
+                out.push(EvictVictim::from_entry(entry));
             }
         } else {
             cursor += 1;

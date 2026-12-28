@@ -1137,3 +1137,238 @@ async fn shared_js_sources_do_not_transfer_a_revoked_grant_to_a_neighbor() {
     assert_eq!(neighbor().await.unwrap().0, "ok");
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn owner_scoped_eviction_on_shared_graph_isolates_neighbors_preserves_authority_full_flush_and_overflow()
+{
+    let engine = engine(1, 16, 4, Default::default());
+    let mut shared = ModuleGraph::single_esm(
+        "prj:*:main",
+        1,
+        "site.mjs",
+        r#"
+        import mod from './mini.wasm';
+        const { g } = new WebAssembly.Instance(mod).exports;
+        let count = 0;
+        export default { fetch() { return new Response(`${++count}:${g.value}`); } };
+        "#,
+    );
+    // Minimal Wasm exporting global `g = 7` (exercises WasmCache alongside V8 context cache).
+    shared.modules.insert(
+        "mini.wasm".into(),
+        ModuleEntry::wasm(vec![
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x06, 0x06, 0x01, 0x7f, 0x00, 0x41,
+            0x07, 0x0b, 0x07, 0x05, 0x01, 0x01, b'g', 0x03, 0x00,
+        ]),
+    );
+    let shared = Arc::new(shared);
+
+    let grant_for = |owner: &str, system: bool, db_ns: &str| {
+        InvocationGrant::scoped(
+            GrantSpec {
+                project_id: owner.into(),
+                db_namespace: db_ns.into(),
+                ..Default::default()
+            },
+            CallScope {
+                system,
+                quota: (!system).then(|| owner.into()),
+                ..Default::default()
+            },
+        )
+    };
+    let invoke_as = |owner: &str, system: bool, db_ns: &str, policy: ContextPolicy| {
+        let mut req = request(&shared, "").with_grant(grant_for(owner, system, db_ns));
+        req.limits.context_policy = policy;
+        run(&engine, req)
+    };
+
+    // Warm 2 hot projects, an alternate authority for hot-a, a system realm, and a cold project.
+    for (owner, sys, ns) in [
+        ("hot-a", false, "app_hot_a"),
+        ("hot-a", false, "app_hot_a_alt"),
+        ("hot-b", false, "app_hot_b"),
+        ("sys:platform", true, "registry"),
+        ("cold-0", false, "app_cold_0"),
+    ] {
+        let (body, stats) = invoke_as(owner, sys, ns, ContextPolicy::Reusable).await.unwrap();
+        assert_eq!(body, "1:7");
+        assert!(!stats.context_cache_hit);
+    }
+
+    // Verify all 4 non-cold realms hit cache independently (authority isolation preserved).
+    for (owner, sys, ns) in [
+        ("hot-a", false, "app_hot_a"),
+        ("hot-a", false, "app_hot_a_alt"),
+        ("hot-b", false, "app_hot_b"),
+        ("sys:platform", true, "registry"),
+    ] {
+        let (body, stats) = invoke_as(owner, sys, ns, ContextPolicy::Reusable).await.unwrap();
+        assert_eq!(body, "2:7");
+        assert!(stats.context_cache_hit);
+    }
+
+    // Evict cold-0..cold-343 (344 cold evictions) + adversarial project eviction named "sys:platform".
+    for i in 0..344usize {
+        engine.evict_module_for_owner("prj:*:main", Some(1), false, &format!("cold-{i}"));
+    }
+    engine.evict_module_for_owner("prj:*:main", Some(1), false, "sys:platform");
+
+    // cold-0 must miss both context cache and Wasm cache.
+    let wasm_misses_before = engine.stats().wasm_cache_misses;
+    let (cold_body, cold_stats) = invoke_as("cold-0", false, "app_cold_0", ContextPolicy::Reusable)
+        .await
+        .unwrap();
+    assert_eq!(cold_body, "1:7");
+    assert!(!cold_stats.context_cache_hit);
+    assert_eq!(engine.stats().wasm_cache_misses, wasm_misses_before + 1);
+
+    // Hot neighbors, alternate authority, and system realm must stay warm (zero collateral loss).
+    for (owner, sys, ns) in [
+        ("hot-a", false, "app_hot_a"),
+        ("hot-a", false, "app_hot_a_alt"),
+        ("hot-b", false, "app_hot_b"),
+        ("sys:platform", true, "registry"),
+    ] {
+        let (body, stats) = invoke_as(owner, sys, ns, ContextPolicy::Reusable).await.unwrap();
+        assert_eq!(body, "3:7", "collateral eviction hit ({owner}, sys={sys}, ns={ns})");
+        assert!(stats.context_cache_hit);
+    }
+    // Wasm cache for hot-a also survived cold evictions.
+    let wasm_hits_before = engine.stats().wasm_cache_hits;
+    let (iso_body, _) = invoke_as("hot-a", false, "app_hot_a", ContextPolicy::Isolated)
+        .await
+        .unwrap();
+    assert_eq!(iso_body, "1:7");
+    assert_eq!(engine.stats().wasm_cache_hits, wasm_hits_before + 1);
+
+    // Evicting owner "hot-a" drops all authority variants of hot-a without touching hot-b/system.
+    engine.evict_module_for_owner("prj:*:main", Some(1), false, "hot-a");
+    for ns in ["app_hot_a", "app_hot_a_alt"] {
+        let (body, stats) = invoke_as("hot-a", false, ns, ContextPolicy::Reusable).await.unwrap();
+        assert_eq!(body, "1:7");
+        assert!(!stats.context_cache_hit);
+    }
+    let (b_body, b_stats) = invoke_as("hot-b", false, "app_hot_b", ContextPolicy::Reusable)
+        .await
+        .unwrap();
+    assert_eq!(b_body, "4:7");
+    assert!(b_stats.context_cache_hit);
+
+    // Explicit full flush (`evict_module`) evicts all remaining owners (hot-a, hot-b, sys:platform).
+    engine.evict_module("prj:*:main", None);
+    for (owner, sys, ns) in [
+        ("hot-a", false, "app_hot_a"),
+        ("hot-b", false, "app_hot_b"),
+        ("sys:platform", true, "registry"),
+    ] {
+        let (body, stats) = invoke_as(owner, sys, ns, ContextPolicy::Reusable).await.unwrap();
+        assert_eq!(body, "1:7");
+        assert!(!stats.context_cache_hit);
+    }
+
+    // EvalDynamic (quota owner != grant_spec.project_id), guest sys:platform (system=true + guest quota),
+    // and nested call (initiator_project_id != child owner) all match their real V8 owner fingerprint.
+    let eval_dyn_req = || {
+        request(&shared, "").with_grant(InvocationGrant::scoped(
+            GrantSpec {
+                project_id: "palette-db".into(),
+                db_namespace: "app_palette_db".into(),
+                ..Default::default()
+            },
+            CallScope {
+                quota: Some("site-owner".into()),
+                ..Default::default()
+            },
+        ))
+    };
+    let guest_sys_req = || {
+        request(&shared, "").with_grant(InvocationGrant::scoped(
+            GrantSpec {
+                project_id: "sys:platform".into(),
+                db_namespace: "registry".into(),
+                ..Default::default()
+            },
+            CallScope {
+                system: true,
+                quota: Some("guest-1".into()),
+                ..Default::default()
+            },
+        ))
+    };
+    let nested_req = || {
+        request(&shared, "").with_grant(InvocationGrant::scoped(
+            GrantSpec {
+                project_id: "nested-child".into(),
+                db_namespace: "app_nested_child".into(),
+                ..Default::default()
+            },
+            CallScope {
+                depth: 1,
+                has_project_ancestor: true,
+                initiator_project_id: Some(Arc::from("root-initiator")),
+                quota: Some("nested-child".into()),
+                ..Default::default()
+            },
+        ))
+    };
+    assert_eq!(run(&engine, eval_dyn_req()).await.unwrap().0, "1:7");
+    assert_eq!(run(&engine, guest_sys_req()).await.unwrap().0, "2:7"); // reuses sys:platform realm!
+    assert_eq!(run(&engine, nested_req()).await.unwrap().0, "1:7");
+
+    // Wrong owners ("palette-db", "guest-1", "root-initiator") must NOT evict these contexts.
+    engine.evict_module_for_owner("prj:*:main", Some(1), false, "palette-db");
+    engine.evict_module_for_owner("prj:*:main", Some(1), false, "guest-1");
+    engine.evict_module_for_owner("prj:*:main", Some(1), false, "root-initiator");
+    assert!(run(&engine, eval_dyn_req()).await.unwrap().1.context_cache_hit);
+    assert!(run(&engine, guest_sys_req()).await.unwrap().1.context_cache_hit);
+    assert!(run(&engine, nested_req()).await.unwrap().1.context_cache_hit);
+
+    // Real owners ("site-owner", (true, "sys:platform"), "nested-child") evict their exact contexts.
+    engine.evict_module_for_owner("prj:*:main", Some(1), false, "site-owner");
+    assert!(!run(&engine, eval_dyn_req()).await.unwrap().1.context_cache_hit);
+    assert!(run(&engine, guest_sys_req()).await.unwrap().1.context_cache_hit);
+    assert!(run(&engine, nested_req()).await.unwrap().1.context_cache_hit);
+
+    engine.evict_module_for_owner("prj:*:main", Some(1), false, "nested-child");
+    assert!(!run(&engine, nested_req()).await.unwrap().1.context_cache_hit);
+    assert!(run(&engine, guest_sys_req()).await.unwrap().1.context_cache_hit);
+
+    engine.evict_module_for_owner("prj:*:main", Some(1), true, "sys:platform");
+    assert!(!run(&engine, guest_sys_req()).await.unwrap().1.context_cache_hit);
+
+    // Overflow protection: when the lane's bounded channel overflows, `eviction_epoch` resets LRU.
+    let (warm_b, warm_b_stats) = invoke_as("hot-b", false, "app_hot_b", ContextPolicy::Reusable)
+        .await
+        .unwrap();
+    assert_eq!(warm_b, "2:7");
+    assert!(warm_b_stats.context_cache_hit);
+
+    let spin = esm(
+        "spin-overflow",
+        "export default { fetch() { const end = Date.now() + 80; while (Date.now() < end) {} return new Response('spun'); } };",
+    );
+    let spin_engine = engine.clone();
+    let spin_req = request(&spin, "").with_grant(scope("spin", false, 0));
+    let spin_job = tokio::spawn(async move { run(&spin_engine, spin_req).await });
+    timeout(Duration::from_secs(1), async {
+        while engine.stats().idle_lanes > 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    for i in 0..600usize {
+        engine.evict_module_for_owner("prj:*:main", Some(1), false, &format!("overflow-{i}"));
+    }
+    assert_eq!(spin_job.await.unwrap().unwrap().0, "spun");
+
+    // After channel overflow, coarse `eviction_epoch` reset must have cleared hot-b fail-closed.
+    let (after_ov, after_ov_stats) = invoke_as("hot-b", false, "app_hot_b", ContextPolicy::Reusable)
+        .await
+        .unwrap();
+    assert_eq!(after_ov, "1:7");
+    assert!(!after_ov_stats.context_cache_hit);
+
+    engine.shutdown().await;
+}

@@ -17,7 +17,9 @@ use crate::limits::{
 use crate::load::{LaneTicket, PoolLoad};
 use crate::modules::{ModuleRegistry, dynamic_import_callback, format_tc_error, load_entrypoint};
 use crate::platform::ensure_v8_initialized;
-use crate::wasm_cache::{WasmCache, WasmScope};
+use crate::wasm_cache::{
+    Fingerprint, WasmCache, WasmScope, grant_owner_fingerprint, owner_fingerprint,
+};
 use crate::{V8EngineConfig, V8EngineOptions};
 use mosetta_host_api::{
     AgingConfig, AgingPriorityQueue, BodyStream, BoxFuture, ContextPolicy, CpuTurnKind,
@@ -43,6 +45,7 @@ enum WorkerMessage {
     Evict {
         module_id: String,
         version: Option<u64>,
+        owner: Option<Fingerprint>,
     },
     #[cfg(feature = "heap-diagnostics")]
     Sample(oneshot::Sender<Option<crate::HeapSample>>),
@@ -124,6 +127,7 @@ struct CachedContext {
     registry: Rc<ModuleRegistry>,
     callbacks: RuntimeCallbacks,
     authority: [u8; 32],
+    owner: Fingerprint,
     reusable: Cell<bool>,
     context: v8::Global<v8::Context>,
     state: Rc<ContextState>,
@@ -193,11 +197,18 @@ impl ManagedIsolate {
             && self.max_array_buffer_mb == limits.max_array_buffer_mb
     }
 
-    fn evict(&mut self, module_id: &str, version: Option<u64>) -> usize {
+    fn evict(
+        &mut self,
+        module_id: &str,
+        version: Option<u64>,
+        owner: Option<Fingerprint>,
+    ) -> usize {
         let before = self.contexts.len();
         self.contexts.retain(|c| {
             let graph = &c.registry.graph;
-            graph.id != module_id || version.is_some_and(|v| graph.version != v)
+            graph.id != module_id
+                || version.is_some_and(|v| graph.version != v)
+                || owner.is_some_and(|o| c.owner != o)
         });
         before - self.contexts.len()
     }
@@ -456,18 +467,47 @@ impl V8EngineInner {
             return if system { 0 } else { n - 1 };
         }
 
-        // 4. Fallback: overall least-loaded lane in this partition
-        let mut best = preferred;
-        let mut best_load = self.lanes[preferred].in_flight.load(Ordering::Acquire);
-        for offset in 1..count {
+        // 4. Fallback: prefer unbound (`active_project == None`, e.g. still starting up) or
+        //    same-project lanes over lanes already bound to a different project/class.
+        let mut best: Option<(bool, usize, usize)> = None;
+        for offset in 0..count {
             let idx = start + ((preferred - start + offset) % count);
             let load = self.lanes[idx].in_flight.load(Ordering::Acquire);
-            if load < best_load {
-                best = idx;
-                best_load = load;
+            let foreign = self.lanes[idx]
+                .active_project
+                .lock()
+                .as_ref()
+                .is_some_and(|(class, id)| *class != system || (!system && id != project_id));
+            if best.is_none_or(|(bf, bl, _)| (foreign, load) < (bf, bl)) {
+                best = Some((foreign, load, idx));
             }
         }
-        best
+        best.map_or(preferred, |(_, _, idx)| idx)
+    }
+
+    fn evict_module_scoped(
+        &self,
+        module_id: &str,
+        version: Option<u64>,
+        owner: Option<Fingerprint>,
+    ) {
+        self.metrics.wasm.evict(module_id, version, owner);
+        for lane in &self.lanes {
+            if lane
+                .tx
+                .try_send(WorkerMessage::Evict {
+                    module_id: module_id.to_string(),
+                    version,
+                    owner,
+                })
+                .is_err()
+            {
+                // Invalidation must not disappear when the bounded channel is full.
+                // Fall back to a coarse LRU reset before the next admission.
+                self.metrics.eviction_epoch.fetch_add(1, Ordering::Release);
+                break;
+            }
+        }
     }
 }
 
@@ -623,22 +663,17 @@ impl JsEngine for V8EngineInner {
     }
 
     fn evict_module(&self, module_id: &str, version: Option<u64>) {
-        self.metrics.wasm.evict(module_id, version);
-        for lane in &self.lanes {
-            if lane
-                .tx
-                .try_send(WorkerMessage::Evict {
-                    module_id: module_id.to_string(),
-                    version,
-                })
-                .is_err()
-            {
-                // Invalidation must not disappear when the bounded channel is full.
-                // Fall back to a coarse LRU reset before the next admission.
-                self.metrics.eviction_epoch.fetch_add(1, Ordering::Release);
-                break;
-            }
-        }
+        self.evict_module_scoped(module_id, version, None);
+    }
+
+    fn evict_module_for_owner(
+        &self,
+        module_id: &str,
+        version: Option<u64>,
+        system: bool,
+        owner: &str,
+    ) {
+        self.evict_module_scoped(module_id, version, Some(owner_fingerprint(system, owner)));
     }
 
     fn stats(&self) -> EngineStats {
@@ -1345,9 +1380,13 @@ impl WorkerLoop {
                 let _ = reply.send(sample);
                 false
             }
-            WorkerMessage::Evict { module_id, version } => {
+            WorkerMessage::Evict {
+                module_id,
+                version,
+                owner,
+            } => {
                 if let Some(m) = self.managed.as_mut() {
-                    let removed = m.evict(&module_id, version);
+                    let removed = m.evict(&module_id, version, owner);
                     self.metrics
                         .cached_contexts
                         .fetch_sub(removed, Ordering::Relaxed);
@@ -1789,6 +1828,7 @@ fn start_invocation(
                         registry,
                         callbacks,
                         authority: cache_key.unwrap_or_default(),
+                        owner: grant_owner_fingerprint(&grant),
                         reusable: Cell::new(cache_key.is_some()),
                         context: v8::Global::new(scope, ctx),
                         state,

@@ -15,7 +15,29 @@ const MAX_BYTES: usize = 16 << 20;
 const OWNER_ENTRIES: usize = 8;
 const OWNER_BYTES: usize = 4 << 20;
 
-type Fingerprint = [u8; 32];
+pub(crate) type Fingerprint = [u8; 32];
+
+pub(crate) fn owner_fingerprint(system: bool, owner: &str) -> Fingerprint {
+    Sha256::new()
+        .chain_update([system as u8])
+        .chain_update(owner)
+        .finalize()
+        .into()
+}
+
+pub(crate) fn grant_owner_fingerprint(grant: &InvocationGrant) -> Fingerprint {
+    // Match host admission. A system realm can serve several guest quotas.
+    let owner = if grant.is_system() {
+        &grant.spec().project_id
+    } else {
+        grant
+            .scope()
+            .quota
+            .as_ref()
+            .unwrap_or(&grant.spec().project_id)
+    };
+    owner_fingerprint(grant.is_system(), owner)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
@@ -92,7 +114,7 @@ pub(crate) struct WasmCache {
 }
 
 impl WasmCache {
-    pub(crate) fn evict(&self, id: &str, version: Option<u64>) {
+    pub(crate) fn evict(&self, id: &str, version: Option<u64>, owner: Option<Fingerprint>) {
         let graph: Fingerprint = Sha256::digest(id).into();
         let mut retired = Vec::new();
         let mut state = self.state.lock();
@@ -100,7 +122,10 @@ impl WasmCache {
         state.epoch = state.epoch.wrapping_add(1);
         for i in (0..state.entries.len()).rev() {
             let key = state.entries[i].key;
-            if graph == key.graph && version.is_none_or(|v| key.version == v) {
+            if graph == key.graph
+                && version.is_none_or(|v| key.version == v)
+                && owner.is_none_or(|o| key.owner == o)
+            {
                 retired.push(state.remove(i));
             }
         }
@@ -186,23 +211,9 @@ pub(crate) struct WasmScope {
 
 impl WasmScope {
     pub(crate) fn new(cache: Arc<WasmCache>, grant: &InvocationGrant) -> Self {
-        // Match host admission. A system realm can serve several guest quotas.
-        let owner = if grant.is_system() {
-            &grant.spec().project_id
-        } else {
-            grant
-                .scope()
-                .quota
-                .as_ref()
-                .unwrap_or(&grant.spec().project_id)
-        };
         Self {
             cache,
-            owner: Sha256::new()
-                .chain_update([grant.is_system() as u8])
-                .chain_update(owner)
-                .finalize()
-                .into(),
+            owner: grant_owner_fingerprint(grant),
         }
     }
 

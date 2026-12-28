@@ -212,6 +212,24 @@ impl JsEngine for V8Engine {
         }
     }
 
+    fn evict_module_for_owner(
+        &self,
+        module_id: &str,
+        version: Option<u64>,
+        system: bool,
+        owner: &str,
+    ) {
+        #[cfg(feature = "v8")]
+        {
+            self.inner
+                .evict_module_for_owner(module_id, version, system, owner);
+        }
+        #[cfg(not(feature = "v8"))]
+        {
+            let _ = (module_id, version, system, owner);
+        }
+    }
+
     fn stats(&self) -> EngineStats {
         #[cfg(feature = "v8")]
         {

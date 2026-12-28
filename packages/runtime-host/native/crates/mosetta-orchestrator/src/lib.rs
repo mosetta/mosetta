@@ -606,9 +606,22 @@ impl Orchestrator {
             .map(|m| m.source.len())
             .sum::<usize>()
             .saturating_add(4096);
-        let lease = self
-            .lru
-            .reserve(&inv.tenant, &inv.module.id, approx_bytes, self.engine.as_ref());
+        let engine_owner = if scope.system {
+            inv.grant_spec.project_id.as_str()
+        } else {
+            scope
+                .quota
+                .as_deref()
+                .unwrap_or(inv.grant_spec.project_id.as_str())
+        };
+        let lease = self.lru.reserve_for_owner(
+            &inv.tenant,
+            &inv.module.id,
+            engine_owner,
+            &inv.grant_spec.project_id,
+            approx_bytes,
+            self.engine.as_ref(),
+        );
 
         // 3. Issue deterministic per-invocation grant bound to RAII lifecycle guard
         let accounting_guard =

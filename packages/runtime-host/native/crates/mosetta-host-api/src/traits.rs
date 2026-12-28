@@ -191,6 +191,19 @@ pub trait JsEngine: Send + Sync + 'static {
 
     fn evict_module(&self, module_id: &str, version: Option<u64>);
 
+    /// Evict cached contexts and compiled artifacts only for a single `(system, owner)` of
+    /// `module_id` (used by LRU/TTL and per-project invalidation when multiple projects share a
+    /// wildcard `ModuleGraph` such as `prj:*:main`).
+    fn evict_module_for_owner(
+        &self,
+        module_id: &str,
+        version: Option<u64>,
+        _system: bool,
+        _owner: &str,
+    ) {
+        self.evict_module(module_id, version);
+    }
+
     fn stats(&self) -> EngineStats;
 
     fn shutdown(&self) -> BoxFuture<'_, ()>;

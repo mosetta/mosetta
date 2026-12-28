@@ -570,3 +570,253 @@ async fn nested_calls_share_foreground_only_and_bound_streams_and_queue_wait() {
     assert_eq!(orch.metrics().prj_inflight, 0);
     assert_eq!(orch.metrics().grants_issued, orch.metrics().grants_revoked);
 }
+
+#[tokio::test]
+async fn lru_and_ttl_eviction_on_shared_wildcard_graph_targets_only_real_owner() {
+    type OwnerEviction = (String, Option<u64>, bool, String);
+    struct ScopedSpyEngine {
+        inner: MockEngine,
+        full_evictions: Mutex<Vec<(String, Option<u64>)>>,
+        owner_evictions: Mutex<Vec<OwnerEviction>>,
+    }
+
+    impl JsEngine for ScopedSpyEngine {
+        fn name(&self) -> &'static str {
+            "scoped-spy"
+        }
+        fn invoke(
+            &self,
+            req: InvocationRequest,
+            host_ops: Arc<dyn HostOps>,
+        ) -> BoxFuture<'_, Result<InvocationResponse, EngineError>> {
+            self.inner.invoke(req, host_ops)
+        }
+        fn evict_module(&self, module_id: &str, version: Option<u64>) {
+            self.full_evictions
+                .lock()
+                .push((module_id.to_string(), version));
+            self.inner.evict_module(module_id, version);
+        }
+        fn evict_module_for_owner(
+            &self,
+            module_id: &str,
+            version: Option<u64>,
+            system: bool,
+            owner: &str,
+        ) {
+            self.owner_evictions.lock().push((
+                module_id.to_string(),
+                version,
+                system,
+                owner.to_string(),
+            ));
+        }
+        fn stats(&self) -> EngineStats {
+            self.inner.stats()
+        }
+        fn shutdown(&self) -> BoxFuture<'_, ()> {
+            self.inner.shutdown()
+        }
+    }
+
+    let spy = Arc::new(ScopedSpyEngine {
+        inner: MockEngine::new(),
+        full_evictions: Mutex::new(Vec::new()),
+        owner_evictions: Mutex::new(Vec::new()),
+    });
+    let orch = Orchestrator::new(
+        spy.clone(),
+        MockHostOps::new(),
+        OrchestratorConfig {
+            admission: FairAdmissionConfig::default(),
+            lru: LruConfig {
+                max_warm_modules: 256,
+                max_warm_bytes: 256 * 1024 * 1024,
+                idle_ttl: Duration::from_secs(30),
+                affinity_lanes: 4,
+            },
+            lru_sweep_interval: None,
+        },
+    );
+
+    let shared_graph = Arc::new(ModuleGraph::single_esm(
+        "prj:*:main",
+        1,
+        "site.mjs",
+        "export default {}",
+    ));
+    let call_project = |pid: &str| {
+        let orch = orch.clone();
+        let graph = shared_graph.clone();
+        let pid = pid.to_string();
+        async move {
+            let inv = OrchestratedInvocation::new(
+                TenantKey::project(pid, "default", 1),
+                graph,
+                HttpRequest::get("https://site.local/"),
+            );
+            let (head, _, _) = orch.invoke(inv).await.unwrap().into_buffered().await.unwrap();
+            assert_eq!(head.status, 200);
+        }
+    };
+
+    // Warm 2 hot projects + 598 cold projects sharing `prj:*:main` (600 distinct projects total).
+    call_project("hot-1").await;
+    call_project("hot-2").await;
+    for i in 0..598usize {
+        if i % 64 == 0 {
+            call_project("hot-1").await;
+            call_project("hot-2").await;
+        }
+        call_project(&format!("cold-{i:03}")).await;
+    }
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while orch.metrics().active_grants > 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    assert!(
+        spy.full_evictions.lock().is_empty(),
+        "LRU rotation on prj:*:main must never trigger full module eviction"
+    );
+    let owner_ev = spy.owner_evictions.lock().clone();
+    assert_eq!(owner_ev.len(), 344, "600 projects with cap 256 => 344 LRU evictions");
+    assert!(
+        owner_ev
+            .iter()
+            .all(|(m, v, sys, owner)| m == "prj:*:main" && *v == Some(1) && !*sys && owner.starts_with("cold-")),
+        "hot neighbors must not be evicted by cold rotation"
+    );
+
+    // TTL sweep also emits owner-scoped evictions, never full module eviction.
+    spy.owner_evictions.lock().clear();
+    let ttl_evicted = orch.evict_idle_at(Instant::now() + Duration::from_secs(60));
+    assert_eq!(ttl_evicted, 256);
+    assert!(spy.full_evictions.lock().is_empty());
+    assert_eq!(spy.owner_evictions.lock().len(), 256);
+
+    // Per-project invalidation targets only that project, leaving neighbor warm.
+    spy.owner_evictions.lock().clear();
+    call_project("hot-1").await;
+    call_project("hot-2").await;
+    let removed = orch.invalidate_project("hot-1");
+    assert_eq!(removed, 1);
+    assert!(spy.full_evictions.lock().is_empty());
+    assert_eq!(
+        *spy.owner_evictions.lock(),
+        vec![("prj:*:main".to_string(), Some(1), false, "hot-1".to_string())]
+    );
+    assert_eq!(orch.metrics().warm_modules, 1);
+
+    // Explicit module invalidation performs a full flush across all owners.
+    let full_removed = orch.invalidate_module("prj:*:main", None);
+    assert_eq!(full_removed, 1);
+    assert_eq!(
+        *spy.full_evictions.lock(),
+        vec![("prj:*:main".to_string(), None)]
+    );
+    assert_eq!(orch.metrics().warm_modules, 0);
+
+    // Verify exact owner matching across EvalDynamic, admission_tenant, guest sys:platform,
+    // nested calls, and fail-closed fallback when an entry's owner is ambiguous.
+    spy.full_evictions.lock().clear();
+    spy.owner_evictions.lock().clear();
+
+    // 1. EvalDynamic: tenant owner ("site-owner") != grant_spec.project_id ("palette-db").
+    let dyn_graph = Arc::new(ModuleGraph::single_esm("dyn-worker", 7, "index.mjs", "export default {}"));
+    let mut dyn_spec = mosetta_host_api::GrantSpec {
+        project_id: "palette-db".into(),
+        ..Default::default()
+    };
+    dyn_spec.db_namespace = "app_palette-db".into();
+    let dyn_inv = OrchestratedInvocation::new(
+        TenantKey::project("site-owner", "dyn-worker", 7),
+        dyn_graph.clone(),
+        HttpRequest::get("https://site.local/"),
+    )
+    .with_grant_spec(dyn_spec);
+    let _ = orch.invoke(dyn_inv).await.unwrap().into_buffered().await.unwrap();
+    // Invalidating by palette DB project must still find the entry and evict its real V8 owner ("site-owner").
+    assert_eq!(orch.invalidate_project("palette-db"), 1);
+    assert!(spy.full_evictions.lock().is_empty());
+    assert_eq!(
+        *spy.owner_evictions.lock(),
+        vec![("dyn-worker".to_string(), Some(7), false, "site-owner".to_string())]
+    );
+
+    // 2. Guest via sys:platform (with admission_tenant = guest-1): owner stays (true, "sys:platform"),
+    //    and invalidating "guest-1" must NOT flush sys:platform.
+    spy.owner_evictions.lock().clear();
+    let sys_graph = Arc::new(ModuleGraph::single_esm("sys:platform", 1, "platform.mjs", "export default {}"));
+    let sys_inv = OrchestratedInvocation::new(
+        TenantKey::system("platform", 1),
+        sys_graph.clone(),
+        HttpRequest::get("https://guest.local/"),
+    )
+    .with_admission_tenant(TenantKey::project("guest-1", "site-ingress", 1));
+    let sys_resp = orch.invoke(sys_inv).await.unwrap();
+    let parent_scope = sys_resp.grant.scope().clone();
+    let _ = sys_resp.into_buffered().await.unwrap();
+    assert_eq!(orch.invalidate_project("guest-1"), 0);
+    assert!(spy.owner_evictions.lock().is_empty());
+
+    // 3. Nested call (with_parent inheriting initiator_project_id = "guest-1"):
+    //    child's owner is strictly child's own owner ("child-proj"), not parent/initiator.
+    let child_graph = Arc::new(ModuleGraph::single_esm("prj:*:main", 1, "site.mjs", "export default {}"));
+    let child_inv = OrchestratedInvocation::new(
+        TenantKey::project("child-proj", "default", 1),
+        child_graph,
+        HttpRequest::get("https://child.local/"),
+    )
+    .with_parent(parent_scope);
+    let _ = orch.invoke(child_inv).await.unwrap().into_buffered().await.unwrap();
+    assert_eq!(orch.invalidate_project("child-proj"), 1);
+    assert_eq!(
+        *spy.owner_evictions.lock(),
+        vec![("prj:*:main".to_string(), Some(1), false, "child-proj".to_string())]
+    );
+    assert_eq!(orch.invalidate_project("sys:platform"), 1);
+    assert_eq!(
+        spy.owner_evictions.lock().last().unwrap(),
+        &("sys:platform".to_string(), Some(1), true, "sys:platform".to_string())
+    );
+
+    // 4. Project invocation with overridden admission_tenant: evicts the actual quota owner ("quota-b"),
+    //    and if the same TenantKey sees conflicting owners, explicit invalidate falls back to full flush.
+    spy.owner_evictions.lock().clear();
+    spy.full_evictions.lock().clear();
+    let adm_graph = Arc::new(ModuleGraph::single_esm("prj:*:main", 2, "site.mjs", "export default {}"));
+    let adm_inv1 = OrchestratedInvocation::new(
+        TenantKey::project("alias-a", "default", 2),
+        adm_graph.clone(),
+        HttpRequest::get("https://a.local/"),
+    )
+    .with_admission_tenant(TenantKey::project("quota-b", "override", 2));
+    let _ = orch.invoke(adm_inv1).await.unwrap().into_buffered().await.unwrap();
+    assert_eq!(orch.invalidate_project("alias-a"), 1);
+    assert!(spy.full_evictions.lock().is_empty());
+    assert_eq!(
+        *spy.owner_evictions.lock(),
+        vec![("prj:*:main".to_string(), Some(2), false, "quota-b".to_string())]
+    );
+
+    // Now reuse the same TenantKey with two conflicting admission_tenants -> ambiguous owner -> full flush.
+    spy.owner_evictions.lock().clear();
+    for quota_owner in ["quota-b", "quota-c"] {
+        let inv = OrchestratedInvocation::new(
+            TenantKey::project("alias-a", "default", 2),
+            adm_graph.clone(),
+            HttpRequest::get("https://a.local/"),
+        )
+        .with_admission_tenant(TenantKey::project(quota_owner, "override", 2));
+        let _ = orch.invoke(inv).await.unwrap().into_buffered().await.unwrap();
+    }
+    assert_eq!(orch.invalidate_project("quota-c"), 1);
+    assert_eq!(
+        *spy.full_evictions.lock(),
+        vec![("prj:*:main".to_string(), Some(2))]
+    );
+}
