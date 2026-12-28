@@ -914,10 +914,23 @@ async fn handle_public(
             .await
         }
         HostRoute::System(role) => {
-            let revision = state.resolver.routing_revision();
-            let Some(resolved) = state.resolver.resolve_system(role) else {
-                return plain_response(StatusCode::NOT_FOUND, "System role not configured", true);
-            };
+            let (resolved, revision) =
+                match resolve_consistent_route(state.resolver.as_ref(), |r| r.resolve_system(role))
+                {
+                    Ok(pair) => pair,
+                    Err(RouteResolveError::NotFound) => {
+                        return plain_response(
+                            StatusCode::NOT_FOUND,
+                            "System role not configured",
+                            true,
+                        );
+                    }
+                    Err(RouteResolveError::DeploymentChanged) => {
+                        return deployment_changed_response(
+                            req.headers().contains_key(HEADER_PROXY_HOP),
+                        );
+                    }
+                };
             handle_dynamic_host(
                 &state,
                 req,
@@ -931,10 +944,24 @@ async fn handle_public(
             .await
         }
         HostRoute::Project(project) => {
-            let revision = state.resolver.routing_revision();
-            let Some(resolved) = state.resolver.resolve_project(&project) else {
-                return plain_response(StatusCode::NOT_FOUND, "Project bundle not found", true);
-            };
+            let (resolved, revision) =
+                match resolve_consistent_route(state.resolver.as_ref(), |r| {
+                    r.resolve_project(&project)
+                }) {
+                    Ok(pair) => pair,
+                    Err(RouteResolveError::NotFound) => {
+                        return plain_response(
+                            StatusCode::NOT_FOUND,
+                            "Project bundle not found",
+                            true,
+                        );
+                    }
+                    Err(RouteResolveError::DeploymentChanged) => {
+                        return deployment_changed_response(
+                            req.headers().contains_key(HEADER_PROXY_HOP),
+                        );
+                    }
+                };
             let proj_owner = ResourceOwner::Project(project.id.clone());
             handle_dynamic_host(
                 &state,
@@ -1786,6 +1813,46 @@ async fn handle_s3_mutable(
     }
 }
 
+const MAX_ROUTING_RESOLVE_ATTEMPTS: usize = 4;
+
+#[derive(Debug, PartialEq, Eq)]
+enum RouteResolveError {
+    NotFound,
+    DeploymentChanged,
+}
+
+/// Resolve a dynamic module paired with a consistent `routing_revision` snapshot
+/// strictly before reading the request body or running any side effects.
+///
+/// Retries in-memory up to [`MAX_ROUTING_RESOLVE_ATTEMPTS`] times when a concurrent
+/// control-plane publication updates `routing_revision` mid-resolve, and fails closed
+/// with [`RouteResolveError::DeploymentChanged`] under continuous revision churn.
+fn resolve_consistent_route(
+    resolver: &dyn ModuleResolver,
+    mut resolve: impl FnMut(&dyn ModuleResolver) -> Option<ResolvedModule>,
+) -> Result<(ResolvedModule, Option<String>), RouteResolveError> {
+    for _ in 0..MAX_ROUTING_RESOLVE_ATTEMPTS {
+        let rev_before = resolver.routing_revision();
+        let resolved = resolve(resolver);
+        let rev_after = resolver.routing_revision();
+        if rev_before == rev_after {
+            return match resolved {
+                Some(module) => Ok((module, rev_after)),
+                None => Err(RouteResolveError::NotFound),
+            };
+        }
+    }
+    Err(RouteResolveError::DeploymentChanged)
+}
+
+fn deployment_changed_response(is_proxied_hop: bool) -> Response<IngressBody> {
+    let mut resp = plain_response(StatusCode::SERVICE_UNAVAILABLE, "Deployment changed", true);
+    if is_proxied_hop {
+        insert_header(resp.headers_mut(), HEADER_ROUTE_DECLINED, "1");
+    }
+    resp
+}
+
 /// Dynamic site / system host handler: Edge HTML cache -> Cluster Balancer -> Orchestrator -> zero-buffer streaming.
 #[allow(clippy::too_many_arguments)]
 async fn handle_dynamic_host(
@@ -1806,11 +1873,6 @@ async fn handle_dynamic_host(
         .path_and_query()
         .map(|pq| pq.as_str().to_string())
         .unwrap_or_else(|| "/".to_string());
-    // A request may race with a control-plane publication. Never tag a route
-    // resolved from the old version with the revision of the new one.
-    if revision != state.resolver.routing_revision() {
-        return plain_response(StatusCode::SERVICE_UNAVAILABLE, "Deployment changed", true);
-    }
     let is_proxied_hop = req.headers().contains_key(HEADER_PROXY_HOP);
     if is_proxied_hop {
         // A rolling publication or a disconnected replica can invalidate the
@@ -3021,5 +3083,181 @@ mod accept_backoff_tests {
         shutdown.cancel();
         assert!(!waiter.await.unwrap());
         assert!(start.elapsed() < Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod routing_revision_resolve_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    struct ScriptedRevisionResolver {
+        changes: usize,
+        resolve_calls: AtomicUsize,
+        always_missing: bool,
+        missing_while_changing: bool,
+    }
+
+    impl ScriptedRevisionResolver {
+        fn new(changes: usize) -> Self {
+            Self {
+                changes,
+                resolve_calls: AtomicUsize::new(0),
+                always_missing: false,
+                missing_while_changing: false,
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.resolve_calls.load(Ordering::Acquire)
+        }
+
+        fn step_and_build(
+            &self,
+            build: impl FnOnce(u64) -> ResolvedModule,
+        ) -> Option<ResolvedModule> {
+            let call = self.resolve_calls.fetch_add(1, Ordering::AcqRel);
+            let rev_seen = 1 + call.min(self.changes) as u64;
+            if self.always_missing || (self.missing_while_changing && call < self.changes) {
+                return None;
+            }
+            Some(build(rev_seen))
+        }
+    }
+
+    impl ModuleResolver for ScriptedRevisionResolver {
+        fn routing_revision(&self) -> Option<String> {
+            Some(format!("rev-{}", 1 + self.calls().min(self.changes)))
+        }
+
+        fn resolve_system(&self, role: SystemRole) -> Option<ResolvedModule> {
+            self.step_and_build(|version| {
+                let module = Arc::new(ModuleGraph::single_esm(
+                    format!("sys:{}", role.as_str()),
+                    version,
+                    "index.mjs",
+                    "export default {};",
+                ));
+                let limits = ExecutionLimits::default();
+                let grant_spec = GrantSpec {
+                    invocation_id: String::new(),
+                    project_id: format!("sys:{}", role.as_str()),
+                    db_namespace: "registry".to_string(),
+                    default_bucket: "code".to_string(),
+                    max_subrequests: limits.max_subrequests,
+                    allow_outbound_fetch: true,
+                    allowed_bindings: module.bindings.clone(),
+                };
+                ResolvedModule {
+                    tenant: TenantKey::system(role.as_str(), version),
+                    module,
+                    grant_spec,
+                    limits,
+                }
+            })
+        }
+
+        fn resolve_project(&self, project: &ProjectRecord) -> Option<ResolvedModule> {
+            self.step_and_build(|version| {
+                let module = Arc::new(ModuleGraph::single_esm(
+                    format!("prj:{}:main", project.id),
+                    version,
+                    "index.mjs",
+                    "export default {};",
+                ));
+                let limits = ExecutionLimits::default();
+                let grant_spec = GrantSpec {
+                    invocation_id: String::new(),
+                    project_id: project.id.clone(),
+                    db_namespace: format!("app_{}", project.id),
+                    default_bucket: "code".to_string(),
+                    max_subrequests: limits.max_subrequests,
+                    allow_outbound_fetch: true,
+                    allowed_bindings: module.bindings.clone(),
+                };
+                ResolvedModule {
+                    tenant: TenantKey::project(project.id.clone(), "main", version),
+                    module,
+                    grant_spec,
+                    limits,
+                }
+            })
+        }
+    }
+
+    fn sample_project() -> ProjectRecord {
+        ProjectRecord {
+            id: "shop".to_string(),
+            subdomain: "shop".to_string(),
+            status: "active".to_string(),
+            mode: "shared".to_string(),
+            ready: true,
+        }
+    }
+
+    #[test]
+    fn re_resolves_deterministically_when_revision_changes_during_resolve() {
+        let project = sample_project();
+        let proj_resolver = ScriptedRevisionResolver::new(2);
+        let (resolved, rev) =
+            resolve_consistent_route(&proj_resolver, |r| r.resolve_project(&project))
+                .expect("bounded re-resolution must converge once rollout settles");
+        assert_eq!(rev.as_deref(), Some("rev-3"));
+        assert_eq!(resolved.module.version, 3);
+        assert_eq!(proj_resolver.calls(), 3);
+
+        let sys_resolver = ScriptedRevisionResolver::new(1);
+        let (sys_resolved, sys_rev) =
+            resolve_consistent_route(&sys_resolver, |r| r.resolve_system(SystemRole::Api))
+                .expect("system route must also re-resolve cleanly");
+        assert_eq!(sys_rev.as_deref(), Some("rev-2"));
+        assert_eq!(sys_resolved.module.version, 2);
+        assert_eq!(sys_resolver.calls(), 2);
+    }
+
+    #[test]
+    fn endless_revision_churn_fails_closed_after_bounded_attempts() {
+        let project = sample_project();
+        let resolver = ScriptedRevisionResolver::new(usize::MAX);
+        let err = resolve_consistent_route(&resolver, |r| r.resolve_project(&project))
+            .err()
+            .expect("endless revision churn must fail closed");
+        assert_eq!(err, RouteResolveError::DeploymentChanged);
+        assert_eq!(resolver.calls(), MAX_ROUTING_RESOLVE_ATTEMPTS);
+
+        let direct_resp = deployment_changed_response(false);
+        assert_eq!(direct_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!direct_resp.headers().contains_key(HEADER_ROUTE_DECLINED));
+
+        let proxied_resp = deployment_changed_response(true);
+        assert_eq!(proxied_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            proxied_resp
+                .headers()
+                .get(HEADER_ROUTE_DECLINED)
+                .and_then(|v| v.to_str().ok()),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn missing_bundle_returns_not_found_when_stable_and_retries_transient_gap() {
+        let project = sample_project();
+        let mut stable_missing = ScriptedRevisionResolver::new(0);
+        stable_missing.always_missing = true;
+        let err = resolve_consistent_route(&stable_missing, |r| r.resolve_project(&project))
+            .err()
+            .expect("missing bundle in stable revision must return NotFound");
+        assert_eq!(err, RouteResolveError::NotFound);
+        assert_eq!(stable_missing.calls(), 1);
+
+        let mut transient_missing = ScriptedRevisionResolver::new(1);
+        transient_missing.missing_while_changing = true;
+        let (resolved, rev) =
+            resolve_consistent_route(&transient_missing, |r| r.resolve_project(&project))
+                .expect("transient None during revision switch must re-resolve");
+        assert_eq!(rev.as_deref(), Some("rev-2"));
+        assert_eq!(resolved.module.version, 2);
+        assert_eq!(transient_missing.calls(), 2);
     }
 }
