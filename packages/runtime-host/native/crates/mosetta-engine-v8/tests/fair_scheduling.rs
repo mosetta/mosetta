@@ -109,7 +109,7 @@ async fn calibrate_iters(engine: &V8Engine, module: &Arc<ModuleGraph>, target_us
         let _ = invoke_ok(
             engine,
             module,
-            "https://cal.invalid/?iters=40000",
+            "https://cal.invalid/?iters=200000",
             project_grant("cal"),
             Priority::Normal,
             host.clone(),
@@ -117,9 +117,34 @@ async fn calibrate_iters(engine: &V8Engine, module: &Arc<ModuleGraph>, target_us
         .await
         .unwrap();
     }
-    let probe = 80_000u64;
+    // Grow the probe until one synchronous turn exceeds Windows GetThreadTimes (~15.6 ms)
+    // tick granularity so independent/short probes cannot quantize to 0 or 1 tick.
+    const MIN_PROBE_CPU_US: u64 = 20_000;
+    const MAX_PROBE_WALL_US: u64 = 150_000;
+    const MAX_PROBE_ITERS: u64 = 64_000_000;
+    let mut probe = 250_000u64;
+    loop {
+        let (_, st) = invoke_ok(
+            engine,
+            module,
+            &format!("https://cal.invalid/?iters={probe}"),
+            project_grant("cal"),
+            Priority::Normal,
+            host.clone(),
+        )
+        .await
+        .unwrap();
+        if st.cpu_time_us >= MIN_PROBE_CPU_US
+            || st.wall_time_us >= MAX_PROBE_WALL_US
+            || probe >= MAX_PROBE_ITERS
+        {
+            break;
+        }
+        probe = probe.saturating_mul(2).min(MAX_PROBE_ITERS);
+    }
+    let samples = 3u64;
     let mut total_cpu = 0u64;
-    let samples = 5u64;
+    let mut total_wall = 0u64;
     for _ in 0..samples {
         let (_, st) = invoke_ok(
             engine,
@@ -131,11 +156,19 @@ async fn calibrate_iters(engine: &V8Engine, module: &Arc<ModuleGraph>, target_us
         )
         .await
         .unwrap();
-        total_cpu += st.cpu_time_us.max(1);
+        total_cpu = total_cpu.saturating_add(st.cpu_time_us);
+        total_wall = total_wall.saturating_add(st.wall_time_us);
     }
-    let avg_us = (total_cpu / samples).max(50);
-    let scaled = (u128::from(probe) * u128::from(target_us)) / u128::from(avg_us);
-    (scaled as u64).clamp(5_000, 5_000_000)
+    let measured_total_us = if total_cpu >= MIN_PROBE_CPU_US {
+        total_cpu
+    } else {
+        total_wall.max(1)
+    };
+    let total_iters = u128::from(probe) * u128::from(samples);
+    let scaled = (total_iters * u128::from(target_us)) / u128::from(measured_total_us);
+    u64::try_from(scaled)
+        .unwrap_or(u64::MAX)
+        .clamp(5_000, 50_000_000)
 }
 
 #[tokio::test]
@@ -242,8 +275,9 @@ async fn single_project_lane_1_to_1_expensive_vs_cheap_real_v8_cpu() {
 
     let heavy_mod = esm("prj:heavy:main", CPU_SPIN_JS);
     let cheap_mod = esm("prj:cheap:main", CPU_SPIN_JS);
-    let heavy_iters = calibrate_iters(&engine, &heavy_mod, 10_000).await;
+    // Single calibration with a shared base so both modules have a strict 5x work ratio.
     let cheap_iters = calibrate_iters(&engine, &cheap_mod, 2_000).await;
+    let heavy_iters = cheap_iters.saturating_mul(5);
 
     // Warm up both contexts before measuring steady-state CPU shares.
     let host = MockHostOps::new();
@@ -310,6 +344,8 @@ async fn single_project_lane_1_to_1_expensive_vs_cheap_real_v8_cpu() {
 
     let h_cpu = heavy_cpu.load(Ordering::Relaxed);
     let c_cpu = cheap_cpu.load(Ordering::Relaxed);
+    let h_turns = heavy_turns.load(Ordering::Relaxed);
+    let c_turns = cheap_turns.load(Ordering::Relaxed);
     let total = (h_cpu + c_cpu) as f64;
     assert!(total > 200_000.0, "expected real CPU load, got {total} us");
     let heavy_share = h_cpu as f64 / total;
@@ -317,13 +353,11 @@ async fn single_project_lane_1_to_1_expensive_vs_cheap_real_v8_cpu() {
     // Without weighted CPU fairness, 5x cost ratio gives heavy ~83% / cheap ~17%.
     assert!(
         (0.35..=0.65).contains(&heavy_share),
-        "1:1 CPU share out of CI band: heavy={heavy_share:.3} ({h_cpu}us, {} turns) cheap={cheap_share:.3} ({c_cpu}us, {} turns)",
-        heavy_turns.load(Ordering::Relaxed),
-        cheap_turns.load(Ordering::Relaxed),
+        "1:1 CPU share out of CI band: heavy={heavy_share:.3} ({h_cpu}us, {h_turns} turns, iters={heavy_iters}) cheap={cheap_share:.3} ({c_cpu}us, {c_turns} turns, iters={cheap_iters})",
     );
     assert!(
-        cheap_turns.load(Ordering::Relaxed) > heavy_turns.load(Ordering::Relaxed) * 2,
-        "cheap neighbor should complete far more turns for equal CPU share"
+        c_turns > h_turns * 2,
+        "cheap neighbor should complete far more turns for equal CPU share: heavy={heavy_share:.3} ({h_cpu}us, {h_turns} turns, iters={heavy_iters}) cheap={cheap_share:.3} ({c_cpu}us, {c_turns} turns, iters={cheap_iters})",
     );
 
     engine.shutdown().await;
@@ -1056,13 +1090,14 @@ export default {
 
     #[derive(Default)]
     struct RaceHost {
-        slow_dropped: AtomicBool,
+        slow_started: CancellationToken,
+        slow_dropped: CancellationToken,
         slow_release: CancellationToken,
     }
-    struct DropFlag<'a>(&'a AtomicBool);
-    impl Drop for DropFlag<'_> {
+    struct DropSignal(CancellationToken);
+    impl Drop for DropSignal {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::Release);
+            self.0.cancel();
         }
     }
     impl HostOps for RaceHost {
@@ -1074,9 +1109,13 @@ export default {
             Box::pin(async move {
                 let is_fast = format!("{op:?}").contains("fast");
                 if is_fast {
+                    // Ensure the losing `slow` branch has started polling and armed its
+                    // `DropSignal` before `fast` resolves `Promise.race`.
+                    self.slow_started.cancelled().await;
                     Ok(HostOpResponse::Json(serde_json::json!("fast-won")))
                 } else {
-                    let _flag = DropFlag(&self.slow_dropped);
+                    let _signal = DropSignal(self.slow_dropped.clone());
+                    self.slow_started.cancel();
                     self.slow_release.cancelled().await;
                     Ok(HostOpResponse::Json(serde_json::json!("slow-lost")))
                 }
@@ -1198,11 +1237,9 @@ export default {
     .expect("Promise.race timed out under continuous load")
     .unwrap();
     assert_eq!(race_body, "fast-won");
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    assert!(
-        race_host.slow_dropped.load(Ordering::Acquire),
-        "losing Promise.race HostOp was not cleaned up on InvocationDone"
-    );
+    timeout(Duration::from_secs(2), race_host.slow_dropped.cancelled())
+        .await
+        .expect("losing Promise.race HostOp was not cleaned up on InvocationDone");
 
     // 4. Shutdown while load is still actively hammering the fair pool MUST complete promptly.
     timeout(Duration::from_secs(2), engine.shutdown())
