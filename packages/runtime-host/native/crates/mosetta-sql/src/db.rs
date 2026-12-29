@@ -2293,6 +2293,110 @@ mod tests {
     use rusqlite::functions::FunctionFlags;
     use tempfile::TempDir;
 
+    #[test]
+    fn disk_full_rolls_back_the_entire_write_group_and_recovers_live() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("group.sqlite");
+        let config = SqlEngineConfig::new(dir.path());
+        let conn = open_writer_conn(&path, &config).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE publication(version INTEGER PRIMARY KEY, content BLOB);
+             INSERT INTO publication VALUES(1, zeroblob(16));
+             PRAGMA max_page_count=8;",
+        )
+        .unwrap();
+        let observer =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let contents = || {
+            observer
+                .query_row(
+                    "SELECT count(*), min(version), length(content) FROM publication",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
+        let mut reader = WalTailReader::new(&path);
+        reader.seek_to_end().unwrap();
+        let mut reader = Some(reader);
+        let state = RwLock::new(ReplicationState {
+            generation: 1,
+            lsn: 0,
+            history: VecDeque::new(),
+            history_bytes: 0,
+        });
+        let budget = WalHistoryBudget::new(config.wal_history_max_bytes);
+        let metrics = SharedSqlMetrics::default();
+        let (wal, mut frames) = broadcast::channel(4);
+        let (lsn, cursor) = watch::channel(0);
+        // Supply the writer a single group directly. Scheduler timing must never
+        // turn this into three independent transactions.
+        let mut commit = |requests: &[&[&str]]| {
+            let mut replies = Vec::new();
+            let mut group = Vec::new();
+            for statements in requests {
+                let (tx, rx) = oneshot::channel();
+                let queries = statements
+                    .iter()
+                    .map(|sql| PreparedSql::new(*sql, vec![]))
+                    .collect();
+                group.push((Instant::now(), WritePayload::Batch(queries, tx, None)));
+                replies.push(rx);
+            }
+            execute_group_commit(
+                "group",
+                &conn,
+                &config,
+                &metrics,
+                &AtomicBool::new(false),
+                &mut reader,
+                &state,
+                &budget,
+                &AtomicBool::new(false),
+                &wal,
+                &lsn,
+                &mut group,
+            );
+            replies
+                .into_iter()
+                .map(|mut rx| rx.try_recv().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let results = commit(&[
+            &["INSERT INTO publication VALUES(10, zeroblob(16))"],
+            &[
+                "UPDATE publication SET version=2 WHERE version=1",
+                "INSERT INTO publication VALUES(3, zeroblob(65536))",
+            ],
+            &["INSERT INTO publication VALUES(20, zeroblob(16))"],
+        ]);
+        assert_eq!(results.len(), 3);
+        for result in results {
+            let err = result.unwrap_err();
+            assert_eq!(err.sqlite_code(), Some("SQLITE_FULL"), "{err}");
+        }
+        assert!(conn.is_autocommit());
+        assert_eq!(contents(), (1, 1, 16));
+        assert_eq!(state.read().lsn, 0);
+        assert!(!cursor.has_changed().unwrap());
+        assert!(frames.is_empty());
+
+        conn.execute_batch("PRAGMA max_page_count=64").unwrap();
+        let mut retry = commit(&[&["UPDATE publication SET version=2, content=zeroblob(65536)"]]);
+        retry.pop().unwrap().unwrap();
+        assert_eq!(contents(), (1, 2, 65536));
+        assert_eq!(*cursor.borrow(), 1);
+        assert_eq!(state.read().lsn, 1);
+        assert!(frames.try_recv().is_ok());
+        assert!(frames.is_empty());
+    }
+
     #[tokio::test]
     async fn active_read_blocked_on_barrier_finishes_after_close_without_re_pooling_and_queued_waiter_fails_closed()
      {
