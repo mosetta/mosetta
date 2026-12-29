@@ -971,6 +971,36 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       }
     });
 
+    it('keeps stage-vps ownership through HTTP work and uses the smoke outcome to finish', () => {
+      const workflow = fs.readFileSync(path.join(MOSETTA_ROOT, '.github', 'workflows', 'deploy-stages.yml'), 'utf8');
+      const steps = workflow.split(/^      - /m);
+      const ordered = [
+        'deployStageVps.sh cluster-workflow',
+        'stageOperator.mjs prepare',
+        'palette.sh prepare',
+        'palette.sh publish',
+        'stage.mjs stage-vps flush',
+        'stageOperator.mjs finish',
+        'HTTP smoke check stage-vps',
+        'deployStageVps.sh finish-workflow',
+        'rm -rf .stage-vps-cloud',
+      ].map((text) => steps.findIndex((step) => step.includes(text)));
+      expect(ordered.every((step) => step > 0)).toBe(true);
+      expect(ordered).toEqual([...ordered].sort((a, b) => a - b));
+      const [start, , , , , , smoke, finish, cleanup] = ordered.map((i) => steps[i]);
+      expect(start).toContain('id: stage_rollout');
+      expect(start).toContain('test -f .stage-vps-cloud/deploy/stage-vps/stageOperator.mjs');
+      expect(smoke).toContain('id: stage_smoke');
+      expect(finish).toContain('always()');
+      expect(finish).toContain("steps.stage_rollout.outcome == 'success'");
+      expect(finish).toContain('steps.stage_smoke.outcome');
+      expect(cleanup).toContain('always()');
+      for (const step of [start, finish]) {
+        expect(step).toContain('STAGE_RELEASE_FILE:');
+        expect(step).not.toContain('MOSETTA_OPERATOR_TOKEN');
+      }
+    });
+
     it('F13-T1.5 CI workflows (deploy-stages.yml & pr-preview.yml) in both repos use env/CLI flags with zero legacy tokens', () => {
       const workflowPaths = [
         path.join(MOSETTA_ROOT, '.github', 'workflows', 'deploy-stages.yml'),

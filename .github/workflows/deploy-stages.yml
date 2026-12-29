@@ -217,6 +217,7 @@ jobs:
         run: node tools/system-pages/stage.mjs stage-vps check
 
       - name: Deploy stage runtime and isolated builder on both nodes
+        id: stage_rollout
         if: steps.check_secrets.outputs.ready == 'true'
         env:
           VPS_PRIMARY: ${{ secrets.VPS_PRIMARY_HOST }}
@@ -225,7 +226,11 @@ jobs:
           STAGE_RUNTIME_DIR: ${{ runner.temp }}/stage-runtime
           STAGE_BUILDER_ARCHIVE: ${{ runner.temp }}/mosetta-stage-builder.tgz
           STAGE_MUTABLE_OBJECTS_SQL: ${{ vars.STAGE_MUTABLE_OBJECTS_SQL || '0' }}
-        run: bash .stage-vps-cloud/deploy/stage-vps/deployStageVps.sh cluster
+          STAGE_RELEASE_FILE: ${{ runner.temp }}/vps-release-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          # Old private checkouts cannot hold the reservation between steps.
+          test -f .stage-vps-cloud/deploy/stage-vps/stageOperator.mjs
+          bash .stage-vps-cloud/deploy/stage-vps/deployStageVps.sh cluster-workflow
 
       - name: Migrate internal databases and reconcile stale stage-vps operations before publishing palettes
         if: steps.check_secrets.outputs.palettes == 'true'
@@ -233,19 +238,7 @@ jobs:
         env:
           MOSETTA_OPERATOR_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
           STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
-        run: |
-          curl -fsS --connect-timeout 10 --max-time 120 -X POST \
-            -H "Authorization: Bearer ${MOSETTA_OPERATOR_TOKEN}" \
-            -H 'content-type: application/json' \
-            -d '{}' \
-            "https://api.${STAGE_VPS_DOMAIN}/v1/operator/migrate?migrateInternal=1"
-          echo ""
-          curl -fsS --connect-timeout 10 --max-time 60 -X POST \
-            -H "Authorization: Bearer ${MOSETTA_OPERATOR_TOKEN}" \
-            -H 'content-type: application/json' \
-            -d '{}' \
-            "https://api.${STAGE_VPS_DOMAIN}/v1/operator/reconcile"
-          echo ""
+        run: node .stage-vps-cloud/deploy/stage-vps/stageOperator.mjs prepare
 
       - name: Install missing independently versioned stage palettes
         if: steps.check_secrets.outputs.palettes == 'true'
@@ -257,10 +250,6 @@ jobs:
           MOSETTA_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
         run: bash .stage-vps-cloud/deploy/stage-vps/palette.sh publish
 
-      - name: Remove private stage-vps checkout
-        if: always()
-        run: rm -rf .stage-vps-cloud
-
       - name: Flush published platform pages on stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'
         shell: bash
@@ -269,19 +258,10 @@ jobs:
           STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
         run: |
           node tools/system-pages/stage.mjs stage-vps flush
-          curl -fsS --connect-timeout 10 --max-time 120 -X POST \
-            -H "Authorization: Bearer ${MOSETTA_OPERATOR_TOKEN}" \
-            -H 'content-type: application/json' \
-            -d '{}' \
-            "https://api.${STAGE_VPS_DOMAIN}/v1/operator/migrate?migrateScopes=1&project=platform"
-          curl -fsS --connect-timeout 10 --max-time 120 -X POST \
-            -H "Authorization: Bearer ${MOSETTA_OPERATOR_TOKEN}" \
-            -H 'content-type: application/json' \
-            -d '{}' \
-            "https://api.${STAGE_VPS_DOMAIN}/v1/operator/migrate?migrateContent=1&project=template"
-          echo ""
+          node .stage-vps-cloud/deploy/stage-vps/stageOperator.mjs finish
 
       - name: HTTP smoke check stage-vps
+        id: stage_smoke
         if: steps.check_secrets.outputs.ready == 'true'
         env:
           STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
@@ -298,6 +278,20 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Finish stage-vps rollout after the last HTTP check
+        if: always() && steps.stage_rollout.outcome == 'success'
+        env:
+          VPS_PRIMARY: ${{ secrets.VPS_PRIMARY_HOST }}
+          VPS_WORKER: ${{ secrets.VPS_WORKER_HOST }}
+          VPS_USER: ${{ secrets.VPS_SSH_USER || 'root' }}
+          STAGE_RELEASE_FILE: ${{ runner.temp }}/vps-release-${{ github.run_id }}-${{ github.run_attempt }}
+          STAGE_SMOKE_OUTCOME: ${{ steps.stage_smoke.outcome }}
+        run: bash .stage-vps-cloud/deploy/stage-vps/deployStageVps.sh finish-workflow "$STAGE_SMOKE_OUTCOME"
+
+      - name: Remove private stage-vps checkout
+        if: always()
+        run: rm -rf .stage-vps-cloud
 
   trigger-stage-cf:
     name: Trigger stage-cf deploy in mosetta-cloud
