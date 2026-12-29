@@ -1,3 +1,5 @@
+import { declareAtomicReleaseStore, RELEASE_STORE_CONTRACT_KEY } from '@mosetta/stores/release-contract';
+
 /** Portable object-store contract for native bucket adapters (Cloudflare R2, S3/MinIO, Garage, etc.). */
 export interface IObjectStoreObject {
   readonly key: string;
@@ -99,10 +101,34 @@ async function handlePutObject(store: IObjectStore, key: string, request: Reques
   return written ? new Response(null, { status: 200, headers: { etag: httpEtagOf(written) } }) : new Response(null, { status: 412 });
 }
 
+function attestMarker(key: string, response: Response): Response {
+  const marker = key === RELEASE_STORE_CONTRACT_KEY || key.endsWith('/' + RELEASE_STORE_CONTRACT_KEY);
+  return marker && (response.status === 200 || response.status === 404)
+    ? declareAtomicReleaseStore(response) : response;
+}
+
+async function transferObject(
+  store: IObjectStore, key: string, options: { request: Request; atomicReleaseWrites: boolean },
+): Promise<Response> {
+  const { request, atomicReleaseWrites } = options;
+  const match = request.headers.get('if-match');
+  const none = request.headers.get('if-none-match');
+  // The bucket interface can express only one condition. Never turn an
+  // invalid or weak validator into a strong match or a blind write.
+  if (match !== null && none !== null) return new Response(null, { status: 400 });
+  if (match !== null && (!conditionEtagOf(match) || match.startsWith('W/') || match.includes(',') || match === '"*"')) {
+    return new Response(null, { status: 412 });
+  }
+  if (none !== null && (!none || (request.method === 'PUT' && none !== '*'))) return new Response(null, { status: 400 });
+  if (request.method === 'PUT') return handlePutObject(store, key, request);
+  const response = await handleGetObject(store, key, request);
+  return atomicReleaseWrites ? attestMarker(key, response) : response;
+}
+
 /** Routes S3 HTTP requests targeting `target.endpoint + target.bucket + '/'` directly to `store`. */
 export function objectStoreFetch(
   store: IObjectStore,
-  target: { readonly endpoint: string; readonly bucket: string },
+  target: { readonly endpoint: string; readonly bucket: string; readonly atomicReleaseWrites?: boolean },
   fallback: typeof fetch = fetch.bind(globalThis),
 ): typeof fetch {
   const baseEndpoint = target.endpoint.endsWith('/') ? target.endpoint : `${target.endpoint}/`;
@@ -123,8 +149,7 @@ export function objectStoreFetch(
       const obj = await store.head(key);
       return obj ? new Response(null, { status: 200, headers: objectHeadersOf(obj) }) : new Response(null, { status: 404 });
     }
-    if (method === 'GET') return handleGetObject(store, key, request);
-    if (method === 'PUT') return handlePutObject(store, key, request);
+    if (method === 'GET' || method === 'PUT') return transferObject(store, key, { request, atomicReleaseWrites: target.atomicReleaseWrites === true });
     if (method === 'DELETE') {
       await store.delete(key);
       return new Response(null, { status: 204 });

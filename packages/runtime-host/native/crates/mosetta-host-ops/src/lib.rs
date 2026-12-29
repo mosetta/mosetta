@@ -703,6 +703,28 @@ impl Drop for SqlOpGuard<'_> {
     }
 }
 
+// The object-store adapter sends bare ETags, while HTTP callers use quoted ETags.
+// Only a single strong validator or the existence wildcard is a supported PUT guard.
+fn put_if_match(
+    if_match: Option<String>,
+    if_none_match: Option<&str>,
+) -> Result<Option<String>, EngineError> {
+    let invalid = || EngineError::HostOpError("Invalid object write precondition".into());
+    if if_none_match.is_some_and(|tag| tag != "*" || if_match.is_some()) {
+        return Err(invalid());
+    }
+    let Some(tag) = if_match else {
+        return Ok(None);
+    };
+    if tag == "*" {
+        return Ok(Some(tag));
+    }
+    if tag.starts_with("W/") || tag.contains(',') || !tag.bytes().all(|c| c.is_ascii_graphic()) {
+        return Err(invalid());
+    }
+    mosetta_storage::normalize_etag(&tag).map(Some).map_err(|_| invalid())
+}
+
 struct StorageOpGuard<'a> {
     grant: &'a InvocationGrant,
     started: Instant,
@@ -711,6 +733,11 @@ struct StorageOpGuard<'a> {
 }
 
 impl<'a> StorageOpGuard<'a> {
+    fn precondition_failed(self) -> HostOpResponse {
+        self.finish_err();
+        HostOpResponse::Json(json!({"ok": false, "preconditionFailed": true, "size": 0}))
+    }
+
     fn new(grant: &'a InvocationGrant, write_bytes: u64) -> Self {
         Self {
             grant,
@@ -1136,42 +1163,47 @@ impl HostOps for RealHostOps {
                     key,
                     body,
                     content_type,
+                    if_match,
+                    if_none_match,
+                    cache_control,
                 } => {
                     grant.check_binding("STORE")?;
                     if self.config.replica {
                         return Err(EngineError::CapabilityRevoked { reason: "Objects are writable only on primary".into() });
                     }
                     let op_guard = StorageOpGuard::new(grant, body.len() as u64);
+                    let if_match = put_if_match(if_match, if_none_match.as_deref())?;
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
                     if self.is_mutable_key(&b, &key) {
                         let size = body.len();
                         let written = match self
-                            .mutable_objects
-                            .write(
+                            .storage
+                            .put_mutable(
+                                &self.mutable_objects,
                                 &b,
                                 &key,
                                 WriteMutableObject {
                                     body: Some(body),
                                     content_type,
-                                    cache_control: Some("no-cache".into()),
-                                    ..WriteMutableObject::default()
+                                    cache_control: cache_control.or_else(|| Some("no-cache".into())),
+                                    if_match,
+                                    if_none_match,
                                 },
                             )
                             .await
                         {
-                            Ok(w) => w,
+                            Ok(Some(w)) => w,
+                            Ok(None) => return Ok(op_guard.precondition_failed()),
                             Err(e) => {
                                 op_guard.finish_err();
                                 return Err(EngineError::HostOpError(e.to_string()));
                             }
                         };
-                        let _ = self.storage.delete(&b, &key).await;
-                        let etag = written.and_then(|w| w.etag).unwrap_or_default();
                         op_guard.finish_ok(0);
                         return Ok(HostOpResponse::Json(json!({
                             "ok": true,
                             "size": size,
-                            "etag": etag,
+                            "etag": written.etag,
                         })));
                     }
                     let meta = match self
@@ -1182,12 +1214,16 @@ impl HostOps for RealHostOps {
                             &body,
                             PutOptions {
                                 content_type,
+                                cache_control,
+                                if_match,
+                                if_none_match,
                                 ..PutOptions::default()
                             },
                         )
                         .await
                     {
                         Ok(m) => m,
+                        Err(StorageError::PreconditionFailed) => return Ok(op_guard.precondition_failed()),
                         Err(e) => {
                             op_guard.finish_err();
                             return Err(EngineError::HostOpError(e.to_string()));

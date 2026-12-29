@@ -176,8 +176,16 @@ impl HostOps for MockHostOps {
                     key,
                     body,
                     content_type,
+                    if_match,
+                    if_none_match,
+                    ..
                 } => {
                     grant.check_binding("STORE")?;
+                    if if_match.is_some() || if_none_match.is_some() {
+                        return Err(EngineError::HostOpError(
+                            "Mock store does not support conditional writes".into(),
+                        ));
+                    }
                     let b = bucket.unwrap_or_else(|| grant.spec().default_bucket.clone());
                     let size = body.len();
                     self.objects.lock().insert(

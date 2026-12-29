@@ -130,6 +130,9 @@ async fn real_host_ops_sql_storage_secrets_and_ssrf_without_v8() {
                 key: "files/doc.txt".into(),
                 body: b"mosetta-storage".to_vec(),
                 content_type: Some("text/plain".into()),
+                if_match: None,
+                if_none_match: None,
+                cache_control: None,
             },
         )
         .await

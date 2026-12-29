@@ -631,6 +631,7 @@
 
     if (allowed.has('STORE')) {
       bindings.STORE = {
+        supportsConditionalWrites: true,
         async get(key, bucket) {
           const { meta } = await callHostOp({
             op: 'store_get',
@@ -651,6 +652,9 @@
                 key: String(key),
                 body: [],
                 content_type: opts?.contentType ?? null,
+                cache_control: opts?.cacheControl ?? null,
+                if_match: opts?.ifMatch ?? null,
+                if_none_match: opts?.ifNoneMatch ?? null,
               },
             },
             bytes,

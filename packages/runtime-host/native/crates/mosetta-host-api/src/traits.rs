@@ -61,6 +61,12 @@ pub enum HostOpRequest {
         key: String,
         body: Vec<u8>,
         content_type: Option<String>,
+        #[serde(default)]
+        if_match: Option<String>,
+        #[serde(default)]
+        if_none_match: Option<String>,
+        #[serde(default)]
+        cache_control: Option<String>,
     },
     StoreHead {
         bucket: Option<String>,

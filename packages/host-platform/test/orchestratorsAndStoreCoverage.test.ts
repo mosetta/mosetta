@@ -184,6 +184,23 @@ describe('objectStoreFetch', () => {
     });
     expect(putFail.status).toBe(412);
 
+    const path = 'https://s3.test/my-bucket/dir/a%26b.txt';
+    for (const headers of [
+      { 'if-match': 'W/"e1"' }, { 'if-match': '' }, { 'if-match': '"*"' },
+      { 'if-none-match': '' }, { 'if-none-match': '"e2"' }, { 'if-match': '"e1"', 'if-none-match': '*' },
+    ] as Array<Record<string, string>>) {
+      const rejected = await fetchFn(path, { method: 'PUT', headers, body: 'rejected' });
+      expect([400, 412]).toContain(rejected.status);
+    }
+    expect(await (await fetchFn(path)).text()).toBe('hello');
+    const marker = 'https://s3.test/my-bucket/projects/site/releases/bindings/contract/v1.json';
+    const atomic = objectStoreFetch(store, { endpoint: 'https://s3.test', bucket: 'my-bucket', atomicReleaseWrites: true }, fallback);
+    const header = 'x-mosetta-release-contract';
+    expect((await fetchFn(marker)).headers.has(header)).toBe(false);
+    expect((await atomic(path)).headers.has(header)).toBe(false);
+    expect((await atomic(marker)).headers.get(header)).toBe('atomic-v1');
+    expect((await atomic(marker, { method: 'HEAD' })).headers.has(header)).toBe(false);
+
     // LIST with XML escaping and NextContinuationToken
     const listRes = await fetchFn('https://s3.test/my-bucket/?list-type=2&prefix=dir/&continuation-token=c0');
     expect(listRes.status).toBe(200);

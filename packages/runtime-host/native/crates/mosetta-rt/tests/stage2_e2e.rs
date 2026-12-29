@@ -261,7 +261,22 @@ export default {
       bytes += o.size;
     }
     const listed = await env.STORE.list('e2e/');
+    async function exercise(key) {
+      const results = await Promise.all(['one', 'two'].map(body =>
+        env.STORE.put(key, body, { bucket: 'code', ifNoneMatch: '*' })));
+      const first = await env.STORE.get(key, 'code');
+      const changed = await env.STORE.put(key, 'changed', { bucket: 'code', ifMatch: first.etag });
+      const stale = await env.STORE.put(key, 'wrong', { bucket: 'code', ifMatch: first.etag });
+      const current = await env.STORE.get(key, 'code');
+      return results.filter(result => result.ok).length === 1 &&
+        results.filter(result => result.preconditionFailed && !result.ok).length === 1 &&
+        changed.ok && changed.etag !== first.etag && !stale.ok && stale.preconditionFailed &&
+        current.body === 'changed' && current.etag === changed.etag;
+    }
     return Response.json({
+      conditional: env.STORE.supportsConditionalWrites,
+      blob: await exercise('projects/probe/code.js'),
+      binding: await exercise('projects/probe/releases/bindings/contract/v1.json'),
       headFound: head.found,
       body: got.body,
       bytes,
@@ -286,6 +301,9 @@ export default {
     assert_eq!(sjson["headFound"], true);
     assert_eq!(sjson["body"], "from-v8");
     assert_eq!(sjson["count"], 4);
+    assert_eq!(sjson["conditional"], true);
+    assert_eq!(sjson["blob"], true);
+    assert_eq!(sjson["binding"], true);
 
     engine.shutdown().await;
     sql.shutdown();

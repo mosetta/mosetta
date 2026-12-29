@@ -201,6 +201,9 @@ async fn host_ops_attributes_sql_storage_cache_and_fetch_without_double_counting
             key: "docs/a.bin".into(),
             body: payload.clone(),
             content_type: Some("application/octet-stream".into()),
+            if_match: None,
+            if_none_match: None,
+            cache_control: None,
         },
     )
     .await

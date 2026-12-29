@@ -273,6 +273,34 @@ impl ObjectStore {
             .clone()
     }
 
+    /// A legacy file is visible only until the first SQL row, including a tombstone.
+    /// Keep the same key lock as file PUT/DELETE through the conditional SQL commit.
+    pub async fn put_mutable(
+        &self,
+        pointers: &crate::SqlMutableObjects,
+        bucket: &str,
+        key: &str,
+        data: crate::WriteMutableObject,
+    ) -> Result<Option<crate::MutableObject>, StorageError> {
+        validate_bucket(bucket)?;
+        validate_key(key)?;
+        let lock = self.key_lock(bucket, key);
+        let _guard = lock.lock().await;
+        let legacy = if data.if_match.is_some() || data.if_none_match.is_some() {
+            self.index.lock().find(bucket, key)?.map(|(meta, _)| meta.etag)
+        } else {
+            None
+        };
+        let written = pointers
+            .write_with_legacy_etag(bucket, key, data, legacy.as_deref())
+            .await?;
+        if written.is_some() {
+            // SQL is now authoritative. Do not acquire this key lock again via delete().
+            let _ = self.index.lock().remove(bucket, key);
+        }
+        Ok(written)
+    }
+
     /// Stream an object from any `AsyncRead` into a `.part-<uuid>` file while computing SHA-256
     /// (and optional MD5) on the fly with constant ~64 KiB memory usage, `sync_data()`, check CAS
     /// preconditions (`If-Match`/`If-None-Match`), and atomically commit via `.objects.sqlite` + `rename`.

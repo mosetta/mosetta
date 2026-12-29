@@ -13,11 +13,20 @@ const INIT_SQL: &str = "CREATE TABLE IF NOT EXISTS vps_mutable_objects (
 const READ_SQL: &str = "SELECT body, etag, content_type, cache_control
   FROM vps_mutable_objects WHERE bucket = ? AND object_key = ?";
 
-const WRITE_SQL: &str = "INSERT INTO vps_mutable_objects(bucket, object_key, body, etag, content_type, cache_control)
+const WRITE_SQL: &str =
+    "INSERT INTO vps_mutable_objects(bucket, object_key, body, etag, content_type, cache_control)
   VALUES (?,?,?,?,?,?)
   ON CONFLICT(bucket, object_key) DO UPDATE SET body=excluded.body, etag=excluded.etag,
-    content_type=excluded.content_type, cache_control=excluded.cache_control
-  WHERE vps_mutable_objects.etag IS ?";
+    content_type=excluded.content_type, cache_control=excluded.cache_control";
+
+// Never turn a conditional update into an insert if a purge removed the observed row.
+const UPDATE_SQL: &str = "UPDATE vps_mutable_objects
+  SET body=?3, etag=?4, content_type=?5, cache_control=?6
+  WHERE bucket=?1 AND object_key=?2 AND etag IS ?7";
+
+const CREATE_SQL: &str =
+    "INSERT INTO vps_mutable_objects(bucket, object_key, body, etag, content_type, cache_control)
+  VALUES (?,?,?,?,?,?) ON CONFLICT(bucket, object_key) DO NOTHING";
 
 /// Logical mutable object stored in the primary SQL database (`vps_mutable_objects`),
 /// 100% compatible with `packages/sqlite-http/src/mutableObjects.mjs` and `packages/vps/src/vpsMutableObjects.ts`.
@@ -122,37 +131,19 @@ impl SqlMutableObjects {
         key: &str,
         data: WriteMutableObject,
     ) -> Result<Option<MutableObject>, StorageError> {
+        self.write_with_legacy_etag(bucket, key, data, None).await
+    }
+
+    pub(crate) async fn write_with_legacy_etag(
+        &self,
+        bucket: &str,
+        key: &str,
+        data: WriteMutableObject,
+        legacy_etag: Option<&str>,
+    ) -> Result<Option<MutableObject>, StorageError> {
         validate_bucket(bucket)?;
         validate_key(key)?;
         self.ensure_schema().await?;
-
-        let current = self.read(bucket, key).await?.unwrap_or(MutableObject {
-            body: None,
-            etag: None,
-            content_type: None,
-            cache_control: None,
-        });
-
-        if let Some(ref im) = data.if_match {
-            let matched = current
-                .etag
-                .as_deref()
-                .map(|e| etag_matches(e, im, false))
-                .unwrap_or(false);
-            if !matched {
-                return Ok(None);
-            }
-        }
-        if let Some(ref inm) = data.if_none_match {
-            let matched = current
-                .etag
-                .as_deref()
-                .map(|e| etag_matches(e, inm, true))
-                .unwrap_or(false);
-            if matched {
-                return Ok(None);
-            }
-        }
 
         let next = match data.body {
             Some(bytes) => {
@@ -172,47 +163,70 @@ impl SqlMutableObjects {
             },
         };
 
-        let expected_prev_etag = match current.etag {
-            Some(e) => SqlValue::Text(e),
-            None => SqlValue::Null,
-        };
-        let qr = self
-            .sql
-            .query_prepared(
-                &self.namespace,
-                PreparedSql::new(
-                    WRITE_SQL,
-                    vec![
-                        SqlValue::Text(bucket.to_string()),
-                        SqlValue::Text(key.to_string()),
-                        match &next.body {
-                            Some(b) => SqlValue::Blob(b.clone()),
-                            None => SqlValue::Null,
-                        },
-                        match &next.etag {
-                            Some(e) => SqlValue::Text(e.clone()),
-                            None => SqlValue::Null,
-                        },
-                        match &next.content_type {
-                            Some(ct) => SqlValue::Text(ct.clone()),
-                            None => SqlValue::Null,
-                        },
-                        match &next.cache_control {
-                            Some(cc) => SqlValue::Text(cc.clone()),
-                            None => SqlValue::Null,
-                        },
-                        expected_prev_etag,
-                    ],
-                ),
-                QueryPriority::High,
-            )
-            .await?;
-
-        if qr.changes == 1 {
-            Ok(Some(next))
-        } else {
-            Ok(None)
+        let conditional = data.if_match.is_some() || data.if_none_match.is_some();
+        // A wildcard can remain valid after a competing update. Bound retry work
+        // per request even if independent SQL clients keep replacing this row.
+        for _ in 0..8 {
+            let mut params = vec![
+                SqlValue::Text(bucket.to_string()),
+                SqlValue::Text(key.to_string()),
+                next.body.clone().map_or(SqlValue::Null, SqlValue::Blob),
+                next.etag.clone().map_or(SqlValue::Null, SqlValue::Text),
+                next.content_type
+                    .clone()
+                    .map_or(SqlValue::Null, SqlValue::Text),
+                next.cache_control
+                    .clone()
+                    .map_or(SqlValue::Null, SqlValue::Text),
+            ];
+            let sql = if conditional {
+                let current = self.read(bucket, key).await?;
+                let etag = match &current {
+                    Some(row) => row.etag.as_deref(),
+                    None => legacy_etag,
+                };
+                if data
+                    .if_match
+                    .as_deref()
+                    .is_some_and(|im| etag.is_none_or(|e| !etag_matches(e, im, false)))
+                    || data
+                        .if_none_match
+                        .as_deref()
+                        .is_some_and(|inm| etag.is_some_and(|e| etag_matches(e, inm, true)))
+                {
+                    return Ok(None);
+                }
+                if let Some(row) = current {
+                    params.push(row.etag.map_or(SqlValue::Null, SqlValue::Text));
+                    UPDATE_SQL
+                } else {
+                    CREATE_SQL
+                }
+            } else {
+                WRITE_SQL
+            };
+            let qr = self
+                .sql
+                .query_prepared(
+                    &self.namespace,
+                    PreparedSql::new(sql, params),
+                    QueryPriority::High,
+                )
+                .await?;
+            if qr.changes == 1 {
+                return Ok(Some(next));
+            }
+            if !conditional {
+                return Err(StorageError::BadRequest(
+                    "Mutable object write failed".into(),
+                ));
+            }
         }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "Concurrent mutable object updates",
+        )
+        .into())
     }
 
     /// Purge retired project pointers from `vps_mutable_objects` using a SQLite `GLOB` pattern.

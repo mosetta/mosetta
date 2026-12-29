@@ -1,6 +1,7 @@
 import type { IHttpFetcher } from '@mosetta/host-platform/internal';
 import { objectStoreFetch } from '@mosetta/host-platform/platform';
 import type { IObjectStore, IObjectStoreObject } from '@mosetta/host-platform/platform';
+import { StoreError } from '@mosetta/stores';
 import type { ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 
 export interface INativeQueryResult {
@@ -17,6 +18,7 @@ export interface INativeDatabaseBinding {
 }
 
 export interface INativeStoreBinding {
+  readonly supportsConditionalWrites?: boolean;
   get(key: string, bucket?: string): Promise<{
     readonly found: boolean;
     readonly body?: string;
@@ -28,8 +30,14 @@ export interface INativeStoreBinding {
   put(
     key: string,
     body: string | Uint8Array,
-    opts?: { readonly bucket?: string; readonly contentType?: string },
-  ): Promise<{ readonly ok: boolean; readonly size: number; readonly etag?: string }>;
+    opts?: {
+      readonly bucket?: string;
+      readonly contentType?: string;
+      readonly cacheControl?: string;
+      readonly ifMatch?: string;
+      readonly ifNoneMatch?: string;
+    },
+  ): Promise<{ readonly ok: boolean; readonly size: number; readonly etag?: string; readonly preconditionFailed?: boolean }>;
   head(key: string, bucket?: string): Promise<{
     readonly found: boolean;
     readonly contentType?: string;
@@ -159,6 +167,11 @@ export function encodeBase64Bytes(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+// The portable bucket API strips HTTP quotes. Native comparisons use the quoted wire value.
+function nativeTag(tag: string): string {
+  return tag === '*' || tag.startsWith('"') ? tag : `"${tag}"`;
+}
+
 /** Adapts `mosetta-rt` `env.STORE` for a single bucket to `@mosetta/host-platform`'s `IObjectStore`. */
 export function createNativeObjectStore(store: INativeStoreBinding, bucket: string): IObjectStore {
   return {
@@ -172,9 +185,14 @@ export function createNativeObjectStore(store: INativeStoreBinding, bucket: stri
         httpMetadata: meta.contentType ? { contentType: meta.contentType } : undefined,
       };
     },
-    async get(key: string): Promise<IObjectStoreObject | null> {
+    async get(key, options): Promise<IObjectStoreObject | null> {
       const res = await store.get(key, bucket);
       if (!res.found) return null;
+      const { etagMatches, etagDoesNotMatch } = options?.onlyIf ?? {};
+      const matches = (tag: string): boolean => tag === '*' || (res.etag !== undefined && nativeTag(res.etag) === nativeTag(tag));
+      if ((etagMatches !== undefined && !matches(etagMatches)) || (etagDoesNotMatch !== undefined && matches(etagDoesNotMatch))) {
+        return { key, size: res.size ?? 0, etag: res.etag ?? '' };
+      }
       const bytes = res.bodyBase64 !== undefined
         ? decodeBase64Bytes(res.bodyBase64)
         : new TextEncoder().encode(res.body ?? '');
@@ -208,16 +226,22 @@ export function createNativeObjectStore(store: INativeStoreBinding, bucket: stri
         truncated: listed.isTruncated,
       };
     },
-    async put(
-      key: string,
-      value: ArrayBuffer | Uint8Array | string,
-      options?: { readonly httpMetadata?: { readonly contentType?: string } },
-    ): Promise<IObjectStoreObject | null> {
+    async put(key, value, options): Promise<IObjectStoreObject | null> {
+      const { onlyIf, httpMetadata } = options ?? {};
+      if (onlyIf && store.supportsConditionalWrites !== true) {
+        throw new StoreError('Native store does not support atomic conditional writes', { status: 503 });
+      }
+      const { etagMatches, etagDoesNotMatch } = onlyIf ?? {};
       const bytes = typeof value === 'string' ? value : new Uint8Array(value);
       const res = await store.put(key, bytes, {
         bucket,
-        contentType: options?.httpMetadata?.contentType,
+        contentType: httpMetadata?.contentType,
+        cacheControl: httpMetadata?.cacheControl,
+        ...(etagMatches !== undefined ? { ifMatch: nativeTag(etagMatches) } : {}),
+        ...(etagDoesNotMatch !== undefined ? { ifNoneMatch: nativeTag(etagDoesNotMatch) } : {}),
       });
+      if (res.preconditionFailed) return null;
+      if (!res.ok) throw new StoreError('Native store write failed', { status: 503 });
       return { key, size: res.size, etag: res.etag ?? '' };
     },
     async delete(key: string): Promise<void> {
@@ -241,6 +265,7 @@ export function createNativeStoreFetch(
   const codePrivate = buckets.codePrivate ?? 'code-private';
   const projects = buckets.projects ?? 'projects';
   const cdn = buckets.cdn ?? 'cdn';
+  const releaseContract = store.supportsConditionalWrites === true ? { atomicReleaseWrites: true } : {};
   return objectStoreFetch(
     createNativeObjectStore(store, cdn),
     { endpoint, bucket: cdn },
@@ -249,8 +274,8 @@ export function createNativeStoreFetch(
       { endpoint, bucket: projects },
       objectStoreFetch(
         createNativeObjectStore(store, codePrivate),
-        { endpoint, bucket: codePrivate },
-        objectStoreFetch(createNativeObjectStore(store, code), { endpoint, bucket: code }),
+        { endpoint, bucket: codePrivate, ...releaseContract },
+        objectStoreFetch(createNativeObjectStore(store, code), { endpoint, bucket: code, ...releaseContract }),
       ),
     ),
   );
