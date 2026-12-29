@@ -8,7 +8,7 @@ import { CLIENT_CONDITIONS } from '../conditions.mjs';
  *
  * Uses a relative virtual path so dev comments and sourcemaps never leak host-specific paths.
  */
-export function cssIntercept(collected, resolver, baseDir, watched) {
+export function cssIntercept(collected, resolver, baseDir, watched, fileSystem) {
   return {
     name: 'mosetta-css-intercept',
     setup(build) {
@@ -47,8 +47,15 @@ export function cssIntercept(collected, resolver, baseDir, watched) {
           if (refs) {
             // A bare specifier can resolve to different package versions in
             // different importers. The virtual module name alone is ambiguous.
-            const ref = refs.size === 1 ? refs.values().next().value
-              : refs.get(path.resolve(build.initialOptions.absWorkingDir ?? baseDir, importer));
+            let ref;
+            if (refs.size === 1) {
+              ref = refs.values().next().value;
+            } else {
+              // Metafile paths can use the checkout alias, while the resolver
+              // keys each edge by its physical importer.
+              const key = path.resolve(build.initialOptions.absWorkingDir ?? baseDir, importer);
+              ref = refs.get(key) ?? (fileSystem.exists(key) ? refs.get(fileSystem.realPath(key)) : undefined);
+            }
             if (!ref) throw new Error(`Ambiguous CSS import ${file} from ${importer}`);
             ordered.add(ref);
             continue;

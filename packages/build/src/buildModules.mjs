@@ -38,6 +38,7 @@ export async function generateFactory({
   resolver,
   sourceBase,
   baseDir,
+  resourceDir = baseDir,
   input,
   name,
   extraPlugins = [],
@@ -112,7 +113,18 @@ export async function generateFactory({
 
   assertFactoryArtifact(code, name, buildConfig);
 
-  const map = shiftedMap ? normalizeSourcemap(shiftedMap, sourceBase) : null;
+  // The resolver watches physical paths. Label only files reached inside a
+  // linked tile by their logical paths, without changing cache invalidation.
+  let labels;
+  if (shiftedMap && sourceBase && resourceDir !== baseDir) {
+    labels = new Map();
+    for (const file of watched) {
+      const rel = path.relative(resourceDir, file);
+      if (path.isAbsolute(rel) || rel === '..' || rel.startsWith('..' + path.sep)) continue;
+      labels.set(path.relative(sourceBase, file).split(path.sep).join('/'), path.join(baseDir, rel));
+    }
+  }
+  const map = shiftedMap ? normalizeSourcemap(shiftedMap, sourceBase, labels) : null;
   return {
     code,
     map,
@@ -129,6 +141,10 @@ export async function generateFactory({
 export async function buildModule(fileSystem, mod, { resolver, mode = 'development', buildConfig = null, engine, sourceBase, assetExtensions = [] } = {}) {
   const full = fullTileName(mod);
   const baseDir = path.dirname(mod.file);
+  // portResolveClient resolves imports from the canonical entry. Anchor
+  // virtual asset and CSS names there, too. Preserve user hook conventions.
+  const resourceDir = buildConfig?.plugins || buildConfig?.esbuildOptions
+    ? baseDir : path.dirname(fileSystem.realPath(mod.file));
   const cssRefs = [];
   const jsAssets = new Map(); // out -> srcAbs (assets imported from JS)
   const watched = new Set();
@@ -139,11 +155,12 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
     resolver,
     sourceBase,
     baseDir,
+    resourceDir,
     input: mod.file,
     name: full,
     extraPlugins: [
-      assets(jsAssets, assetExtensions, fileSystem, baseDir, watched),
-      cssIntercept(cssRefs, resolver, baseDir, watched),
+      assets(jsAssets, assetExtensions, fileSystem, resourceDir, watched),
+      cssIntercept(cssRefs, resolver, resourceDir, watched, fileSystem),
     ],
     wantSourcemap: true,
     resolveExternal: (id) => resolveSpecifier(fileSystem, resolver, id, baseDir)?.full,

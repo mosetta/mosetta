@@ -100,10 +100,20 @@ export async function processCss({ fileSystem, cssFiles, scopeClass, engine, mod
   let combined = '';
   for (const file of cssFiles) {
     const raw = fileSystem.readFile(file, 'utf8');
+    // map: false prevents PostCSS from probing the real disk or parsing
+    // an inline map before plugins run. CSS artifacts have no map consumer.
     const result = await postcss([
       ...(scopeClass ? [scopePlugin(scopeClass)] : [neutralizeGlobals()]),
+      // Drop standalone directives, including legacy @ comments. A matching
+      // string inside content or a data URL is still part of the stylesheet.
+      {
+        postcssPlugin: 'mosetta-css-map',
+        Comment(comment) {
+          if (/^[#@]\s*sourceMappingURL\s*=/.test(comment.text)) comment.remove();
+        },
+      },
       urlRewrite(fileSystem, path.dirname(file), assets),
-    ]).process(raw, { from: file });
+    ]).process(raw, { from: file, map: false });
     combined += result.css + '\n';
   }
   const css = mode === 'production' ? await minifyCss(engine, combined) : combined;

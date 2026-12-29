@@ -508,7 +508,9 @@ export function discoverModulesIn(fileSystem, root) {
   const tiles = discoverTilesIn(fileSystem, root);
   const out = [];
   for (const tile of tiles) {
-    const facetFiles = Object.values(tile.facets).filter(Boolean);
+    // The docs renderer puts component and settings first. Give all other
+    // sections a stable order independent of the file port's directory walk.
+    const facetFiles = Object.keys(tile.facets).sort().map((key) => tile.facets[key]).filter(Boolean);
     for (const facet of CLIENT_FACETS) {
       const file = tile.facets[facet];
       if (!file) continue;
@@ -608,6 +610,8 @@ function discoverEntitiesIn(fileSystem, dir, collection, metaFile, log) {
  */
 export function discoverPrefabsIn(fileSystem, dir, log = SILENT) {
   return discoverEntitiesIn(fileSystem, dir, 'prefabs', 'prefab.json', log)
+    // Library prefabs enter the public index in discovery order.
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map(({ name, meta, json }) => ({ name, type: meta.type || 'unit', json }));
 }
 
