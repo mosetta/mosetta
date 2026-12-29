@@ -18,7 +18,7 @@
  */
 import { crypto, path } from './nodeApi.mjs';
 import { packageDirOf } from './packageMeta.mjs';
-import { discoverRoots, discoverModulesIn, discoverServerModulesIn, discoverRouterModulesIn, discoverPrefabsIn, discoverPagesIn, readManifest } from './discovery.mjs';
+import { compareArtifactNames, discoverRoots, discoverModulesIn, discoverServerModulesIn, discoverRouterModulesIn, discoverPrefabsIn, discoverPagesIn, readManifest } from './discovery.mjs';
 import { buildModule, buildLoader } from './buildModules.mjs';
 import { buildSideCatalog, DEPS_INDEX_KEY, STORE_INDEX_KEY } from '@mosetta/runtime/catalog';
 import { artifactKeyOf, entityDirOf, formatBlueprintRef, formatDepId, formatDistributionId, fullTileName, parseBlueprintRef } from './moduleName.mjs';
@@ -649,7 +649,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     const blocks = moduleResults
       .filter((x) => x.descriptor.reference.namespace === r.namespace && x.descriptor.reference.type === 'component' && !x.descriptor.internal)
       .map((x) => ({ full: x.full, name: x.descriptor.reference.name, title: tileDocs.get(x.full)?.title ?? x.descriptor.reference.name, summary: tileDocs.get(x.full)?.summary || x.descriptor.settings?.description || '' }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort(compareArtifactNames);
     if (blocks.length) {
       descriptor.doc = 'doc.md';
       out.set(`${PUB}/${distDir}/${descriptor.doc}`, renderPaletteDocs(

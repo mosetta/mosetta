@@ -6,6 +6,12 @@ import { validateMosettaManifest } from './preflight.mjs';
 // Warnings go into the injected `log`.
 const SILENT = () => {};
 
+// Artifact names are identifiers. Host collation would change the published
+// manifest and palette documentation across otherwise identical builds.
+export function compareArtifactNames(a, b) {
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
 // Tile facet file convention: <stem>.<facet>.<ext> or <stem>.styles.css
 const CODE_FACET_RE = /^(.+)\.(component|editor|server|script|settings|events|ssr|router)\.(?:ts|tsx|mts|cts|js|mjs|jsx)$/;
 const STYLES_FACET_RE = /^(.+)\.styles\.css$/;
@@ -363,7 +369,7 @@ export function discoverTilesIn(fileSystem, { dir, namespace, version }) {
     }
   }
 
-  return [...byTile.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...byTile.values()].sort(compareArtifactNames);
 }
 
 function hasAnyTileExports(exportsField) {
@@ -611,7 +617,7 @@ function discoverEntitiesIn(fileSystem, dir, collection, metaFile, log) {
 export function discoverPrefabsIn(fileSystem, dir, log = SILENT) {
   return discoverEntitiesIn(fileSystem, dir, 'prefabs', 'prefab.json', log)
     // Library prefabs enter the public index in discovery order.
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .sort(compareArtifactNames)
     .map(({ name, meta, json }) => ({ name, type: meta.type || 'unit', json }));
 }
 

@@ -41,3 +41,24 @@ it('keeps tile documentation and prefab metadata independent of directory order'
   expect(original.doc).toMatch(/^# Card[\s\S]*## Editor[\s\S]*## Styling/);
   expect(await compile(path.resolve('/nested/b'), true)).toEqual(original);
 });
+
+it('uses code unit order for tile names in the manifest and palette docs across host locales', async () => {
+  const root = path.resolve('/palette');
+  const fileSystem = new MemoryFileSystem();
+  const put = (name: string, value: string) => fileSystem.set(path.join(root, name), new TextEncoder().encode(value));
+  put('package.json', JSON.stringify({
+    name: 'order-demo', version: '1.0.0', exports: { './*': './tiles/*/*.component.tsx' },
+  }));
+  // Czech treats "ch" as a single letter after "h". Uppercase also distinguishes
+  // binary order from English collation on machines that do not ship Czech ICU.
+  for (const name of ['home', 'dog', 'Zebra', 'chess']) {
+    put('tiles/' + name + '/' + name + '.component.tsx', '/** @doc ' + name + ' */\nexport default 1;');
+  }
+  const resolver = new PackagesResolver({ fileSystem, catalog: { edges: {}, framework: {} } });
+  const snap = await build(root, {
+    fileSystem, resolver, engine: await createEsbuildEngine(), frameworkDir: root, mode: 'production', log: () => undefined,
+  });
+  for (const key of ['manifest.json', 'doc.md']) {
+    expect(snap.fs.get('public/order-demo@1.0.0/' + key), key).toMatch(/Zebra[\s\S]*chess[\s\S]*dog[\s\S]*home/);
+  }
+});
