@@ -8,7 +8,7 @@ import type { ISiteCode } from '@mosetta/server-action/core';
 import type { IExecutionTarget, TDatabaseGrant, TRequestExecution } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
-import type { IWorkerLoader } from '@mosetta/server/types';
+import type { IRuntimeContextTarget, IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ITelemetrySink } from '@mosetta/telemetry-core';
 import type { IProjectMcpOverride, IProjectRuntimeContext } from '@mosetta/tenancy';
@@ -115,6 +115,8 @@ export interface IHostConfig {
   readonly canonicalOrigin?: string | null;
   /** project-level allowlist of external HTTPS redirect origins (exact and `https://*.domain`) */
   readonly allowedRedirectOrigins?: readonly string[];
+  /** Trusted transport for the same published site manifest the renderer uses. */
+  readonly manifestFetch?: typeof fetch;
   readonly sessionSecret: string | null;
   readonly authOrigin: string | null;
   /** Public configured Root account URL; data only, never a credential or role. */
@@ -129,8 +131,9 @@ export interface IHostConfig {
   readonly editPages?: readonly string[];
   /** Host authority scoped to this project. No runtime selection is accepted from a visitor. */
   readonly runtimeContext?: {
-    read(): Promise<IProjectRuntimeContext>;
+    read(target?: IRuntimeContextTarget): Promise<IProjectRuntimeContext & { readonly projectScope?: string }>;
     set(actorId: string, policy: IProjectRuntimeContext['policy']): Promise<boolean>;
+    setHandler?(actorId: string, target: IRuntimeContextTarget, policy: IProjectRuntimeContext['policy'] | 'inherit'): Promise<boolean>;
   };
   readonly loader: IWorkerLoader | null;
   /** the translator behind `/__mosetta__/translate`; null when the host has none */

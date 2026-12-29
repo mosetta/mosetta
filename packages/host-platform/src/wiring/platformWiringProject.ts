@@ -229,6 +229,7 @@ export function projectConfigFor(
     providers,
     providerOrigin: codeBase,
     forgeAssetFetch: ports.catalogFetch,
+    manifestFetch: ports.catalogFetch,
     publicOrigin,
     canonicalOrigin,
     runtimeContext: runtimeContextFor(platform, project.id),

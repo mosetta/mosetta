@@ -35,7 +35,7 @@ export const PROJECT_PATH = PROJECT_INFO_PATH;
  */
 export interface IHostExtension<C extends IHostConfig> {
   capabilities(config: C): THostCapabilities;
-  describe(config: C): Readonly<Record<string, unknown>>;
+  describe(config: C, owner?: boolean): Readonly<Record<string, unknown>>;
   needsEditors(pathname: string): boolean;
   serve(request: Request, config: C, ctx: IHostContext | undefined, again: (request: Request) => Promise<Response>): Promise<Response | null>;
 }
@@ -58,9 +58,9 @@ export function hostNeedsEditors(pathname: string): boolean {
     || pathname === PREVIEW_OPEN_PATH || pathname === SECRETS_PATH || pathname === SERVICES_PATH || isDatabasePath(pathname);
 }
 
-async function readManifestSummary(config: IHostConfig): Promise<{ pages: { pattern: string; name: string; rev: number }[]; icon: string | null }> {
+export async function readManifestSummary(config: IHostConfig): Promise<{ runtimePages?: string[]; pages: { pattern: string; name: string; rev: number }[]; icon: string | null }> {
   try {
-    const content = new StoreConnectors(config.providers).pick('content', 'get');
+    const content = new StoreConnectors(config.providers, config.manifestFetch).pick('content', 'get');
     if (!content) return { pages: [], icon: null };
     const response = await content.get(MANIFEST_PATH);
     if (!response.ok) {
@@ -70,6 +70,7 @@ async function readManifestSummary(config: IHostConfig): Promise<{ pages: { patt
     const manifest = parseSiteManifest(await response.json());
     if (!manifest) return { pages: [], icon: null };
     return {
+      runtimePages: manifest.routes.filter((route) => !route.endpoint && Object.hasOwn(manifest.roots.pages, route.name)).map((route) => route.name),
       pages: manifest.routes.map(({ pattern, name, rev }) => ({ pattern, name, rev })),
       icon: manifest.icon ? siteIconAddress(manifest.icon.tag) : null,
     };
@@ -96,7 +97,7 @@ async function describeProject<C extends IHostConfig>(request: Request, config: 
     disabledDistributions: config.disabledDistributions ?? [],
     capabilities,
     icon: summary.icon,
-    ...extension?.describe(config),
+    ...extension?.describe(config, Boolean(session && ownsHere(config, session.sub))),
   }), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
