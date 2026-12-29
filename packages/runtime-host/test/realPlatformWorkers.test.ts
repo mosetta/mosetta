@@ -212,6 +212,52 @@ async function createMockRealEnv(extraSecrets: Record<string, string> = {}): Pro
 }
 
 describe('Real production platform bundle helpers and workers (in-process unit coverage)', () => {
+  it('keeps retired projects pending and leaves objects untouched without native code and DB purge ports', async () => {
+    const registry = new DatabaseSync(':memory:');
+    try {
+      // Restore an existing retirement before installing the registry's write guards.
+      const [baseline, ...rest] = REGISTRY_MIGRATIONS;
+      const seed = `INSERT INTO users (id, via, login, created_at) VALUES ('owner','test','owner','2025-01-01');
+        INSERT INTO projects (id,subdomain,status,mode,storage_prefix,created_at,namespace,ready)
+          VALUES ('p-42','old-site','deleting','shared','projects/p-42/','2025-01-01','old-site',1);
+        INSERT INTO project_retirements VALUES
+          ('p-42','receipt','nonce','owner','key','{}','{}','digest','{}','old-site','old-site',1);`;
+      registry.exec(baseline.sql.replace('CREATE TRIGGER', seed + '\nCREATE TRIGGER'));
+      for (const migration of rest) registry.exec(migration.sql);
+      const binding = makeSqliteDbBinding(registry);
+      const env = await createMockRealEnv();
+      const { store, objects } = makeMemoryStore();
+      const nativeEnv = {
+        ...env,
+        DATABASE: { ...binding, open: (name: string) => name === 'registry' ? binding : env.DATABASE.open(name) },
+        STORE: store,
+      };
+      await store.put('projects/p-42/manifest.json', '{}', { bucket: 'projects' });
+      await store.put('projects/p-42/image.png', 'test', { bucket: 'cdn' });
+      await store.put('projects/old-site/index.json', '{}', { bucket: 'code' });
+      const before = [...objects.keys()];
+      const secret = await env.SECRETS.get('IDENTITY_INTERNAL_SECRET');
+      const collect = async (apply: boolean) => {
+        const response = await handleRealPlatformRequest(new Request('https://platform.mosetta.link/internal/platform/operator/gc', {
+          method: 'POST',
+          headers: { 'x-mosetta-internal-secret': secret! },
+          body: JSON.stringify({ project: 'old-site', referenceProjects: [], nowMs: Date.now(), apply }),
+        }), nativeEnv);
+        expect(response.status).toBe(200);
+        const result = await response.json() as { summary: { retirements: unknown } };
+        return result.summary.retirements;
+      };
+      expect(await collect(false)).toMatchObject({ planned: 1, completed: 0, failed: [] });
+      for (let i = 0; i < 2; i++) {
+        expect(await collect(true)).toMatchObject({ planned: 1, completed: 0, failed: ['old-site'] });
+        expect([...objects.keys()]).toEqual(before);
+        expect(registry.prepare('SELECT status FROM projects WHERE id=?').get('p-42')).toEqual({ status: 'deleting' });
+      }
+    } finally {
+      registry.close();
+    }
+  });
+
   it('protects the default editor on an unconfigured host and respects custom paths', async () => {
     const blank = await createMockRealEnv({ EDIT_PAGES: '   ' });
     expect((await loadNativeRealConfig(blank.SECRETS)).raw.EDIT_PAGES).toBe('/workbench');

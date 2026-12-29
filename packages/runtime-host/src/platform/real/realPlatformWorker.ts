@@ -100,7 +100,7 @@ function createPlatformDirectHandler(opts: {
   return (req: Request): Promise<Response> => {
     const pEnv = authorities.platformEnvOf();
     return servePlatformRequest(req, {
-      projectPurge: authorities.projectPurge,
+      // Never start the storage sweep without the code and database purge ports.
       cabinetProjectId: pEnv.CABINET_PROJECT,
       templateSubdomain: pEnv.ROOT_PROJECT_TEMPLATE?.templateSubdomain ?? 'template',
       internalSecret: platformInternalSecretOf(pEnv),

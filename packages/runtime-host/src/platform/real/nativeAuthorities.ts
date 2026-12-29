@@ -1,7 +1,6 @@
 import { identityConsumerConfigOf, identityConsumerOf, identityVerifierOf } from '@mosetta/auth-service';
 import type { IIdentityConsumerEnv } from '@mosetta/auth-service';
 import { IdentityHostAccess } from '@mosetta/auth-service/consumer';
-import type { IProjectPurgePorts } from '@mosetta/host-platform';
 import {
   personalPlatformRuntimeOf,
   portablePersonalMemoryFetch,
@@ -86,16 +85,9 @@ class MemoryRateLimiter implements IRateLimiter {
 export class NativePlatformAuthorities {
   readonly rateLimiter: IRateLimiter = new MemoryRateLimiter();
 
-  readonly projectPurge: IProjectPurgePorts;
-
   private readonly mediaBackend: S3MediaStorageBackend;
 
   constructor(private readonly opts: INativePlatformAuthoritiesOptions) {
-    this.projectPurge = {
-      destroyProjectDatabases: () => Promise.resolve(undefined),
-      storeFetch: opts.fetchImpl,
-      purgeCode: () => Promise.resolve(undefined),
-    };
     this.mediaBackend = new S3MediaStorageBackend({
       profile: opts.providers.mediaProfile,
       internalEndpoint: NATIVE_STORE_ENDPOINT,
@@ -204,7 +196,7 @@ export class NativePlatformAuthorities {
   readonly controlAuthority = (): ReturnType<typeof portablePlatformControlAuthorityOf> => {
     const { config: cfg, providers, registryDb, identityConsumerEnv, fetchImpl, cabinetProjectId, openInternalDatabase } = this.opts;
     return portablePlatformControlAuthorityOf({
-      projectPurge: this.projectPurge,
+      // Leave retirement pending until native code and database purges can both be confirmed.
       database: registryDb,
       cabinetProjectId: cabinetProjectId(),
       hasSourcePolicyConfig: strOr(cfg.raw.ROOT_SOURCE_MODE, 'origin') === 'origin',
