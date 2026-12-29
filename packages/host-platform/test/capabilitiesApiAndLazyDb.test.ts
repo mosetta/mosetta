@@ -140,17 +140,61 @@ describe('1 palette = 1 lazy DB (ADR-0095)', () => {
 
   it('validates SQL read-only guard against mutating queries, multi-statements, and write pragmas', async () => {
     expect(isReadOnlySql('SELECT 1')).toBe(true);
+    expect(isReadOnlySql('VALUES (1, 2)')).toBe(true);
     expect(isReadOnlySql('/* comment */ WITH x AS (SELECT 1) SELECT * FROM x;')).toBe(true);
+    expect(isReadOnlySql('EXPLAIN QUERY PLAN SELECT 1')).toBe(true);
     expect(isReadOnlySql('PRAGMA table_info(items)')).toBe(true);
+    expect(isReadOnlySql('PRAGMA table_info(\'items\')')).toBe(true);
+    expect(isReadOnlySql('PRAGMA table_xinfo("items")')).toBe(true);
+    expect(isReadOnlySql('PRAGMA main.table_info(items)')).toBe(true);
+    expect(isReadOnlySql('PRAGMA table_list')).toBe(true);
+    expect(isReadOnlySql('PRAGMA integrity_check')).toBe(true);
+    expect(isReadOnlySql('PRAGMA integrity_check(10)')).toBe(true);
+    expect(isReadOnlySql('PRAGMA quick_check(5)')).toBe(true);
+    expect(isReadOnlySql('PRAGMA user_version')).toBe(true);
+    expect(isReadOnlySql('PRAGMA main.user_version;')).toBe(true);
+    expect(isReadOnlySql('PRAGMA schema_version')).toBe(true);
+    expect(isReadOnlySql('PRAGMA journal_mode')).toBe(true);
+    expect(isReadOnlySql('PRAGMA page_size')).toBe(true);
+    expect(isReadOnlySql('PRAGMA encoding')).toBe(true);
+    expect(isReadOnlySql('PRAGMA database_list')).toBe(true);
+
     expect(isReadOnlySql('INSERT INTO items VALUES (1)')).toBe(false);
     expect(isReadOnlySql('UPDATE items SET a=1')).toBe(false);
     expect(isReadOnlySql('DELETE FROM items')).toBe(false);
     expect(isReadOnlySql('SELECT 1; DROP TABLE items')).toBe(false);
     expect(isReadOnlySql('PRAGMA journal_mode = WAL')).toBe(false);
+    // SQLite `PRAGMA <name>(<value>)` is a write synonym for `PRAGMA <name> = <value>`
+    expect(isReadOnlySql('PRAGMA user_version(42)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA main.user_version(4242);')).toBe(false);
+    expect(isReadOnlySql('PRAGMA user_version /* comment */ (42)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA user_version()')).toBe(false);
+    expect(isReadOnlySql('PRAGMA schema_version(1)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA page_size(8192)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA journal_mode(DELETE)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA encoding(\'UTF-16\')')).toBe(false);
+    expect(isReadOnlySql('PRAGMA data_version(1)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA page_count(1)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA freelist_count(1)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA database_list(main)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA compile_options(1)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA table_info = items')).toBe(false);
+    expect(isReadOnlySql('PRAGMA table_info(a, b)')).toBe(false);
+    expect(isReadOnlySql('PRAGMA integrity_check()')).toBe(false);
+    expect(isReadOnlySql('EXPLAIN PRAGMA user_version(42)')).toBe(false);
+    expect(isReadOnlySql('EXPLAIN DELETE FROM items')).toBe(false);
+    // Bracket-quoted identifier containing a quote must not hide a trailing write statement
+    expect(isReadOnlySql('WITH a AS (SELECT 1 AS [\']) INSERT INTO items VALUES (\'pwned\') -- \'')).toBe(false);
 
     const ro = wrapReadOnlyDatabaseRpc(createSqliteRpc());
+    expect((await ro.query('PRAGMA user_version', [])).rows).toEqual([[0]]);
+    await expect(ro.query('PRAGMA user_version(4242)', []))
+      .rejects.toMatchObject({ appErrorType: 'DATABASE_READ_ONLY', status: 403 });
+    await expect(ro.batch([{ sql: 'PRAGMA user_version(7777)', params: [] }, { sql: 'PRAGMA user_version', params: [] }]))
+      .rejects.toMatchObject({ appErrorType: 'DATABASE_READ_ONLY', status: 403 });
     await expect(ro.batch([{ sql: 'SELECT 1', params: [] }, { sql: 'DELETE FROM items', params: [] }]))
       .rejects.toMatchObject({ appErrorType: 'DATABASE_READ_ONLY', status: 403 });
+    expect((await ro.query('PRAGMA user_version', [])).rows).toEqual([[0]]);
   });
 
   it('wires per-palette lazy DB through hostExecutionOf without opening DBs for non-DB actions', async () => {
@@ -281,6 +325,40 @@ describe('Unified Capabilities HTTP API and `token.scope ∩ RBAC`', () => {
     }), port, { capabilities: ownerReadOnly, readOnly: true, owner: true, canManageSecrets: true });
     expect(roWrite.status).toBe(403);
     expect(await roWrite.json()).toMatchObject({ error: { code: 'DATABASE_READ_ONLY', capability: 'database.write' } });
+
+    // Read-only actor cannot mutate SQLite state via parenthesized PRAGMA syntax or batch
+    const roPragmaRead = await handleCapabilitiesHttp(new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/database/${encCart}/query`, {
+      method: 'POST', body: JSON.stringify({ sql: 'PRAGMA user_version' }),
+    }), port, { capabilities: ownerReadOnly, readOnly: true, owner: true, canManageSecrets: true });
+    expect(roPragmaRead.status).toBe(200);
+    expect((await roPragmaRead.json() as { rows: unknown[][] }).rows).toEqual([[0]]);
+
+    const roPragmaWrite = await handleCapabilitiesHttp(new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/database/${encCart}/query`, {
+      method: 'POST', body: JSON.stringify({ sql: 'PRAGMA user_version(4242)' }),
+    }), port, { capabilities: ownerReadOnly, readOnly: true, owner: true, canManageSecrets: true });
+    expect(roPragmaWrite.status).toBe(403);
+    expect(await roPragmaWrite.json()).toMatchObject({ error: { code: 'DATABASE_READ_ONLY', capability: 'database.write' } });
+
+    const roPragmaBatch = await handleCapabilitiesHttp(new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/database/${encCart}/batch`, {
+      method: 'POST', body: JSON.stringify({ statements: [{ sql: 'PRAGMA user_version(7777)' }, { sql: 'PRAGMA user_version' }] }),
+    }), port, { capabilities: ownerReadOnly, readOnly: true, owner: true, canManageSecrets: true });
+    expect(roPragmaBatch.status).toBe(403);
+    expect(await roPragmaBatch.json()).toMatchObject({ error: { code: 'DATABASE_READ_ONLY', capability: 'database.write' } });
+
+    // Limited member with only database.read (no database.write) is also blocked from PRAGMA mutation
+    const readerOnlyCaps = new Set(['content.read', 'database.read'] as const);
+    const readerPragmaWrite = await handleCapabilitiesHttp(new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/database/${encCart}/query`, {
+      method: 'POST', body: JSON.stringify({ sql: 'PRAGMA user_version(8888)' }),
+    }), port, { capabilities: readerOnlyCaps, readOnly: false, owner: false, canManageSecrets: false });
+    expect(readerPragmaWrite.status).toBe(403);
+    expect(await readerPragmaWrite.json()).toMatchObject({ error: { code: 'DATABASE_READ_ONLY', capability: 'database.write' } });
+
+    // Verify user_version remained 0 after all blocked attempts
+    const roPragmaAfter = await handleCapabilitiesHttp(new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/database/${encCart}/query`, {
+      method: 'POST', body: JSON.stringify({ sql: 'PRAGMA user_version' }),
+    }), port, { capabilities: ownerReadOnly, readOnly: true, owner: true, canManageSecrets: true });
+    expect(roPragmaAfter.status).toBe(200);
+    expect((await roPragmaAfter.json() as { rows: unknown[][] }).rows).toEqual([[0]]);
 
     // @shop/catalog DB is physically isolated from @shop/cart
     const catCheck = await handleCapabilitiesHttp(new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/database/${encCatalog}/query`, {
