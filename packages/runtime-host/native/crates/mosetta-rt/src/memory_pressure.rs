@@ -952,7 +952,7 @@ pub fn emit_control_event(
     event_log: &ControlEventLog,
     event: &MemoryPressureEvent,
     enforced: bool,
-    trimmed: Option<(usize, usize)>,
+    trimmed: Option<(usize, usize, usize)>,
 ) {
     let log_level = match (event.level, event.health) {
         (MemoryPressureLevel::Normal, MetricsHealth::Ok) => "info",
@@ -978,8 +978,9 @@ pub fn emit_control_event(
     let meta = json!({
         "observationOnly": !enforced,
         "enforced": enforced,
-        "trimmedEdgeCacheEntries": trimmed.map(|(edge, _)| edge),
-        "trimmedCompressionCacheEntries": trimmed.map(|(_, comp)| comp),
+        "trimmedEdgeCacheEntries": trimmed.map(|(edge, _, _)| edge),
+        "trimmedCompressionCacheEntries": trimmed.map(|(_, comp, _)| comp),
+        "trimmedDynamicGraphs": trimmed.map(|(_, _, graphs)| graphs),
         "level": event.level.as_str(),
         "previousLevel": event.previous_level.as_str(),
         "health": event.health.as_str(),

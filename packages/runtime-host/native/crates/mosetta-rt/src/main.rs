@@ -746,7 +746,8 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     .await?;
 
     // Wire native dynamic sub-isolate execution (`FactoryGate` `IWorkerLoader`) into `RealHostOps`.
-    bundles::wire_eval_dynamic_handler(&real_host_ops, orchestrator.clone(), resolver.clone());
+    let graph_cache =
+        bundles::wire_eval_dynamic_handler(&real_host_ops, orchestrator.clone(), resolver.clone());
 
     // Wire zero-hop inter-worker `env.INVOKE.fetch(...)` callback into `RealHostOps`.
     {
@@ -902,7 +903,8 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
                     && let Some(ingress) = weak_state.upgrade()
                 {
                     if action.trim_optional_caches {
-                        trimmed = Some(ingress.trim_optional_caches());
+                        let (edge, compression) = ingress.trim_optional_caches();
+                        trimmed = Some((edge, compression, graph_cache.trim()));
                     }
                     ingress.set_memory_shed_project_load(action.shed_project_load);
                 }

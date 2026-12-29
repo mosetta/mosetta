@@ -6,7 +6,7 @@
 use anyhow::{Context, Result, anyhow};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
-use dashmap::DashMap;
+pub(crate) use graph_cache::GraphCache;
 use mosetta_host_api::{
     DynamicModuleInput, EngineError, GrantSpec, HostOpResponse, HttpResponseData, ModuleEntry,
     ModuleGraph,
@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-const MAX_DYNAMIC_GRAPH_CACHE: usize = 512;
+mod graph_cache;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -466,8 +466,9 @@ pub fn wire_eval_dynamic_handler(
     host_ops: &RealHostOps,
     orchestrator: Arc<Orchestrator>,
     resolver: Arc<DynamicModuleResolver>,
-) {
-    let graph_cache: Arc<DashMap<String, Arc<ModuleGraph>>> = Arc::new(DashMap::new());
+) -> Arc<GraphCache> {
+    let cache_handle = Arc::new(GraphCache::default());
+    let graph_cache = cache_handle.clone();
     host_ops.set_eval_dynamic_handler(Arc::new(move |call: EvalDynamicCall| {
         let resolver = resolver.clone();
         let orch = orchestrator.clone();
@@ -544,15 +545,10 @@ pub fn wire_eval_dynamic_handler(
                 let mut g = ModuleGraph::multi_esm(worker_name.clone(), version, call.entry, modules);
                 g.share_js_sources();
                 let arc = Arc::new(g);
-                if cache.len() >= MAX_DYNAMIC_GRAPH_CACHE
-                    && let Some(first_key) = cache.iter().next().map(|e| e.key().clone())
-                {
-                    cache.remove(&first_key);
-                }
-                cache.insert(graph_key, arc.clone());
+                cache.put(&owner, graph_key, arc.clone());
                 arc
-            } else if let Some(cached) = cache.get(&graph_key) {
-                cached.value().clone()
+            } else if let Some(cached) = cache.get(&owner, &graph_key) {
+                cached
             } else {
                 return Ok(HostOpResponse::Json(json!({ "cacheMiss": true })));
             };
@@ -629,6 +625,7 @@ pub fn wire_eval_dynamic_handler(
             }))
         })
     }));
+    cache_handle
 }
 
 fn derive_project_id_from_worker_name(worker_name: &str) -> String {

@@ -832,10 +832,11 @@ fn control_event_logs_never_publish_private_cgroup_or_host_paths() {
         &event_log,
         &event.expect("initial/escalated event"),
         true,
-        Some((2, 1)),
+        Some((2, 1, 3)),
     );
     let logged = rx.try_recv().expect("control log event emitted");
     let serialized = serde_json::to_string(&logged).unwrap();
+    assert!(serialized.contains(r#""trimmedDynamicGraphs":3"#));
 
     assert!(
         !serialized.contains(secret_path_segment),
