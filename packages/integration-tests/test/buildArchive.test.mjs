@@ -4,13 +4,14 @@
 // are BYTE-EQUAL to a direct local build of the same distributive.
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import assert from 'node:assert';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { build } from '../../build/src/build.mjs';
 import { scanCatalog, scanToolingCatalog } from '../../build/src/scanner.mjs';
 import { PackagesResolver } from '../../build/src/packagesResolver.mjs';
-import { buildFromArchive, unpackArchive } from '../../build/src/archive.mjs';
+import { buildFromArchive, gunzip, parseTar, unpackArchive } from '../../build/src/archive.mjs';
 import { packBuildArchive } from '../../cli/src/buildArchivePacker.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -102,5 +103,62 @@ describe('build archive ("sources + tarballs + scan = build")', () => {
     scanCatalog({ fileSystem, root: hookedRoot, frameworkDir, includeDev: true, log: (m) => warnings.push(m) });
     expect(warnings.some((w) => w.includes('lightningcss-wasm')),
       `a CONFIG dependency must not be warned about, got: ${JSON.stringify(warnings)}`).toBe(false);
+  });
+
+  it('reproducibility: sources.tgz and packages/*.tgz are byte-equal across file order and mtime', async () => {
+    const tmpFixture = fs.mkdtempSync(path.join(here, '.tmp-repro-'));
+    const copyWithMtime = (src, dst, mtimeSec) => {
+      fs.mkdirSync(dst, { recursive: true });
+      for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+        const s = path.join(src, e.name);
+        const d = path.join(dst, e.name);
+        if (e.isDirectory()) copyWithMtime(s, d, mtimeSec);
+        else if (e.isFile()) {
+          fs.copyFileSync(s, d);
+          fs.utimesSync(d, mtimeSec, mtimeSec);
+        }
+      }
+    };
+
+    try {
+      copyWithMtime(root, tmpFixture, 1_600_000_000);
+      const first = await packBuildArchive({ root: tmpFixture, frameworkDir, mode: 'production' });
+
+      copyWithMtime(root, tmpFixture, 1_798_000_000);
+      const origReaddir = fs.readdirSync;
+      fs.readdirSync = function (...args) {
+        const res = origReaddir.apply(this, args);
+        return Array.isArray(res) ? res.slice().reverse() : res;
+      };
+      let second;
+      try {
+        second = await packBuildArchive({ root: tmpFixture, frameworkDir, mode: 'production' });
+      } finally {
+        fs.readdirSync = origReaddir;
+      }
+
+      const byName = (tar) => new Map(parseTar(tar).map((e) => [e.name, e.data]));
+      const m1 = byName(first);
+      const m2 = byName(second);
+
+      expect(Buffer.compare(Buffer.from(first), Buffer.from(second)), 'outer container byte-equal').toBe(0);
+      expect(Buffer.compare(Buffer.from(m1.get('sources.tgz')), Buffer.from(m2.get('sources.tgz'))),
+        'sources.tgz byte-equal').toBe(0);
+
+      const pkgNames = [...m1.keys()].filter((k) => k.startsWith('packages/'));
+      expect(pkgNames.length > 0, 'closure packages present').toBe(true);
+      for (const name of pkgNames) {
+        expect(Buffer.compare(Buffer.from(m1.get(name)), Buffer.from(m2.get(name))),
+          `${name} byte-equal`).toBe(0);
+      }
+
+      const isSorted = (arr) => arr.every((v, i) => i === 0 || arr[i - 1] <= v);
+      const sourceEntries = parseTar(await gunzip(m1.get('sources.tgz'))).map((e) => e.name);
+      expect(isSorted(sourceEntries), 'sources.tgz entries sorted canonically').toBe(true);
+      const pkg0Entries = parseTar(await gunzip(m1.get(pkgNames[0]))).map((e) => e.name);
+      expect(isSorted(pkg0Entries), `${pkgNames[0]} entries sorted canonically`).toBe(true);
+    } finally {
+      fs.rmSync(tmpFixture, { recursive: true, force: true });
+    }
   });
 });

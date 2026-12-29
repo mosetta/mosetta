@@ -24,6 +24,7 @@ import { NodeFileSystem, frameworkResolutions } from '@mosetta/build/node';
 const SKIP_SOURCE_DIRS = new Set(['node_modules', 'dist', '.git']);
 const SKIP_PACKAGE_DIRS = new Set();
 const VIRTUAL_BASE = '/repo';
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** the dependencies a package ships inside itself — `bundledDependencies` (or its older spelling) */
 function bundledOf(dir) {
@@ -38,16 +39,18 @@ function bundledOf(dir) {
 
 function filesOfDir(dir, skip, { bundled = null } = {}) {
   const entries = [];
+  const sortedBundled = bundled ? [...bundled].sort(compareText) : null;
   const walk = (d, rel) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    const dirents = fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => compareText(a.name, b.name));
+    for (const e of dirents) {
       if (e.name.startsWith('.') && e.name !== '.npmrc') continue;
       const abs = path.join(d, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
         if (skip.has(e.name)) continue;
         // a package's own node_modules: its bundled dependencies, by name, and nothing else
-        if (bundled && r === 'node_modules') {
-          for (const name of bundled) {
+        if (sortedBundled && r === 'node_modules') {
+          for (const name of sortedBundled) {
             const at = path.join(abs, ...name.split('/'));
             if (fs.existsSync(at) && fs.statSync(at).isDirectory()) walk(at, `node_modules/${name}`);
           }
@@ -60,6 +63,7 @@ function filesOfDir(dir, skip, { bundled = null } = {}) {
     }
   };
   walk(dir, '');
+  entries.sort((a, b) => compareText(a.name, b.name));
   return entries;
 }
 
@@ -108,7 +112,7 @@ export async function packBuildArchive({ root, frameworkDir, mode = 'production'
   // the lock also declares UNinstalled optional packages (platform binaries for other OSes) —
   // absent on disk, so absent in the body; inside the isolate their absence behaves as on disk
   const installed = [...dirs].filter((d) => fs.existsSync(d));
-  for (const d of installed.map((d) => fs.realpathSync(d)).sort()) {
+  for (const d of [...new Set(installed.map((d) => fs.realpathSync(d)))].sort(compareText)) {
     if (d === realRoot) continue;
     if (isContext(d)) {
       for (const f of ['package.json', 'pnpm-lock.yaml', 'package-lock.json']) {
@@ -128,6 +132,7 @@ export async function packBuildArchive({ root, frameworkDir, mode = 'production'
     const abs = path.join(base, f);
     if (fs.existsSync(abs) && !meta.some((m) => m.name === f)) meta.push({ name: f, data: fs.readFileSync(abs) });
   }
+  meta.sort((a, b) => compareText(a.name, b.name));
   outer.push({ name: 'meta.tgz', data: await gzip(writeTar(meta)) });
   unpack.push({ entry: 'meta.tgz', dir: VIRTUAL_BASE, strip: 0 });
 
