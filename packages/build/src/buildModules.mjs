@@ -48,6 +48,11 @@ export async function generateFactory({
   const eagerExternalMap = new Map(); // rawSpecifier -> fullId
   const lazyExternalMap = new Map(); // rawSpecifier -> fullId (from dynamic import())
   const nodeEnv = mode === 'production' ? 'production' : 'development';
+  // In unminified CJS, esbuild embeds paths relative to its working directory
+  // in both comments and function names. Keep map paths relative to the app
+  // through outdir. Custom hooks retain the application's working directory.
+  const localDependency = target === 'dependency' && mode === 'development'
+    && sourceBase && !buildConfig?.plugins && !buildConfig?.esbuildOptions;
   const banner = `(globalThis.__mosetta__=globalThis.__mosetta__||{})[${JSON.stringify(name)}]=[function(require,exports,module,__meta){`;
 
   const options = await applyEsbuildOptions(buildConfig, {
@@ -62,8 +67,8 @@ export async function generateFactory({
     minify: minified,
     sourcemap: wantSourcemap ? 'external' : false,
     sourcesContent: wantSourcemap,
-    outdir: '.',
-    ...(sourceBase ? { absWorkingDir: sourceBase } : {}),
+    outdir: localDependency ? sourceBase : '.',
+    ...(sourceBase ? { absWorkingDir: localDependency ? baseDir : sourceBase } : {}),
     define: {
       'process.env.NODE_ENV': JSON.stringify(nodeEnv),
       'import.meta.url': '__meta.url',

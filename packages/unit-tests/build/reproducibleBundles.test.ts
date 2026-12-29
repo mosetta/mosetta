@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ArtifactCache } from '../../build/src/artifactCache.mjs';
+import { buildDependency } from '../../build/src/buildDependencies.mjs';
 import { build } from '../../build/src/build.mjs';
 import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { NodeFileSystem } from '../../build/src/node.mjs';
@@ -255,6 +256,44 @@ const TARGET_ARTIFACTS = [
 const LOADER_KEY = 'public/repro-demo@1.0.0/page/loader.js';
 
 describe('PM-0176 reproducible SSR, server action, and browser JS bundles', () => {
+  it('builds development dependencies with identical JS and private map labels across project depths', async () => {
+    const a = makeFixture({ prefix: 'mosetta-repro-a-', subpath: ['app'] });
+    const b = makeFixture({ prefix: 'mosetta-repro-b-', subpath: ['nested', 'deep', 'app'] });
+    const engine = await enginePromise;
+    for (const [full, file] of [
+      ['deps/scheduler@0.27.0', 'packages/build/node_modules/scheduler/index.js'],
+      ['deps/react-dom@19.2.0/client', 'packages/build/node_modules/react-dom/client.js'],
+      ['deps/example@1.0.0', 'packages/core/src/errors/appError.ts'],
+    ] as const) {
+      const resolvedFile = fs.realpathSync(path.join(repoRoot, file));
+      const emit = (fixture: typeof a) => buildDependency(nodeFS, {
+        full, resolvedFile, sourceBase: fixture.realDir, resolver: fixture.resolver, engine, mode: 'development',
+      });
+      const [left, right] = await Promise.all([emit(a), emit(b)]);
+      expect(sha256Sri(left.jsCode), full).toBe(sha256Sri(right.jsCode));
+      expect(left.jsCode).not.toContain('//# sourceMappingURL=');
+      expect(left.map).toEqual(right.map);
+      if (file.endsWith('.ts')) expect(JSON.parse(left.map).sources).toContain(file);
+    }
+  });
+
+  it('keeps the app working directory for custom dependency hooks', async () => {
+    const fixture = makeFixture({ prefix: 'mosetta-repro-plugins-', subpath: ['nested', 'app'] });
+    const seen: unknown[] = [];
+    await buildDependency(nodeFS, {
+      full: 'deps/scheduler@0.27.0',
+      resolvedFile: fs.realpathSync(path.join(repoRoot, 'packages/build/node_modules/scheduler/index.js')),
+      sourceBase: fixture.realDir, resolver: fixture.resolver, engine: await enginePromise,
+      buildConfig: {
+        esbuildOptions(options: { absWorkingDir?: string; outdir?: string }) {
+          seen.push([options.absWorkingDir, options.outdir]);
+          return options;
+        },
+      },
+    });
+    expect(seen).toEqual([[fixture.realDir, '.']]);
+  });
+
   it('keeps private source maps out of the loader and factories when hooks request linked or inline maps', async () => {
     const fixture = makeFixture({ prefix: 'repro-maps-', subpath: ['app'] });
     const base = await buildFixture(fixture);

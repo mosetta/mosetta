@@ -8,6 +8,9 @@ import { generateFactory } from './buildModules.mjs';
  * Internal/relative imports are bundled; cross-package bare imports stay external (rewritten to
  * version-qualified full-ids). CJS dependencies (react, react-dom, scheduler) are handled
  * natively by esbuild with no `cjs-module-lexer` facade needed.
+ * @param {object} fileSystem
+ * @param {{resolver: object, resolvedFile: string, full: string, mode?: string,
+ *   buildConfig?: object | null, engine: object, sourceBase: string}} options
  */
 export async function buildDependency(fileSystem, { resolver, resolvedFile, full, mode = 'development', buildConfig = null, engine, sourceBase }) {
   // this dependency's OWN transitives resolve from ITS package — dockview finds
