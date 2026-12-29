@@ -1,6 +1,7 @@
 import { IdentityError } from '@mosetta/identity';
 import type { AccessPassVerifier } from '@mosetta/identity';
 import type { IStoreConnector } from '@mosetta/stores';
+import { SqlRegistry } from '@mosetta/tenancy';
 import type { IProjectRecord, IProjectRegistry, ISqlDatabase } from '@mosetta/tenancy';
 import type { IBrowserBinding } from '@mosetta/web-scout';
 import type { FactoryGate } from '@mosetta/server/factoryGate';
@@ -21,6 +22,7 @@ import {
   portableApiConfigOf,
   portableApiMigrationTargetOf,
 } from '../src/wiring/apiWiringConfig';
+import { handleApiSourceMap } from '../src/wiring/apiSourceMap';
 import type { IPortableApiEnv } from '../src/wiring/apiWiringConfig';
 import {
   movedAddress,
@@ -302,6 +304,47 @@ describe('apiWiringConfig', () => {
     expect(apiIdentitySettingsOf({ IDENTITY_ISSUER: 'https://user:pass@auth.mosetta.org' })).toEqual({ issuer: null });
     expect(apiIdentitySettingsOf({ IDENTITY_ISSUER: 'https://auth.mosetta.org?x=1' })).toEqual({ issuer: null });
     expect(apiIdentitySettingsOf({ IDENTITY_ISSUER: 'not a url' })).toEqual({ issuer: null });
+  });
+
+  it('withholds served palette maps even when a local palette shares the same publisher', async () => {
+    const targets = JSON.stringify({
+      platform: { providers: [pubS3Provider, privCodeProvider] },
+      palettes: { providers: [
+        { ...pubS3Provider, connector: { ...pubS3Provider.connector, prefix: '{subdomain}/pub/' } },
+        { ...privCodeProvider, connector: { ...privCodeProvider.connector, prefix: '{subdomain}/priv/' } },
+      ] },
+    });
+    const project = {
+      ...sampleProject,
+      palettes: ['@demo/lib', '@demo/lib-local'],
+      paletteOwners: { '@demo/lib': 'publisher', '@demo/lib-local': 'publisher' },
+      servedPalettes: ['@demo/lib'],
+    };
+    const byId = vi.spyOn(SqlRegistry.prototype, 'byId').mockResolvedValue(project);
+    const storeFetch = vi.fn<typeof fetch>((input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      return Promise.resolve(url.pathname.includes('/publisher/priv/') ? Response.json({ version: 3 }) : new Response(null, { status: 404 }));
+    });
+    const token = 'test-only-map-access-credential';
+    const read = (artifact: string) => {
+      const url = new URL('https://api.test/v1/internal/source-map');
+      url.search = new URLSearchParams({ projectId: project.id, artifact }).toString();
+      return handleApiSourceMap(new Request(url, { headers: { authorization: 'Bearer ' + token } }), {
+        database: {} as ISqlDatabase,
+        providers: record => apiAuthorizationProvidersOf([], targets, undefined, record),
+        storeFetch,
+      }, token);
+    };
+    try {
+      expect((await read('@demo/lib@1.0.0/card/card.ssr.mjs.map')).status).toBe(404);
+      expect((await read('drafts/@demo/lib/main-v2/card/card.ssr.mjs.map')).status).toBe(404);
+      expect(storeFetch).not.toHaveBeenCalled();
+      expect((await read('@demo/lib-local@1.0.0/card/card.ssr.mjs.map')).status).toBe(200);
+      byId.mockResolvedValue({ ...project, servedPalettes: [] });
+      expect((await read('@demo/lib@1.0.0/card/card.ssr.mjs.map')).status).toBe(200);
+    } finally {
+      byId.mockRestore();
+    }
   });
 
   it('builds authorization providers, portableApiConfigOf, migration target, and CodeIo config', async () => {

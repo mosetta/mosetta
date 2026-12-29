@@ -19,6 +19,11 @@ export async function handleApiSourceMap(
     readProjectMap: async (projectId, artifactMapKey) => {
       const project = await registry.byId(projectId);
       if (!project || project.status !== 'active' || !project.ready) return null;
+      // A remotely served palette exposes its public tiles only. Check the
+      // project before consulting even a catch-all host or a shared publisher.
+      for (const brand of project.servedPalettes ?? []) {
+        if (artifactMapKey.startsWith(brand + '@') || artifactMapKey.startsWith('drafts/' + brand + '/')) return null;
+      }
       return await createProjectMapReader(codeIo.providers(project), codeIo.storeFetch)(artifactMapKey);
     },
   });
