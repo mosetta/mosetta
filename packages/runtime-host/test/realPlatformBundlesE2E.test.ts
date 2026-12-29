@@ -46,7 +46,7 @@ function httpsRequest(
   host: string,
   reqPath: string,
   extraHeaders: Record<string, string> = {},
-  post: boolean | string = false,
+  post: boolean | string | { readonly put: string } = false,
 ): Promise<IHttpResult> {
   return new Promise((resolve, reject) => {
     const start = performance.now();
@@ -56,7 +56,7 @@ function httpsRequest(
         port,
         servername: host,
         path: reqPath,
-        method: post ? 'POST' : 'GET',
+        method: typeof post === 'object' ? 'PUT' : post ? 'POST' : 'GET',
         rejectUnauthorized: false,
         headers: { host, ...(post ? { origin: 'https://' + host, 'content-type': 'application/json' } : {}), ...extraHeaders },
       },
@@ -79,7 +79,7 @@ function httpsRequest(
     );
     req.setTimeout(35_000, () => req.destroy(new Error('HTTPS response timeout')));
     req.on('error', reject);
-    req.end(typeof post === 'string' ? post : post ? '{}' : undefined);
+    req.end(typeof post === 'object' ? post.put : typeof post === 'string' ? post : post ? '{}' : undefined);
   });
 }
 
@@ -213,6 +213,16 @@ function seedRegistryAndAppDb(sqlDir: string): void {
       seedActionDatabase(sqlDir, 'proj-' + name, name);
     }
   }
+  if (!loadFile) {
+    // The single synthetic SSO account owns this temporary test site only.
+    regDb.exec(`
+      INSERT INTO project_roles (project_id, id, title, allowances, includes)
+      VALUES ('proj-docs', 'owner', 'Owner', '[{"permission":"*","scopeId":"*"}]', '[]');
+      CREATE TRIGGER grant_fixture_owner AFTER INSERT ON users BEGIN
+        INSERT INTO grants (project_id, user_id, role_id) VALUES ('proj-docs', NEW.id, 'owner');
+      END;
+    `);
+  }
   regDb.exec('INSERT INTO project_access_versions(project_id, revision) SELECT id, 1 FROM projects');
   regDb.close();
 
@@ -245,6 +255,10 @@ async function seedRealPlatformSite(
   const ssrCode = `let seen = 0; export default {
     async fetch(req, env) {
       const u = new URL(req.url);
+      if (u.searchParams.get('probe') === 'contexts') {
+        globalThis.views = (globalThis.views || 0) + 1;
+        return new Response(String(globalThis.views), { headers: { 'cache-control': 'no-store' } });
+      }
       if (u.hostname === 'docs.mosetta.link' && (seen++ || Object.prototype.used)) throw Error('SSR state leaked');
       if (u.hostname === 'docs.mosetta.link') Object.prototype.used = true;
       let title = 'unknown';
@@ -274,6 +288,10 @@ async function seedRealPlatformSite(
     async fetch(req, env) {
       if (!env.DATABASE) return Response.json({ error: 'missing database' }, { status: 403 });
       const data = await env.DATABASE.query('SELECT title FROM docs_articles WHERE id = ?', [1]);
+      if (req.headers.get('x-count-context')) {
+        globalThis.calls = (globalThis.calls || 0) + 1;
+        return Response.json({ calls: globalThis.calls });
+      }
       let denied = false;
       if (req.headers.get('x-check-policy')) {
         if (seen++ || globalThis.previous) throw Error('Action state leaked');
@@ -336,8 +354,8 @@ async function seedRealPlatformSite(
         integrity: sriOf(actionCode),
         assets: [],
         dependencies: [],
-        actions: ['read'],
-        offers: { actions: [{ name: 'read', description: '', input: {}, capabilities: ['database.read'] }], handlers: [] },
+        actions: ['read', 'other'],
+        offers: { actions: ['read', 'other'].map((name) => ({ name, description: '', input: {}, capabilities: ['database.read'] })), handlers: [] },
       },
       {
         id: ssrId,
@@ -416,6 +434,51 @@ async function seedRealPlatformSite(
       roots: { v: 1, pages: rootPages, prefabs: {} },
     }),
   );
+}
+
+/** Change preferences through the host HTTP surface without replacing a bundle. */
+async function verifyRuntimePreferences(port: number, cookie: string): Promise<void> {
+  const host = 'docs.mosetta.link';
+  const path = '/__mosetta__/runtime-context';
+  const browser = { cookie, 'sec-fetch-site': 'same-origin' };
+  const article = '@mosetta/editor/articles/read';
+  const page = '?kind=ssr&id=home';
+  const action = '?kind=action&id=' + encodeURIComponent(article);
+  const headers = { ...browser, 'cache-control': 'no-cache', 'x-count-context': '1' };
+  const set = async (query: string, contextPolicy: string) => {
+    const r = await httpsRequest(port, host, path + query, browser, { put: JSON.stringify({ contextPolicy }) });
+    expect(r.status, r.text).toBe(200);
+  };
+  const count = async (name?: string) => {
+    const url = name ? '/api/server-action/@mosetta/editor@1.0.0/articles/server/' + name : '/?probe=contexts';
+    const r = await httpsRequest(port, host, url, headers, Boolean(name));
+    expect(r.status, r.text).toBe(200);
+    const n = name ? Number((JSON.parse(r.text) as { calls: number }).calls) : Number(r.text);
+    expect(Number.isSafeInteger(n), (name ?? 'SSR') + ': ' + r.text.slice(0, 90)).toBe(true);
+    return n;
+  };
+  const catalog = await httpsRequest(port, host, path + '?catalog=1', browser);
+  expect(catalog.status, catalog.text).toBe(200);
+  expect(JSON.parse(catalog.text).targets).toEqual(expect.arrayContaining([
+    { kind: 'ssr', id: 'home' }, { kind: 'action', id: article },
+  ]));
+  await set(page, 'reusable');
+  await set(action, 'reusable');
+  // Four V8 threads at most. At least one must see a repeated invocation.
+  for (const name of [undefined, 'read']) {
+    const visits = [];
+    for (let i = 0; i < 6; i++) visits.push(await count(name));
+    expect(Math.max(...visits)).toBeGreaterThan(1);
+  }
+  for (let i = 0; i < 6; i++) expect(await count('other')).toBe(1);
+  for (const query of [page, action]) {
+    await set(query, 'isolated');
+    await set(query, 'reusable');
+    expect(await count(query === action ? 'read' : undefined)).toBe(1);
+    await set(query, 'inherit');
+    const inherited = await httpsRequest(port, host, path + query, browser);
+    expect(JSON.parse(inherited.text)).toMatchObject({ contextPolicy: 'isolated', handlerPolicy: 'inherit' });
+  }
 }
 
 const HAS_RT_BIN = Boolean(resolveRtBinary());
@@ -698,6 +761,7 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
         expect(JSON.parse(action.text)).toEqual({ title: 'Zero-Caddy Mosetta Runtime', denied: true });
       }));
     }
+    if (!loadFile) await verifyRuntimePreferences(httpsPort, session);
     // Warm graph hits must still use independent project state.
     const docsWarmRes = await httpsRequest(httpsPort, 'docs.mosetta.link', '/');
     expect(docsWarmRes.status, `docs.mosetta.link/ warm failed: ${docsWarmRes.text}`).toBe(200);

@@ -272,6 +272,27 @@ describe('Real production platform bundle helpers and workers (in-process unit c
     expect(evaluate).toHaveBeenCalledTimes(1);
   });
 
+  it('bounds static environments across context revisions and preserves hot workers', async () => {
+    const fetched: string[] = [];
+    const loader = new NativeWorkerLoader({
+      supportsContextPolicy: true,
+      eval(opts) {
+        if (opts.modules) fetched.push(opts.workerName);
+        return Promise.resolve(new Response('ok'));
+      },
+    });
+    const run = (name: string) => loader.get(name, () => ({
+      mainModule: 'a.js', modules: { 'a.js': 'export default {}' }, env: { name },
+    })).getEntrypoint().fetch(new Request('https://site.invalid/'));
+    for (let i = 0; i < 512; i++) await run('rev-' + i);
+    await run('rev-0');
+    await run('rev-512');
+    await run('rev-0');
+    await run('rev-1');
+    expect(fetched).toHaveLength(514);
+    expect(fetched.slice(-2)).toEqual(['rev-512', 'rev-1']);
+  });
+
   it('passes per-call context policy independently of the code cache and strips it from guest props', async () => {
     const observed: Array<string | undefined> = [];
     const loader = new NativeWorkerLoader({

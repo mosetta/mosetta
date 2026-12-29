@@ -107,6 +107,16 @@ function serializeModules(code: IWorkerCode): Record<string, INativeDynamicModul
   return out;
 }
 
+// Match the native dynamic graph count. Handler revisions must not retain
+// every static environment ever seen by a long-lived platform worker.
+const MAX_KNOWN_GRAPHS = 512;
+
+interface IStaticMeta {
+  readonly entry: string;
+  readonly staticEnvJson: string;
+  readonly allowOutboundFetch: boolean;
+}
+
 /**
  * Portable `IWorkerLoader` backed by `mosetta-rt`'s native `env.LOADER.eval(...)` host op.
  * Uses a warm cache-hit fast path (`modules: null`) and materializes modules only on cache miss.
@@ -116,11 +126,16 @@ export class NativeWorkerLoader implements IWorkerLoader {
 
   private readonly loader: INativeLoaderBinding;
 
-  private readonly knownStaticMeta = new Map<string, {
-    readonly entry: string;
-    readonly staticEnvJson: string;
-    readonly allowOutboundFetch: boolean;
-  }>();
+  private readonly knownStaticMeta = new Map<string, IStaticMeta>();
+
+  private remember(name: string, meta: IStaticMeta): void {
+    this.knownStaticMeta.delete(name);
+    this.knownStaticMeta.set(name, meta);
+    if (this.knownStaticMeta.size > MAX_KNOWN_GRAPHS) {
+      const oldest = this.knownStaticMeta.keys().next();
+      if (!oldest.done) this.knownStaticMeta.delete(oldest.value);
+    }
+  }
 
   constructor(loader: INativeLoaderBinding) {
     this.supportsContextPolicy = loader.supportsContextPolicy === true;
@@ -140,6 +155,7 @@ export class NativeWorkerLoader implements IWorkerLoader {
           const backupReq = cached && hasBody ? request.clone() : null;
 
           if (cached) {
+            this.remember(name, cached);
             const warmResult = await this.loader.eval(
               {
                 workerName: name,
@@ -158,7 +174,7 @@ export class NativeWorkerLoader implements IWorkerLoader {
           const entry = code.mainModule || 'index.js';
           const staticEnvJson = JSON.stringify(code.env ?? {});
           const allowOutboundFetch = Boolean(code.globalOutbound);
-          this.knownStaticMeta.set(name, { entry, staticEnvJson, allowOutboundFetch });
+          this.remember(name, { entry, staticEnvJson, allowOutboundFetch });
 
           const coldResult = await this.loader.eval(
             {
