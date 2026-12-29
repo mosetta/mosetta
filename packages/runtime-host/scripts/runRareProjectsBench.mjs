@@ -648,12 +648,14 @@ async function executePhase(params) {
 
   function dispatchRequest(reqSpec, scheduledAt) {
     const sentAt = performance.now();
+    const plannedUs = Math.round(reqSpec.offsetMs * 1000);
+    const delayUs = Math.round((sentAt - scheduledAt) * 1000);
     const lagMs = Math.max(0, sentAt - scheduledAt);
     if (lagMs > maxScheduleLagMs) maxScheduleLagMs = lagMs;
 
     if (pending.size >= maxInFlight) {
       const totalUs = Math.round(lagMs * 1000);
-      samples.push([reqSpec.route, reqSpec.projectIndex, 0, 0, 0, 0, totalUs, totalUs, 'client_drop']);
+      samples.push([reqSpec.route, reqSpec.projectIndex, 0, 0, 0, 0, totalUs, totalUs, 'client_drop', plannedUs, delayUs]);
       return;
     }
 
@@ -681,11 +683,13 @@ async function executePhase(params) {
           totalUs,
           ttfbUs,
           verified.errorCode,
+          plannedUs,
+          delayUs,
         ]);
       })
       .catch(() => {
         const totalUs = Math.round((performance.now() - sentAt + lagMs) * 1000);
-        samples.push([reqSpec.route, reqSpec.projectIndex, 0, 0, 0, 0, totalUs, totalUs, 'transport']);
+        samples.push([reqSpec.route, reqSpec.projectIndex, 0, 0, 0, 0, totalUs, totalUs, 'transport', plannedUs, delayUs]);
       })
       .finally(() => {
         pending.delete(job);

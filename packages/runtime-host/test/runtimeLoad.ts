@@ -81,7 +81,9 @@ async function measureRuntimeRound(
     for (const active of [1, 2, 3, 4, 8, 10]) {
       const arrivals = Math.floor(rate * ms / 1000);
       const maxArrivals = arrivals + (active < 10 ? Math.ceil(ms / 50) : 0) + 4;
-      const samples: Array<[TRoute, number, number, number, number, number]> = [];
+      // Append the planned offset and signed dispatch delay in microseconds.
+      // Existing latency and TTFB include positive delay, as in older recordings.
+      const samples: Array<[TRoute, number, number, number, number, number, number, number]> = [];
       const lagsUs = new Uint32Array(maxArrivals);
       let lagCount = 0;
       let lagMaxUs = 0;
@@ -93,7 +95,7 @@ async function measureRuntimeRound(
       const before = await probe.health();
       const start = usage(probe.pid);
       const epoch = performance.now();
-      const run = async (route: TRoute, id: number, sent: number, lag: number) => {
+      const run = async (route: TRoute, id: number, sent: number, lag: number, plannedUs: number, delayUs: number) => {
         let result: Awaited<ReturnType<typeof check>> | null;
         try {
           result = await check(probe, route, id);
@@ -104,30 +106,32 @@ async function measureRuntimeRound(
         if (!result) {
           failures++;
           transportErrors++;
-          samples.push([route, id, 0, 0, latency, Math.round(lag * 1000)]);
+          samples.push([route, id, 0, 0, latency, Math.round(lag * 1000), plannedUs, delayUs]);
           return;
         }
         if (!result.ok) {
           failures++;
           httpFailures++;
         }
-        samples.push([route, id, result.status, result.ok ? 1 : 0, latency, Math.round((lag + result.ttfb) * 1000)]);
+        samples.push([route, id, result.status, result.ok ? 1 : 0, latency, Math.round((lag + result.ttfb) * 1000), plannedUs, delayUs]);
       };
       let site = 0;
       let nextB = active < 10 ? 0 : Infinity;
       const submit = (route: TRoute, id: number, due: number) => {
         const sent = performance.now();
         const lag = Math.max(0, sent - due);
-        const lagUs = Math.round(lag * 1000);
+        const plannedUs = Math.round((due - epoch) * 1000);
+        const delayUs = Math.round((sent - due) * 1000);
+        const lagUs = Math.max(0, delayUs);
         if (lagUs > lagMaxUs) lagMaxUs = lagUs;
         if (lagCount < lagsUs.length) lagsUs[lagCount++] = Math.min(0xffffffff, lagUs);
         if (pending.size >= 96) {
           failures++;
           localDrops++;
-          samples.push([route, id, 0, 0, lagUs, lagUs]);
+          samples.push([route, id, 0, 0, lagUs, lagUs, plannedUs, delayUs]);
           return;
         }
-        const job = run(route, id, sent, lag).finally(() => pending.delete(job));
+        const job = run(route, id, sent, lag, plannedUs, delayUs).finally(() => pending.delete(job));
         pending.add(job);
         if (pending.size > peakPending) peakPending = pending.size;
       };

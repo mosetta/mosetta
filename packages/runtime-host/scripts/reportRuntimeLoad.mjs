@@ -14,13 +14,28 @@ function summarize(group) {
   const samples = group.flatMap(row => row.samples);
   const sec = group.reduce((t, r) => t + r.duration, 0) / 1000;
   const ok = samples.filter(s => s[3]);
-  const within = ok.filter(([route, , , , latency]) => latency <= group[0].slo[route] * 1000);
+  let within = 0;
+  let lateAfterDispatch = 0;
+  let timed = 0;
+  for (const row of group) {
+    for (const [route, , , success, latency, , , delayUs] of row.samples) {
+      if (!success) continue;
+      const budget = row.slo?.[route];
+      if (!Number.isFinite(budget) || budget < 0) throw new Error('Missing or invalid route SLO');
+      if (latency <= budget * 1000) within++;
+      // Phase maxima cannot attribute the delay of an individual request.
+      if (Number.isSafeInteger(delayUs)) {
+        timed++;
+        if (latency - Math.max(0, delayUs) > budget * 1000) lateAfterDispatch++;
+      }
+    }
+  }
   const delta = (part, key) => group[0].after[part][key] === undefined ? '' :
     group.reduce((sum, r) => sum + (r.after[part][key] ?? 0) - (r.before[part][key] ?? 0), 0);
   const out = {
     system, context, trial, sent: samples.length, failed: samples.length - ok.length,
     http546: samples.filter(s => s[2] === 546).length,
-    okPerSec: round(ok.length / sec), onTimePerSec: round(within.length / sec),
+    okPerSec: round(ok.length / sec), onTimePerSec: round(within / sec),
     cpuMsPerOk: ok.length ? round(group.reduce((sum, r) => sum + r.finish.cpuMs - r.start.cpuMs, 0) / ok.length) : '',
     rssMiB: round(Math.max(...group.map(r => Math.max(r.finish.rssKiB, r.start.rssKiB))) / 1024),
     admissionUs: delta('orchestrator', 'queue_wait_us_total'), v8QueueUs: delta('engine', 'queue_wait_us'),
@@ -40,6 +55,7 @@ function summarize(group) {
     for (const p of [50, 95, 99]) out[route + p] = percentile(routes.map(s => s[4]), p);
     out[route + 'Ttfb95'] = percentile(routes.map(s => s[5]), 95);
   }
+  out.lateAfterDispatch = timed && timed === ok.length ? lateAfterDispatch : '';
   return out;
 }
 

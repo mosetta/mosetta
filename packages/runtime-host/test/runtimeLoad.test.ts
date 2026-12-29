@@ -79,7 +79,7 @@ interface IPhaseRow {
   readonly active: number;
   readonly trial: number;
   readonly duration: number;
-  readonly samples: Array<[string, number, number, number, number, number]>;
+  readonly samples: Array<[string, number, number, number, number, number, number, number]>;
   readonly generator: {
     readonly lagP95Us: number;
     readonly lagMaxUs: number;
@@ -185,6 +185,26 @@ describe('runtimeLoad opt-in continue-on-error and generator telemetry', () => {
     // Existing reportRuntimeLoad.mjs must remain 100% compatible with the NDJSON rows.
     const csv = execFileSync(process.execPath, [REPORT_SCRIPT, '--phases', outFile], { encoding: 'utf8' });
     expect(csv.trim().split('\n')).toHaveLength(13);
+  });
+
+  it('uses each phase budget and leaves dispatch misses unknown for legacy samples', () => {
+    const file = makeTempFile('dispatch.ndjson');
+    const phase = (budget: number, sample: (number | string)[]) => ({
+      system: 'auto', context: 'warm', trial: 1, duration: 1000,
+      start: { cpuMs: 0, rssKiB: 10 }, finish: { cpuMs: 5, rssKiB: 10 },
+      after: { engine: {}, sql: {}, orchestrator: {} }, slo: { sql: budget }, samples: [sample],
+    });
+    const report = () => {
+      const [keys, values] = execFileSync(process.execPath, [REPORT_SCRIPT, file], { encoding: 'utf8' }).split('\n');
+      const cells = values.split(',');
+      return Object.fromEntries(keys.split(',').map((key, i) => [key, cells[i]]));
+    };
+    const sample = ['sql', 1, 200, 1, 80000, 70000, 0, -500];
+    const rows = [phase(80, sample), phase(50, sample), phase(50, [...sample.slice(0, 7), 30000])];
+    fs.writeFileSync(file, rows.map(row => JSON.stringify(row)).join('\n'));
+    expect(report()).toMatchObject({ lateAfterDispatch: '1', onTimePerSec: '0.333' });
+    fs.appendFileSync(file, '\n' + JSON.stringify(phase(80, sample.slice(0, 6))));
+    expect(report().lateAfterDispatch).toBe('');
   });
 
   it('keeps default mode stopping at the end of the first bad round when MOSETTA_BENCH_CONTINUE_ON_ERROR is unset', async () => {
@@ -317,6 +337,13 @@ describe('runtimeLoad opt-in continue-on-error and generator telemetry', () => {
     expect(saturated.generator.lagP95Us).toBeGreaterThanOrEqual(0);
     expect(saturated.generator.lagMaxUs).toBeGreaterThanOrEqual(saturated.generator.lagP95Us);
 
+    for (const row of rows) {
+      expect(Math.max(0, ...row.samples.map(s => s[7]))).toBe(row.generator.lagMaxUs);
+      for (const sample of row.samples) {
+        expect(sample[6]).toBeGreaterThanOrEqual(0);
+        expect(sample[4]).toBeGreaterThanOrEqual(Math.max(0, sample[7]));
+      }
+    }
     const failedSamples = saturated.samples.filter((s) => s[3] === 0);
     expect(failedSamples.length).toBe(
       saturated.generator.localDrops + saturated.generator.httpFailures + saturated.generator.transportErrors,

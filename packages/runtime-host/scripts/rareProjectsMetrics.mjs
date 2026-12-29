@@ -156,7 +156,9 @@ function toMiB(kib) {
  * Summarize a single raw NDJSON phase record into a flat, report-ready metrics row.
  *
  * Raw sample tuple schema (`record.samples`):
- * `[route, projectIndex, status, okFlag, coldFlag, version, latencyUs, ttfbUs, errorCode]`
+ * `[route, projectIndex, status, okFlag, coldFlag, version, latencyUs, ttfbUs, errorCode, plannedUs?, delayUs?]`
+ * Dispatch time relative to the phase is plannedUs + delayUs (signed, possibly early).
+ * Subtract positive delay from latency/TTFB for client-observed time after dispatch.
  */
 export function summarizePhaseRecord(record) {
   const samples = Array.isArray(record.samples) ? record.samples : [];
@@ -172,6 +174,8 @@ export function summarizePhaseRecord(record) {
 
   let okCount = 0;
   let withinSlo = 0;
+  let timedOk = 0;
+  let lateAfterDispatch = 0;
   let http429 = 0;
   let http503 = 0;
   let http5xx = 0;
@@ -196,6 +200,11 @@ export function summarizePhaseRecord(record) {
 
     if (okFlag === 1) {
       okCount += 1;
+      if (Number.isSafeInteger(sample[10])) {
+        timedOk += 1;
+        const budget = route === 'data' ? sloDataUs : sloRenderUs;
+        if (latencyUs - Math.max(0, sample[10]) > budget) lateAfterDispatch += 1;
+      }
       okLatencies.push(latencyUs);
       if (typeof ttfbUs === 'number' && Number.isFinite(ttfbUs)) okTtfbs.push(ttfbUs);
       if (route === 'data') {
@@ -276,6 +285,7 @@ export function summarizePhaseRecord(record) {
     ok: okCount,
     failed,
     lateResponses,
+    lateAfterDispatch: timedOk > 0 && timedOk === okCount ? lateAfterDispatch : null,
     errorRatePct: sent > 0 ? roundMetric((failed / sent) * 100, 3) : 0,
     okPerSec: roundMetric(okCount / durationSec, 3),
     onTimePerSec: roundMetric(withinSlo / durationSec, 3),
@@ -408,6 +418,7 @@ export function buildProfileComparison(summaries) {
         sent: row.sent,
         failed: row.failed,
         lateResponses: row.lateResponses,
+        lateAfterDispatch: row.lateAfterDispatch,
         onTimePct: row.onTimePct,
         p95Ms: row.p95Ms,
         p99Ms: row.p99Ms,
@@ -517,6 +528,7 @@ export const CSV_COLUMNS = Object.freeze([
   'rolloutSucceeded',
   'rolloutFailed',
   'rolloutDeployMs',
+  'lateAfterDispatch',
 ]);
 
 function escapeCsvCell(value) {
@@ -554,25 +566,25 @@ export function formatMarkdownReport(summaries, comparisons = buildProfileCompar
     '',
     '## Per-Phase Summary',
     '',
-    '| Profile | Phase | RPS | Sent | Failed | Drops | Late | On-time % | p95 ms | p99 ms | Cold p95 ms | RSS peak MiB | CPU ms | FDs peak | Open DBs | Cold misses | Queue us (adm/v8/sql) | v2 / stale |',
-    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|',
+    '| Profile | Phase | RPS | Sent | Failed | Drops | Late | Late after dispatch | On-time % | p95 ms | p99 ms | Cold p95 ms | RSS peak MiB | CPU ms | FDs peak | Open DBs | Cold misses | Queue us (adm/v8/sql) | v2 / stale |',
+    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|',
   ];
 
   for (const r of summaries) {
     const queues = `${fmtCell(r.admissionQueueWaitUs)}/${fmtCell(r.v8QueueWaitUs)}/${fmtCell(r.sqlQueueWaitUs)}`;
     lines.push(
-      `| ${r.profile} | ${r.phase} | ${fmtCell(r.targetRps)} | ${r.sent} | ${r.failed} | ${r.clientDrops} | ${r.lateResponses} | ${fmtCell(r.onTimePct, '%')} | ${fmtCell(r.p95Ms)} | ${fmtCell(r.p99Ms)} | ${fmtCell(r.coldStartP95Ms)} | ${fmtCell(r.rssPeakMiB)} | ${fmtCell(r.cpuMs)} | ${fmtCell(r.fdsPeak)} | ${fmtCell(r.openDbsEnd)} | ${fmtCell(r.contextCacheMisses)} | ${queues} | ${r.v2Responses}/${r.staleVersionErrors} |`,
+      `| ${r.profile} | ${r.phase} | ${fmtCell(r.targetRps)} | ${r.sent} | ${r.failed} | ${r.clientDrops} | ${r.lateResponses} | ${fmtCell(r.lateAfterDispatch)} | ${fmtCell(r.onTimePct, '%')} | ${fmtCell(r.p95Ms)} | ${fmtCell(r.p99Ms)} | ${fmtCell(r.coldStartP95Ms)} | ${fmtCell(r.rssPeakMiB)} | ${fmtCell(r.cpuMs)} | ${fmtCell(r.fdsPeak)} | ${fmtCell(r.openDbsEnd)} | ${fmtCell(r.contextCacheMisses)} | ${queues} | ${r.v2Responses}/${r.staleVersionErrors} |`,
     );
   }
 
   lines.push('', '## Cross-Profile Comparison by Phase', '');
   for (const comp of comparisons) {
     lines.push(`### Phase: \`${comp.phase}\` (baseline: ${comp.baselineProjectCount} projects)`, '');
-    lines.push('| Projects | Sent | Failed | Late | On-time % | p95 ms | p95 ratio | p99 ms | RSS peak MiB | RSS delta MiB | CPU ms | FDs peak | Open DBs | Cold starts (orch/v8) |');
+    lines.push('| Projects | Sent | Failed | Late | Late after dispatch | On-time % | p95 ms | p95 ratio | p99 ms | RSS peak MiB | RSS delta MiB | CPU ms | FDs peak | Open DBs | Cold starts (orch/v8) |');
     lines.push('|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|');
     for (const e of comp.entries) {
       lines.push(
-        `| ${e.projectCount} | ${e.sent} | ${e.failed} | ${e.lateResponses} | ${fmtCell(e.onTimePct, '%')} | ${fmtCell(e.p95Ms)} | ${fmtCell(e.p95RatioVsBaseline, 'x')} | ${fmtCell(e.p99Ms)} | ${fmtCell(e.rssPeakMiB)} | ${fmtCell(e.rssDeltaVsBaselineMiB)} | ${fmtCell(e.cpuMs)} | ${fmtCell(e.fdsPeak)} | ${fmtCell(e.openDbsEnd)} | ${fmtCell(e.orchestratorColdStarts)}/${fmtCell(e.contextCacheMisses)} |`,
+        `| ${e.projectCount} | ${e.sent} | ${e.failed} | ${e.lateResponses} | ${fmtCell(e.lateAfterDispatch)} | ${fmtCell(e.onTimePct, '%')} | ${fmtCell(e.p95Ms)} | ${fmtCell(e.p95RatioVsBaseline, 'x')} | ${fmtCell(e.p99Ms)} | ${fmtCell(e.rssPeakMiB)} | ${fmtCell(e.rssDeltaVsBaselineMiB)} | ${fmtCell(e.cpuMs)} | ${fmtCell(e.fdsPeak)} | ${fmtCell(e.openDbsEnd)} | ${fmtCell(e.orchestratorColdStarts)}/${fmtCell(e.contextCacheMisses)} |`,
       );
     }
     lines.push('');

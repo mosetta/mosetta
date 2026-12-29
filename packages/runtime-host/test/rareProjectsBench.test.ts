@@ -382,6 +382,7 @@ describe('PM-0186 metrics, dropped/late/zero-load validation, cleanup, and repor
     expect(summary.failed).toBe(5);
     expect(summary.withinSlo).toBe(4);
     expect(summary.lateResponses).toBe(1);
+    expect(summary.lateAfterDispatch).toBeNull();
     // 4 within SLO out of 10 scheduled (not out of 5 ok!) so drops cannot inflate on-time %
     expect(summary.onTimePct).toBe(40);
     expect(summary.maxScheduleLagMs).toBe(4.5);
@@ -422,6 +423,25 @@ describe('PM-0186 metrics, dropped/late/zero-load validation, cleanup, and repor
     }));
     expect(allFailed.validLoad).toBe(false);
     expect(() => assertPhaseLoadValid(allFailed)).toThrow(/zero successful responses/);
+  });
+
+  it('preserves end-to-end misses when measuring latency after dispatch', () => {
+    const samples = [
+      ['render', 1, 200, 1, 0, 1, 160000, 155000, '', 0, 10000],
+      ['data', 2, 200, 1, 0, 1, 100001, 99000, '', 1000, 0],
+      ['data', 3, 200, 1, 0, 1, 100000, 99000, '', 2000, -500],
+      ['data', 4, 0, 0, 0, 0, 200000, 200000, 'client_drop', 3000, 200000],
+    ];
+    const summary = summarizePhaseRecord(buildSyntheticPhaseRecord({ samples }));
+    expect(summary.lateResponses).toBe(2);
+    expect(summary.lateAfterDispatch).toBe(1);
+    expect(formatCsvReport([summary]).split('\n')[1].split(',').at(-1)).toBe('1');
+    const comparisons = buildProfileComparison([summary]);
+    expect(comparisons[0].entries[0].lateAfterDispatch).toBe(1);
+    expect(formatMarkdownReport([summary], comparisons)).toContain('Late after dispatch');
+    expect(summary.failed).toBe(1);
+    samples.push(samples[0].slice(0, 9));
+    expect(summarizePhaseRecord(buildSyntheticPhaseRecord({ samples })).lateAfterDispatch).toBeNull();
   });
 
   it('cleans up temporary workspace on startup crash and on all-failed run errors', async () => {
@@ -593,7 +613,10 @@ describe.skipIf(!NATIVE_BIN)('PM-0186 short real native smoke (10 projects, zero
     const ndjsonLines = ndjsonRaw.trim().split('\n');
     expect(ndjsonLines).toHaveLength(STANDARD_PHASES.length);
     for (const line of ndjsonLines) {
-      expect((JSON.parse(line) as { systemThreads?: unknown }).systemThreads).toBe('auto');
+      const row = JSON.parse(line) as { systemThreads: string; samples: number[][]; maxScheduleLagMs: number };
+      expect(row.systemThreads).toBe('auto');
+      expect(Math.max(0, ...row.samples.map(s => s[10])) / 1000).toBe(row.maxScheduleLagMs);
+      expect(row.samples.every(s => s[9] >= 0 && s[6] >= Math.max(0, s[10]))).toBe(true);
     }
     expect(ndjsonRaw).toContain(result.binary.sha256);
     expect(ndjsonRaw).not.toContain(NATIVE_BIN!);
