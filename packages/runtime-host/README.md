@@ -161,6 +161,24 @@ TTL is capped at one day, entries at 2 MiB including metadata, scopes at 8 MiB a
 the process cache at 32 MiB of accounted data or 4096 entries. Eviction, restart
 and routing to another node can cause misses at any time.
 
+## Peer admission and shutdown
+
+For a primary with configured `MOSETTA_BALANCER_PEERS`, set
+`MOSETTA_RT_PEERS_START_PAUSED=1` and an explicit `MOSETTA_RT_CONTROL_TOKEN`
+to start with local routing on every restart. On the internal listener, use
+authenticated `GET /__mosetta_rt_control__/peer-routing` to inspect state and
+`POST` with exactly `{"enabled":false}` or `{"enabled":true}` to close or open
+admission for all configured peers. Opening respects normal health and
+replication checks. The response reports `enabled` and `inflight`. Wait for
+closed admission and zero proxied responses, then check the replica's active
+grants for background work before stopping it.
+
+`MOSETTA_RT_DRAIN_MS` bounds graceful completion after shutdown begins. The
+default is 5000 ms. Allow the service manager more time for final cleanup.
+An incomplete drain returns a nonzero process exit code. Reconcile writes that
+lost their acknowledgement before retrying. `mosetta-rt version --json`
+reports the V8, peer routing and drain exit status features.
+
 ## Release paths and benchmarks
 
 Run `bash packages/runtime-host/native/build-release.sh` from the repository root

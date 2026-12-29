@@ -5,6 +5,7 @@
 //!
 //! Strictly **zero** dependencies on `v8`.
 
+use crate::balancer::NodeRole;
 use crate::body::IngressBody;
 use crate::mutable_keys::is_sql_mutable_object;
 use crate::registry::{HostRoute, ProjectRecord, SystemRole};
@@ -1031,6 +1032,9 @@ pub async fn handle_control_request(
                 Err(_) => control_json(StatusCode::SERVICE_UNAVAILABLE, json!({ "ok": false })),
             }
         }
+        (Method::GET | Method::POST, "/peer-routing") => {
+            handle_peer_routing(&state, ctrl, req).await
+        }
         (Method::POST, "/project-weight") => handle_project_weight(ctrl, req).await,
         (Method::POST, "/modules/deploy") => handle_deploy_module(&state, ctrl, req).await,
         (Method::POST, "/modules/evict") => handle_evict_module(&state, ctrl, req).await,
@@ -1365,6 +1369,78 @@ async fn handle_set_secret(
     control_json(
         StatusCode::OK,
         json!({ "ok": true, "projectId": body.project_id, "name": body.name }),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PeerRoutingRequest {
+    enabled: bool,
+}
+
+/// Change only the local primary's decision to issue new proxy requests.
+/// Never accept a replacement peer list or return private peer addresses.
+async fn handle_peer_routing(
+    state: &IngressState,
+    ctrl: &ControlPlaneContext,
+    req: Request<Incoming>,
+) -> Response<IngressBody> {
+    if ctrl
+        .control_token
+        .as_deref()
+        .is_none_or(|t| t.trim().is_empty())
+    {
+        return control_json(
+            StatusCode::UNAUTHORIZED,
+            json!({ "ok": false, "error": "Control token is required" }),
+        );
+    }
+    if req.headers().contains_key("forwarded") {
+        return control_json(
+            StatusCode::FORBIDDEN,
+            json!({ "ok": false, "error": "Forwarded control requests are forbidden" }),
+        );
+    }
+    let Some(balancer) = state.balancer.as_ref().filter(|b| {
+        state.config.node_role == "primary"
+            && b.config().local_role == NodeRole::Primary
+            && !b.config().peers.is_empty()
+    }) else {
+        return control_json(
+            StatusCode::CONFLICT,
+            json!({ "ok": false, "error": "Expected a primary with configured peers" }),
+        );
+    };
+    let (enabled, inflight) = if req.method() == Method::POST {
+        let bytes = match read_control_body_limited(req, 256).await {
+            Ok(bytes) => bytes,
+            Err(resp) => return *resp,
+        };
+        // Serde also accepts positional arrays for structs. This endpoint
+        // only accepts a named field, exactly once, even for a one-field request.
+        let Some(PeerRoutingRequest { enabled }) = serde_json::from_slice(&bytes)
+            .ok()
+            .filter(|_| bytes.trim_ascii_start().starts_with(b"{"))
+        else {
+            return control_json(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "Expected a single boolean enabled field" }),
+            );
+        };
+        let inflight = balancer.set_peer_routing(enabled);
+        ctrl.event_log.emit(
+            "info",
+            "balancer.peer_routing",
+            "updated process-local peer routing",
+            json!({ "enabled": enabled, "inflight": inflight }),
+        );
+        (enabled, inflight)
+    } else {
+        balancer.peer_routing()
+    };
+    control_json(
+        StatusCode::OK,
+        json!({ "ok": true, "enabled": enabled, "inflight": inflight }),
     )
 }
 
@@ -1843,6 +1919,19 @@ async fn read_json_body_limited<T: serde::de::DeserializeOwned>(
     req: Request<Incoming>,
     max_bytes: usize,
 ) -> Result<T, Box<Response<IngressBody>>> {
+    let out = read_control_body_limited(req, max_bytes).await?;
+    serde_json::from_slice(&out).map_err(|e| {
+        Box::new(control_json(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": format!("Invalid JSON body: {e}") }),
+        ))
+    })
+}
+
+async fn read_control_body_limited(
+    req: Request<Incoming>,
+    max_bytes: usize,
+) -> Result<Vec<u8>, Box<Response<IngressBody>>> {
     let mut body = req.into_body();
     let mut out = Vec::new();
     while let Some(frame_res) = body.frame().await {
@@ -1862,12 +1951,7 @@ async fn read_json_body_limited<T: serde::de::DeserializeOwned>(
             out.extend_from_slice(&data);
         }
     }
-    serde_json::from_slice(&out).map_err(|e| {
-        Box::new(control_json(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": format!("Invalid JSON body: {e}") }),
-        ))
-    })
+    Ok(out)
 }
 
 fn control_json(status: StatusCode, payload: JsonValue) -> Response<IngressBody> {

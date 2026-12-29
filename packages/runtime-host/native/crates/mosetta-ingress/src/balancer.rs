@@ -848,6 +848,7 @@ pub struct ClusterBalancer {
     config: BalancerConfig,
     local_tracker: Arc<LocalNodeTracker>,
     peers: Vec<Arc<PeerEntry>>,
+    peer_routing: RwLock<bool>,
     local_routed: AtomicU64,
     failover_count: AtomicU64,
     heartbeat_client: reqwest::Client,
@@ -871,6 +872,7 @@ impl ClusterBalancer {
             config,
             local_tracker,
             peers,
+            peer_routing: RwLock::new(true),
             local_routed: AtomicU64::new(0),
             failover_count: AtomicU64::new(0),
             heartbeat_client,
@@ -891,6 +893,20 @@ impl ClusterBalancer {
 
     pub fn failover_count(&self) -> u64 {
         self.failover_count.load(Ordering::Relaxed)
+    }
+
+    /// Process-local admission for the configured peers. This does not change
+    /// heartbeat state, cancel existing responses or bypass readiness checks.
+    /// A closed snapshot with zero in flight stays at zero until reopened.
+    pub fn set_peer_routing(&self, enabled: bool) -> u32 {
+        let mut gate = self.peer_routing.write();
+        *gate = enabled;
+        self.predicted_inflight_total()
+    }
+
+    pub(crate) fn peer_routing(&self) -> (bool, u32) {
+        let gate = self.peer_routing.read();
+        (*gate, self.predicted_inflight_total())
     }
 
     /// Total predicted in-flight proxied requests currently reserved across all peers.
@@ -985,16 +1001,43 @@ impl ClusterBalancer {
         local_state: &NodeState,
         excluded_peers: &[String],
     ) -> RouteDecision {
+        self.select_target(
+            intent,
+            policy,
+            tenant_key,
+            project_id,
+            local_state,
+            excluded_peers,
+            *self.peer_routing.read(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn select_target(
+        &self,
+        intent: RequestIntent,
+        policy: ContextPolicy,
+        tenant_key: &str,
+        project_id: Option<&str>,
+        local_state: &NodeState,
+        excluded_peers: &[String],
+        routing_enabled: bool,
+    ) -> RouteDecision {
+        let peers = if routing_enabled {
+            self.peers.as_slice()
+        } else {
+            &[]
+        };
         let now = Instant::now();
         let ttl = self.config.heartbeat_interval.saturating_mul(3)
             .saturating_add(self.config.heartbeat_timeout);
         // Never promote a worker to a writer when the primary is unhealthy. The
         // same filters apply on retries, including when only one peer remains.
-        let mut candidates = Vec::with_capacity(self.peers.len() + 1);
+        let mut candidates = Vec::with_capacity(peers.len() + 1);
         if self.config.local_role != NodeRole::Edge {
             candidates.push((true, local_state.clone(), local_state.inflight, 1.0));
         }
-        for peer in &self.peers {
+        for peer in peers {
             if peer.config.role == NodeRole::Edge
                 || excluded_peers.contains(&peer.config.node_id)
                 || !peer.is_available(now)
@@ -1160,26 +1203,37 @@ impl ClusterBalancer {
         let retry_safe = is_retry_safe_request(method, headers);
 
         for attempt in 0..max_attempts {
-            let decision =
-                self.choose_target(intent, policy, tenant_key, project_id, local_state, &excluded);
-            let peer_id = match decision {
-                RouteDecision::Unavailable => return Some(bad_gateway_response()),
-                RouteDecision::Local => {
-                    self.record_local_dispatch();
-                    return None;
-                }
-                RouteDecision::Peer(id) => id,
-            };
-
-            let Some(peer) = self.peers.iter().find(|p| p.config.node_id == peer_id) else {
-                return Some(bad_gateway_response());
-            };
-
-            // Reserve predicted inflight immediately to prevent herding across concurrent arrivals
-            peer.predicted_inflight.fetch_add(1, Ordering::AcqRel);
-            let guard = PeerInflightGuard {
-                peer: peer.clone(),
-                started: Instant::now(),
+            // Selection and reservation are one admission operation. A close
+            // cannot report zero while a selected request is about to reserve.
+            // Release the lock before any I/O. The guard follows the body.
+            let (peer_id, peer, guard) = {
+                let gate = self.peer_routing.read();
+                let decision = self.select_target(
+                    intent,
+                    policy,
+                    tenant_key,
+                    project_id,
+                    local_state,
+                    &excluded,
+                    *gate,
+                );
+                let peer_id = match decision {
+                    RouteDecision::Unavailable => return Some(bad_gateway_response()),
+                    RouteDecision::Local => {
+                        self.record_local_dispatch();
+                        return None;
+                    }
+                    RouteDecision::Peer(id) => id,
+                };
+                let Some(peer) = self.peers.iter().find(|p| p.config.node_id == peer_id) else {
+                    return Some(bad_gateway_response());
+                };
+                peer.predicted_inflight.fetch_add(1, Ordering::AcqRel);
+                let guard = PeerInflightGuard {
+                    peer: peer.clone(),
+                    started: Instant::now(),
+                };
+                (peer_id, peer, guard)
             };
 
             let req = match build_proxy_request(
@@ -1366,6 +1420,52 @@ fn epoch_millis() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_routing_start_closed_filters_all_peers_and_reopening_preserves_ttl() {
+        let local = LocalNodeTracker::new("primary", NodeRole::Primary, Some(1), 1.0);
+        let config = BalancerConfig {
+            peers: ["first", "second"]
+                .into_iter()
+                .map(|id| PeerNodeConfig {
+                    node_id: id.into(),
+                    role: NodeRole::Worker,
+                    proxy_url: String::new(),
+                    internal_url: String::new(),
+                    effective_cap_hint: 64,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let bal = ClusterBalancer::new(config, local.clone());
+        assert_eq!(bal.set_peer_routing(false), 0);
+        let report = |id: &str| {
+            LocalNodeTracker::new(id, NodeRole::Worker, Some(64), 1.0).snapshot(Vec::new())
+        };
+        let select = || {
+            bal.choose_target(
+                RequestIntent::Read,
+                ContextPolicy::Isolated,
+                "site",
+                None,
+                &local.snapshot(Vec::new()),
+                &[],
+            )
+        };
+        for peer in &bal.peers {
+            let id = &peer.config.node_id;
+            bal.update_peer_state(id, report(id));
+            assert_eq!(select(), RouteDecision::Local);
+            peer.state.write().1 = Some(Instant::now() - Duration::from_secs(10));
+        }
+        assert_eq!(bal.set_peer_routing(true), 0);
+        assert_eq!(select(), RouteDecision::Local);
+        bal.update_peer_state("second", report("second"));
+        assert_eq!(select(), RouteDecision::Peer("second".into()));
+        bal.set_peer_routing(false);
+        local.begin_drain();
+        assert_eq!(select(), RouteDecision::Unavailable);
+    }
 
     #[test]
     fn late_heartbeat_is_neither_a_failure_nor_a_recovery() {

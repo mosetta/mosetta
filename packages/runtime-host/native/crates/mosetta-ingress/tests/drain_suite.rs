@@ -9,8 +9,9 @@ use mosetta_host_api::{
     InvocationResponse, InvocationStats, JsEngine, MockHostOps, ModuleGraph, ResponseBody,
 };
 use mosetta_ingress::{
-    AcmeConfig, AcmeManager, AcmeMode, BalancerConfig, IngressConfig, IngressServer, IngressState,
-    NodeRole, PeerNodeConfig, RunningIngress, StaticModuleResolver, SystemRole, bind_tls_listeners,
+    AcmeConfig, AcmeManager, AcmeMode, BalancerConfig, ControlEventLog, ControlPlaneContext,
+    DynamicModuleResolver, IngressConfig, IngressServer, IngressState, NodeRole, PeerNodeConfig,
+    RunningIngress, StaticModuleResolver, SystemRole, bind_tls_listeners,
 };
 use mosetta_orchestrator::{Orchestrator, OrchestratorConfig};
 use mosetta_sql::{PreparedSql, QueryPriority, SqlEngine, SqlEngineConfig, SqlValue};
@@ -144,6 +145,16 @@ async fn start(
     role: NodeRole,
     worker: Option<&RunningIngress>,
 ) -> (RunningIngress, Arc<Gates>) {
+    start_with_control(dir, name, role, worker, None).await
+}
+
+async fn start_with_control(
+    dir: &TempDir,
+    name: &'static str,
+    role: NodeRole,
+    worker: Option<&RunningIngress>,
+    control: Option<Arc<ControlPlaneContext>>,
+) -> (RunningIngress, Arc<Gates>) {
     let sql = SqlEngine::open_primary(SqlEngineConfig::new(dir.path().join(name))).unwrap();
     sql.query_prepared(
         "registry",
@@ -196,7 +207,8 @@ async fn start(
         ..Default::default()
     };
     config.cluster.node_id = name.into();
-    let state = IngressState::new(config, sql, storage, orchestrator, resolver);
+    let state =
+        IngressState::new_with_control_plane(config, sql, storage, orchestrator, resolver, control);
     (
         IngressServer::bind(bind(), bind(), state).await.unwrap(),
         gates,
@@ -381,6 +393,277 @@ async fn draining_worker_finishes_proxied_sse_and_new_traffic_uses_primary() {
     assert!(shutdown.await.unwrap());
     assert!(!gates.stream_cancelled.is_cancelled());
     primary.shutdown().await;
+}
+
+fn control(token: Option<&str>) -> Arc<ControlPlaneContext> {
+    ControlPlaneContext::new(
+        token.map(str::to_owned),
+        DynamicModuleResolver::new(),
+        Arc::new(ControlEventLog::new()),
+        CancellationToken::new(),
+    )
+}
+
+#[tokio::test]
+async fn peer_routing_closes_without_interrupting_sse_and_reopens_only_to_ready_workers() {
+    let dir = TempDir::new().unwrap();
+    let (worker, gates) = start(&dir, "worker", NodeRole::Worker, None).await;
+    let (primary, _) = start_with_control(
+        &dir,
+        "primary",
+        NodeRole::Primary,
+        Some(&worker),
+        Some(control(Some("operator"))),
+    )
+    .await;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(WAIT)
+        .build()
+        .unwrap();
+    let bal = primary.state.balancer.as_ref().unwrap();
+    let path = "/__mosetta_rt_control__/peer-routing";
+    let endpoint = format!("http://{}{path}", primary.internal_addr);
+    let read = |path: &str| {
+        client
+            .get(format!("http://{}{path}", primary.public_addr))
+            .header("host", HOST)
+    };
+    let status = || client.get(&endpoint).bearer_auth("operator");
+    let change = |enabled: bool| {
+        client
+            .post(&endpoint)
+            .bearer_auth("operator")
+            .body(format!(r#"{{"enabled":{enabled}}}"#))
+    };
+    let snapshot = |req: reqwest::RequestBuilder| async move {
+        let res = req.send().await.unwrap();
+        assert_eq!(res.status(), 200);
+        serde_json::from_slice::<serde_json::Value>(&res.bytes().await.unwrap()).unwrap()
+    };
+    bal.poll_heartbeats_once().await;
+    assert_eq!(
+        read("/").send().await.unwrap().text().await.unwrap(),
+        "worker"
+    );
+    let mut events = read("/events").send().await.unwrap();
+    assert_eq!(events.chunk().await.unwrap().unwrap(), "one");
+    assert_eq!(
+        snapshot(status()).await,
+        serde_json::json!({"ok":true,"enabled":true,"inflight":1})
+    );
+    let closed = serde_json::json!({"ok":true,"enabled":false,"inflight":1});
+    assert_eq!(snapshot(change(false)).await, closed);
+    bal.poll_heartbeats_once().await;
+    assert_eq!(
+        read("/closed").send().await.unwrap().text().await.unwrap(),
+        "primary"
+    );
+    assert_eq!(snapshot(status()).await, closed);
+    assert_eq!(snapshot(change(false)).await, closed);
+    gates.finish_stream.cancel();
+    assert_eq!(events.bytes().await.unwrap(), "two");
+    assert!(!gates.stream_cancelled.is_cancelled());
+    assert_eq!(
+        snapshot(status()).await,
+        serde_json::json!({"ok":true,"enabled":false,"inflight":0})
+    );
+    worker.state.local_node.set_storage_ready(false);
+    bal.poll_heartbeats_once().await;
+    assert_eq!(
+        snapshot(change(true)).await,
+        serde_json::json!({"ok":true,"enabled":true,"inflight":0})
+    );
+    assert_eq!(
+        read("/unready").send().await.unwrap().text().await.unwrap(),
+        "primary"
+    );
+    worker.state.local_node.set_storage_ready(true);
+    bal.poll_heartbeats_once().await;
+    assert_eq!(
+        read("/resumed").send().await.unwrap().text().await.unwrap(),
+        "worker"
+    );
+    primary.shutdown().await;
+    worker.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn peer_routing_close_snapshot_includes_every_racing_reservation() {
+    let dir = TempDir::new().unwrap();
+    let (worker, remote) = start(&dir, "worker", NodeRole::Worker, None).await;
+    let (primary, local) = start_with_control(
+        &dir,
+        "primary",
+        NodeRole::Primary,
+        Some(&worker),
+        Some(control(Some("operator"))),
+    )
+    .await;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(WAIT)
+        .build()
+        .unwrap();
+    let bal = primary.state.balancer.as_ref().unwrap();
+    bal.poll_heartbeats_once().await;
+    let open = || {
+        let req = client
+            .get(format!("http://{}/events", primary.public_addr))
+            .header("host", HOST);
+        async move {
+            let mut res = req.send().await.unwrap();
+            assert_eq!(res.chunk().await.unwrap().unwrap(), "one");
+            res
+        }
+    };
+
+    // Hold one admitted stream, then race selection against close. No stream
+    // can finish yet, so the snapshot must exactly account for remote bodies.
+    let mut streams = vec![open().await];
+    assert_eq!(bal.predicted_inflight_total(), 1);
+    let mut racing = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        racing.spawn(open());
+    }
+    let at_close = bal.set_peer_routing(false);
+    while let Some(result) = racing.join_next().await {
+        streams.push(result.unwrap());
+    }
+    streams.push(open().await);
+    assert!(at_close > 0);
+    assert_eq!(bal.predicted_inflight_total(), at_close);
+    assert_eq!(bal.peer_statuses()[0].routed_requests, u64::from(at_close));
+    local.finish_stream.cancel();
+    remote.finish_stream.cancel();
+    for stream in streams {
+        assert_eq!(stream.bytes().await.unwrap(), "two");
+    }
+    assert_eq!(bal.predicted_inflight_total(), 0);
+    primary.shutdown().await;
+    worker.shutdown().await;
+}
+
+#[tokio::test]
+async fn peer_routing_requires_private_authenticated_primary_and_strict_input() {
+    let dir = TempDir::new().unwrap();
+    let (worker, _) = start_with_control(
+        &dir,
+        "worker",
+        NodeRole::Worker,
+        None,
+        Some(control(Some("operator"))),
+    )
+    .await;
+    let (primary, _) = start_with_control(
+        &dir,
+        "primary",
+        NodeRole::Primary,
+        Some(&worker),
+        Some(control(Some("operator"))),
+    )
+    .await;
+    let (tokenless, _) = start_with_control(
+        &dir,
+        "tokenless",
+        NodeRole::Primary,
+        Some(&worker),
+        Some(control(None)),
+    )
+    .await;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(WAIT)
+        .build()
+        .unwrap();
+    let endpoint = |addr| format!("http://{addr}/__mosetta_rt_control__/peer-routing");
+    let request = |addr| {
+        client
+            .post(endpoint(addr))
+            .bearer_auth("operator")
+            .body(r#"{"enabled":false}"#)
+    };
+    let addr = primary.internal_addr;
+    assert_eq!(
+        client.post(endpoint(addr)).send().await.unwrap().status(),
+        401
+    );
+    assert_eq!(
+        client
+            .get(endpoint(addr))
+            .bearer_auth("bad")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        request(primary.public_addr)
+            .header("host", HOST)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        request(addr)
+            .header("forwarded", "host=example.org")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        request(tokenless.internal_addr)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        request(worker.internal_addr).send().await.unwrap().status(),
+        409
+    );
+    for invalid in [
+        r#"{}"#,
+        r#"{"enabled":"false"}"#,
+        r#"{"enabled":false,"peer":"other"}"#,
+        r#"[false]"#,
+        r#"{"enabled":true,"enabled":false}"#,
+    ] {
+        assert_eq!(
+            request(addr).body(invalid).send().await.unwrap().status(),
+            400,
+            "{invalid}"
+        );
+    }
+    assert_eq!(
+        request(addr)
+            .body(" ".repeat(4097))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        413
+    );
+    // A controlled replica starts unavailable until its object store is verified.
+    worker.state.local_node.set_storage_ready(true);
+    let bal = primary.state.balancer.as_ref().unwrap();
+    bal.poll_heartbeats_once().await;
+    let res = client
+        .get(format!("http://{}/", primary.public_addr))
+        .header("host", HOST)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.text().await.unwrap(), "worker");
+    primary.shutdown().await;
+    tokenless.shutdown().await;
+    worker.shutdown().await;
 }
 
 #[tokio::test]

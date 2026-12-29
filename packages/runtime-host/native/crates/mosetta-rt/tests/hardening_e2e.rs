@@ -1327,3 +1327,103 @@ export default { async fetch(req, env) {
         rt.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn shutdown_exit_reports_whether_background_work_drained() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("shutdown");
+    let platform = r#"
+export default { fetch(req, env, ctx) {
+    ctx.waitUntil(new Promise(resolve => setTimeout(resolve, 900)));
+    return new Response("accepted");
+}}"#;
+    write_verified_bundle_set(&dir, platform, platform, platform);
+    for (grace, clean) in [("5000", true), ("25", false)] {
+        let mut rt = SpawnedRt::spawn(
+            &tmp.path().join(grace),
+            &["--bundles-dir", dir.to_str().unwrap()],
+            &[("MOSETTA_RT_DRAIN_MS", grace.into())],
+        );
+        let client = reqwest::Client::new();
+        let response = client
+            .get(format!("http://{}/", rt.http_addr))
+            .header("host", "platform.mosetta.link")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.text().await.unwrap(), "accepted");
+        client
+            .post(format!(
+                "http://{}/__mosetta_rt_control__/shutdown",
+                rt.internal_addr
+            ))
+            .bearer_auth(&rt.control_token)
+            .body("{}")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        drop(client);
+        let status = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(status) = rt.child.try_wait().unwrap() {
+                    return status;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("shutdown must finish");
+        let mut stderr = String::new();
+        std::io::Read::read_to_string(&mut rt.child.stderr.take().unwrap(), &mut stderr).unwrap();
+        assert_eq!(stderr.contains("drain incomplete"), !clean);
+        assert_eq!(
+            status.success(),
+            clean,
+            "shutdown after {grace} ms: {status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn peer_routing_starts_paused_until_explicitly_opened() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let peers = format!("peer=worker@http://{address}|http://{address}");
+    let client = reqwest::Client::new();
+    for _ in 0..2 {
+        let rt = SpawnedRt::spawn(
+            tmp.path(),
+            &[],
+            &[
+                ("MOSETTA_RT_PEERS_START_PAUSED", "1".into()),
+                ("MOSETTA_BALANCER_PEERS", peers.clone()),
+            ],
+        );
+        let url = format!(
+            "http://{}/__mosetta_rt_control__/peer-routing",
+            rt.internal_addr
+        );
+        for (request, expected) in [
+            (client.get(&url), false),
+            (client.post(&url).body(r#"{"enabled":true}"#), true),
+            (client.get(&url), true),
+        ] {
+            let res = request
+                .bearer_auth(&rt.control_token)
+                .header("content-type", "application/json")
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let body: JsonValue = serde_json::from_str(&res.text().await.unwrap()).unwrap();
+            assert_eq!(body["ok"], true);
+            assert_eq!(body["enabled"], expected);
+            assert_eq!(body["inflight"], 0);
+        }
+        rt.shutdown().await;
+    }
+}

@@ -51,6 +51,18 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--version") | Some("-V") | Some("version") => {
+            if args.iter().any(|v| v == "--json") {
+                println!(
+                    "{}",
+                    json!({
+                        "version": env!("CARGO_PKG_VERSION"),
+                        "v8": V8Engine::is_v8_enabled(),
+                        "peerRouting": true,
+                        "drainExitStatus": true,
+                    })
+                );
+                return Ok(());
+            }
             println!(
                 "mosetta-rt {} (v8={})",
                 env!("CARGO_PKG_VERSION"),
@@ -226,7 +238,7 @@ async fn main() -> Result<()> {
                 V8Engine::is_v8_enabled()
             );
             println!("Usage:");
-            println!("  mosetta-rt version");
+            println!("  mosetta-rt version [--json]");
             println!("  mosetta-rt selftest [--mock]");
             println!("  mosetta-rt serve [--public 127.0.0.1:9000] [--internal 127.0.0.1:9001] [--data-dir <dir>] [--platform-domain mosetta.local] [--projects-domain sites.mosetta.local] [--workers 4] [--mock] [--announce-json] [--disable-rate-limit] [--disable-edge-cache] [--role primary|replica]");
             println!("  mosetta-rt bench-stage2 [--concurrency 16] [--orders 640] [--reads 2000] [--workers 4] [--repo-root <path>]");
@@ -498,6 +510,19 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     ensure!(
         (1..=3_600_000).contains(&drain_ms),
         "MOSETTA_RT_DRAIN_MS must be 1..3600000 milliseconds"
+    );
+    let peers_start_paused = match env_nonempty("MOSETTA_RT_PEERS_START_PAUSED").as_deref() {
+        None | Some("0" | "false") => false,
+        Some("1" | "true") => true,
+        _ => {
+            return Err(anyhow!(
+                "MOSETTA_RT_PEERS_START_PAUSED must be 0, 1, false or true"
+            ));
+        }
+    };
+    ensure!(
+        !peers_start_paused || (opts.is_primary && opts.has_explicit_control_token),
+        "Paused peer routing requires a primary and explicit control token"
     );
     let worker_threads = opts.workers.max(2);
     let policy = policy::RuntimePolicy::read(worker_threads, env_nonempty)?;
@@ -886,6 +911,14 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         resolver,
         Some(ctrl_ctx),
     );
+    // Establish the startup policy before any listener can admit traffic.
+    if peers_start_paused {
+        state
+            .balancer
+            .as_ref()
+            .context("Paused peer routing requires MOSETTA_BALANCER_PEERS")?
+            .set_peer_routing(false);
+    }
     // Hold only a Weak<IngressState> in the background monitor callback to avoid strong cycles.
     let memory_monitor = {
         let log = event_log.clone();
@@ -1032,9 +1065,8 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     let drained = running
         .shutdown_with_tls(tls_running, Duration::from_millis(drain_ms))
         .await;
-    if !drained {
-        eprintln!("mosetta-rt drain incomplete after grace period {drain_ms} ms; verify pending writes before retrying");
-    }
+    // Even when the grace period expired, release the writer and its
+    // background tasks before reporting failure to the service manager.
     orchestrator.shutdown().await;
     if let Some(sched) = backup_scheduler {
         sched.shutdown().await;
@@ -1048,6 +1080,10 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     memory_monitor.shutdown().await;
     state.set_memory_shed_project_load(false);
     sql.shutdown();
+    ensure!(
+        drained,
+        "mosetta-rt drain incomplete after grace period {drain_ms} ms. Verify pending writes before retrying"
+    );
     Ok(())
 }
 
