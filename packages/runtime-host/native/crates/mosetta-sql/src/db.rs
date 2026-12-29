@@ -746,6 +746,9 @@ impl NamespaceDb {
     /// Return buffered WAL batches with `lsn > from_lsn` if history covers `from_lsn + 1`.
     pub fn buffered_batches_since(&self, from_lsn: u64) -> Option<(u64, Vec<WalFrameBatch>)> {
         let state = self.repl_state.read();
+        if from_lsn > state.lsn {
+            return None;
+        }
         if from_lsn == state.lsn && from_lsn > 0 {
             return Some((state.generation, Vec::new()));
         }
@@ -1156,9 +1159,9 @@ impl NamespaceDb {
                 // Idempotent duplicate frame batch
                 return Ok(repl.lsn);
             }
-            if batch.generation < repl.generation {
+            if batch.generation != repl.generation || repl.generation == 0 {
                 return Err(SqlError::Replication(format!(
-                    "stale generation {} < {}",
+                    "WAL generation {} does not match the installed snapshot {}",
                     batch.generation, repl.generation
                 )));
             }

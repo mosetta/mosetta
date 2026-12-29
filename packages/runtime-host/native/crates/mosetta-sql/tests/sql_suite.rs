@@ -689,11 +689,12 @@ async fn wal_frame_mtls_replication_strong_reads_and_managed_handoff() {
     assert!(matches!(write_on_replica, Err(SqlError::ReadOnlyOrFrozen)));
 
     // 5. Managed zero-data-loss handoff: freeze primary -> catch up LSN -> promote replica
+    let writer_generation = primary.get_or_open(ns).unwrap().current_generation();
     let (new_gen, handoff_lsn) = follower
         .handoff_to_primary(Duration::from_secs(5))
         .await
         .unwrap();
-    assert_eq!(new_gen, 2);
+    assert_eq!(new_gen, writer_generation + 1);
     assert_eq!(handoff_lsn, primary_lsn);
 
     // Old primary is frozen and rejects new writes
@@ -1604,4 +1605,96 @@ async fn idle_peer_disconnect_releases_primary_even_without_new_writes() {
         .await
         .unwrap();
     assert!(read.is_err());
+}
+
+#[tokio::test]
+async fn restarted_primary_cannot_ack_a_replica_at_the_same_numeric_lsn() {
+    let source = TempDir::new().unwrap();
+    let target = TempDir::new().unwrap();
+    let (server_keys, client_keys, _) = generate_mtls_test_bundles();
+    let replica = SqlEngine::open_replica(SqlEngineConfig::new(target.path())).unwrap();
+    let mut previous = None;
+    for value in [10_i64, 20] {
+        // Keep the same primary file, but open a fresh writer with a fresh WAL history.
+        let primary =
+            SqlEngine::open_primary(SqlEngineConfig::new(source.path()).with_wal_capture(true))
+                .unwrap();
+        for sql in if previous.is_none() {
+            [
+                "CREATE TABLE events(id INTEGER PRIMARY KEY)",
+                "INSERT INTO events VALUES(10)",
+            ]
+        } else {
+            ["DELETE FROM events", "INSERT INTO events VALUES(20)"]
+        } {
+            primary
+                .query_prepared(
+                    "registry",
+                    PreparedSql::new(sql, vec![]),
+                    QueryPriority::High,
+                )
+                .await
+                .unwrap();
+        }
+        let db = primary.get_or_open("registry").unwrap();
+        let lsn = db.current_lsn();
+        assert!(lsn > 0);
+        if let Some((_, old_lsn)) = previous {
+            assert_eq!(old_lsn, lsn);
+        }
+        let server = ReplicationServer::bind(
+            "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+            primary.clone(),
+            &server_keys,
+        )
+        .await
+        .unwrap();
+        let mut follower = ReplicaFollower::start(
+            server.local_addr(),
+            "localhost",
+            "registry",
+            replica.clone(),
+            client_keys.clone(),
+        )
+        .await
+        .unwrap();
+        let rows = replica
+            .query_prepared(
+                "registry",
+                PreparedSql::new("SELECT id FROM events", vec![]),
+                QueryPriority::High,
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.rows[0][0], SqlValue::Integer(value));
+        if let Some((generation, _)) = previous {
+            assert_ne!(generation, db.current_generation());
+        }
+        previous = Some((db.current_generation(), lsn));
+        follower.stop().await;
+        server.shutdown().await;
+        primary.shutdown();
+    }
+}
+
+#[tokio::test]
+async fn a_position_ahead_of_the_primary_cannot_resume_from_history() {
+    let dir = TempDir::new().unwrap();
+    let engine =
+        SqlEngine::open_primary(SqlEngineConfig::new(dir.path()).with_wal_capture(true)).unwrap();
+    engine
+        .get_or_open("registry")
+        .unwrap()
+        .set_wal_history_retained(true);
+    engine
+        .query_prepared(
+            "registry",
+            PreparedSql::new("CREATE TABLE data(id INTEGER)", vec![]),
+            QueryPriority::High,
+        )
+        .await
+        .unwrap();
+    let db = engine.get_or_open("registry").unwrap();
+    assert!(db.buffered_batches_since(db.current_lsn() + 1).is_none());
+    assert!(db.buffered_batches_since(u64::MAX).is_none());
 }

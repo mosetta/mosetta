@@ -275,12 +275,30 @@ async fn control_plane_auth_perimeter_deploy_routes_cache_logs_and_shutdown() {
     for private in ["super-secret-value-never-logged", "control_test", "/hello", "index.mjs"] {
         assert!(!encoded.contains(private));
     }
-    let (health_code, health) = get_json(&client, format!("{int_base}/__mosetta_vps_health__"), None, None).await;
+    server
+        .state
+        .local_node
+        .set_replication_positions_provider(std::sync::Arc::new(|| {
+            (
+                true,
+                0,
+                [("app_dev-site".to_string(), 1)].into(),
+                Some([("app_dev-site".to_string(), 42)].into()),
+            )
+        }));
+    let (health_code, health) = get_json(
+        &client,
+        format!("{int_base}/__mosetta_vps_health__"),
+        None,
+        None,
+    )
+    .await;
     assert_eq!(health_code, 200);
     assert!(health.get("accounting").is_none());
     assert!(health["storage"].get("root").is_none());
     assert_eq!(health["nodeState"]["warmTenants"], json!([]));
     assert_eq!(health["nodeState"]["dbLsns"], json!({}));
+    assert!(health["nodeState"].get("dbGenerations").is_none());
     assert!(!health.to_string().contains("dev-site"));
 
     let (put_code, _) = post_json(

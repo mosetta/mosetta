@@ -1150,6 +1150,32 @@ async fn unknown_or_unsynced_replica_db_routes_reads_fail_safe_to_primary() {
         "replica missing app_p-shop journal position must route reads to primary"
     );
 
+    // A newly opened database can have data at LSN zero. Missing and zero differ.
+    for missing in ["registry", "app_p-shop"] {
+        let positions =
+            BTreeMap::from([("registry".to_string(), 0), ("app_p-shop".to_string(), 0)]);
+        primary.state.local_node.set_db_lsns(positions.clone());
+        let mut incomplete = positions;
+        incomplete.remove(missing);
+        worker.state.local_node.set_db_lsns(incomplete);
+        balancer.poll_heartbeats_once().await;
+        let response = client
+            .get(format!("http://{}/zero-lsn", primary.public_addr))
+            .header("host", "shop.sites.mosetta.link")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            response.headers().get("x-handled-by").unwrap(),
+            "primary-sync",
+            "{missing}"
+        );
+    }
+    primary.state.local_node.set_db_lsns(BTreeMap::from([
+        ("registry".to_string(), 10),
+        ("app_p-shop".to_string(), 5),
+    ]));
+
     // 4. Once worker syncs BOTH `registry` and `app_p-shop` with 0 lag -> eligible and receives reads!
     worker.state.local_node.set_db_lsns(BTreeMap::from([
         ("registry".to_string(), 10),
@@ -1166,6 +1192,75 @@ async fn unknown_or_unsynced_replica_db_routes_reads_fail_safe_to_primary() {
         r_synced.headers().get("x-handled-by").unwrap(),
         "worker-sync",
         "synced replica with up-to-date registry and app_p-shop LSNs should serve reads"
+    );
+
+    // A recent heartbeat can still refer to the writer before a restart.
+    let install = |node: &mosetta_ingress::LocalNodeTracker, reg: u64, app: u64, count: usize| {
+        node.set_replication_positions_provider(std::sync::Arc::new(move || {
+            let mut positions =
+                BTreeMap::from([("registry".to_string(), 0), ("app_p-shop".to_string(), 0)]);
+            let mut generations = BTreeMap::from([
+                ("registry".to_string(), reg),
+                ("app_p-shop".to_string(), app),
+            ]);
+            for i in 0..count {
+                positions.insert(format!("app_other_{i}"), 0);
+                generations.insert(format!("app_other_{i}"), 42);
+            }
+            generations.retain(|_, generation| *generation != 0);
+            (true, 0, positions, Some(generations))
+        }));
+    };
+    install(&primary.state.local_node, 42, 43, 0);
+    for (reg, app, count, expected) in [
+        (0, 0, 0, "primary-sync"), // Existing unversioned worker with larger LSNs.
+        (41, 43, 0, "primary-sync"),
+        (42, 44, 0, "primary-sync"),
+        (42, 0, 0, "primary-sync"),
+        (42, 43, 0, "worker-sync"),
+        (42, 43, 1500, "worker-sync"),
+    ] {
+        if reg != 0 {
+            install(&worker.state.local_node, reg, app, count);
+        }
+        balancer.poll_heartbeats_once().await;
+        let response = client
+            .get(format!("http://{}/versioned", primary.public_addr))
+            .header("host", "shop.sites.mosetta.link")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            response.headers().get("x-handled-by").unwrap(),
+            expected,
+            "{reg}/{app}"
+        );
+        assert!(!response.headers().contains_key("x-mosetta-node-state"));
+        assert_eq!(
+            worker
+                .state
+                .local_node
+                .snapshot(Vec::new())
+                .encode_header()
+                .is_none(),
+            count > 0
+        );
+    }
+
+    // In a sparse report, an unopened writer and a missing generation on
+    // the replica cannot prove compatibility, even if both LSNs are zero.
+    install(&primary.state.local_node, 42, 0, 0);
+    install(&worker.state.local_node, 42, 0, 0);
+    balancer.poll_heartbeats_once().await;
+    let response = client
+        .get(format!("http://{}/unopened", primary.public_addr))
+        .header("host", "shop.sites.mosetta.link")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        response.headers().get("x-handled-by").unwrap(),
+        "primary-sync"
     );
 
     primary.shutdown().await;

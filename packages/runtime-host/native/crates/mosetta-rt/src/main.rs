@@ -932,20 +932,32 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     }
     if let Some(ref mgr) = repl_manager {
         let tracker = mgr.tracker();
-        state.local_node.set_replication_provider(Arc::new(move || {
-            let snap = tracker.health_snapshot();
-            (snap.synced, snap.max_wal_lag_ms, snap.db_lsns)
-        }));
+        state
+            .local_node
+            .set_replication_positions_provider(Arc::new(move || {
+                let snap = tracker.health_snapshot();
+                (
+                    snap.synced,
+                    snap.max_wal_lag_ms,
+                    snap.db_lsns,
+                    Some(snap.db_generations),
+                )
+            }));
     } else if opts.is_primary {
         let sql_pos = sql.clone();
-        state.local_node.set_replication_provider(Arc::new(move || {
-            let lsns: BTreeMap<String, u64> = sql_pos
-                .namespace_positions()
-                .into_iter()
-                .map(|(ns, _, lsn)| (ns, lsn))
-                .collect();
-            (true, 0, lsns)
-        }));
+        state
+            .local_node
+            .set_replication_positions_provider(Arc::new(move || {
+                let mut lsns = BTreeMap::new();
+                let mut generations = BTreeMap::new();
+                for (ns, generation, lsn) in sql_pos.namespace_positions() {
+                    if generation != 0 {
+                        generations.insert(ns.clone(), generation);
+                    }
+                    lsns.insert(ns, lsn);
+                }
+                (true, 0, lsns, Some(generations))
+            }));
     } else {
         // Replica running without an active replication primary cannot claim synced state.
         state.local_node.set_replication_synced(false);

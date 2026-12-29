@@ -11,6 +11,7 @@ use crate::types::{
 };
 use mosetta_host_api::{Priority, SqlMigration, SqlStatement};
 use parking_lot::{Condvar, Mutex};
+use rand_core::{OsRng, RngCore};
 use serde_json::Value as JsonValue;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -36,6 +37,18 @@ pub struct SqlEngine {
     metrics: Arc<SharedSqlMetrics>,
     wal_budget: Arc<WalHistoryBudget>,
     total_evictions: AtomicU64,
+}
+
+// WAL history and LSNs live only as long as the open writer. Reusing a
+// generation after reopening could acknowledge a different history at the
+// same LSN. Keep zero for a replica without a snapshot, one for legacy
+// writers, and leave headroom for managed handoffs.
+fn new_writer_generation() -> Result<u64, SqlError> {
+    let mut bytes = [0u8; 8];
+    OsRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|e| SqlError::Replication(format!("cannot initialize writer generation: {e}")))?;
+    Ok((u64::from_le_bytes(bytes) >> 1) + 2)
 }
 
 impl SqlEngine {
@@ -230,7 +243,7 @@ impl SqlEngine {
                     ns_cfg,
                     self.metrics.clone(),
                     self.wal_budget.clone(),
-                    1,
+                    new_writer_generation()?,
                     0,
                 )?,
                 DbRole::Replica => NamespaceDb::open_replica(
@@ -302,7 +315,7 @@ impl SqlEngine {
         };
         all.into_iter()
             .map(|ns| {
-                let (gen_id, lsn) = open_map.get(&ns).copied().unwrap_or((1, 0));
+                let (gen_id, lsn) = open_map.get(&ns).copied().unwrap_or((0, 0));
                 (ns, gen_id, lsn)
             })
             .collect()

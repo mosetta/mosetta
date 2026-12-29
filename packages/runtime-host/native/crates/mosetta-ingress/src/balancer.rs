@@ -94,6 +94,11 @@ pub struct NodeState {
     pub routing_revision: Option<String>,
     #[serde(default)]
     pub db_lsns: BTreeMap<String, u64>,
+    /// A numeric LSN is comparable only within the same writer generation.
+    /// None denotes a legacy report. An omitted key in a versioned report
+    /// denotes a known database without an open writer, never a match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db_generations: Option<BTreeMap<String, u64>>,
     pub backup_active: bool,
     pub timestamp_ms: u64,
 }
@@ -109,9 +114,23 @@ impl NodeState {
         self.warm_tenants.iter().any(|k| k == tenant_key || Some(k.as_str()) == project_id)
     }
 
+    fn generation(&self, name: &str) -> Option<u64> {
+        self.db_generations
+            .as_ref()
+            .map(|versions| versions.get(name).copied().unwrap_or(0))
+    }
+
     pub fn encode_header(&self) -> Option<String> {
+        // Large clusters still send full state in heartbeat bodies. Keep an
+        // optional passive update from exceeding the response header budget.
+        const MAX_RAW_BYTES: usize = 6 * 1024;
+        if self.db_lsns.len() + self.db_generations.as_ref().map_or(0, BTreeMap::len)
+            > MAX_RAW_BYTES / 4
+        {
+            return None;
+        }
         let bytes = serde_json::to_vec(self).ok()?;
-        Some(URL_SAFE_NO_PAD.encode(bytes))
+        (bytes.len() <= MAX_RAW_BYTES).then(|| URL_SAFE_NO_PAD.encode(bytes))
     }
 
     pub fn decode_header(raw: &str) -> Option<Self> {
@@ -160,6 +179,17 @@ impl LatencyWindow {
 pub type ReplicationStateProvider =
     Arc<dyn Fn() -> (bool, u64, BTreeMap<String, u64>) + Send + Sync>;
 
+/// A single consistent observation of sync, lag, LSNs and writer generations.
+pub type ReplicationPositionsProvider = Arc<
+    dyn Fn() -> (
+            bool,
+            u64,
+            BTreeMap<String, u64>,
+            Option<BTreeMap<String, u64>>,
+        ) + Send
+        + Sync,
+>;
+
 /// Live local telemetry tracker embedded in `IngressState`.
 pub struct LocalNodeTracker {
     node_id: String,
@@ -173,7 +203,7 @@ pub struct LocalNodeTracker {
     storage_ready: AtomicBool,
     draining: AtomicBool,
     db_lsns: RwLock<BTreeMap<String, u64>>,
-    replication_provider: RwLock<Option<ReplicationStateProvider>>,
+    replication_provider: RwLock<Option<ReplicationPositionsProvider>>,
     backup_active: AtomicBool,
 }
 
@@ -276,6 +306,13 @@ impl LocalNodeTracker {
     /// Install a live provider returning `(replication_synced, wal_lag_ms, db_lsns)` on every
     /// `snapshot()` call so heartbeats and `X-Mosetta-Node-State` always carry real journal lag.
     pub fn set_replication_provider(&self, provider: ReplicationStateProvider) {
+        self.set_replication_positions_provider(Arc::new(move || {
+            let (synced, lag, lsns) = provider();
+            (synced, lag, lsns, None)
+        }));
+    }
+
+    pub fn set_replication_positions_provider(&self, provider: ReplicationPositionsProvider) {
         *self.replication_provider.write() = Some(provider);
     }
 
@@ -287,7 +324,7 @@ impl LocalNodeTracker {
         let inflight = self.inflight.load(Ordering::Acquire);
         let cap = self.effective_cap.max(1);
         let free_ratio = ((cap.saturating_sub(inflight)) as f64) / (cap as f64);
-        let (replication_synced, wal_lag_ms, db_lsns) =
+        let (replication_synced, wal_lag_ms, db_lsns, db_generations) =
             if let Some(provider) = self.replication_provider.read().clone() {
                 provider()
             } else {
@@ -295,6 +332,7 @@ impl LocalNodeTracker {
                     self.replication_synced.load(Ordering::Relaxed),
                     self.wal_lag_ms.load(Ordering::Relaxed),
                     self.db_lsns.read().clone(),
+                    None,
                 )
             };
         NodeState {
@@ -312,6 +350,7 @@ impl LocalNodeTracker {
             draining: self.is_draining(),
             routing_revision: None,
             db_lsns,
+            db_generations,
             backup_active: self.backup_active.load(Ordering::Relaxed),
             timestamp_ms: epoch_millis(),
         }
@@ -494,6 +533,7 @@ impl PeerEntry {
             draining: false,
             routing_revision: None,
             db_lsns: BTreeMap::new(),
+            db_generations: None,
             backup_active: false,
             timestamp_ms: epoch_millis(),
         };
@@ -982,22 +1022,31 @@ impl ClusterBalancer {
         }
         let app_ns = project_id.map(|pid| format!("app_{pid}"));
         let required = |name: &str| {
-            primary.and_then(|(_, st, _, _)| st.db_lsns.get(name).copied()).unwrap_or(0)
+            let (_, writer, _, _) = primary?;
+            Some((*writer.db_lsns.get(name)?, writer.generation(name)))
         };
-        let registry_lsn = required("registry");
-        let app_lsn = app_ns.as_deref().map(required).unwrap_or(0);
+        let registry = required("registry");
+        let app = app_ns.as_deref().and_then(required);
+        // Zero is a real LSN. Generation zero indicates an unopened writer.
+        // An old heartbeat without generations cannot satisfy a versioned writer.
+        let caught_up = |st: &NodeState, name: &str, position: Option<(u64, Option<u64>)>| {
+            position.is_none_or(|(lsn, generation)| {
+                generation != Some(0)
+                    && st.generation(name) == generation
+                    && st.db_lsns.get(name).is_some_and(|applied| *applied >= lsn)
+            })
+        };
         candidates.retain(|(_, st, _, _)| {
             if st.draining {
                 return false;
             }
-            st.role == NodeRole::Primary || (
-                intent == RequestIntent::Read
-                && st.storage_ready
-                && st.replication_synced
-                && st.wal_lag_ms <= self.config.max_wal_lag_ms
-                && st.db_lsns.get("registry").copied().unwrap_or(0) >= registry_lsn
-                && app_ns.as_ref().is_none_or(|ns| st.db_lsns.get(ns).copied().unwrap_or(0) >= app_lsn)
-            )
+            st.role == NodeRole::Primary
+                || (intent == RequestIntent::Read
+                    && st.storage_ready
+                    && st.replication_synced
+                    && st.wal_lag_ms <= self.config.max_wal_lag_ms
+                    && caught_up(st, "registry", registry)
+                    && app_ns.as_deref().is_none_or(|ns| caught_up(st, ns, app)))
         });
         if candidates.is_empty() {
             return RouteDecision::Unavailable;

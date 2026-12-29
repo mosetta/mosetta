@@ -217,3 +217,26 @@ the four deployment buckets on the reserved host `rt-objects.internal`. Do not
 expose this listener to public traffic. A replica without a reachable reader stays
 out of the read pool. Check `storage.ready`, SQL replication, the routing revision
 and actual SSR on each host. Publish static content through the primary.
+
+### Replication across writer restarts
+
+Opening a writable SQLite namespace starts a new WAL history with an opaque
+generation number. Compare LSNs only within one generation. A restarted writer
+can reach the previous LSN while holding different pages. Followers fetch a
+fresh snapshot on a generation change, even when no new frames are available.
+Budget disk space, bandwidth and restart time for these snapshots.
+
+Drain replicas before switching writer versions. Use the matching replication
+and routing code throughout the cluster before resuming reads. A writer with
+generation information excludes older reports that lack it. An LSN of zero
+still requires the database to be present. Internal heartbeats carry database
+positions and generations together. Large reports travel only in heartbeat
+bodies. Public health responses omit database names. Check top-level
+`ready` and perform a read before admitting traffic.
+
+Incremental backups require a live base snapshot from the same writer history.
+After a restart, handoff or namespace reopen, take a new full backup if
+`backup_wal_delta` returns `wal_history_unavailable`. Existing complete
+snapshots remain independently restorable. Verification and restore reject
+missing or overlapping WAL ranges, generation mismatches and frames that
+disagree with their manifest.

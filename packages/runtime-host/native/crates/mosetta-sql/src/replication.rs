@@ -739,6 +739,8 @@ impl Default for ReconnectConfig {
 
 #[derive(Debug, Clone)]
 struct NamespaceReplState {
+    primary_generation: Option<u64>,
+    applied_generation: Option<u64>,
     primary_lsn: Option<u64>,
     applied_lsn: u64,
     connected: bool,
@@ -756,6 +758,8 @@ pub struct ReplicationHealthSnapshot {
     pub max_wal_lag_ms: u64,
     /// Per-namespace applied LSN for every currently connected & synced database.
     pub db_lsns: BTreeMap<String, u64>,
+    /// Generation of each applied position, sampled under the same tracker lock.
+    pub db_generations: BTreeMap<String, u64>,
     pub tracked_namespaces: usize,
     pub connected_namespaces: usize,
 }
@@ -772,10 +776,22 @@ impl ReplicationTracker {
     }
 
     pub fn register_namespace(&self, ns: &str, primary_lsn: Option<u64>, applied_lsn: u64) {
+        self.register_position(ns, None, primary_lsn, applied_lsn);
+    }
+
+    fn register_position(
+        &self,
+        ns: &str,
+        generation: Option<u64>,
+        primary_lsn: Option<u64>,
+        applied_lsn: u64,
+    ) {
         let mut map = self.namespaces.write();
         let entry = map
             .entry(ns.to_string())
             .or_insert_with(|| NamespaceReplState {
+                primary_generation: None,
+                applied_generation: None,
                 primary_lsn,
                 applied_lsn,
                 connected: false,
@@ -783,6 +799,13 @@ impl ReplicationTracker {
                 lag_since: None,
                 disconnected_since: Some(Instant::now()),
             });
+        // Discovery and snapshot installation run independently. Only compare
+        // watermarks from the same writer. Closed files have no generation yet.
+        if generation.is_some() && entry.primary_generation != generation {
+            entry.primary_generation = generation;
+            entry.primary_lsn = None;
+            entry.lag_since = None;
+        }
         if let Some(p_lsn) = primary_lsn {
             entry.primary_lsn = Some(entry.primary_lsn.map_or(p_lsn, |cur| cur.max(p_lsn)));
             if entry.applied_lsn < p_lsn && entry.lag_since.is_none() {
@@ -798,10 +821,16 @@ impl ReplicationTracker {
     }
 
     pub fn mark_synced(&self, ns: &str, applied_lsn: u64) {
+        self.mark_applied(ns, None, applied_lsn);
+    }
+
+    fn mark_applied(&self, ns: &str, generation: Option<u64>, applied_lsn: u64) {
         let mut map = self.namespaces.write();
         let entry = map
             .entry(ns.to_string())
             .or_insert_with(|| NamespaceReplState {
+                primary_generation: None,
+                applied_generation: None,
                 primary_lsn: Some(applied_lsn),
                 applied_lsn,
                 connected: true,
@@ -809,10 +838,22 @@ impl ReplicationTracker {
                 lag_since: None,
                 disconnected_since: None,
             });
+        if generation != entry.applied_generation {
+            // A standalone follower has no discovery task. Drop the previous
+            // writer's high-water mark when the new snapshot replaces it.
+            if entry.primary_generation.is_none() && entry.applied_generation.is_some() {
+                entry.primary_lsn = None;
+                entry.lag_since = None;
+            }
+            entry.applied_generation = generation;
+        }
         entry.applied_lsn = applied_lsn;
         entry.connected = true;
         entry.synced = true;
         entry.disconnected_since = None;
+        if entry.primary_generation.is_some() && generation != entry.primary_generation {
+            return;
+        }
         match entry.primary_lsn {
             Some(p_lsn) if applied_lsn >= p_lsn => {
                 entry.primary_lsn = Some(applied_lsn);
@@ -835,6 +876,8 @@ impl ReplicationTracker {
         let entry = map
             .entry(ns.to_string())
             .or_insert_with(|| NamespaceReplState {
+                primary_generation: None,
+                applied_generation: None,
                 primary_lsn: None,
                 applied_lsn: 0,
                 connected: false,
@@ -855,6 +898,7 @@ impl ReplicationTracker {
                 synced: false,
                 max_wal_lag_ms: u64::MAX,
                 db_lsns: BTreeMap::new(),
+                db_generations: BTreeMap::new(),
                 tracked_namespaces: 0,
                 connected_namespaces: 0,
             };
@@ -863,14 +907,20 @@ impl ReplicationTracker {
         let mut all_synced = map.get("registry").is_some_and(|r| r.synced && r.connected);
         let mut max_lag_ms = 0u64;
         let mut db_lsns = BTreeMap::new();
+        let mut db_generations = BTreeMap::new();
         let mut connected_namespaces = 0usize;
 
         for (ns, st) in map.iter() {
             if st.connected {
                 connected_namespaces += 1;
             }
-            if st.synced && st.connected {
+            let same_writer =
+                st.primary_generation.is_none() || st.primary_generation == st.applied_generation;
+            if st.synced && st.connected && same_writer {
                 db_lsns.insert(ns.clone(), st.applied_lsn);
+                if let Some(generation) = st.applied_generation {
+                    db_generations.insert(ns.clone(), generation);
+                }
                 if let Some(since) = st.lag_since {
                     let lag = since.elapsed().as_millis() as u64;
                     max_lag_ms = max_lag_ms.max(lag.max(1));
@@ -894,6 +944,7 @@ impl ReplicationTracker {
             synced: all_synced,
             max_wal_lag_ms: max_lag_ms,
             db_lsns,
+            db_generations,
             tracked_namespaces: map.len(),
             connected_namespaces,
         }
@@ -1091,8 +1142,12 @@ impl ReplicaFollower {
         )
         .await?;
 
-        let final_lsn = match read_wire_frame(&mut ctrl).await? {
-            WireFrame::Control(ReplicationMessage::FreezeResponse { final_lsn, .. }) => final_lsn,
+        let (generation, final_lsn) = match read_wire_frame(&mut ctrl).await? {
+            WireFrame::Control(ReplicationMessage::FreezeResponse {
+                namespace,
+                generation,
+                final_lsn,
+            }) if namespace == self.namespace => (generation, final_lsn),
             WireFrame::Control(ReplicationMessage::Error { message }) => {
                 return Err(SqlError::Replication(message));
             }
@@ -1107,6 +1162,11 @@ impl ReplicaFollower {
         db.wait_for_lsn(final_lsn, catchup_timeout).await?;
 
         self.stop().await;
+        if db.current_generation() != generation || db.current_lsn() != final_lsn {
+            return Err(SqlError::Replication(
+                "handoff position differs from frozen writer".into(),
+            ));
+        }
         db.promote_to_primary()
     }
 
@@ -1326,7 +1386,7 @@ async fn follower_loop(
                                     session_synced = true;
                                     backoff = min_backoff;
                                     if let Some(ref tr) = tracker {
-                                        tr.mark_synced(&namespace, lsn);
+                                        tr.mark_applied(&namespace, Some(generation), lsn);
                                     }
                                     let _ = write_control_msg(
                                         &mut tls,
@@ -1353,7 +1413,7 @@ async fn follower_loop(
                                     session_synced = true;
                                     backoff = min_backoff;
                                     if let Some(ref tr) = tracker {
-                                        tr.mark_synced(&namespace, applied);
+                                        tr.mark_applied(&namespace, Some(batch.generation), applied);
                                     }
                                     let _ = write_control_msg(
                                         &mut tls,
@@ -1379,11 +1439,15 @@ async fn follower_loop(
                                 }
                             }
                         }
-                        Ok(WireFrame::Control(ReplicationMessage::Ack { applied_lsn, .. })) => {
+                        Ok(WireFrame::Control(ReplicationMessage::Ack { namespace: ack_ns, applied_lsn })) => {
+                            if ack_ns != namespace || applied_lsn != db.current_lsn() || db.current_generation() == 0 {
+                                session_err = Some(SqlError::Replication("ack does not match local position".into()));
+                                break;
+                            }
                             session_synced = true;
                             backoff = min_backoff;
                             if let Some(ref tr) = tracker {
-                                tr.mark_synced(&namespace, applied_lsn);
+                                tr.mark_applied(&namespace, Some(db.current_generation()), applied_lsn);
                             }
                             if let Some(tx) = ready_tx.take() {
                                 let _ = tx.send(Ok(()));
@@ -1607,7 +1671,12 @@ fn sync_discovered_namespaces(
     followers: &Arc<parking_lot::Mutex<HashMap<String, ReplicaFollower>>>,
 ) {
     for pos in positions {
-        tracker.record_primary_position(&pos.namespace, pos.lsn);
+        tracker.register_position(
+            &pos.namespace,
+            (pos.generation != 0).then_some(pos.generation),
+            Some(pos.lsn),
+            0,
+        );
         let already = followers.lock().contains_key(&pos.namespace);
         if already {
             continue;
@@ -1639,5 +1708,47 @@ fn sync_discovered_namespaces(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod generation_tests {
+    use super::ReplicationTracker;
+
+    #[test]
+    fn a_new_writer_resets_lag_only_after_a_matching_snapshot() {
+        for discovery_first in [true, false] {
+            let tr = ReplicationTracker::new();
+            tr.register_position("registry", Some(88), Some(91), 0);
+            tr.mark_applied("registry", Some(88), 90);
+            assert!(tr.health_snapshot().max_wal_lag_ms > 0);
+            if discovery_first {
+                tr.register_position("registry", Some(42), Some(0), 0);
+            } else {
+                tr.mark_applied("registry", Some(42), 0);
+            }
+            let gap = tr.health_snapshot();
+            assert!(!gap.synced);
+            assert!(!gap.db_lsns.contains_key("registry"));
+            if discovery_first {
+                tr.mark_applied("registry", Some(42), 0);
+            } else {
+                tr.register_position("registry", Some(42), Some(0), 0);
+            }
+            let ready = tr.health_snapshot();
+            assert!(ready.synced);
+            assert_eq!(ready.max_wal_lag_ms, 0);
+            assert_eq!(ready.db_lsns.get("registry"), Some(&0));
+            assert_eq!(ready.db_generations.get("registry"), Some(&42));
+        }
+    }
+
+    #[test]
+    fn a_standalone_follower_does_not_keep_the_old_writer_watermark() {
+        let tr = ReplicationTracker::new();
+        tr.mark_applied("registry", Some(9), 100);
+        tr.mark_disconnected("registry");
+        tr.mark_applied("registry", Some(5), 1);
+        assert_eq!(tr.health_snapshot().max_wal_lag_ms, 0);
     }
 }

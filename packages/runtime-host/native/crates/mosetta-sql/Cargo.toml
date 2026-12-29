@@ -11,6 +11,7 @@ description = "Multi-namespace embedded SQLite engine with Group Commit, WAL rea
 mosetta-host-api = { workspace = true }
 rusqlite = { workspace = true }
 crc32c = { workspace = true }
+rand_core = { workspace = true }
 base64 = { workspace = true }
 bytes = { workspace = true }
 dashmap = { workspace = true }

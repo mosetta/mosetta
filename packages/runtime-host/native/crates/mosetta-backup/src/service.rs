@@ -22,6 +22,44 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+// The base and all later segments form one contiguous chain per namespace.
+// Reject gaps and overlaps before a restore starts replacing local files.
+fn validate_wal_chain(manifest: &BackupManifest) -> Result<(), BackupError> {
+    if manifest.wal_segments.len() as u64 != manifest.stats.wal_segments_count {
+        return Err(BackupError::Integrity("WAL segment count mismatch".into()));
+    }
+    let mut positions = HashMap::new();
+    for db in &manifest.databases {
+        if positions
+            .insert(&db.namespace, (db.generation, db.lsn))
+            .is_some()
+        {
+            return Err(BackupError::Integrity(
+                "duplicate database in manifest".into(),
+            ));
+        }
+    }
+    let mut ordered: Vec<_> = manifest.wal_segments.iter().collect();
+    ordered.sort_by_key(|seg| (&seg.namespace, seg.from_lsn));
+    for seg in ordered {
+        let Some((generation, lsn)) = positions.get_mut(&seg.namespace) else {
+            return Err(BackupError::Integrity(
+                "WAL segment has no base database".into(),
+            ));
+        };
+        if *generation == 0
+            || seg.generation != *generation
+            || lsn.checked_add(1) != Some(seg.from_lsn)
+            || seg.batch_count == 0
+            || lsn.checked_add(seg.batch_count) != Some(seg.to_lsn)
+        {
+            return Err(BackupError::Integrity("discontinuous WAL history".into()));
+        }
+        *lsn = seg.to_lsn;
+    }
+    Ok(())
+}
+
 /// Source handles for backing up a live or offline VPS node.
 pub struct BackupSource {
     pub sql_dir: PathBuf,
@@ -150,6 +188,7 @@ impl BackupService {
                 manifest.snapshot_id
             )));
         }
+        validate_wal_chain(&manifest)?;
         Ok(manifest)
     }
 
@@ -332,7 +371,7 @@ impl BackupService {
                 &self.config,
                 snapshot_id,
                 live_sql,
-                &db_entry.namespace,
+                db_entry,
                 from_lsn,
                 scratch,
             )

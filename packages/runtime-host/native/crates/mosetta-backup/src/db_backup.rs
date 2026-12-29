@@ -344,10 +344,11 @@ pub async fn backup_wal_delta_for_namespace(
     config: &BackupConfig,
     snapshot_id: &str,
     live_sql: &Arc<SqlEngine>,
-    namespace: &str,
+    base: &DatabaseEntry,
     from_lsn: u64,
     scratch_dir: &Path,
 ) -> Result<Option<WalSegmentEntry>, BackupError> {
+    let namespace = base.namespace.as_str();
     let db = live_sql.get_or_open(namespace)?;
     let Some((generation, batches)) = db.wal_batches_after(from_lsn) else {
         return Err(BackupError::WalHistoryUnavailable {
@@ -355,6 +356,14 @@ pub async fn backup_wal_delta_for_namespace(
             from_lsn,
         });
     };
+    // Check even an empty result: the writer may have restarted and reused
+    // the cursor value. A new history always needs a new full snapshot.
+    if generation == 0 || generation != base.generation || from_lsn > db.current_lsn() {
+        return Err(BackupError::WalHistoryUnavailable {
+            namespace: namespace.to_string(),
+            from_lsn,
+        });
+    }
     if batches.is_empty() {
         return Ok(None);
     }
@@ -465,6 +474,24 @@ pub async fn verify_database_entry(
     res
 }
 
+/// The manifest and the stored frame stream must describe the same history.
+fn validate_segment(entry: &WalSegmentEntry, batches: &[WalFrameBatch]) -> Result<(), BackupError> {
+    if entry.generation == 0
+        || batches.is_empty()
+        || batches.len() as u64 != entry.batch_count
+        || batches.last().map(|batch| batch.lsn) != Some(entry.to_lsn)
+        || batches.iter().enumerate().any(|(offset, batch)| {
+            batch.generation != entry.generation
+                || entry.from_lsn.checked_add(offset as u64) != Some(batch.lsn)
+        })
+    {
+        return Err(BackupError::Integrity(
+            "WAL frames do not match segment history".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Verify a backed-up WAL segment artifact (stored SHA-256, AES-256-GCM, gunzip, raw SHA-256, CRC32C of all batches).
 pub async fn verify_wal_segment_entry(
     store: &dyn BackupStore,
@@ -485,7 +512,7 @@ pub async fn verify_wal_segment_entry(
     let stored_sha = entry.stored_sha256.clone();
     let raw_sha = entry.raw_sha256.clone();
     let raw_size = entry.raw_size;
-    let expected_batches = entry.batch_count;
+    let expected = entry.clone();
     let dl_tmp_c = dl_tmp.clone();
     let raw_tmp_c = raw_tmp.clone();
 
@@ -501,13 +528,7 @@ pub async fn verify_wal_segment_entry(
         )?;
         let raw_bytes = fs::read(&raw_tmp_c)?;
         let batches = decode_wal_segment(&raw_bytes)?;
-        if batches.len() as u64 != expected_batches {
-            return Err(BackupError::Integrity(format!(
-                "WAL segment batch count mismatch (expected {expected_batches}, got {})",
-                batches.len()
-            )));
-        }
-        Ok::<(), BackupError>(())
+        validate_segment(&expected, &batches)
     })
     .await
     .map_err(|e| BackupError::Io(std::io::Error::other(format!("verify wal join: {e}"))))?;
@@ -581,7 +602,19 @@ pub async fn restore_single_database(
 
     let mut applied_segments = 0u64;
     let mut applied_batches = 0u64;
+    let mut applied_lsn = entry.lsn;
     for seg in ordered {
+        if seg.namespace != entry.namespace
+            || seg.generation != entry.generation
+            || applied_lsn.checked_add(1) != Some(seg.from_lsn)
+        {
+            let _ = fs::remove_file(&part_path);
+            return Err(BackupError::Integrity(
+                "discontinuous restore history".into(),
+            ));
+        }
+        applied_lsn = seg.to_lsn;
+        let expected = seg.clone();
         let seg_dl = scratch_dir.join(format!("restore-wal-{}.tmp", Uuid::new_v4()));
         let seg_raw = scratch_dir.join(format!("restore-wal-{}.raw", Uuid::new_v4()));
         if let Err(e) = download_stream_to_file(store, &seg.artifact_key, &seg_dl).await {
@@ -611,6 +644,7 @@ pub async fn restore_single_database(
             )?;
             let raw_bytes = fs::read(&seg_raw_c)?;
             let batches = decode_wal_segment(&raw_bytes)?;
+            validate_segment(&expected, &batches)?;
             let count = batches.len() as u64;
             for batch in &batches {
                 apply_wal_batch_to_replica_file(&part_for_wal, batch)?;

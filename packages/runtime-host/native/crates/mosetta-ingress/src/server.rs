@@ -2500,6 +2500,7 @@ async fn handle_internal(
             let redact = |state: &mut NodeState| {
                 state.warm_tenants.clear();
                 state.db_lsns.clear();
+                state.db_generations = None;
             };
             let mut node_state = state.local_node_state();
             redact(&mut node_state);
