@@ -1,25 +1,46 @@
 import { path } from './nodeApi.mjs';
 
-/**
- * Normalize `sources` entries in an esbuild-emitted sourcemap so every path is relative to
- * `sourceBase` with forward slashes, independent of `process.cwd()`, OS path separators, or
- * virtual outdir. `sourcesContent` is inlined into the map, so `sources` serves as a stable
- * devtools label and matches identically between native esbuild and esbuild-wasm.
- */
+const drive = /^[a-z]:[\\/]/i;
+const virtual = /^[a-z][a-z0-9+.-]*:/i;
+
+/** These are labels for embedded sources, never filesystem paths to open. */
+function sourceLabel(source, base, index) {
+  if (typeof source !== 'string' || !source || source.startsWith('<')) return source;
+  if (virtual.test(source) && !drive.test(source)) {
+    if (!source.startsWith('file:///')) return source;
+    source = source.slice('file://'.length).replace(/^\/([a-z]:\/)/i, '$1');
+  }
+  const paths = drive.test(base) || drive.test(source) ? path.win32 : path;
+  const relative = paths.relative(base, paths.resolve(base, source)).replaceAll('\\', '/');
+  // pnpm and symlink resolution can expose the store, checkout and home directory.
+  const label = '/' + relative;
+  const dep = label.lastIndexOf('/node_modules/');
+  if (dep !== -1) return label.slice(dep + 1);
+  if (!relative.startsWith('../') && !paths.isAbsolute(relative)) return relative;
+  // Keep workspace source locations useful, but drop the checkout prefix.
+  const workspace = label.lastIndexOf('/packages/');
+  if (workspace !== -1) return label.slice(workspace + 1);
+  return `external/${index}/${paths.basename(relative)}`;
+}
+
+/** Preserve source indices, mappings and embedded text. Distinct copies of a dependency
+ * can have the same package-relative name, so disambiguate them in source order. */
 export function normalizeSourcemap(mapText, sourceBase) {
   if (!mapText || !sourceBase) return mapText;
+  let parsed;
   try {
-    const parsed = JSON.parse(mapText);
-    if (!Array.isArray(parsed.sources)) return mapText;
-    parsed.sources = parsed.sources.map((src) => {
-      if (typeof src !== 'string' || !src) return src;
-      // Preserve virtual plugin namespaces (`mosetta-asset:...`, `<stdin>`)
-      if (src.startsWith('<') || /^[a-z][a-z0-9+.-]*:/i.test(src)) return src;
-      const abs = path.isAbsolute(src) ? src : path.resolve(sourceBase, src);
-      return path.relative(sourceBase, abs).split(path.sep).join('/');
-    });
-    return JSON.stringify(parsed);
+    parsed = JSON.parse(mapText);
   } catch {
     return mapText;
   }
+  if (!Array.isArray(parsed?.sources)) return mapText;
+  const labels = new Set();
+  parsed.sources = parsed.sources.map((source, index) => {
+    let label = sourceLabel(source, sourceBase, index);
+    if (typeof label !== 'string') return label;
+    while (labels.has(label)) label = `copies/${index}/${label}`;
+    labels.add(label);
+    return label;
+  });
+  return JSON.stringify(parsed);
 }

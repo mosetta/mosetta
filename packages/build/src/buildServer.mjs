@@ -1,4 +1,5 @@
 import { path } from './nodeApi.mjs';
+import { normalizeSourcemap } from './sourcemap.mjs';
 import { fullTileName } from './moduleName.mjs';
 import { portResolveEsbuild } from './plugins/portResolveEsbuild.mjs';
 import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.mjs';
@@ -84,10 +85,10 @@ function wasmAssetsPlugin(resolver, frameworkDir, collected) {
 // the map sits next to the module under its artifact path plus .map. esbuild with
 // write:false emits two virtual files — pick them apart. `outdir` only shapes the virtual paths.
 const SOURCEMAP = { sourcemap: 'external', outdir: '.' };
-const pickOutputs = (result, buildConfig) => ({
+const pickOutputs = (result, buildConfig, sourceBase) => ({
   externalImports: emittedExternalImports(result, buildConfig),
   jsCode: result.outputFiles.find((f) => !f.path.endsWith('.map')).text,
-  map: result.outputFiles.find((f) => f.path.endsWith('.map'))?.text ?? null,
+  map: normalizeSourcemap(result.outputFiles.find((f) => f.path.endsWith('.map'))?.text ?? null, sourceBase),
 });
 
 // Build a server-action module into a SELF-CONTAINED monolith. Unlike client modules
@@ -127,7 +128,7 @@ export async function buildServerModule(fileSystem, { file, name, type, namespac
     checkForbiddenHostImports({ full, facet: 'server', imports: [...directImports], internalPalette });
     throw err;
   }
-  return { full, wasmAssets, watchFiles: [...watched], directImports: [...directImports], ...pickOutputs(result, buildConfig) };
+  return { full, wasmAssets, watchFiles: [...watched], directImports: [...directImports], ...pickOutputs(result, buildConfig, sourceBase) };
 }
 
 // ---- ssr facet of app modules (the shell is a degenerate SSR case) --------------------------
@@ -184,7 +185,7 @@ export async function buildSsrModule(fileSystem, { file, name, namespace, versio
     // react packages branch on it; workerd has no `process`
     define: { ...monolithCompatOptions().define, 'process.env.NODE_ENV': JSON.stringify(mode) },
   }, 'ssr', mode));
-  const outputs = pickOutputs(result, buildConfig);
+  const outputs = pickOutputs(result, buildConfig, sourceBase);
   const watchFiles = [...watched];
   if (!custom) {
     defaultSsrCache = { mode, configStamp, ...outputs, watchFiles, stamp: mtimeStamp(fileSystem, watchFiles) };
