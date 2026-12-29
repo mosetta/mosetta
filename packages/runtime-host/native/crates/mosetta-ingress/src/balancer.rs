@@ -501,6 +501,11 @@ enum StateUpdate {
     Invalid,
 }
 
+enum PeerFailure {
+    Heartbeat,
+    Proxy,
+}
+
 struct PeerEntry {
     config: PeerNodeConfig,
     state: RwLock<(NodeState, Option<Instant>)>,
@@ -508,7 +513,8 @@ struct PeerEntry {
     health: Mutex<PeerHealth>,
     h2_conn: tokio::sync::Mutex<Option<http2::SendRequest<Full<Bytes>>>>,
     routed_requests: AtomicU64,
-    failed_requests: AtomicU64,
+    heartbeat_failures: AtomicU64,
+    proxy_failures: AtomicU64,
 }
 
 impl PeerEntry {
@@ -548,7 +554,8 @@ impl PeerEntry {
             }),
             h2_conn: tokio::sync::Mutex::new(None),
             routed_requests: AtomicU64::new(0),
-            failed_requests: AtomicU64::new(0),
+            heartbeat_failures: AtomicU64::new(0),
+            proxy_failures: AtomicU64::new(0),
         }
     }
 
@@ -592,8 +599,18 @@ impl PeerEntry {
         }
     }
 
-    fn record_failure(&self, now: Instant, threshold: u32, open_duration: Duration) {
-        self.failed_requests.fetch_add(1, Ordering::Relaxed);
+    fn record_failure(
+        &self,
+        cause: PeerFailure,
+        now: Instant,
+        threshold: u32,
+        open_duration: Duration,
+    ) {
+        let counter = match cause {
+            PeerFailure::Heartbeat => &self.heartbeat_failures,
+            PeerFailure::Proxy => &self.proxy_failures,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
         let mut h = self.health.lock();
         h.consecutive_failures = h.consecutive_failures.saturating_add(1);
         if h.consecutive_failures >= threshold.max(1) || matches!(h.circuit, CircuitState::HalfOpen)
@@ -826,7 +843,12 @@ pub struct PeerBalancerStatus {
     pub role: NodeRole,
     pub healthy: bool,
     pub routed_requests: u64,
+    /// Historical aggregate, including background health probes.
     pub failed_requests: u64,
+    #[serde(default)]
+    pub heartbeat_failures: u64,
+    #[serde(default)]
+    pub proxy_failures: u64,
     pub state: NodeState,
 }
 
@@ -921,13 +943,19 @@ impl ClusterBalancer {
         let now = Instant::now();
         self.peers
             .iter()
-            .map(|p| PeerBalancerStatus {
-                node_id: p.config.node_id.clone(),
-                role: p.config.role,
-                healthy: p.is_available(now) && !p.state.read().0.draining,
-                routed_requests: p.routed_requests.load(Ordering::Relaxed),
-                failed_requests: p.failed_requests.load(Ordering::Relaxed),
-                state: p.state.read().0.clone(),
+            .map(|p| {
+                let heartbeat_failures = p.heartbeat_failures.load(Ordering::Relaxed);
+                let proxy_failures = p.proxy_failures.load(Ordering::Relaxed);
+                PeerBalancerStatus {
+                    node_id: p.config.node_id.clone(),
+                    role: p.config.role,
+                    healthy: p.is_available(now) && !p.state.read().0.draining,
+                    routed_requests: p.routed_requests.load(Ordering::Relaxed),
+                    failed_requests: heartbeat_failures.saturating_add(proxy_failures),
+                    heartbeat_failures,
+                    proxy_failures,
+                    state: p.state.read().0.clone(),
+                }
             })
             .collect()
     }
@@ -960,6 +988,7 @@ impl ClusterBalancer {
                 }
             }
             peer.record_failure(
+                PeerFailure::Heartbeat,
                 Instant::now(),
                 self.config.cb_failure_threshold,
                 self.config.cb_open_duration,
@@ -1316,6 +1345,7 @@ impl ClusterBalancer {
                     drop(guard);
                     peer.drop_connection().await;
                     peer.record_failure(
+                        PeerFailure::Proxy,
                         now,
                         self.config.cb_failure_threshold,
                         self.config.cb_open_duration,
@@ -1465,6 +1495,56 @@ mod tests {
         bal.set_peer_routing(false);
         local.begin_drain();
         assert_eq!(select(), RouteDecision::Unavailable);
+    }
+
+    #[tokio::test]
+    async fn peer_failures_distinguish_health_checks_from_proxy_attempts() {
+        let local = LocalNodeTracker::new("primary", NodeRole::Primary, Some(1), 1.0);
+        let config = BalancerConfig {
+            peers: vec![PeerNodeConfig {
+                node_id: "worker".into(),
+                role: NodeRole::Worker,
+                proxy_url: String::new(),
+                internal_url: String::new(),
+                effective_cap_hint: 1,
+            }],
+            ..Default::default()
+        };
+        let bal = ClusterBalancer::new(config, local);
+        // A missing internal URL fails locally, without any client traffic.
+        bal.poll_heartbeats_once().await;
+        let first = &bal.peer_statuses()[0];
+        assert_eq!(
+            (
+                first.heartbeat_failures,
+                first.proxy_failures,
+                first.failed_requests
+            ),
+            (1, 0, 1)
+        );
+        bal.peers[0].record_failure(
+            PeerFailure::Proxy,
+            Instant::now(),
+            2,
+            Duration::from_secs(1),
+        );
+        let mut wire = serde_json::to_value(&bal.peer_statuses()[0]).unwrap();
+        assert_eq!(wire["heartbeatFailures"], 1);
+        assert_eq!(wire["proxyFailures"], 1);
+        assert_eq!(wire["failedRequests"], 2);
+        assert_eq!(wire["routedRequests"], 0);
+        let fields = wire.as_object_mut().unwrap();
+        fields.remove("proxyFailures");
+        fields.remove("heartbeatFailures");
+        let legacy: PeerBalancerStatus = serde_json::from_value(wire).unwrap();
+        assert_eq!(
+            (
+                legacy.failed_requests,
+                legacy.proxy_failures,
+                legacy.heartbeat_failures
+            ),
+            (2, 0, 0)
+        );
     }
 
     #[test]
