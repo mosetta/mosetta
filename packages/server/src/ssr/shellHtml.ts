@@ -142,12 +142,13 @@ export async function renderShellDocument(binding: ISsrBinding, request: Request
   let degraded = Boolean(options.degraded);
   let traceId = request.headers.get(TRACE_ID_HEADER)?.trim();
   const shellChannel = buildShellChannel(request, options, channel);
+  let abortTimer: ReturnType<typeof setTimeout> | undefined;
   void channel.waitSettled().then(() => {
     if (channel.forced && !channel.redirectTarget) {
-      setTimeout(() => abort.abort(new SsrTimeoutError('mosetta ssr render timeout')), ABORT_DELAY_MS);
+      abortTimer = setTimeout(() => abort.abort(new SsrTimeoutError('mosetta ssr render timeout')), ABORT_DELAY_MS);
     }
   });
-  const produce = binding.renderShell({
+  const produce = () => binding.renderShell({
     envelope: options.envelope,
     preview: options.preview,
     boot: options.boot,
@@ -176,7 +177,7 @@ export async function renderShellDocument(binding: ISsrBinding, request: Request
   });
   const responseMeta = { matchedRoute: options.matchedRoute, matchedPage: options.matchedPage, traceId };
   try {
-    const stream = await Promise.race([produce, hardDeadline]);
+    const stream = await Promise.race([produce(), hardDeadline]);
     if (channel.redirectTarget) {
       await stream.cancel().catch(() => undefined);
       return buildSsrRedirectResponse(channel.redirectTarget, responseMeta);
@@ -196,7 +197,8 @@ export async function renderShellDocument(binding: ISsrBinding, request: Request
     throw caught;
   } finally {
     clearTimeout(hardTimer!);
-    produce.catch(() => undefined);
+    if (abortTimer !== undefined) clearTimeout(abortTimer);
+    channel.finish();
   }
 }
 

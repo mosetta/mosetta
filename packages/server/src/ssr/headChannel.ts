@@ -134,7 +134,7 @@ export class HeadChannel {
   /** call from the retry render that consumed the resolved data — NOT from the promise .then */
   completeAction(): void {
     this.pending -= 1;
-    if (this.pending === 0) this.armZeroCheck();
+    if (!this.settled && this.pending === 0) this.armZeroCheck();
   }
 
   /** the promise HeadTags throws; first use arms the guard and the no-actions zero-check */
@@ -151,10 +151,15 @@ export class HeadChannel {
   }
 
   private ensureArmed(): void {
-    if (this.armed) return;
+    if (this.armed || this.settled) return;
     this.armed = true;
     this.guard = setTimeout(() => this.forceResolve(), this.timeoutMs);
-    if (this.pending === 0) this.armZeroCheck();
+    // Let the renderer enqueue its initial work first. A zero check queued
+    // before React's own timer can finish a shell with a pending callback.
+    // The check still runs in a macrotask so cascading actions can cancel it.
+    queueMicrotask(() => {
+      if (!this.settled && this.pending === 0 && this.zeroCheck === null) this.armZeroCheck();
+    });
   }
 
   private armZeroCheck(): void {
@@ -162,6 +167,11 @@ export class HeadChannel {
     this.zeroCheck = setTimeout(() => {
       if (this.pending === 0 && !this.settled) this.settle();
     }, 0);
+  }
+
+  /** Stop waiting for actions if the renderer exited before consuming the head. */
+  finish(): void {
+    if (!this.settled) this.settle();
   }
 
   private settle(): void {
