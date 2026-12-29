@@ -88,15 +88,18 @@ export function contentTypeOf(key) {
   return CONTENT_TYPES[ext] ?? 'application/octet-stream';
 }
 
+function depKeyOf(entity) {
+  return isDepId(entity.id)
+    ? artifactKeyOf(entity.id, entity.reference?.type === 'css' ? 'css' : 'js')
+    : null;
+}
+
 /**
  * THE RELEASE PLAN: what the store already holds against what this build brings. A deployed
  * version is immutable — a tile (or local package) whose id is there with other bytes is a
  * CONFLICT. A published third-party package keeps its first deployed copy (`kept`).
  */
 export function releasePlan(existing, built) {
-  const depKeyOf = (entity) => (isDepId(entity.id)
-    ? artifactKeyOf(entity.id, entity.reference?.type === 'css' ? 'css' : 'js')
-    : null);
   const held = new Map(existing.map((entity) => [entity.id, entity]));
   const heldByDepKey = new Map();
   for (const entity of existing) {
@@ -116,13 +119,23 @@ export function releasePlan(existing, built) {
       fresh.add(entity.id);
       held.set(entity.id, entity);
       if (depKey && !heldByDepKey.has(depKey)) heldByDepKey.set(depKey, entity);
-    } else if (fingerprint(there) === fingerprint(entity)) {
+      continue;
+    }
+    const published = entity.reference?.type === 'package' && !entity.local && !there.local;
+    if (fingerprint(there) === fingerprint(entity)) {
       same.push(entity.id);
-      if (!exact) held.set(entity.id, entity);
-    } else if (entity.reference?.type === 'package' && !entity.local && !there.local) {
+    } else if (published) {
       kept.push(entity.id);
     } else {
       conflicts.push({ id: entity.id, release: releaseOf(entity) });
+      continue;
+    }
+    if (!exact && published) {
+      // Only the spelling changes. The stored file determines integrity, assets
+      // and both eager and lazy imports, including when the build changed them.
+      held.set(entity.id, { ...there, id: entity.id, reference: entity.reference });
+    } else if (!exact) {
+      held.set(entity.id, entity);
     }
   }
   return { catalog: [...held.values()], fresh, same, kept, conflicts };
@@ -278,6 +291,7 @@ async function readExistingSideEntities(store, side, storeIndex, depsIndex, buil
   if (side === 'public' && depsIndex) {
     for (const [id, entry] of Object.entries(depsIndex.entries)) byId.set(id, entry);
   }
+  let indexedKeys;
   for (const { pkg, version } of builtPackageVersions(builtEntities)) {
     const existingPalette = storeIndex.palettes[pkg];
     if (!existingPalette?.versions?.includes(version)) continue;
@@ -291,7 +305,14 @@ async function readExistingSideEntities(store, side, storeIndex, depsIndex, buil
     const manifest = parseReleaseManifest(await res.json());
     if (!manifest) throw new Error(`release: ${side}-code ${manifestKey} is malformed`);
     for (const entity of manifest.entities) {
-      if (entity?.id && !byId.has(entity.id)) byId.set(entity.id, entity);
+      if (!entity?.id || byId.has(entity.id)) continue;
+      // Older manifests could contain an unindexed alias with the checksum of
+      // discarded bytes. Resolve it by the indexed file when planning this build.
+      if (depsIndex && isDepId(entity.id) && entity.reference?.type === 'package' && !entity.local) {
+        indexedKeys ??= new Set(Object.values(depsIndex.entries).map(depKeyOf).filter(Boolean));
+        if (indexedKeys.has(depKeyOf(entity))) continue;
+      }
+      byId.set(entity.id, entity);
     }
   }
   return [...byId.values()];
@@ -366,17 +387,16 @@ async function planAgainst(stores, build) {
     plans[side] = await settleRebuilds(plan, readStored, readBuilt);
   }
 
-  // Merge fresh deps into deps/index.json (existing kept/same entries win).
-  const freshDepEntries = {};
+  // Include imports found only in a legacy release manifest. A kept module
+  // may still load those versions even if this build replaced its dependencies.
+  const knownDeps = {};
+  const newEntries = {};
   for (const entity of plans.public.catalog) {
-    if (isDepId(entity.id) && plans.public.fresh.has(entity.id)) {
-      freshDepEntries[entity.id] = entity;
-    }
+    if (!isDepId(entity.id)) continue;
+    knownDeps[entity.id] = entity;
+    if (plans.public.fresh.has(entity.id)) newEntries[entity.id] = entity;
   }
-  const depsChanged = Object.keys(freshDepEntries).length > 0;
-  const nextDepsIndex = depsChanged ? mergeDepsIndex(depsState.depsIndex, freshDepEntries) : depsState.depsIndex;
 
-  // Synthesize per-release manifests (with transitive shared deps from nextDepsIndex) and merged root indexes.
   const manifestsToWrite = { public: new Map(), private: new Map() };
   const nextIndexes = {};
   for (const side of SIDES) {
@@ -385,7 +405,7 @@ async function planAgainst(stores, build) {
     const resolvedBuilt = normalizedBuilt.map((entity) => resolvedById.get(entity.id) ?? entity);
     const builtSide = buildSideCatalog(resolvedBuilt, {
       includeDeps: side === 'public',
-      extraDeps: side === 'public' ? nextDepsIndex.entries : null,
+      extraDeps: side === 'public' ? knownDeps : null,
     });
     for (const [manifestKey, manifest] of builtSide.manifests) {
       const existingPalette = indexes[side].index.palettes[manifest.pkg];
@@ -397,6 +417,18 @@ async function planAgainst(stores, build) {
     }
     nextIndexes[side] = mergeStoreIndex(indexes[side].index, builtSide.index);
   }
+
+  // Index only aliases and legacy dependencies reached by a new manifest.
+  // Incremental builds can then omit them without losing the stored checksums.
+  for (const manifest of manifestsToWrite.public.values()) {
+    for (const entity of manifest.entities) {
+      if (isDepId(entity.id) && !Object.hasOwn(depsState.depsIndex.entries, entity.id)) {
+        newEntries[entity.id] = entity;
+      }
+    }
+  }
+  const depsChanged = Object.keys(newEntries).length > 0;
+  const nextDepsIndex = depsChanged ? mergeDepsIndex(depsState.depsIndex, newEntries) : depsState.depsIndex;
 
   const fresh = new Set([...plans.public.fresh, ...plans.private.fresh]);
   const known = new Set([...plans.public.catalog, ...plans.private.catalog].map((e) => e.id));

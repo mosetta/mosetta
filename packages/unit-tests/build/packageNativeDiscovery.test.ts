@@ -1452,6 +1452,27 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
     expect(res2.uploaded).toEqual({ public: 0, private: 0, prefabs: 0 });
   });
 
+  it('keeps the published import graph when an alias points to the same file', () => {
+    const stored = {
+      id: 'deps/pkg@1.0.0/sub',
+      reference: { type: 'package', specifier: 'pkg/sub', version: '1.0.0' },
+      integrity: 'sha256-old',
+      dependencies: ['deps/old@1.0.0'],
+      lazyDependencies: ['deps/lazy@1.0.0'],
+      assets: ['old.png'],
+    };
+    const alias = {
+      id: stored.id + '.js',
+      reference: { ...stored.reference, specifier: 'pkg/sub.js' },
+    };
+    for (const integrity of [stored.integrity, 'sha256-new']) {
+      const plan = releasePlan([stored], [{ ...alias, integrity, dependencies: ['deps/new@1.0.0'] }]);
+      expect(plan.catalog).toEqual([stored, { ...stored, ...alias }]);
+      expect(plan.fresh.size).toBe(0);
+      expect(plan.conflicts).toEqual([]);
+    }
+  });
+
   it('treats cross-release published dependency aliases sharing artifactKeyOf as kept (both directions) without ReleaseRefused', async () => {
     const engine = await createEsbuildEngine();
 
@@ -1502,6 +1523,19 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
       });
     };
 
+    async function checkKeptManifest(store: ReturnType<typeof createMemStore>, app: string, suffix: string) {
+      const manifest = await store.get(`@acme/${app}@1.0.0/manifest.json`).then((response) => response.json());
+      const index = await store.get('deps/index.json').then((response) => response.json());
+      for (const name of ['index', 'sub']) {
+        const base = `deps/pkg@1.0.0/${name}`;
+        const stored = store.objects.get(`${base}.js`);
+        if (!stored) throw new Error(`missing ${base}.js`);
+        const expected = { id: base + suffix, integrity: await sriOf(stored.body) };
+        expect(manifest.entities).toContainEqual(expect.objectContaining(expected));
+        expect(index.entries[expected.id]).toMatchObject(expected);
+      }
+    }
+
     // Direction 1: App A deploys deps/pkg@1.0.0/index and deps/pkg@1.0.0/sub;
     // App B builds pkg/index.js (deps/pkg@1.0.0/index.js) and pkg/sub.js (deps/pkg@1.0.0/sub.js).
     const exportsBoth = {
@@ -1512,10 +1546,12 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
       './sub.js': './sub.js',
     };
     const appA1 = await buildApp('app-a1', ['import { rootVal } from \'pkg/index\';', 'import { subVal } from \'pkg/sub\';', 'void rootVal; void subVal;'], exportsBoth);
-    const appB1 = await buildApp('app-b1', ['import { rootVal } from \'pkg/index.js\';', 'import { subVal } from \'pkg/sub.js\';', 'void rootVal; void subVal;'], exportsBoth);
+    const importsWithExtension = ['import { rootVal } from \'pkg/index.js\';', 'import { subVal } from \'pkg/sub.js\';', 'void rootVal; void subVal;'];
+    const appB1 = await buildApp('app-b1', importsWithExtension, exportsBoth);
 
     const stores1 = { public: createMemStore(), private: createMemStore() };
     await release(stores1, toReleaseInput(appA1));
+    const initialDeps = await (await stores1.public.get('deps/index.json')).text();
     const originalIndexBytes = new TextDecoder().decode(stores1.public.objects.get('deps/pkg@1.0.0/index.js')?.body);
     const originalSubBytes = new TextDecoder().decode(stores1.public.objects.get('deps/pkg@1.0.0/sub.js')?.body);
 
@@ -1533,6 +1569,7 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
 
     const relB1 = await release(stores1, b1Input);
     expect(relB1.kept).toBe(2);
+    await checkKeptManifest(stores1.public, 'app-b1', '.js');
     expect(new TextDecoder().decode(stores1.public.objects.get('deps/pkg@1.0.0/index.js')?.body)).toBe(originalIndexBytes);
     expect(new TextDecoder().decode(stores1.public.objects.get('deps/pkg@1.0.0/sub.js')?.body)).toBe(originalSubBytes);
 
@@ -1546,9 +1583,49 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
     expect(planA1.fresh).toEqual(['@acme/app-a1@1.0.0']);
     const relA1 = await release(stores2, a1Input);
     expect(relA1.kept).toBe(2);
+    await checkKeptManifest(stores2.public, 'app-a1', '');
     const relA1Again = await release(stores2, a1Input);
     if ('dryRun' in relA1Again) throw new Error('expected non-dryRun release result');
     expect(relA1Again.uploaded).toEqual({ public: 0, private: 0, prefabs: 0 });
+
+    // Reproduce an old store where B recorded the discarded build's checksums
+    // and only A was indexed. Releasing B alongside C must not copy them into C.
+    const oldKey = '@acme/app-b1@1.0.0/manifest.json';
+    const oldManifest = await (await stores2.public.get(oldKey)).text();
+    await stores1.public.put(oldKey, oldManifest);
+    await stores1.public.put('deps/index.json', initialDeps);
+    const appC = await buildApp('app-c', importsWithExtension, exportsBoth);
+    const combined = toReleaseInput(appC);
+    combined.catalogs.public.push(...b1Input.catalogs.public.filter((entry) => !entry.id.startsWith('deps/')));
+    await release(stores1, combined);
+    await checkKeptManifest(stores1.public, 'app-c', '.js');
+    expect(await (await stores1.public.get(oldKey)).text()).toBe(oldManifest);
+
+    // A legacy manifest is the only source for imports no longer in the build.
+    const legacy = { public: createMemStore(), private: createMemStore() };
+    const aInput = toReleaseInput(appA1);
+    await release(legacy, aInput);
+    legacy.public.objects.delete('deps/index.json');
+    const keyA = '@acme/app-a1@1.0.0/manifest.json';
+    const manifestA = await (await legacy.public.get(keyA)).json();
+    const lazy = {
+      id: 'deps/lazy@1.0.0',
+      reference: { type: 'package', specifier: 'lazy', version: '1.0.0' },
+      integrity: await sriOf('old-lazy'),
+    };
+    await legacy.public.put('deps/lazy@1.0.0/lazy@1.0.0.js', 'old-lazy');
+    const storedSub = manifestA.entities.find((entry: { id: string }) => entry.id === 'deps/pkg@1.0.0/sub');
+    storedSub.lazyDependencies = [lazy.id];
+    manifestA.entities.push(lazy);
+    await legacy.public.put(keyA, JSON.stringify(manifestA));
+    const legacyBuild = toReleaseInput(appB1);
+    legacyBuild.catalogs.public.push(...aInput.catalogs.public.filter((entry) => !entry.id.startsWith('deps/')));
+    await release(legacy, legacyBuild);
+    const manifestB = await (await legacy.public.get(oldKey)).json();
+    expect(manifestB.entities).toContainEqual(lazy);
+    const backfilled = await (await legacy.public.get('deps/index.json')).json();
+    expect(backfilled.entries[lazy.id]).toEqual(lazy);
+    expect(await (await legacy.public.get(keyA)).json()).toEqual(manifestA);
 
     // Non-collision: root `pkg` (`deps/pkg@1.0.0/pkg@1.0.0.js`) and subpath `pkg/index` (`deps/pkg@1.0.0/index.js`) coexist cleanly
     const appRootAndIndex = await buildApp(
