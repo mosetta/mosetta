@@ -162,12 +162,12 @@ export interface IRoutePrivacyInput {
   readonly catalog: TTileDescriptors | null | undefined;
 }
 
-function routeFor(input: IRoutePrivacyInput): ISiteManifestRoute | undefined {
+export function matchedSiteRoute(input: IRoutePrivacyInput): ISiteManifestRoute | null {
   const { manifest } = input;
-  if (input.preview || !manifest?.routes.length) return undefined;
+  if (input.preview || !manifest?.routes.length) return null;
   const routeUrl = new URL(input.url);
   routeUrl.pathname = languageOfPath(input.url.pathname, languagesOfConfig(manifest.config)).pathname;
-  return routeMatcher.resolve(manifest.routes, routeUrl)?.route;
+  return routeMatcher.resolve(manifest.routes, routeUrl)?.route ?? null;
 }
 
 function isEntryPrivateWithCatalog(entry: unknown, catalog: TTileDescriptors | null | undefined): boolean {
@@ -193,7 +193,7 @@ function isMatchedRoutePrivate(input: IRoutePrivacyInput, route: ISiteManifestRo
  * Private: previews, palette draft overrides, view-scoped hosts, host-asserted editing
  * surfaces, routes marked `private: true` in `manifest.json`, or routes containing a `private: true` tile.
  */
-export function isPrivateSiteRoute(input: IRoutePrivacyInput, route = routeFor(input)): boolean {
+export function isPrivateSiteRoute(input: IRoutePrivacyInput, route = matchedSiteRoute(input)): boolean {
   if (input.preview || input.hasOverride || input.hasViewKey) return true;
   if (input.request.headers.get(PRIVATE_PAGE_HEADER) === '1') return true;
   return Boolean(route && isMatchedRoutePrivate(input, route));
@@ -221,7 +221,9 @@ export function guardSiteRedirectResponse(request: Request, answer: Response, po
 }
 
 /** Classify the route against the exact roots and catalog selected for this render. */
-export function siteLinePolicy(policy: IRoutePrivacyInput): { isPrivate: boolean; variantIds?: readonly string[] } {
-  const route = routeFor(policy);
+export function siteLinePolicy(
+  policy: IRoutePrivacyInput,
+  route = matchedSiteRoute(policy),
+): { isPrivate: boolean; variantIds?: readonly string[] } {
   return { isPrivate: isPrivateSiteRoute(policy, route), variantIds: route?.variants };
 }

@@ -54,9 +54,20 @@ export interface IPrivateCaller {
   readonly may?: readonly unknown[];
 }
 
+/** A page name or a version-independent action ID resolved by the factory. */
+export interface IRuntimeContextTarget {
+  readonly kind: 'ssr' | 'action';
+  readonly id: string;
+}
+
 export interface IRenderEnv {
-  /** Trusted lazy lookup. Never copied from a visitor's headers, route, props or module. */
-  readonly runtimeContext?: () => Promise<{ readonly policy: 'isolated' | 'reusable'; readonly revision: number }>;
+  /** The host owns policy and scope. Never take either from guest code or a request header. */
+  readonly runtimeContext?: (target?: IRuntimeContextTarget) => Promise<{
+    readonly policy: 'isolated' | 'reusable';
+    readonly revision: number;
+    readonly handlerRevision?: number;
+    readonly projectScope?: string;
+  }>;
   /** Trusted host input. Both are used only for routes declaring variants. */
   readonly VARIANT_SECRET?: string;
   readonly variantSubject?: () => Promise<string | undefined>;

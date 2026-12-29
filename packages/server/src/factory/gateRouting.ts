@@ -17,13 +17,14 @@ import type { IFactoryTileDescriptor } from '../siteComposition';
 import { disabledExtensionsOf } from '../ssr/extensions';
 import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf, servicesOffered } from '../siteEndpoints';
 import type { IMatchedEndpoint } from '../siteEndpoints';
-import type { IResponseCache } from '../types';
+import type { IResponseCache, IRuntimeContextTarget } from '../types';
 import { actionBundleFor } from './actionBundle';
 import type { IActionBundle } from './actionBundle';
 import { serviceHandOver } from './gateTelemetry';
 import { checkActionVersionAllowed, isRetiredActionVersion, neededVersionsFromRoots, retiredActionVersionResponse, retiredVersionsOf } from './actionVersionGate';
-import { siteLinePolicy } from './cachePolicy';
+import { matchedSiteRoute, siteLinePolicy } from './cachePolicy';
 import type { LineRunner } from './lineRunner';
+import { actionMetaOf, actionNeedsBlockSettings, actionRuntimeTargetOf, describedActionOf, ssrRuntimeTargetOf } from './runtimeTarget';
 import { EMPTY_FTD, text } from './shared';
 import type { IGrants, StoreResolver } from './shared';
 import { ignoredQueryOfManifest } from './siteKnowledge';
@@ -64,6 +65,7 @@ export interface ILineChosen {
   readonly actionCache?: IServerActionCacheConfig | null;
   readonly actionRemote?: boolean;
   readonly actionBundle?: IActionBundle | null;
+  readonly runtimeTarget?: IRuntimeContextTarget;
 }
 
 /** Shared collaborators passed from `FactoryGate` into pipeline stage helpers. */
@@ -128,29 +130,6 @@ async function serveActionOffers(
   });
 }
 
-function describedActionOf(snap: IFactoryTileDescriptor | null, fullId: string, actionName: string): IDescribedAction | null {
-  if (!snap?.offers || !fullId || !actionName) return null;
-  return snap.offers.get(fullId)?.actions.find((action) => action.name === actionName) ?? null;
-}
-
-function actionNeedsBlockSettings(described: IDescribedAction | null): boolean {
-  // Safe legacy fallback: pre-capability manifests omit `capabilities` on described actions.
-  if (!described || described.capabilities === undefined) return true;
-  return described.capabilities.includes('block.settings')
-    || Boolean(described.optionalCapabilities?.includes('block.settings'));
-}
-
-function actionMetaOf(actionName: string, described: IDescribedAction | null): Pick<ILineChosen, 'actionName' | 'actionDescribed' | 'actionCapabilities' | 'actionOptionalCapabilities' | 'actionCache' | 'actionRemote'> {
-  return {
-    actionName: actionName || null,
-    ...(described ? { actionDescribed: true } : {}),
-    ...(described?.capabilities !== undefined ? { actionCapabilities: described.capabilities } : {}),
-    ...(described?.optionalCapabilities?.length ? { actionOptionalCapabilities: described.optionalCapabilities } : {}),
-    ...(described?.cache ? { actionCache: described.cache } : {}),
-    ...(described?.remote !== undefined ? { actionRemote: described.remote } : {}),
-  };
-}
-
 async function resolveEndpointLine(
   deps: IGateDeps,
   ctx: { readonly request: Request; readonly site: ISiteAsked; readonly grants: IGrants; readonly timing: ServerTiming; readonly chosen: TBaseChosen; readonly matched: IMatchedEndpoint },
@@ -170,11 +149,21 @@ async function resolveEndpointLine(
   const iso = actionLineInstruction(path, site.registry, chosen.disabled, grants.actions, snap);
   if (iso instanceof Response) return iso;
   const actionBundle = actionBundleFor(module, snap);
+  const hasOverride = site.override !== null;
   if (kind !== 'action') {
-    return { ...chosen, iso, actionBundle, block: null, endpointWord: HostContextCodec.encodeEndpoint(endpointCallOf(endpoint)) };
+    return {
+      ...chosen, iso, actionBundle, block: null,
+      endpointWord: HostContextCodec.encodeEndpoint(endpointCallOf(endpoint)),
+      ...actionRuntimeTargetOf({ fullId: module, kind: 'handler', name: actionName, snap, hasOverride }),
+    };
   }
   const described = describedActionOf(snap, module, actionName);
-  return { ...chosen, iso, actionBundle, block: null, endpointWord: null, call: actionCallOf(request, chosen.url, path), ...actionMetaOf(actionName, described) };
+  return {
+    ...chosen, iso, actionBundle, block: null, endpointWord: null,
+    call: actionCallOf(request, chosen.url, path),
+    ...actionMetaOf(actionName, described),
+    ...actionRuntimeTargetOf({ fullId: module, kind: 'action', name: actionName, snap, hasOverride, described }),
+  };
 }
 
 async function readActionBlock(
@@ -200,6 +189,24 @@ async function resolveWrittenManifest(deps: IGateDeps, site: ISiteAsked, preview
   if (site.manifest !== undefined) return site.manifest ? site.manifest.roots : null;
   if (preview) return undefined;
   return deps.knowledge.blueprintManifestFor(site.manager, site.selector, site.generation);
+}
+
+async function resolveActionBlock(
+  deps: IGateDeps,
+  ctx: {
+    readonly request: Request; readonly site: ISiteAsked; readonly timing: ServerTiming;
+    readonly fullId: string; readonly snap: IFactoryTileDescriptor | null;
+    readonly described: IDescribedAction | null; readonly versionBlock: IBlock | null | undefined;
+  },
+): Promise<IBlock | null> {
+  if (!actionNeedsBlockSettings(ctx.described)) return null;
+  if (ctx.versionBlock !== undefined) return ctx.versionBlock;
+  const given = ctx.request.headers.get(BLOCK_GIVEN_HEADER);
+  if (given !== null) {
+    const block = HostContextCodec.parseBlock(given);
+    return block && blockFitsModule(block.reference, ctx.fullId) ? block : null;
+  }
+  return readActionBlock(deps, { request: ctx.request, site: ctx.site, timing: ctx.timing, fullId: ctx.fullId, overrides: ctx.snap?.overrides });
 }
 
 async function resolveActionLine(
@@ -229,15 +236,12 @@ async function resolveActionLine(
   });
   if (!versionCheck.allowed) return versionCheck.response;
   const described = describedActionOf(snap, fullId, actionName);
-  const meta = { ...actionMetaOf(actionName, described), actionBundle: actionBundleFor(fullId, snap) };
-  if (!actionNeedsBlockSettings(described)) return { ...chosen, iso, block: null, endpointWord: null, ...meta };
-  if (versionCheck.block !== undefined) return { ...chosen, iso, block: versionCheck.block, endpointWord: null, ...meta };
-  const given = request.headers.get(BLOCK_GIVEN_HEADER);
-  if (given !== null) {
-    const block = HostContextCodec.parseBlock(given);
-    return { ...chosen, iso, block: block && blockFitsModule(block.reference, fullId) ? block : null, endpointWord: null, ...meta };
-  }
-  const block = await readActionBlock(deps, { request, site, timing, fullId, overrides: snap?.overrides });
+  const meta = {
+    ...actionMetaOf(actionName, described),
+    actionBundle: actionBundleFor(fullId, snap),
+    ...actionRuntimeTargetOf({ fullId, kind: 'action', name: actionName, snap, hasOverride: site.override !== null, described }),
+  };
+  const block = await resolveActionBlock(deps, { request, site, timing, fullId, snap, described, versionBlock: versionCheck.block });
   return { ...chosen, iso, block, endpointWord: null, ...meta };
 }
 
@@ -283,9 +287,13 @@ export async function chooseLineFor(
   const engine = site.override ? null : (deps.engines.peek(address) ?? null);
   const line = await timing.measure('route', () => buildSiteLine(deps, { site, preview, engine, url, disabled, disabledExtensions, readAlready: written }));
   if (line instanceof Response) return line;
-  const policy = siteLinePolicy({
+  const privacyInput = {
     request, url, preview, hasOverride: site.override !== null, hasViewKey: Boolean(grants.viewKey),
     manifest: site.manifest, roots: line.roots, catalog: line.catalog,
-  });
-  return { ...chosen, iso: line.iso, ...policy, block: null, endpointWord: null };
+  };
+  const route = matchedSiteRoute(privacyInput);
+  return {
+    ...chosen, iso: line.iso, ...siteLinePolicy(privacyInput, route), block: null, endpointWord: null,
+    ...ssrRuntimeTargetOf({ route, preview, hasOverride: site.override !== null, roots: line.roots }),
+  };
 }

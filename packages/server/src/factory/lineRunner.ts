@@ -11,7 +11,7 @@ import { LruCache } from '../internal/lruCache';
 import type { IPreviewOverride } from '../previewOverride';
 import { artifactPath, isCssEntityId, isRuntimeSubstitutedId } from '../router/closure';
 import type { ServerTiming } from '../serverTiming';
-import type { IResponseCache, IWorkerLoader, TWorkerModule } from '../types';
+import type { IResponseCache, IRuntimeContextTarget, IWorkerLoader, TWorkerModule } from '../types';
 import { actionBundleSourceIdentity } from './actionBundle';
 import type { IActionBundle } from './actionBundle';
 import { ArtifactStore } from './artifactStore';
@@ -44,22 +44,17 @@ export interface IRunLearningOptions {
   readonly disabled?: readonly string[];
   readonly manager?: StoreConnectors;
   readonly override?: IPreviewOverride | null;
+  readonly runtimeTarget?: IRuntimeContextTarget;
 }
 
-interface IRunLineInput {
-  readonly iso: ILineInstruction;
+type TRunLineInput = Pick<IRunLearningOptions, 'iso' | 'resolver' | 'selector' | 'epoch' | 'registry' | 'grants' | 'runtimeTarget'> & {
   readonly actionBundle: IActionBundle | null;
   readonly request: Request;
-  readonly resolver: StoreResolver;
-  readonly selector: string;
-  readonly epoch: string;
-  readonly registry: readonly IStoreConnector[];
-  readonly grants: IGrants;
   readonly extraModules: Record<string, TWorkerModule> | null;
   readonly timing: ServerTiming | null;
   readonly extraKey: string | null;
   readonly loadExtraModules?: TExtraModulesLoader | null;
-}
+};
 
 type TLearnedOptions = { readonly key: string; readonly catalogAt: string; readonly resolver: StoreResolver; readonly epoch: string }
   & Partial<Pick<IRunLearningOptions, 'disabled' | 'manager' | 'registry' | 'selector' | 'override'>>;
@@ -108,7 +103,7 @@ export class LineRunner {
     return this.runtimeKey;
   }
 
-  private async compositionKeyOf(input: IRunLineInput): Promise<string> {
+  private async compositionKeyOf(input: TRunLineInput): Promise<string> {
     const { iso, actionBundle, resolver, selector, epoch, grants, extraModules, extraKey } = input;
     const out = iso.cacheId.startsWith('sa:') && grants.outbound ? '1' : '0';
     if (actionBundle && Object.keys(actionBundle.tiles).length > 1) {
@@ -152,7 +147,7 @@ export class LineRunner {
       : null;
     const first = await this.executeLine({
       iso, actionBundle, request: replay(flags), resolver, selector, epoch, registry, grants, timing,
-      extraModules: null, extraKey: known?.key ?? null, loadExtraModules,
+      extraModules: null, extraKey: known?.key ?? null, loadExtraModules, runtimeTarget: options.runtimeTarget,
     });
     return learnedKey && first.headers.has(RECOMPOSE_REFS_HEADER)
       ? this.replayLearnedRefs(first, options, { learnedKey, catalogAt, disabled })
@@ -183,7 +178,7 @@ export class LineRunner {
     const second = await this.executeLine({
       iso: options.iso, actionBundle: options.actionBundle ?? null, request: options.replay({ ...options.flags, recomposed: true }),
       resolver: options.resolver, selector: options.selector, epoch: options.epoch, registry: options.registry, grants: options.grants,
-      extraModules: grown?.modules ?? null, timing: options.timing, extraKey: grown?.key ?? null,
+      extraModules: grown?.modules ?? null, timing: options.timing, extraKey: grown?.key ?? null, runtimeTarget: options.runtimeTarget,
     });
     return second.headers.has(RECOMPOSE_REFS_HEADER) ? text(502, 'mosetta factory gate: recompose hop limit (1) exceeded') : second;
   }
@@ -226,9 +221,9 @@ export class LineRunner {
     return { modules, key, ids: kept };
   }
 
-  async runLine(...args: [iso: ILineInstruction, request: Request, resolver: StoreResolver, selector: string, epoch: string, registry: readonly IStoreConnector[], grants: IGrants, extraModules?: Record<string, TWorkerModule> | null, timing?: ServerTiming | null, extraKey?: string | null, actionBundle?: IActionBundle | null]): Promise<Response> {
-    const [iso, request, resolver, selector, epoch, registry, grants, extraModules = null, timing = null, extraKey = null, actionBundle = null] = args;
-    return this.executeLine({ iso, actionBundle, request, resolver, selector, epoch, registry, grants, extraModules, timing, extraKey });
+  async runLine(...args: [iso: ILineInstruction, request: Request, resolver: StoreResolver, selector: string, epoch: string, registry: readonly IStoreConnector[], grants: IGrants, extraModules?: Record<string, TWorkerModule> | null, timing?: ServerTiming | null, extraKey?: string | null, actionBundle?: IActionBundle | null, runtimeTarget?: IRuntimeContextTarget | null]): Promise<Response> {
+    const [iso, request, resolver, selector, epoch, registry, grants, extraModules = null, timing = null, extraKey = null, actionBundle = null, runtimeTarget = null] = args;
+    return this.executeLine({ iso, actionBundle, request, resolver, selector, epoch, registry, grants, extraModules, timing, extraKey, runtimeTarget: runtimeTarget ?? undefined });
   }
 
   private reportAdmission(request: Request, grants: IGrants): void {
@@ -241,7 +236,7 @@ export class LineRunner {
     }
   }
 
-  private async executeLine(input: IRunLineInput): Promise<Response> {
+  private async executeLine(input: TRunLineInput): Promise<Response> {
     const { iso, actionBundle, request, resolver, epoch, registry, grants, extraModules, timing, extraKey } = input;
     if (Object.prototype.hasOwnProperty.call(iso.modules, 'index.js') || Object.prototype.hasOwnProperty.call(iso.sources ?? {}, 'index.js')) {
       return text(502, 'mosetta factory gate: "index.js" is reserved for the glue');
@@ -260,7 +255,10 @@ export class LineRunner {
         iso, request, registry, grants, assets: prepared.assets,
         actionTarget: prepared.isBundled ? actionBundle?.targetId : null,
       });
-      const run = () => dispatchLine({ loader: this.loader!, workerName: prepared.workerName, workerCode, grants, request, bindings });
+      const run = () => dispatchLine({
+        loader: this.loader!, workerName: prepared.workerName, workerCode, grants, request, bindings,
+        ...(input.runtimeTarget ? { runtimeTarget: input.runtimeTarget } : {}),
+      });
       const response = await (timing ? timing.measure('render', run) : run());
       this.reportAdmission(request, grants);
       return response;

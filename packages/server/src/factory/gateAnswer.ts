@@ -199,6 +199,7 @@ async function runWithEngineHandOver(
     variantKey: ctx.line.variantIds?.length ? JSON.stringify([site.generation, ctx.line.url.pathname, ctx.line.variants]) : undefined,
     epoch: site.epoch, registry: site.registry, grants, timing, look: site.override?.key ?? null,
     disabled: ctx.line.disabled, manager: site.manager, override: site.override,
+    ...(ctx.line.runtimeTarget ? { runtimeTarget: ctx.line.runtimeTarget } : {}),
   });
   const first = await invoke(state.engine ? { engine: state.engine } : {});
   if (state.engine !== null || !isSiteIsolate(state.iso) || !first.headers.has(SITE_ENGINE_HEADER)) {
