@@ -161,6 +161,18 @@ TTL is capped at one day, entries at 2 MiB including metadata, scopes at 8 MiB a
 the process cache at 32 MiB of accounted data or 4096 entries. Eviction, restart
 and routing to another node can cause misses at any time.
 
+## Release paths and benchmarks
+
+Run `bash packages/runtime-host/native/build-release.sh` from the repository root
+to use the CI release flags. Rust source locations use `/mosetta` and `/cargo`
+in place of machine-specific prefixes. Identical output also depends on the
+toolchain, native libraries and platform.
+
+Both `bench-stage2` and `bench-stage3` build fixtures from a source checkout.
+Use `--repo-root <directory>` to select it explicitly. Otherwise the binary
+looks for a checkout containing itself, then one containing the working directory.
+A standalone executable can still run `serve` and `selftest` without a checkout.
+
 ## Local HTTPS load experiment
 
 From the repository root, build the release binary and use an unused output
@@ -169,7 +181,7 @@ request or response bodies. The workload uses local TLS, the three production
 platform bundles and seeded test sites. All listeners use loopback and dynamic ports.
 
 ```bash
-cargo build --manifest-path packages/runtime-host/native/Cargo.toml --locked --release --bin mosetta-rt
+bash packages/runtime-host/native/build-release.sh
 MOSETTA_RT_BIN="$PWD/packages/runtime-host/native/target/release/mosetta-rt" \
 MOSETTA_RT_SYSTEM_THREADS=3 MOSETTA_BENCH_TRIAL=0 MOSETTA_BENCH_OUT=/tmp/rt.ndjson \
 MOSETTA_BENCH_SSO=1 MOSETTA_BENCH_RPS=600 MOSETTA_BENCH_MS=550 \

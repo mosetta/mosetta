@@ -1,3 +1,4 @@
+mod bench_root;
 mod bundles;
 mod fd_budget;
 mod memory_pressure;
@@ -185,9 +186,7 @@ async fn main() -> Result<()> {
             let orders = parse_flag_usize(&args, "--orders").unwrap_or(640);
             let reads = parse_flag_usize(&args, "--reads").unwrap_or(2000);
             let workers = parse_flag_usize(&args, "--workers").unwrap_or(4);
-            let repo_root = parse_flag_string(&args, "--repo-root")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../.."));
+            let repo_root = bench_root::resolve(&args)?;
             run_bench_stage2(repo_root, workers, concurrency, orders, reads).await
         }
         Some("bench-stage3") => {
@@ -196,9 +195,7 @@ async fn main() -> Result<()> {
             let orders = parse_flag_usize(&args, "--orders").unwrap_or(640);
             let reads = parse_flag_usize(&args, "--reads").unwrap_or(2000);
             let workers = parse_flag_usize(&args, "--workers").unwrap_or(4);
-            let repo_root = parse_flag_string(&args, "--repo-root")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../.."));
+            let repo_root = bench_root::resolve(&args)?;
             run_bench_stage3(
                 repo_root,
                 workers,

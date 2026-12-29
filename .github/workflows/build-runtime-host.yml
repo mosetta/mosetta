@@ -68,8 +68,9 @@ jobs:
       - name: Verify V8 isolation (no-default-features tests and dependency tree)
         working-directory: packages/runtime-host/native
         run: |
-          cargo test --workspace --no-default-features
-          if cargo tree --workspace --no-default-features | grep -E '(^| )v8 v'; then
+          cargo test --locked --workspace --no-default-features
+          tree=$(cargo tree --locked --workspace --no-default-features)
+          if grep -E '(^| )v8 v' <<< "$tree"; then
             echo '::error::Unexpected v8 dependency found outside mosetta-engine-v8'
             exit 1
           fi
@@ -77,15 +78,15 @@ jobs:
       - name: Run Clippy and workspace tests
         working-directory: packages/runtime-host/native
         run: |
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo clippy --workspace --all-targets --no-default-features -- -D warnings
-          cargo test --workspace
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+          cargo test --locked --workspace
 
       - name: Build release mosetta-rt binary
         working-directory: packages/runtime-host/native
         run: |
-          cargo build --release --bin mosetta-rt
-          strip target/release/mosetta-rt || true
+          bash build-release.sh
+          strip target/release/mosetta-rt
           mkdir -p "$RUNNER_TEMP/rt-dist/${{ matrix.arch }}"
           cp target/release/mosetta-rt "$RUNNER_TEMP/rt-dist/${{ matrix.arch }}/mosetta-rt"
           chmod 0755 "$RUNNER_TEMP/rt-dist/${{ matrix.arch }}/mosetta-rt"
@@ -143,8 +144,9 @@ jobs:
         shell: bash
         working-directory: packages/runtime-host/native
         run: |
-          cargo test --workspace --no-default-features
-          if cargo tree --workspace --no-default-features | grep -E '(^| )v8 v'; then
+          cargo test --locked --workspace --no-default-features
+          tree=$(cargo tree --locked --workspace --no-default-features)
+          if grep -E '(^| )v8 v' <<< "$tree"; then
             echo '::error::Unexpected v8 dependency found outside mosetta-engine-v8'
             exit 1
           fi
@@ -153,15 +155,15 @@ jobs:
         shell: bash
         working-directory: packages/runtime-host/native
         run: |
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo clippy --workspace --all-targets --no-default-features -- -D warnings
-          cargo test --workspace
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+          cargo test --locked --workspace
 
       - name: Build release mosetta-rt.exe binary
         shell: bash
         working-directory: packages/runtime-host/native
         run: |
-          cargo build --release --bin mosetta-rt
+          bash build-release.sh
           mkdir -p "$RUNNER_TEMP/rt-dist/win32-x64"
           cp target/release/mosetta-rt.exe "$RUNNER_TEMP/rt-dist/win32-x64/mosetta-rt.exe"
           (
@@ -205,7 +207,7 @@ jobs:
       - name: Build and verify darwin-arm64 release binary
         working-directory: packages/runtime-host/native
         run: |
-          cargo build --release --bin mosetta-rt
+          bash build-release.sh
           mkdir -p "$RUNNER_TEMP/rt-dist/darwin-arm64"
           cp target/release/mosetta-rt "$RUNNER_TEMP/rt-dist/darwin-arm64/mosetta-rt"
           chmod 0755 "$RUNNER_TEMP/rt-dist/darwin-arm64/mosetta-rt"
