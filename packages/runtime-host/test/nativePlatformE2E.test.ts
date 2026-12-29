@@ -130,6 +130,49 @@ describe.skipIf(!NATIVE_BIN)('mosetta-rt live native E2E (Control Plane + Full P
     }
   });
 
+  it('retains a reusable React SSR realm after the shell settles and resets isolated renders', async () => {
+    const { nodeBinding } = await import('../../integration-tests/test/harness/buildBinding.mjs');
+    const { buildSsrModule } = await import('../../build/src/buildServer.mjs');
+    const sourceBase = path.join(REPO_ROOT, 'packages/integration-tests/test/fixtures/renderapp');
+    const { jsCode } = await buildSsrModule(nodeBinding.fileSystem, {
+      file: path.join(sourceBase, 'tiles/main/main.component.tsx'),
+      name: 'main', namespace: '@fixture/renderapp', version: '0.0.1',
+    }, { ...nodeBinding, sourceBase, mode: 'production' });
+    const runtime = await createRuntime({
+      binaryPath: NATIVE_BIN!, port: 0, internalPort: 0, workers: 2, disableEdgeCache: true,
+      env: { MOSETTA_RT_SYSTEM_THREADS: '1', MOSETTA_RT_CONTEXT_MODE: 'warm' },
+    });
+    try {
+      const host = 'shell.mosetta.local';
+      await runtime.registerRoute({ host, target: { kind: 'project', projectId: 'shell' } });
+      const modules = {
+        'page.mjs': jsCode,
+        'index.mjs': `
+          import ssr from './page.mjs';
+          let calls = 0;
+          export default { async fetch(request) {
+            const result = await ssr.fetch(request, {
+              PROVIDERS: [{ publicBase: 'https://shell.mosetta.local/' }],
+              PAGE: { id: 'home', pattern: '/', reference: 'app@0.0.1/main/component', children: [] },
+            });
+            const html = await result.text();
+            return Response.json({ calls: ++calls, rendered: result.ok && html.includes('id="pageContent"') });
+          } };
+        `,
+      };
+      for (const contextPolicy of ['reusable', 'isolated'] as const) {
+        await runtime.deployModule({ tenantKey: 'prj:shell:main', modules, contextPolicy });
+        for (let i = 1; i <= 5; i++) {
+          const response = await httpRequest(runtime.url, '/', { host });
+          expect(response.status).toBe(200);
+          expect(response.json()).toEqual({ rendered: true, calls: contextPolicy === 'isolated' ? 1 : i });
+        }
+      }
+    } finally {
+      await runtime.close();
+    }
+  }, 30_000);
+
   it('createRuntime(listen(0)) + sub-100ms live hot reload + structured logs + zero secret leaks', async () => {
     const runtime = await createRuntime({
       binaryPath: NATIVE_BIN!,
