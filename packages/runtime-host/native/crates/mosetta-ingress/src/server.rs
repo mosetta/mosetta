@@ -890,6 +890,9 @@ async fn handle_public(
         &route,
         HostRoute::System(_) | HostRoute::Project(_) | HostRoute::Upstream { .. }
     ) {
+        if join_cookie_fields(req.headers_mut()).is_err() {
+            return plain_response(StatusCode::BAD_REQUEST, "Invalid Cookie", true);
+        }
         canonicalize_client_headers(req.headers_mut(), &client_ip, trust_proxy);
     }
 
@@ -2713,6 +2716,24 @@ fn extract_client_ip(
     Some(client.unwrap_or(peer).to_string())
 }
 
+// RFC 9113 §8.2.3: HTTP/2 can split Cookie for compression. Recombine before
+// proxying or entering Fetch, whose generic header append uses a comma.
+fn join_cookie_fields(headers: &mut HeaderMap) -> Result<(), ()> {
+    let mut parts = headers.get_all(http::header::COOKIE).iter();
+    let (Some(first), Some(second)) = (parts.next(), parts.next()) else {
+        return Ok(());
+    };
+    let mut combined = first.to_str().map_err(|_| ())?.to_owned();
+    for part in std::iter::once(second).chain(parts) {
+        combined.push_str("; ");
+        combined.push_str(part.to_str().map_err(|_| ())?);
+    }
+    let mut value = HeaderValue::from_str(&combined).map_err(|_| ())?;
+    value.set_sensitive(true);
+    headers.insert(http::header::COOKIE, value);
+    Ok(())
+}
+
 fn canonicalize_client_headers(headers: &mut HeaderMap, client_ip: &str, trust_proxy: bool) {
     for key in [
         "forwarded",
@@ -3026,6 +3047,41 @@ fn append_header(headers: &mut HeaderMap, name: &str, value: &str) {
         HeaderValue::from_str(value),
     ) {
         headers.append(hn, hv);
+    }
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::*;
+
+    #[test]
+    fn split_login_cookies_keep_order_and_duplicates() {
+        let mut headers = HeaderMap::new();
+        join_cookie_fields(&mut headers).unwrap();
+        assert!(!headers.contains_key("cookie"));
+        headers.append("cookie", HeaderValue::from_static("theme=dark; session=old"));
+        headers.append("cookie", HeaderValue::from_static("__Host-login-test=a=b"));
+        headers.append("cookie", HeaderValue::from_static("session=new"));
+        headers.append("set-cookie", HeaderValue::from_static("x=1"));
+        headers.append("set-cookie", HeaderValue::from_static("y=2"));
+        join_cookie_fields(&mut headers).unwrap();
+        join_cookie_fields(&mut headers).unwrap();
+        assert_eq!(headers.get_all("cookie").iter().count(), 1);
+        assert_eq!(
+            headers["cookie"],
+            "theme=dark; session=old; __Host-login-test=a=b; session=new"
+        );
+        assert!(headers["cookie"].is_sensitive());
+        assert_eq!(headers.get_all("set-cookie").iter().count(), 2);
+    }
+
+    #[test]
+    fn invalid_split_cookie_does_not_select_partial_credentials() {
+        let mut headers = HeaderMap::new();
+        headers.append("cookie", HeaderValue::from_static("session=old"));
+        headers.append("cookie", HeaderValue::from_bytes(b"session=\xff").unwrap());
+        assert!(join_cookie_fields(&mut headers).is_err());
+        assert_eq!(headers.get_all("cookie").iter().count(), 2);
     }
 }
 
