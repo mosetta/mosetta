@@ -9,7 +9,7 @@ import type { IRootSourcePolicyPort } from '@mosetta/host-platform/bridges';
 import type { IRateLimiter } from '@mosetta/host-platform/host';
 import type { IHttpFetcher } from '@mosetta/host-platform/internal';
 import { portableStartServices } from '@mosetta/host-platform/orchestrators';
-import { projectPermissions } from '@mosetta/host-platform/permissions';
+import type { ProjectPermissionCatalogues } from '@mosetta/host-platform/permissions';
 import { providersFor } from '@mosetta/host-platform/platform';
 import {
   createPlatformInternalHttp,
@@ -48,7 +48,7 @@ import { optStr, strOr } from './nativeTypes';
 import type { INativeRealConfig } from './nativeTypes';
 
 export interface INativePlatformAuthoritiesOptions {
-  readonly permissions?: typeof projectPermissions;
+  readonly permissions: ProjectPermissionCatalogues;
   readonly config: INativeRealConfig;
   readonly providers: INativeProviderStrings;
   readonly registryDb: ISqlDatabase;
@@ -137,6 +137,7 @@ export class NativePlatformAuthorities {
       this.platformEnvOf(),
       {
         registryDb: this.opts.registryDb,
+        permissionCatalogues: this.opts.permissions,
         publicActions: this.rateLimiter,
         secrets: this.secretsOf(),
         cacheBinding: this.opts.registryDb,
@@ -184,7 +185,7 @@ export class NativePlatformAuthorities {
     return {
       database: registryDb,
       backend: this.mediaBackend,
-      permissions: this.opts.permissions ?? projectPermissions,
+      permissions: this.opts.permissions,
       verifier: () => ({
         verifier: identityVerifierOf(identityConsumerEnv),
         ttlMs: identityConsumerConfigOf(identityConsumerEnv).ttlMs,
@@ -267,7 +268,7 @@ export class NativePlatformAuthorities {
   };
 
   readonly projectAuthorizationSource = (): ReturnType<typeof portableProjectAuthorizationSourceOf> => portableProjectAuthorizationSourceOf({
-    permissions: this.opts.permissions ?? projectPermissions,
+    permissions: this.opts.permissions,
     database: () => this.opts.registryDb,
     platform: () => this.platformConfigOf({ freshRegistry: true }),
   });

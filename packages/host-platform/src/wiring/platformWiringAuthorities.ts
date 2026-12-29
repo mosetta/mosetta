@@ -111,7 +111,7 @@ export function portablePlatformContentFor(
     ttlMs: ctx.ttlMs,
     verifier: ctx.verifier,
     providers: (project) => providersFor(ctx.platform.storeTemplate, project),
-    permissions: projectPermissions,
+    permissions: ctx.platform.permissionCatalogues ?? projectPermissions,
     schemas: createContentSchemas(serverSchemaBuilder),
     sourcePolicy: ctx.sourcePolicy,
     fetch: ctx.contentFetch,
@@ -129,7 +129,7 @@ export function portablePlatformProjectMemoryFor(
     database: ctx.database,
     verifier: ctx.verifier,
     providers: (project) => providersFor(ctx.platform.storeTemplate, project),
-    permissions: projectPermissions,
+    permissions: ctx.platform.permissionCatalogues ?? projectPermissions,
     internalDatabase: ctx.internalDatabase,
     sourcePolicy: ctx.sourcePolicy,
     ttlMs: ctx.ttlMs,
@@ -146,7 +146,7 @@ export function portablePlatformResourceReadConfig(
     verifier: ctx.verifier,
     ttlMs: ctx.ttlMs,
     providers: (project) => providersFor(ctx.platform.storeTemplate, project),
-    permissions: projectPermissions,
+    permissions: ctx.platform.permissionCatalogues ?? projectPermissions,
   };
 }
 
@@ -160,7 +160,7 @@ export function portablePlatformSiteIconFor(
     ttlMs: ctx.ttlMs,
     verifier: ctx.verifier,
     providers: (project) => providersFor(ctx.platform.storeTemplate, project),
-    permissions: projectPermissions,
+    permissions: ctx.platform.permissionCatalogues ?? projectPermissions,
     sourcePolicy: ctx.sourcePolicy,
     fetch: ctx.contentFetch,
   }, source);

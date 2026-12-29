@@ -1,3 +1,4 @@
+import type { ProjectPermissionCatalogues } from '../permissions/projectPermissions';
 import { collectorBinding } from '../palettes/installedServices';
 import { parseTrustedServiceSources } from '../palettes/systemPaletteOwners';
 import type { TTrustedServiceSources } from '../palettes/systemPaletteOwners';
@@ -81,6 +82,7 @@ export interface IPortablePlatformEnv extends ITelemetryEnv {
 }
 
 export interface IPortablePlatformConfig {
+  readonly permissionCatalogues?: ProjectPermissionCatalogues;
   readonly projectsDomain: string;
   readonly defaultServices?: readonly IDefaultService[];
   readonly platformDomain: string | null;
@@ -112,6 +114,7 @@ export interface IPortablePlatformConfig {
 }
 
 export interface IPlatformPorts {
+  readonly permissionCatalogues?: ProjectPermissionCatalogues;
   readonly registryDb: ISqlDatabase | null;
   readonly translator?: ITranslator | null;
   readonly publicActions?: IRateLimiter | null;
@@ -229,6 +232,7 @@ export function portablePlatformConfigOf(
       : undefined,
     githubInstallations: new SqlGithubInstallations(ports.registryDb!),
     secrets: ports.secrets ?? null,
+    permissionCatalogues: ports.permissionCatalogues,
     storeTemplate: parseStoreTemplate(env.PLATFORM_PROVIDERS),
     sessionSecret: env.PROJECTS_SESSION_SECRET || null,
     authOrigin: normalizedOrigin(env.AUTH_ORIGIN),

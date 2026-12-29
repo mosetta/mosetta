@@ -76,7 +76,7 @@ export function portablePlatformControlAuthorityOf(options: IPortablePlatformCon
       verifier: options.verifier(),
       ttlMs: options.ttlMs(),
       providers: (project: IProjectRecord) => providersFor(platform.storeTemplate, project),
-      permissions: projectPermissions,
+      permissions: platform.permissionCatalogues ?? projectPermissions,
       internalDatabase: options.internalDatabase,
       sourcePolicy,
       fetch: contentFetch,

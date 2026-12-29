@@ -7,6 +7,7 @@ import { lazyPaletteDatabaseGrant } from '@mosetta/host-platform/platform';
 import { REGISTRY_MIGRATIONS } from '@mosetta/tenancy';
 import { describe, expect, it, vi } from 'vitest';
 import { PlatformBundleBuilder } from '../src/platform/platformBundles';
+import { ProjectPermissionCatalogues } from '@mosetta/host-platform/permissions';
 import { NativePlatformAuthorities } from '../src/platform/real/nativeAuthorities';
 import { buildNativeBaseExports, buildNativeServiceCall, nativeDatabaseGrant } from '../src/platform/real/nativeCabinetAndServices';
 import {
@@ -627,7 +628,9 @@ describe('Real production platform bundle helpers and workers (in-process unit c
     const identityConsumerEnv = createIdentityConsumerEnv(cfg, createNativeInvokeFetcher(env.INVOKE, 'sys:auth'));
     const openInternalDb = (id: string) => createNativeDatabaseRpc(env.DATABASE.open(`internal_${id}`));
 
+    const permissions = new ProjectPermissionCatalogues(loopbackFetch);
     const authorities = new NativePlatformAuthorities({
+      permissions,
       config: cfg,
       providers,
       registryDb,
@@ -641,7 +644,8 @@ describe('Real production platform bundle helpers and workers (in-process unit c
     expect((await authorities.rateLimiter.limit({ key: 'k1' })).success).toBe(true);
     expect(authorities.platformConfigOf()).toBeTruthy();
     expect(authorities.controlAuthority()).toBeTruthy();
-    expect(authorities.resourceReadConfigOf()).toBeTruthy();
+    expect(authorities.resourceReadConfigOf().permissions).toBe(permissions);
+    expect(authorities.platformConfigOf({ freshRegistry: true }).permissionCatalogues).toBe(permissions);
     expect(authorities.previewConfigOf()).toBeTruthy();
     expect(authorities.previewReadConfigOf()).toBeTruthy();
     expect(authorities.platformInternalHttp()).toBeTruthy();

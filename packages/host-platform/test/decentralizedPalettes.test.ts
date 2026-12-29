@@ -25,6 +25,7 @@ import { editorRecovery } from '../src/platform/editorRecovery';
 import { approvedForge, handleForgeAsset } from '../src/platform/forgeAssets';
 import { handleExternalTileHosts } from '../src/platform/externalTileHostsHttp';
 import type { IProjectConfig } from '../src/platform/project';
+import { ProjectPermissionCatalogues } from '../src/permissions/projectPermissions';
 import { projectPalettePorts } from '../src/wiring/platformWiringPalettes';
 import { portablePlatformControlAuthorityOf } from '../src/wiring/platformWiringControl';
 import { platformDistributions } from '../src/wiring/projectWiring';
@@ -510,7 +511,7 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
     }
   });
 
-  it('reuses cached platformDistributions loader across invocations in portablePlatformControlAuthorityOf (PM-0130)', async () => {
+  it('keeps distribution caching separate from host-bound account permissions (PM-0130)', async () => {
     const sqlite = new DatabaseSync(':memory:');
     sqlite.exec('PRAGMA foreign_keys = ON;');
     for (const migration of REGISTRY_MIGRATIONS) sqlite.exec(migration.sql);
@@ -527,6 +528,12 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
       UPDATE project_resource_catalogues SET source_key = '${hex64}', operations_json = '[]', operations_hash = '${hex64}', checked_at_ms = ${Date.now()}, expires_at_ms = ${Date.now() + 60_000} WHERE project_id = 'cab-1';
       INSERT INTO project_roles (project_id, id, title, allowances, includes) VALUES ('cab-1', 'owner', 'Owner', '[{"permission":"*","scopeId":"*"}]', '[]');
       INSERT INTO grants (project_id, user_id, role_id) VALUES ('cab-1', 'u-1', 'owner');
+      INSERT INTO projects (id, subdomain, status, mode, storage_prefix, created_at, namespace, ready)
+        VALUES ('site-1', 'example', 'active', 'shared', 'projects/site-1/', '2026-12-25T00:00:00Z', 'example', 1);
+      INSERT INTO project_access_versions (project_id, revision) VALUES ('site-1', 1);
+      INSERT INTO project_roles (project_id, id, title, allowances, includes) VALUES ('site-1', 'owner', 'Owner', '[{"permission":"*","scopeId":"*"}]', '[]');
+      INSERT INTO grants (project_id, user_id, role_id) VALUES ('site-1', 'u-1', 'owner');
+      UPDATE project_resource_catalogues SET source_key = '${hex64}' WHERE project_id = 'site-1';
       INSERT INTO root_source_deployments (deployment_id, revision, enabled) VALUES ('d1', 1, 1);
       INSERT INTO root_source_pins (deployment_id, slot, pin_id, module_id, path, provider, integrity, source_url, enabled)
         VALUES ('d1', 'platform', '${hex64}', 'm1', 'p.js', NULL, 'sha256-x', 'https://src.test/p.js', 1);
@@ -545,6 +552,12 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
     };
 
     const uniqueBase = 'https://code-control-cache-test.invalid/projects/platform/';
+    const privateBase = 'https://s3.native.internal/code-private/projects/platform/';
+    const storeReads: string[] = [];
+    const permissionCatalogues = new ProjectPermissionCatalogues((input) => {
+      storeReads.push(input instanceof Request ? input.url : String(input));
+      return Promise.resolve(Response.json({ version: 1, palettes: {} }));
+    });
     let platformIndexCalls = 0;
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -579,7 +592,9 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
         hasSourcePolicyConfig: true,
         policies: () => ({ check: () => Promise.resolve(undefined) } as unknown as IRootSourcePolicyPort),
         platform: () => ({
+          permissionCatalogues,
           storeTemplate: [
+            { name: 'priv', store: 'private-code', intent: 'read', connector: { transport: 'web', url: privateBase } },
             { name: 'pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: uniqueBase } },
             { name: 'content', store: 'content', intent: 'read-write', connector: { transport: 'web', url: 'https://content.invalid/{projectId}/' } },
           ],
@@ -609,6 +624,8 @@ describe('decentralized system palette ownership & security boundaries (PM-0119)
       }));
       // Both separate authority invocations reused the cached platformDistributions loader.
       expect(platformIndexCalls).toBe(1);
+      expect(storeReads).toContain(`${privateBase}index.json`);
+      expect(fetchSpy.mock.calls.some(([input]) => (input instanceof Request ? input.url : String(input)).startsWith(privateBase))).toBe(false);
     } finally {
       fetchSpy.mockRestore();
       sqlite.close();

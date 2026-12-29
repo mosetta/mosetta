@@ -42,7 +42,7 @@ export function repositoryReachOf(
 }
 
 function membersOf(
-  platform: Pick<IPortablePlatformConfig, 'registry' | 'storeTemplate'>,
+  platform: Pick<IPortablePlatformConfig, 'registry' | 'storeTemplate' | 'permissionCatalogues'>,
   project: IProjectRecord,
 ): IMembersHere {
   const { registry } = platform;
@@ -50,7 +50,7 @@ function membersOf(
     state: () => registry.roleState(project.id),
     members: () => registry.members(project.id),
     scopes: () => registry.scopes(project.id),
-    permissions: () => projectPermissions.read(providersFor(platform.storeTemplate, project), project.disabledDistributions),
+    permissions: () => (platform.permissionCatalogues ?? projectPermissions).read(providersFor(platform.storeTemplate, project), project.disabledDistributions),
     change: (...args: Parameters<IMembersHere['change']>) => {
       const [revision, actor, change, operations] = args;
       return registry.changeRoles(project.id, revision, actor, change, operations);
@@ -140,13 +140,13 @@ function projectMcpOf(
 }
 
 function scopesOf(
-  platform: Pick<IPortablePlatformConfig, 'registry' | 'storeTemplate'>,
+  platform: Pick<IPortablePlatformConfig, 'registry' | 'storeTemplate' | 'permissionCatalogues'>,
   project: IProjectRecord,
 ): NonNullable<IProjectConfig['scopes']> {
   return {
     state: () => platform.registry.roleState(project.id),
     scopes: () => platform.registry.scopes(project.id),
-    permissions: () => projectPermissions.read(providersFor(platform.storeTemplate, project), project.disabledDistributions),
+    permissions: () => (platform.permissionCatalogues ?? projectPermissions).read(providersFor(platform.storeTemplate, project), project.disabledDistributions),
     change: (...changeArgs: Parameters<NonNullable<IProjectConfig['scopes']>['change']>) => {
       const [revision, actor, change, operations] = changeArgs;
       return new ProjectScopeRegistry(platform.registry, operations).change(project.id, revision, actor, change);
