@@ -70,6 +70,7 @@ struct WarmModuleEntry {
     grant_project_id: Option<String>,
     approx_bytes: usize,
     active_refs: usize,
+    retired: bool,
     last_used: Instant,
     preferred_lane: usize,
 }
@@ -191,6 +192,7 @@ impl ModuleLruTracker {
             if let Some(entry) = inner.entries.get_mut(&canonical) {
                 is_warm_hit = true;
                 entry.active_refs += 1;
+                entry.retired = false;
                 entry.last_used = now;
                 if entry.engine_owner.as_deref() != Some(engine_owner) {
                     entry.engine_owner = None;
@@ -221,6 +223,7 @@ impl ModuleLruTracker {
                         grant_project_id: Some(grant_project_id.to_string()),
                         approx_bytes: bytes,
                         active_refs: 1,
+                        retired: false,
                         last_used: now,
                         preferred_lane: pref,
                     },
@@ -259,6 +262,12 @@ impl ModuleLruTracker {
         if let Some(entry) = inner.entries.get_mut(canonical_key) {
             entry.active_refs = entry.active_refs.saturating_sub(1);
             entry.last_used = Instant::now();
+            if entry.retired && entry.active_refs == 0 {
+                let bytes = entry.approx_bytes;
+                inner.entries.remove(canonical_key);
+                inner.total_bytes = inner.total_bytes.saturating_sub(bytes);
+                inner.order.retain(|key| key != canonical_key);
+            }
         }
     }
 
@@ -352,6 +361,36 @@ impl ModuleLruTracker {
         count
     }
 
+    /// Drop the reusable V8 reference now. Active requests keep their own
+    /// context and remain charged until their last lease (including waitUntil).
+    pub(crate) fn retire_loader_version(&self, key: &TenantKey, engine: &dyn JsEngine) {
+        let canonical = key.canonical_key();
+        let owner = {
+            let mut inner = self.inner.lock();
+            let Some(entry) = inner.entries.get_mut(&canonical) else {
+                return;
+            };
+            if entry.key != *key || entry.module_id != key.palette || entry.retired {
+                return;
+            }
+            // Never broaden a targeted retirement to every project.
+            let Some(owner) = entry.engine_owner.clone() else {
+                return;
+            };
+            if entry.active_refs == 0 {
+                let bytes = entry.approx_bytes;
+                inner.entries.remove(&canonical);
+                inner.total_bytes = inner.total_bytes.saturating_sub(bytes);
+                inner.order.retain(|item| item != &canonical);
+            } else {
+                entry.retired = true;
+            }
+            owner
+        };
+        engine.evict_module_for_owner(&key.palette, Some(key.version), false, &owner);
+        self.metrics.lru_evictions.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Immediately invalidate a specific `module_id` (optionally pinned to `version`).
     pub fn invalidate_module(&self, module_id: &str, version: Option<u64>, engine: &dyn JsEngine) -> usize {
         let mut removed = 0usize;
@@ -437,5 +476,36 @@ fn collect_lru_victims(
         } else {
             cursor += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mosetta_host_api::MockEngine;
+
+    #[test]
+    fn retirement_preserves_active_charges_and_neighbor_with_the_same_worker() {
+        let engine = MockEngine::new();
+        let lru = ModuleLruTracker::new(LruConfig::default(), Arc::default());
+        let old = TenantKey::project("a", "same", 1);
+        let neighbor = TenantKey::project("b", "same", 1);
+        let newer = TenantKey::project("a", "same", 2);
+        let first = lru.reserve(&old, "same", 10, &engine);
+        let second = lru.reserve(&old, "same", 10, &engine);
+        drop(lru.reserve(&neighbor, "same", 30, &engine));
+        lru.retire_loader_version(&old, &engine);
+        drop(lru.reserve(&newer, "same", 20, &engine));
+        drop(first);
+        assert_eq!(lru.warm_bytes(), 60);
+        assert_eq!(lru.warm_count(), 3);
+        drop(second);
+        assert_eq!(lru.warm_bytes(), 50);
+        assert_eq!(lru.warm_count(), 2);
+        assert!(lru.reserve(&neighbor, "same", 30, &engine).is_warm_hit());
+        assert!(lru.reserve(&newer, "same", 20, &engine).is_warm_hit());
+        lru.retire_loader_version(&newer, &engine);
+        assert_eq!(lru.warm_bytes(), 30);
+        assert_eq!(lru.warm_tenant_keys(10), vec![neighbor.canonical_key()]);
     }
 }

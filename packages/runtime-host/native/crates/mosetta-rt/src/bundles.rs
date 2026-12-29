@@ -545,7 +545,9 @@ pub fn wire_eval_dynamic_handler(
                 let mut g = ModuleGraph::multi_esm(worker_name.clone(), version, call.entry, modules);
                 g.share_js_sources();
                 let arc = Arc::new(g);
-                cache.put(&owner, graph_key, arc.clone());
+                if let Some(previous) = cache.put(&owner, graph_key, arc.clone()) {
+                    orch.retire_loader_version(&owner, &worker_name, previous);
+                }
                 arc
             } else if let Some(cached) = cache.get(&owner, &graph_key) {
                 cached

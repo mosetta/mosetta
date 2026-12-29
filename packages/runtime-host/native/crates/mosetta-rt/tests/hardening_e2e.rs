@@ -1256,3 +1256,74 @@ export default { async fetch(req, env) {
     assert_eq!(client.get(format!("http://{}/__mosetta_rt_control__/resources", srv.internal_addr)).send().await.unwrap().status(), 404);
     srv.shutdown().await;
 }
+
+#[tokio::test]
+async fn loader_rotation_retires_only_the_superseded_context() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("rotation");
+    let platform = r#"
+export default { async fetch(req, env) {
+    const q = new URL(req.url).searchParams;
+    const owner = q.get('owner');
+    const version = Number(q.get('v'));
+    const source = '/*' + 'a'.repeat(65536) + '*/' + `
+        let calls=0;
+        export default {fetch(){
+          globalThis.n=(globalThis.n||0)+1;
+          return Response.json([${version},++calls,globalThis.n]);
+        }}`;
+    const r=await env.LOADER.eval({workerName:'same',entry:'main.js',
+        projectId:owner, ownerProjectId:owner, contextPolicy:'reusable',
+        modules:q.has('warm')?null:{'main.js':{kind:'esm',source}}},req);
+    return r.cacheMiss?new Response('miss',{status:404}):r;
+}}"#;
+    let common = "export default {}";
+    write_verified_bundle_set(&dir, platform, common, common);
+    for enabled in [false, true] {
+        let rt = SpawnedRt::spawn(
+            &tmp.path().join(format!("data-{enabled}")),
+            &["--bundles-dir", dir.to_str().unwrap()],
+            &[
+                ("MOSETTA_RT_SHARE_JS_SOURCES", u8::from(enabled).to_string()),
+                // Keep exactly one project lane so reuse assertions are deterministic.
+                ("MOSETTA_RT_SYSTEM_THREADS", "3".into()),
+            ],
+        );
+        let client = reqwest::Client::new();
+        let call = |query: &str| {
+            let request = client
+                .get(format!("http://{}/?{query}", rt.http_addr))
+                .header("host", "platform.mosetta.link");
+            async move {
+                let response = request.send().await.unwrap().error_for_status().unwrap();
+                serde_json::from_str::<[u32; 3]>(&response.text().await.unwrap()).unwrap()
+            }
+        };
+        assert_eq!(call("owner=b&v=1").await, [1, 1, 1]);
+        assert_eq!(call("owner=a&v=1").await, [1, 1, 1]);
+        assert_eq!(call("owner=a&v=1").await, [1, 2, 2]);
+        // Cross the 32-context lane capacity without displacing the idle neighbor.
+        for version in 2..=40 {
+            assert_eq!(call(&format!("owner=a&v={version}")).await, [version, 1, 1]);
+        }
+        assert_eq!(call("owner=a&v=39").await, [39, 1, 1]);
+        assert_eq!(call("owner=b&warm").await, [1, 2, 2]);
+        let health = client
+            .get(format!(
+                "http://{}/__mosetta_vps_health__",
+                rt.internal_addr
+            ))
+            .send()
+            .await
+            .unwrap();
+        let health: JsonValue = serde_json::from_str(&health.text().await.unwrap()).unwrap();
+        if enabled {
+            let live = health["js_sources"]["live_bytes"].as_u64().unwrap();
+            assert!(
+                (131072..135168).contains(&live),
+                "live source bytes: {live}"
+            );
+        }
+        rt.shutdown().await;
+    }
+}

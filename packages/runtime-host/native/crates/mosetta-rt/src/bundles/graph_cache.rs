@@ -50,30 +50,40 @@ impl GraphCache {
         Some(entry.graph.clone())
     }
 
-    pub(super) fn put(&self, owner: &str, key: String, graph: Arc<ModuleGraph>) {
+    pub(super) fn put(&self, owner: &str, key: String, graph: Arc<ModuleGraph>) -> Option<u64> {
         let mut bytes = graph.id.len() + graph.entry.len() + owner.len() + key.len();
         for (name, module) in &graph.modules {
             bytes += name.len() + module.source.len();
         }
-        self.store(owner, key, graph, bytes);
+        self.store(owner, key, graph, bytes)
     }
 
-    fn store(&self, owner: &str, key: String, graph: Arc<ModuleGraph>, bytes: usize) {
+    fn store(
+        &self,
+        owner: &str,
+        key: String,
+        graph: Arc<ModuleGraph>,
+        bytes: usize,
+    ) -> Option<u64> {
         // Retire allocations after unlocking. No iterators, locks or borrows
         // cross the eviction boundary or escape into execution.
         let mut retired = Vec::new();
         let mut state = self.0.lock();
         // Even a non-cacheable replacement must invalidate the old version.
+        let mut replaced = None;
         if let Some(old) = state
             .owners
             .get_mut(owner)
             .and_then(|o| o.graphs.remove(&key))
         {
+            if old.graph.version != graph.version {
+                replaced = Some(old.graph.version);
+            }
             state.debit(owner, old.bytes);
             retired.push(old);
         }
         if bytes > MAX_BYTES {
-            return;
+            return replaced;
         }
         let touched = state.tick();
         let account = state.owners.entry(owner.to_owned()).or_default();
@@ -112,6 +122,7 @@ impl GraphCache {
             state.debit(&victim, old.bytes);
             retired.push(old);
         }
+        replaced
     }
 }
 
@@ -155,7 +166,8 @@ mod tests {
         }
         assert!(cache.get("busy", "1").is_some());
         // Replacing a key at capacity must not evict an unrelated graph.
-        cache.put("busy", "3".into(), graph(2));
+        assert_eq!(cache.put("busy", "3".into(), graph(2)), Some(1));
+        assert_eq!(cache.put("busy", "3".into(), graph(2)), None);
         assert_eq!(cache.0.lock().count, MAX_GRAPHS);
         cache.put("busy", "new".into(), shared);
         assert!(cache.get("busy", "2").is_none());
@@ -179,7 +191,10 @@ mod tests {
         assert!(cache.get("busy", "first").is_none());
         assert!(cache.get("busy", "second").is_some());
         assert_eq!(cache.0.lock().bytes, MAX_BYTES / 2 + 100);
-        cache.store("busy", "second".into(), graph(3), MAX_BYTES + 1);
+        assert_eq!(
+            cache.store("busy", "second".into(), graph(3), MAX_BYTES + 1),
+            Some(1)
+        );
         assert!(cache.get("busy", "second").is_none());
         assert_eq!(cache.0.lock().owners.len(), 1);
         assert_eq!(cache.trim(), 1);

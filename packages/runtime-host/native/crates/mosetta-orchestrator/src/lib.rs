@@ -353,6 +353,12 @@ impl Orchestrator {
         self.lru.evict_idle_at(self.engine.as_ref(), now)
     }
 
+    /// A dynamic loader replaced the code in one exact project scope.
+    pub fn retire_loader_version(&self, owner: &str, worker: &str, version: u64) {
+        let key = TenantKey::project(owner, worker, version);
+        self.lru.retire_loader_version(&key, self.engine.as_ref());
+    }
+
     pub fn invalidate_project(&self, project_id: &str) -> usize {
         self.lru.invalidate_project(project_id, self.engine.as_ref())
     }
