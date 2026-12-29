@@ -143,6 +143,16 @@ export class SqlResourceReconciler {
     }
   }
 
+  /** Only a release that expired before any physical step or catalogue can be closed on retirement. */
+  async settleEmptyReleases(projectId: string): Promise<number> {
+    const result = await this.db.prepare(`UPDATE project_io_operations SET state='completed'
+      WHERE project_id=? AND permission='code.release' AND target_name<>'services'
+      AND state='active' AND credential_end_ms<=${RESOURCE_SQL_NOW}
+      AND NOT EXISTS(SELECT 1 FROM project_io_steps s WHERE s.operation_id=project_io_operations.operation_id)
+      AND NOT EXISTS(SELECT 1 FROM project_io_catalogues c WHERE c.operation_id=project_io_operations.operation_id)`).bind(projectId).run();
+    return result.meta.changes ?? 0;
+  }
+
   /**
    * Settles expired or stale-uncertain pre-catalogue `project_io_operations`
    * that never entered `project_io_catalogues`.

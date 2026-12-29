@@ -608,7 +608,9 @@ describe('Real production platform bundle helpers and workers (in-process unit c
       cabinetProjectId: () => 'proj-platform',
       callerOutbound: (req: Request) => Promise.resolve(Response.json({ outbound: req.url })),
     };
-    const ctx = createNativeHostContext(hostOpts);
+    const ctx = createNativeHostContext({ ...hostOpts, codeIo: () => Promise.resolve(new Response()) });
+    const bindCode = ctx.exports!.CodeIo as (input: { props: unknown }) => object;
+    expect(getCapDescriptor(bindCode({ props: {} }))).toMatchObject({ target: 'sys:api', service: 'CodeIo' });
     expect(nativeDatabaseGrant('p1', ctx)).toBeTypeOf('function');
     const secCap = (ctx.exports!.SecretsCapability as (o: { props: unknown }) => { get(n: string): Promise<string | null> })({
       props: { project: 'p1', namespace: '@x/y', module: 'm' },
@@ -697,6 +699,18 @@ describe('Real production platform bundle helpers and workers (in-process unit c
       hostOpts,
     );
     expect(badCap.status).toBe(404);
+  });
+
+  it('accepts only the private CodeIo fetcher route and checks the inner protocol', async () => {
+    const env = await createMockRealEnv();
+    const invoke = (origin: string, kind: string) => handleRealApiRequest(new Request(origin + '/__mosetta_rt_cap__/fetcher', {
+      headers: { 'x-mosetta-cap-kind': kind, 'x-mosetta-cap-props': '{}', 'x-mosetta-cap-orig-url': 'https://wrong.test/get' },
+    }), env);
+    expect((await invoke('https://api.mosetta.link', 'CodeIo')).status).toBe(403);
+    expect((await invoke('https://cap.internal', 'CallerOutbound')).status).toBe(403);
+    const denied = await invoke('https://cap.internal', 'CodeIo');
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ error: { code: 'FORBIDDEN' } });
   });
 
   it('covers NativePlatformAuthorities, realAuthWorker, realApiWorker, and realPlatformWorker request paths', async () => {

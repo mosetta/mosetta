@@ -202,7 +202,7 @@ export function createNativeHostContext(
     ['PreviewRead', options.previewRead],
   ];
   for (const [name, handler] of fetchers) {
-    if (handler) exportsObj[name] = makeFetcherExport(name, targetWorker, handler);
+    if (handler) exportsObj[name] = makeFetcherExport(name, name === 'CodeIo' ? 'sys:api' : targetWorker, handler);
   }
   return { exports: exportsObj, ...(waitUntil ? { waitUntil } : {}) };
 }

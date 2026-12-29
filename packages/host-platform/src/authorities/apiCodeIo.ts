@@ -131,13 +131,15 @@ export async function apiCodeIoPort(
       ({ check, current } = await authority.resolve(record.target));
       return check;
     });
-    await openCodeMutation(operation, pair, { operation: record, executor, send: config.storeFetch ?? fetch });
     const props: TCodeIoProps = {
       credential: selected.credential, expiresAtMs: selected.proof.expiresAt * 1000, operation: record, codeOperation: operation,
       ...(admission ? { mode: 'source', sourceAdmission: admission } : { mode: 'root-route' }),
     };
+    // Resolve the host binding before reserving a durable operation. No I/O is exposed until admission succeeds.
+    const bound = openCodeIoFetcher(config, props, { ctx, admission });
+    await openCodeMutation(operation, pair, { operation: record, executor, send: config.storeFetch ?? fetch });
     caller = { person: selected.person, proof: check.proof, current };
-    return openCodeIoFetcher(config, props, { ctx, admission });
+    return bound;
   });
   if (!port || !caller) throw new IdentityError('INVALID_PASS');
   return { port, caller };

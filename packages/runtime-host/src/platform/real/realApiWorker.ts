@@ -4,6 +4,7 @@ import {
   identityConsumerConfigOf,
   identityVerifierOf,
 } from '@mosetta/auth-service';
+import { codeIoFetch, rootCodeIoRuntime } from '@mosetta/host-platform/authorities';
 import type { IHttpFetcher } from '@mosetta/host-platform/internal';
 import { HttpBuildCoordinator } from '@mosetta/host-platform/platform';
 import {
@@ -36,7 +37,8 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import { SqlRegistry } from '@mosetta/tenancy';
 import { createNativeInvokeFetcher, createNativeSqlDatabase } from '../sqlAdapter';
-import { createNativeHostContext, createNativeLoopbackFetch } from './nativeHostContext';
+import { createNativeHostContext, createNativeLoopbackFetch, handleNativeCapabilityRequest } from './nativeHostContext';
+import type { INativeHostExportsOptions } from './nativeHostContext';
 import { NativeWorkerLoader } from './nativeLoader';
 import { resolveNativeProviders } from './nativeProviders';
 import type { INativeProviderStrings } from './nativeProviders';
@@ -205,12 +207,20 @@ export async function handleRealApiRequest(request: Request, env: INativeRealEnv
     verifier: identityVerifierOf(identityConsumerEnv),
     ttlMs: identityConsumerConfigOf(identityConsumerEnv).ttlMs,
   });
-  const apiCtx = createNativeHostContext({
+  const apiExports: INativeHostExportsOptions = {
+    codeIo: (req, props) => codeIoFetch(req, (opts) => rootCodeIoRuntime(codeIoConfigOf(), props, opts), loopbackFetch),
     storeFetch: loopbackFetch,
     projectDatabase: (projectId) => createNativeDatabaseRpc(env.DATABASE.open(`app_${projectId}`)),
     secrets: () => projectSecretsOf(registryDb, { SECRETS_KEY: cfg.secretsKey }),
     cabinetProjectId: () => cabinetId,
-  });
+  };
+  // Rust matches the descriptor issued to this invocation before dispatching the capability.
+  if (new URL(request.url).pathname.startsWith('/__mosetta_rt_cap__/')) {
+    if (request.url !== 'https://cap.internal/__mosetta_rt_cap__/fetcher'
+      || request.headers.get('x-mosetta-cap-kind') !== 'CodeIo') return new Response('Forbidden', { status: 403 });
+    return handleNativeCapabilityRequest(request, apiExports);
+  }
+  const apiCtx = createNativeHostContext(apiExports);
 
   return serveApiGateway(request, {
     env: apiEnv,

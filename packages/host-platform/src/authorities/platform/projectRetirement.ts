@@ -133,6 +133,7 @@ export class RootProjectRetirement {
     // Cleanup is best effort. Only the complete idle guard can clear a BUSY refusal.
     await this.#actor.io(() => reconciler.abandonStaleCreations(scope).catch(() => 0));
     await this.#actor.io(() => reconciler.reconcileExpiredServiceAttempts(scope).catch(() => null));
+    await this.#actor.io(() => reconciler.settleEmptyReleases(project.id).catch(() => 0));
     if (await this.#actor.io(() => this.#store.busy(project.id))) {
       await this.logBusy(project);
       throw new PlatformControlFailure('BUSY');

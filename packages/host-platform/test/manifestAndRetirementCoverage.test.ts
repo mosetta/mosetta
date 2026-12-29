@@ -387,7 +387,7 @@ describe('RootProjectRetirement', () => {
       VALUES ('dep-1', 'platform', ?, 'mod-1', 'p.js', NULL, 'sha256-x', 'https://src.test/p.js', 1)`).run(HEX64_A);
   }
 
-  function busyServiceFixture(permission = 'site.remove', expiresAt = Date.now() - 60_000) {
+  function busyServiceFixture(permission = 'site.remove', expiresAt = Date.now() - 60_000, release?: 'empty' | 'dispatched') {
     const { db, sql } = createMigratedSqlDb();
     seedLiveSession(db);
     insertProject(db, { id: 'tmpl-1', subdomain: 'template' });
@@ -400,10 +400,13 @@ describe('RootProjectRetirement', () => {
       db.prepare(`INSERT INTO project_io_operations
         (operation_id, nonce, capability_hash, project_id, target_name, permission, source_key, source_generation,
          provider_generation, payload_digest, credential_key, original_proof, credential_end_ms, state, created_at_ms)
-        VALUES (?, ?, ?, ?, 'services', 'services.defaults', ?, 1, ?, ?, ?, ?, ?, 'active', ?)`)
-        .run(id, id, HEX64_A, id, HEX64_C, HEX64_C, HEX64_C, HEX64_A, JSON.stringify(proof), expiresAt, startedAt - 1000);
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 'active', ?)`)
+        .run(id, id, HEX64_A, id, release ? 'palettes/example' : 'services', release ? 'code.release' : 'services.defaults',
+          HEX64_C, HEX64_C, HEX64_C, HEX64_A, JSON.stringify(proof), expiresAt, startedAt - 1000);
+      if (release === 'empty') continue;
       db.prepare(`INSERT INTO project_io_steps (operation_id, step_id, nonce, request_digest, state, started_at_ms)
         VALUES (?, 'install', ?, ?, 'claimed', ?)`).run(id, id, HEX64_C, startedAt);
+      if (release) continue;
       db.prepare(`INSERT INTO service_technical_attempts
         (proof_digest, consumer_project_id, consumer_source_key, consumer_generation, consumer_origin,
          publisher_project_id, publisher_source_key, publisher_generation, publisher_origin, brand, version,
@@ -424,7 +427,7 @@ describe('RootProjectRetirement', () => {
       db,
       retire: () => new RootProjectRetirement('pass-1', 'alpha', 'alpha', config, source).retire(),
       states: (id: string) => db.prepare(`SELECT io.state AS operation, t.state AS attempt
-        FROM project_io_operations io JOIN service_technical_attempts t ON t.consumer_project_id=io.project_id
+        FROM project_io_operations io LEFT JOIN service_technical_attempts t ON t.consumer_project_id=io.project_id
         WHERE io.project_id=?`).get(id),
     };
   }
@@ -434,6 +437,21 @@ describe('RootProjectRetirement', () => {
     await expect(f.retire()).resolves.toMatchObject({ projectId: 'alpha', repeated: false });
     expect(f.states('alpha')).toEqual({ operation: 'completed', attempt: 'completed' });
     expect(f.states('other')).toEqual({ operation: 'active', attempt: 'active' });
+  });
+
+  it('retires only expired releases without a step and only for the selected site', async () => {
+    const f = busyServiceFixture('site.remove', undefined, 'empty');
+    await expect(f.retire()).resolves.toMatchObject({ projectId: 'alpha' });
+    expect(f.states('alpha')).toMatchObject({ operation: 'completed' });
+    expect(f.states('other')).toMatchObject({ operation: 'active' });
+  });
+
+  it.each(['live', 'dispatched'])('keeps a %s release busy', async (state) => {
+    const f = state === 'live'
+      ? busyServiceFixture('site.remove', Date.now() + 60_000, 'empty')
+      : busyServiceFixture('site.remove', undefined, 'dispatched');
+    await expect(f.retire()).rejects.toMatchObject({ code: 'BUSY' });
+    expect(f.states('alpha')).toMatchObject({ operation: 'active' });
   });
 
   it('keeps unexpired service attempts busy', async () => {
