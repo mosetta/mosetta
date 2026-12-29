@@ -1660,3 +1660,93 @@ async fn select_rx_reaps_stopped_active_invocation_before_realm_reuse_without_br
 
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn cold_graphs_reclaim_idle_cache_before_heap_or_buffer_exhaustion() {
+    for allocation in [
+        "new ArrayBuffer(1536 * 1024)",
+        "new Array(150_000).fill(42)",
+    ] {
+        let engine = engine(1, 64, 1, V8EngineOptions::default());
+        for index in 0..48 {
+            let code = format!(
+                "let count = 0; const bytes = {allocation};
+                 export default {{ fetch() {{
+                   return new Response([++count, bytes.byteLength || bytes.length].join(':'));
+                 }} }};"
+            );
+            let graph = esm(&format!("prj:site-{index}:main"), &code);
+            for expected in [1, 2] {
+                let mut req = request(&graph, "");
+                req.limits.heap_initial_mb = 4;
+                req.limits.heap_max_mb = 32;
+                req.limits.max_array_buffer_mb = 10;
+                let (body, _) = run(&engine, req).await.unwrap();
+                assert_eq!(body.split_once(':').unwrap().0, expected.to_string());
+            }
+        }
+        let stats = engine.stats();
+        assert_eq!(stats.context_cache_hits, 48);
+        assert_eq!(stats.context_cache_misses, 48);
+        assert!((1..48).contains(&stats.cached_contexts));
+        assert_eq!(stats.total_errors, 0);
+        engine.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn zero_delay_timers_yield_to_microtasks_preserve_fifo_and_honor_cancellation() {
+    let engine = engine(1, 4, 1, V8EngineOptions::default());
+    let graph = esm(
+        "prj:timers",
+        r#"
+      let count = 0;
+      export default { async fetch() {
+        const events = [++count];
+        const done = new Promise(resolve => {
+          setTimeout(() => {
+            events.push('first');
+            clearTimeout(unwanted);
+            queueMicrotask(() => events.push('checkpoint'));
+            setTimeout(resolve, 0);
+          });
+          const unwanted = setTimeout(() => events.push('unwanted'), 0);
+          setTimeout(() => events.push('second'), 0);
+          const cancelled = setTimeout(() => events.push('cancelled'), 0);
+          clearTimeout(cancelled);
+        });
+        events.push('sync');
+        await Promise.resolve();
+        events.push('promise');
+        await done;
+        return new Response(events.join(','));
+      }};
+    "#,
+    );
+    for i in 1..=8 {
+        let (body, _) = run(&engine, request(&graph, "")).await.unwrap();
+        assert_eq!(body, format!("{i},sync,promise,first,checkpoint,second"));
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn recursive_zero_delay_timeouts_allow_a_sleeping_timer_to_finish() {
+    let engine = engine(1, 4, 1, V8EngineOptions::default());
+    let graph = esm(
+        "prj:timer-progress",
+        r#"
+        export default {async fetch(){
+          let timer;
+          const schedule = () => { timer = setTimeout(schedule, 0); };
+          schedule();
+          await new Promise(resolve => setTimeout(resolve, 8));
+          clearTimeout(timer);
+          return new Response('completed');
+        }};
+        "#,
+    );
+    let (body, _) = run(&engine, request(&graph, "")).await.unwrap();
+    assert_eq!(body, "completed");
+    engine.shutdown().await;
+}

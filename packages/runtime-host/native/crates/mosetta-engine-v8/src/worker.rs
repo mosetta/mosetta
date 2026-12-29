@@ -62,6 +62,16 @@ struct PendingInvoke {
 }
 
 type ActiveProject = Arc<Mutex<Option<(bool, String)>>>;
+
+// Publish availability before sending a terminal reply. A caller awakened by
+// completion can immediately submit another project. A stale busy slot would
+// send it behind an unrelated request waiting for that very caller.
+fn release_lane_slot(in_flight: &AtomicUsize, active_project: &ActiveProject, idle: bool) {
+    if idle {
+        *active_project.lock() = None;
+    }
+    in_flight.fetch_sub(1, Ordering::AcqRel);
+}
 type EngineFairPool = FairPool<PendingInvoke>;
 type EngineFairTurn = FairTurn<PendingInvoke>;
 type EngineLeaseGuard<'a> = LeaseGuard<'a, PendingInvoke>;
@@ -239,6 +249,35 @@ impl ManagedIsolate {
             metrics.cached_contexts.fetch_add(1, Ordering::Relaxed);
         }
         self.contexts.push_back(context);
+    }
+
+    fn under_memory_pressure(&mut self, reserve_divisor: usize) -> bool {
+        let stats = self.isolate.get_heap_statistics();
+        let high = |used: usize, limit: usize| used > limit.saturating_sub(limit / reserve_divisor);
+        high(stats.used_heap_size(), stats.heap_size_limit())
+            || high(
+                self.limit_state
+                    .allocated_array_buffer_bytes
+                    .load(Ordering::Relaxed),
+                self.limit_state.max_array_buffer_bytes,
+            )
+    }
+
+    /// A bounded number of realms can still keep a large compilation working
+    /// set alive during version churn. Collect at two thirds of either budget.
+    /// If live data still exceeds half, shed the oldest half of the cache
+    /// to leave headroom for startup and avoid collecting on every miss.
+    fn reclaim_before_load(&mut self, metrics: &SharedEngineMetrics) {
+        if self.contexts.is_empty() || !self.under_memory_pressure(3) {
+            return;
+        }
+        self.isolate.low_memory_notification();
+        if self.under_memory_pressure(2) {
+            let remove = self.contexts.len().div_ceil(2);
+            self.contexts.drain(..remove);
+            metrics.cached_contexts.fetch_sub(remove, Ordering::Relaxed);
+            self.isolate.low_memory_notification();
+        }
     }
 
     fn prune_invalid(&mut self, metrics: &SharedEngineMetrics) {
@@ -910,7 +949,10 @@ fn termination_to_error(
             limit_ms: limits.wall_timeout_ms,
         },
         TerminationReason::MemoryLimit => EngineError::MemoryLimitExceeded {
-            limit_mb: limits.heap_max_mb.min(limits.max_array_buffer_mb),
+            limit_mb: limits.heap_max_mb,
+        },
+        TerminationReason::ArrayBufferLimit => EngineError::MemoryLimitExceeded {
+            limit_mb: limits.max_array_buffer_mb,
         },
         TerminationReason::Cancelled => EngineError::Cancelled,
         TerminationReason::None => EngineError::JsException(fallback),
@@ -1168,12 +1210,9 @@ impl WorkerLoop {
                         id,
                         &mut self.local_continuations,
                     );
+                    release_lane_slot(&self.in_flight, &self.active_project, self.active.is_empty());
                     inv.finish_with_error(err);
-                    self.in_flight.fetch_sub(1, Ordering::AcqRel);
                 }
-            }
-            if self.active.is_empty() {
-                *self.active_project.lock() = None;
             }
             self.sync_fair_lane();
         }
@@ -1327,14 +1366,14 @@ impl WorkerLoop {
     fn shutdown(&mut self) {
         let err = EngineError::EngineUnavailable("V8 worker shutting down".into());
         for (_, inv) in self.active.drain() {
+            release_lane_slot(&self.in_flight, &self.active_project, true);
             inv.finish_with_error(err.clone());
-            self.in_flight.fetch_sub(1, Ordering::AcqRel);
         }
         for queued in self.pending.drain_all() {
             let item = queued.item;
             item.req.grant.revoke("worker shutting down");
+            release_lane_slot(&self.in_flight, &self.active_project, self.active.is_empty());
             let _ = item.reply.send(Err(err.clone()));
-            self.in_flight.fetch_sub(1, Ordering::AcqRel);
         }
         if let Some(fp) = &self.fair_pool {
             fp.abort_lane(self.lane_idx, 0, &mut self.fair_expired);
@@ -1418,10 +1457,10 @@ impl WorkerLoop {
                 {
                     let reason = "no compatible V8 lane available";
                     item.req.grant.revoke(reason);
+                    release_lane_slot(&self.in_flight, &self.active_project, self.active.is_empty());
                     let _ = item
                         .reply
                         .send(Err(EngineError::EngineUnavailable(reason.into())));
-                    self.in_flight.fetch_sub(1, Ordering::AcqRel);
                 } else {
                     let prio = item.req.priority;
                     self.pending.push(prio, *item);
@@ -1650,11 +1689,8 @@ fn route_async_event(
                         )
                     }
                 };
+                release_lane_slot(in_flight, active_project, active.is_empty());
                 inv.finish_with_error(engine_err);
-                in_flight.fetch_sub(1, Ordering::AcqRel);
-                if active.is_empty() {
-                    *active_project.lock() = None;
-                }
                 sync_fair_lane_state(Some(fp), lane_idx, active);
             }
         }
@@ -1752,18 +1788,22 @@ fn start_invocation(
     let cancel = req.cancel.clone();
     let project_id = grant.spec().project_id.clone();
 
-    if wall_start >= wall_deadline {
-        grant.revoke("expired in V8 queue");
-        let _ = reply.send(Err(EngineError::WallTimeoutExceeded {
-            limit_ms: limits.wall_timeout_ms,
-        }));
-        in_flight.fetch_sub(1, Ordering::AcqRel);
-        return;
-    }
-    if cancel.is_cancelled() || !grant.is_active() || reply.is_closed() {
-        grant.revoke("cancelled before start");
-        let _ = reply.send(Err(EngineError::Cancelled));
-        in_flight.fetch_sub(1, Ordering::AcqRel);
+    let stop_before_start = |now: Instant| {
+        if now >= wall_deadline {
+            grant.revoke("expired in V8 queue");
+            Some(EngineError::WallTimeoutExceeded {
+                limit_ms: limits.wall_timeout_ms,
+            })
+        } else if cancel.is_cancelled() || !grant.is_active() || reply.is_closed() {
+            grant.revoke("cancelled before start");
+            Some(EngineError::Cancelled)
+        } else {
+            None
+        }
+    };
+    if let Some(err) = stop_before_start(wall_start) {
+        release_lane_slot(in_flight, active_project, active.is_empty());
+        let _ = reply.send(Err(err));
         return;
     }
 
@@ -1826,6 +1866,15 @@ fn start_invocation(
         (realm, true)
     } else {
         metrics.context_cache_misses.fetch_add(1, Ordering::Relaxed);
+        if active.is_empty() {
+            m.reclaim_before_load(metrics);
+        }
+        // Collection may have consumed the remaining wall budget.
+        if let Some(err) = stop_before_start(Instant::now()) {
+            release_lane_slot(in_flight, active_project, active.is_empty());
+            let _ = reply.send(Err(err));
+            return;
+        }
         let wd = watchdog.arm(
             m.isolate.thread_safe_handle(),
             m.limit_state.clone(),
@@ -1882,21 +1931,14 @@ fn start_invocation(
             "V8 module initialization"
         );
         let term = m.limit_state.termination();
-        let oom = m.limit_state.oom_triggered.load(Ordering::Acquire);
-        if oom || term != TerminationReason::None {
+        if term != TerminationReason::None {
             if let Some(g) = lease.take() {
                 g.finish_err();
             }
-            let err = if oom {
-                EngineError::MemoryLimitExceeded {
-                    limit_mb: limits.heap_max_mb.min(limits.max_array_buffer_mb),
-                }
-            } else {
-                termination_to_error(term, &limits, used_us, "Startup terminated".into())
-            };
+            let err = termination_to_error(term, &limits, used_us, "Startup terminated".into());
             grant.revoke("startup terminated");
+            release_lane_slot(in_flight, active_project, active.is_empty());
             let _ = reply.send(Err(err.clone()));
-            in_flight.fetch_sub(1, Ordering::AcqRel);
             poison_and_drain(
                 managed,
                 active,
@@ -1915,10 +1957,10 @@ fn start_invocation(
                 g.finish_err();
             }
             grant.revoke("startup CPU exhausted");
+            release_lane_slot(in_flight, active_project, active.is_empty());
             let _ = reply.send(Err(EngineError::StartupCpuLimitExceeded {
                 limit_ms: limits.startup_cpu_ms,
             }));
-            in_flight.fetch_sub(1, Ordering::AcqRel);
             return;
         }
         match load_res {
@@ -1933,8 +1975,8 @@ fn start_invocation(
                     g.finish_err();
                 }
                 grant.revoke("module load failed");
+                release_lane_slot(in_flight, active_project, active.is_empty());
                 let _ = reply.send(Err(e.clone()));
-                in_flight.fetch_sub(1, Ordering::AcqRel);
                 if m.limit_state.is_poisoned() {
                     poison_and_drain(
                         managed,
@@ -2021,8 +2063,8 @@ fn start_invocation(
     };
 
     if let Some(err) = live.stop_reason(Instant::now()) {
+        release_lane_slot(in_flight, active_project, active.is_empty());
         live.finish_with_error(err);
-        in_flight.fetch_sub(1, Ordering::AcqRel);
         return;
     }
     if active.is_empty() {
@@ -2105,25 +2147,13 @@ fn start_invocation(
     }
 
     let term = m.limit_state.termination();
-    let oom = m.limit_state.oom_triggered.load(Ordering::Acquire);
-    if oom || term != TerminationReason::None {
+    if term != TerminationReason::None {
         if let Some(g) = lease.take() {
             g.finish_err();
         }
-        let err = if oom {
-            EngineError::MemoryLimitExceeded {
-                limit_mb: limits.heap_max_mb.min(limits.max_array_buffer_mb),
-            }
-        } else {
-            termination_to_error(
-                term,
-                &limits,
-                live.cpu_used_us,
-                "Execution terminated".into(),
-            )
-        };
+        let err = termination_to_error(term, &limits, live.cpu_used_us, "Execution terminated".into());
+        release_lane_slot(in_flight, active_project, active.is_empty());
         live.finish_with_error(err.clone());
-        in_flight.fetch_sub(1, Ordering::AcqRel);
         poison_and_drain(
             managed,
             active,
@@ -2143,8 +2173,8 @@ fn start_invocation(
         if let Some(g) = lease.take() {
             g.finish_err();
         }
+        release_lane_slot(in_flight, active_project, active.is_empty());
         live.finish_with_error(err);
-        in_flight.fetch_sub(1, Ordering::AcqRel);
         drain_loop_commands(
             active,
             in_flight,
@@ -2200,11 +2230,8 @@ fn handle_async_event(
         AsyncEvent::RequestCancelled(inv_id) => {
             if let Some(inv) = active.remove(&inv_id) {
                 cancel_fair_invocation(fair_pool, lane_idx, &inv.grant, inv_id, local_continuations);
+                release_lane_slot(in_flight, active_project, active.is_empty());
                 inv.finish_with_error(EngineError::Cancelled);
-                in_flight.fetch_sub(1, Ordering::AcqRel);
-                if active.is_empty() {
-                    *active_project.lock() = None;
-                }
             }
         }
         AsyncEvent::StreamCancelled(inv_id) => {
@@ -2338,11 +2365,8 @@ fn handle_async_event(
                         inv_id,
                         local_continuations,
                     );
+                    release_lane_slot(in_flight, active_project, active.is_empty());
                     inv.finish_with_error(err);
-                    in_flight.fetch_sub(1, Ordering::AcqRel);
-                    if active.is_empty() {
-                        *active_project.lock() = None;
-                    }
                 }
                 return;
             }
@@ -2479,8 +2503,7 @@ fn settle_slice_lease(
         return;
     };
     g.add_cpu(used_us);
-    let failed = m.limit_state.oom_triggered.load(Ordering::Acquire)
-        || m.limit_state.termination() != TerminationReason::None
+    let failed = m.limit_state.termination() != TerminationReason::None
         || inv.stop_reason(Instant::now()).is_some();
     if failed {
         g.finish_err();
@@ -2505,21 +2528,9 @@ fn check_after_slice(
 ) {
     if let Some(m) = managed.as_mut() {
         let term = m.limit_state.termination();
-        let oom = m.limit_state.oom_triggered.load(Ordering::Acquire);
-        if oom || term != TerminationReason::None {
+        if term != TerminationReason::None {
             let err = if let Some(inv) = active.get(&inv_id) {
-                if oom {
-                    EngineError::MemoryLimitExceeded {
-                        limit_mb: inv.limits.heap_max_mb.min(inv.limits.max_array_buffer_mb),
-                    }
-                } else {
-                    termination_to_error(
-                        term,
-                        &inv.limits,
-                        inv.cpu_used_us,
-                        "Execution terminated".into(),
-                    )
-                }
+                termination_to_error(term, &inv.limits, inv.cpu_used_us, "Execution terminated".into())
             } else {
                 EngineError::Internal("Execution terminated".into())
             };
@@ -2550,8 +2561,8 @@ fn check_after_slice(
                 inv_id,
                 local_continuations,
             );
+            release_lane_slot(in_flight, active_project, active.is_empty());
             removed.finish_with_error(err);
-            in_flight.fetch_sub(1, Ordering::AcqRel);
         }
     }
     drain_loop_commands(
@@ -2609,7 +2620,12 @@ fn drain_loop_commands(
                                 }
                             }
                         } else {
-                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                            // spawn_local already defers delivery to another turn. A
+                            // zero-delay timeout does not need a clock tick, but it must
+                            // still yield to I/O, cancellation and other timers.
+                            if delay_ms != 0 {
+                                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                            }
                             let _ = tx.send(AsyncEvent::FireTimer {
                                 inv_id,
                                 timer_id: id,
@@ -2791,8 +2807,8 @@ fn drain_loop_commands(
                         inv_id,
                         local_continuations,
                     );
+                    release_lane_slot(in_flight, active_project, active.is_empty());
                     inv.finish_with_error(err);
-                    in_flight.fetch_sub(1, Ordering::AcqRel);
                 }
             }
             LoopCommand::StreamEnd { inv_id } => {
@@ -2843,13 +2859,9 @@ fn drain_loop_commands(
     for inv_id in completed_ids {
         if let Some(inv) = active.remove(&inv_id) {
             cancel_fair_invocation(fair_pool, lane_idx, &inv.grant, inv_id, local_continuations);
+            release_lane_slot(in_flight, active_project, active.is_empty());
             inv.finish_done();
-            in_flight.fetch_sub(1, Ordering::AcqRel);
         }
-    }
-
-    if active.is_empty() {
-        *active_project.lock() = None;
     }
 }
 
@@ -2866,8 +2878,8 @@ fn poison_and_drain(
     local_continuations: &mut HashMap<u64, AsyncEvent>,
 ) {
     for (_, inv) in active.drain() {
+        release_lane_slot(in_flight, active_project, true);
         inv.finish_with_error(err.clone());
-        in_flight.fetch_sub(1, Ordering::AcqRel);
     }
     if let Some(fp) = fair_pool {
         let mut dropped = Vec::new();
@@ -3101,6 +3113,69 @@ mod cpu_accounting_tests {
         );
         assert!(spin_grant.has_turn_cpu_accounting());
 
+        engine.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod lane_completion_tests {
+    use super::*;
+    use mosetta_host_api::{HostOpRequest, HostOpResponse, HttpRequest, ModuleGraph};
+
+    // Destruction of the host can take arbitrarily long. Inspect the lane
+    // synchronously on the worker, after the completion sender wakes its caller.
+    struct LastHost {
+        load: Arc<AtomicUsize>,
+        project: ActiveProject,
+        observed: Option<oneshot::Sender<(usize, bool)>>,
+    }
+
+    impl Drop for LastHost {
+        fn drop(&mut self) {
+            let _ = self.observed.take().unwrap().send((
+                self.load.load(Ordering::Acquire),
+                self.project.lock().is_some(),
+            ));
+        }
+    }
+
+    impl HostOps for LastHost {
+        fn invoke<'a>(
+            &'a self,
+            _grant: &'a InvocationGrant,
+            _op: HostOpRequest,
+        ) -> BoxFuture<'a, Result<HostOpResponse, EngineError>> {
+            panic!("unexpected host call");
+        }
+    }
+
+    #[tokio::test]
+    async fn lane_becomes_available_before_completed_call_drops_its_host() {
+        let engine = V8EngineInner::start(
+            V8EngineConfig {
+                worker_threads: 1,
+                ..V8EngineConfig::default()
+            },
+            V8EngineOptions::default(),
+        )
+        .unwrap();
+        let graph = Arc::new(ModuleGraph::single_esm(
+            "prj:a",
+            1,
+            "index.mjs",
+            "export default { fetch() { return new Response('ok'); } }",
+        ));
+        let (tx, rx) = oneshot::channel();
+        let host = Arc::new(LastHost {
+            load: engine.lanes[0].in_flight.clone(),
+            project: engine.lanes[0].active_project.clone(),
+            observed: Some(tx),
+        });
+        let req = InvocationRequest::new(graph, HttpRequest::get("https://a.invalid/"));
+        let response = engine.invoke(req, host).await.unwrap();
+        let (_, body, _) = response.into_buffered().await.unwrap();
+        assert_eq!(body, b"ok");
+        assert_eq!(rx.await.unwrap(), (0, false));
         engine.shutdown().await;
     }
 }

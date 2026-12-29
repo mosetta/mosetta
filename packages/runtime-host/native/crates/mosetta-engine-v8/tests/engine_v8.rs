@@ -390,7 +390,7 @@ async fn cpu_limit_startup_limit_wall_timeout_and_oom_isolate_neighbors() {
         .err()
         .expect("ArrayBuffer OOM must fail cleanly");
     assert!(
-        matches!(err, EngineError::MemoryLimitExceeded { .. }),
+        matches!(err, EngineError::MemoryLimitExceeded { limit_mb: 16 }),
         "expected MemoryLimitExceeded, got {err:?}"
     );
 
@@ -404,7 +404,7 @@ async fn cpu_limit_startup_limit_wall_timeout_and_oom_isolate_neighbors() {
     let heap_limits = ExecutionLimits {
         heap_initial_mb: 4,
         heap_max_mb: 16,
-        max_array_buffer_mb: 16,
+        max_array_buffer_mb: 8,
         request_cpu_ms: 3_000,
         wall_timeout_ms: 5_000,
         ..ExecutionLimits::default()
@@ -419,7 +419,7 @@ async fn cpu_limit_startup_limit_wall_timeout_and_oom_isolate_neighbors() {
         .err()
         .expect("V8 heap OOM must fail cleanly");
     assert!(
-        matches!(err, EngineError::MemoryLimitExceeded { .. }),
+        matches!(err, EngineError::MemoryLimitExceeded { limit_mb: 16 }),
         "expected MemoryLimitExceeded, got {err:?}"
     );
 

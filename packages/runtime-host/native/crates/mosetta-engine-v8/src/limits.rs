@@ -15,6 +15,7 @@ pub enum TerminationReason {
     WallTimeout = 3,
     MemoryLimit = 4,
     Cancelled = 5,
+    ArrayBufferLimit = 6,
 }
 
 impl TerminationReason {
@@ -25,6 +26,7 @@ impl TerminationReason {
             3 => Self::WallTimeout,
             4 => Self::MemoryLimit,
             5 => Self::Cancelled,
+            6 => Self::ArrayBufferLimit,
             _ => Self::None,
         }
     }
@@ -34,7 +36,7 @@ impl TerminationReason {
 pub struct IsolateLimitState {
     pub allocated_array_buffer_bytes: AtomicUsize,
     pub max_array_buffer_bytes: usize,
-    pub oom_triggered: AtomicBool,
+    memory_failure: AtomicU8,
     pub termination_reason: AtomicU8,
     pub last_cpu_us: AtomicU64,
 }
@@ -44,14 +46,22 @@ impl IsolateLimitState {
         Arc::new(Self {
             allocated_array_buffer_bytes: AtomicUsize::new(0),
             max_array_buffer_bytes: max_array_buffer_mb.saturating_mul(1024 * 1024),
-            oom_triggered: AtomicBool::new(false),
+            memory_failure: AtomicU8::new(TerminationReason::None as u8),
             termination_reason: AtomicU8::new(TerminationReason::None as u8),
             last_cpu_us: AtomicU64::new(0),
         })
     }
 
     pub fn set_termination(&self, reason: TerminationReason) {
-        let _ = self.termination_reason.compare_exchange(
+        // Memory failure poisons this isolate even if the watchdog reports
+        // cancellation concurrently. Preserve the first failing allocator.
+        let slot = match reason {
+            TerminationReason::MemoryLimit | TerminationReason::ArrayBufferLimit => {
+                &self.memory_failure
+            }
+            _ => &self.termination_reason,
+        };
+        let _ = slot.compare_exchange(
             TerminationReason::None as u8,
             reason as u8,
             Ordering::AcqRel,
@@ -60,7 +70,12 @@ impl IsolateLimitState {
     }
 
     pub fn termination(&self) -> TerminationReason {
-        TerminationReason::from_u8(self.termination_reason.load(Ordering::Acquire))
+        match TerminationReason::from_u8(self.memory_failure.load(Ordering::Acquire)) {
+            TerminationReason::None => {
+                TerminationReason::from_u8(self.termination_reason.load(Ordering::Acquire))
+            }
+            reason => reason,
+        }
     }
 
     pub fn clear_termination(&self) {
@@ -69,32 +84,29 @@ impl IsolateLimitState {
     }
 
     pub fn is_poisoned(&self) -> bool {
-        self.oom_triggered.load(Ordering::Acquire)
-            || matches!(
-                self.termination(),
-                TerminationReason::MemoryLimit
-                    | TerminationReason::StartupCpuLimit
-                    | TerminationReason::RequestCpuLimit
-                    | TerminationReason::WallTimeout
-            )
+        matches!(
+            self.termination(),
+            TerminationReason::MemoryLimit
+                | TerminationReason::ArrayBufferLimit
+                | TerminationReason::StartupCpuLimit
+                | TerminationReason::RequestCpuLimit
+                | TerminationReason::WallTimeout
+        )
     }
 
     fn try_reserve_array_buffer(&self, n: usize) -> bool {
         if n > self.max_array_buffer_bytes {
-            self.oom_triggered.store(true, Ordering::Release);
-            self.set_termination(TerminationReason::MemoryLimit);
+            self.set_termination(TerminationReason::ArrayBufferLimit);
             return false;
         }
         let mut cur = self.allocated_array_buffer_bytes.load(Ordering::Acquire);
         loop {
             let Some(next) = cur.checked_add(n) else {
-                self.oom_triggered.store(true, Ordering::Release);
-                self.set_termination(TerminationReason::MemoryLimit);
+                self.set_termination(TerminationReason::ArrayBufferLimit);
                 return false;
             };
             if next > self.max_array_buffer_bytes {
-                self.oom_triggered.store(true, Ordering::Release);
-                self.set_termination(TerminationReason::MemoryLimit);
+                self.set_termination(TerminationReason::ArrayBufferLimit);
                 return false;
             }
             match self.allocated_array_buffer_bytes.compare_exchange_weak(
@@ -197,7 +209,6 @@ pub unsafe extern "C" fn near_heap_limit_callback(
     if !data.is_null() {
         // SAFETY: `data` points to a heap-allocated `NearHeapLimitContext` kept alive with the isolate.
         let ctx = unsafe { &*(data as *const NearHeapLimitContext) };
-        ctx.state.oom_triggered.store(true, Ordering::Release);
         ctx.state.set_termination(TerminationReason::MemoryLimit);
         ctx.handle.terminate_execution();
     }
