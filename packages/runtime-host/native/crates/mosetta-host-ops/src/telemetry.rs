@@ -1,16 +1,24 @@
-//! One write-only local endpoint. This capability never adds the collector
+//! Separate event delivery and delegated reads. Neither adds the collector
 //! to the general internal origin list or changes project URL validation.
-use mosetta_host_api::{EngineError, HttpRequest, HttpResponseData, InvocationGrant};
+use super::delegations::{header, matched};
+use mosetta_host_api::{
+    CallScope, CollectorRead, EngineError, HttpRequest, HttpResponseData, InvocationGrant,
+};
 use reqwest::{Client, Url, header::HeaderValue};
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 use subtle::ConstantTimeEq;
 
 const SECRET: &str = "x-mosetta-ingest-secret";
+const PROJECT: &str = "x-mosetta-project-id";
+const SERVICE: &str = "/__mosetta__/bindings/collector/";
+const QUERY_BYTES: usize = 96 * 1024;
+const RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Clone)]
 pub struct TelemetryIngest {
     endpoint: String,
+    palette: String,
     client: Client,
 }
 
@@ -64,6 +72,7 @@ impl TelemetryIngest {
             .map_err(|_| EngineError::Internal("collector transport unavailable".into()))?;
         Ok(Some(Self {
             endpoint: format!("{origin}/v1/server"),
+            palette: format!("{origin}/v1/palette/"),
             client,
         }))
     }
@@ -90,7 +99,79 @@ impl TelemetryIngest {
     }
 
     pub(super) fn matches(&self, req: &HttpRequest) -> bool {
-        req.url == self.endpoint
+        req.url == self.endpoint || req.url.starts_with(&self.palette)
+    }
+
+    /// The direct parent must present an exact issued descriptor. An INVOKE
+    /// target shortcut alone is insufficient even for the same worker.
+    pub fn delegated_read(
+        parent: &CallScope,
+        target: &str,
+        req: &HttpRequest,
+    ) -> Option<Arc<CollectorRead>> {
+        if parent.system
+            || target != "sys:platform"
+            || req.url != "https://cap.internal/__mosetta_rt_cap__/fetcher"
+            || header(req, "x-mosetta-cap-kind")? != "CallerOutbound"
+            || req.body.len() > QUERY_BYTES
+            || parent.cancel.is_cancelled()
+        {
+            return None;
+        }
+        let cap = matched(&parent.delegations, target, req)?;
+        let props = &cap["props"];
+        let binding = &props["binding"];
+        let project = binding["projectId"].as_str()?;
+        if binding["palette"] != "@mosetta/telemetry"
+            || project.is_empty()
+            || project.trim() != project
+            || parent.quota.as_deref() != Some(project)
+            || !props["credential"].is_null()
+            || !props["expiresAtMs"].is_null()
+        {
+            return None;
+        }
+        let url = Url::parse(header(req, "x-mosetta-cap-orig-url")?).ok()?;
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        let origin = url.origin().ascii_serialization();
+        let destination = props["destinations"]
+            .as_array()?
+            .iter()
+            .find(|d| d["origin"] == origin)?;
+        if !destination["paths"].as_array()?.iter().any(|rule| {
+            rule["path"] == SERVICE
+                && rule["prefix"] == true
+                && rule["methods"]
+                    .as_array()
+                    .is_some_and(|methods| methods.iter().any(|m| m == &req.method))
+        }) {
+            return None;
+        }
+        let op = url.path().strip_prefix(SERVICE)?;
+        match (req.method.as_str(), op) {
+            ("GET", "schema") if req.body.is_empty() && url.query().is_none() => {}
+            ("GET", "pipeline")
+                if req.body.is_empty()
+                    && url.query_pairs().all(|(k, _)| matches!(&*k, "from" | "q")) => {}
+            ("POST", "query") if url.query().is_none() => {}
+            _ => return None,
+        }
+        let mut operation = op.to_owned();
+        if let Some(q) = url.query().filter(|q| !q.is_empty()) {
+            operation.push('?');
+            operation.push_str(q);
+        }
+        Some(Arc::new(CollectorRead::new(
+            project.to_owned(),
+            operation,
+            req.body.clone(),
+        )))
     }
 
     pub(super) async fn send(
@@ -102,24 +183,13 @@ impl TelemetryIngest {
         let denied = || EngineError::CapabilityRevoked {
             reason: "collector operation not granted".into(),
         };
-        if !grant.is_system()
-            || grant.spec().project_id != "sys:platform"
-            || grant.is_nested()
-            || grant.scope().has_project_ancestor
-            || req.method != "POST"
-            || req.body.len() > MAX_BYTES
-        {
+        if !grant.is_system() || grant.spec().project_id != "sys:platform" {
             return Err(denied());
         }
         grant.check_binding("SECRETS")?;
-        let mut tokens = req
-            .headers
-            .iter()
-            .filter(|(name, _)| name.eq_ignore_ascii_case(SECRET));
-        let (_, token) = tokens.next().ok_or_else(denied)?;
-        if tokens.next().is_some() || token.trim().is_empty() {
-            return Err(denied());
-        }
+        let token = header(&req, SECRET)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(denied)?;
         // Recheck the live grant's secret, without holding the map lock across I/O.
         let valid = host
             .secrets
@@ -134,6 +204,18 @@ impl TelemetryIngest {
         let mut key = HeaderValue::from_str(token).map_err(|_| denied())?;
         key.set_sensitive(true);
         let failed = || EngineError::HostOpError("collector delivery failed".into());
+        if req.url != self.endpoint {
+            return self
+                .read(req, grant, key, host.max_fetch_response_bytes)
+                .await;
+        }
+        if grant.is_nested()
+            || grant.scope().has_project_ancestor
+            || req.method != "POST"
+            || req.body.len() > MAX_BYTES
+        {
+            return Err(denied());
+        }
         let response = self
             .client
             .post(&self.endpoint)
@@ -150,6 +232,75 @@ impl TelemetryIngest {
             status: response.status().as_u16(),
             headers: Vec::new(),
             body: Vec::new(),
+        })
+    }
+
+    async fn read(
+        &self,
+        req: HttpRequest,
+        grant: &InvocationGrant,
+        key: HeaderValue,
+        host_limit: usize,
+    ) -> Result<HttpResponseData, EngineError> {
+        let denied = || EngineError::CapabilityRevoked {
+            reason: "collector read not granted".into(),
+        };
+        let read = grant.scope().collector_read.as_ref().ok_or_else(denied)?;
+        if !grant.is_nested() || !grant.scope().has_project_ancestor {
+            return Err(denied());
+        }
+        let operation = req.url.strip_prefix(&self.palette).ok_or_else(denied)?;
+        let project = read
+            .claim(
+                header(&req, PROJECT).ok_or_else(denied)?,
+                operation,
+                &req.body,
+            )
+            .ok_or_else(denied)?;
+        let builder = match (req.method.as_str(), operation.split('?').next()) {
+            ("GET", Some("schema" | "pipeline")) if req.body.is_empty() => {
+                self.client.get(&req.url)
+            }
+            ("POST", Some("query")) if req.body.len() <= QUERY_BYTES => {
+                let value: serde_json::Value =
+                    serde_json::from_slice(&req.body).map_err(|_| denied())?;
+                if !value.is_object() || value.get("projectId").is_some() {
+                    return Err(denied());
+                }
+                self.client.post(&req.url).body(req.body)
+            }
+            _ => return Err(denied()),
+        };
+        let failed = || EngineError::HostOpError("collector read failed".into());
+        let mut response = builder
+            .timeout(Duration::from_secs(15))
+            .header(PROJECT, project)
+            .header(SECRET, key)
+            .header("content-type", "application/json")
+            .send()
+            .await
+            .map_err(|_| failed())?;
+        if response.status().is_redirection() {
+            return Err(failed());
+        }
+        let limit = RESULT_BYTES
+            .min(grant.scope().max_response_bytes)
+            .min(host_limit);
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| failed())? {
+            if body.len().saturating_add(chunk.len()) > limit {
+                return Err(failed());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        grant.check_active()?;
+        Ok(HttpResponseData {
+            status: response.status().as_u16(),
+            headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("cache-control".into(), "no-store".into()),
+            ],
+            body,
         })
     }
 }

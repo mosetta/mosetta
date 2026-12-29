@@ -766,6 +766,14 @@
             body,
             invId,
           );
+          if (meta?.events && opts.onTelemetry) {
+            try {
+              const events = JSON.parse(meta.events);
+              if (Array.isArray(events) && events.length <= 64) {
+                Promise.resolve(opts.onTelemetry(events)).catch(() => {});
+              }
+            } catch { /* Diagnostics cannot fail a loader response. */ }
+          }
           if (meta && meta.cacheMiss === true) {
             return { cacheMiss: true };
           }
@@ -783,7 +791,7 @@
     return bindings;
   }
 
-  function hydrateCapabilityDescriptor(val, bindings) {
+  function hydrateCapabilityDescriptor(val, bindings, report) {
     if (!val || typeof val !== 'object' || Array.isArray(val) || !val.__mosettaCap) {
       return val;
     }
@@ -838,6 +846,9 @@
           return out ? out.value ?? null : null;
         },
       };
+    }
+    if (kind === 'telemetry' && val.returnToLoader === true) {
+      return { emit: report };
     }
     if (kind === 'telemetry') {
       return {
@@ -998,6 +1009,39 @@
     const bindings = buildMosettaBindings(bindingNames, reusableAdapters ? 0 : invId);
     const staticEnv = staticEnvJson ? JSON.parse(staticEnvJson) : null;
     const env = Object.assign({}, staticEnv && typeof staticEnv === 'object' ? staticEnv : null, bindings);
+    // The loader receives only a snapshot taken before the HTTP head. The
+    // guest may retain emit in a warm realm, so seal it on every exit path.
+    let reports;
+    let reportSize = 2;
+    let remainingEvents = 64;
+    function report(events) {
+      try {
+        if (!remainingEvents || !Array.isArray(events)) return;
+        const count = Math.min(remainingEvents, events.length);
+        remainingEvents -= count;
+        for (let i = 0; i < count; i++) {
+          try {
+            const event = JSON.stringify(events[i]);
+            if (!event || event.length + reportSize > 65536) continue;
+            const size = new TextEncoder().encode(event).length + (reports?.length ? 1 : 0);
+            if (reportSize + size > 65536) continue;
+            reports ??= [];
+            reports.push(event);
+            reportSize += size;
+          } catch { /* Discard invalid diagnostic data. */ }
+        }
+      } catch { /* A throwing array proxy must not affect the response. */ }
+    }
+    function sealReports() {
+      remainingEvents = 0;
+      try {
+        return reports?.length ? '[' + reports.join(',') + ']' : undefined;
+      } catch {
+        return undefined;
+      } finally {
+        reports = undefined;
+      }
+    }
     let props = { bindings };
     if (propsJson) {
       const parsedProps = JSON.parse(propsJson);
@@ -1005,7 +1049,7 @@
         const hydratedBindings = {};
         if (parsedProps.bindings && typeof parsedProps.bindings === 'object') {
           for (const [k, v] of Object.entries(parsedProps.bindings)) {
-            hydratedBindings[k] = hydrateCapabilityDescriptor(v, bindings);
+            hydratedBindings[k] = hydrateCapabilityDescriptor(v, bindings, report);
           }
         }
         props = Object.assign({}, parsedProps, { bindings: hydratedBindings });
@@ -1082,6 +1126,7 @@
         throw new TypeError('fetch() handler must return a Response');
       }
 
+      const reportJson = sealReports();
       const headJson = JSON.stringify({
         status: response.status,
         headers: response.headers._toPairs(),
@@ -1092,7 +1137,7 @@
       const hasStaticBytes = !isHead && !hasStream && response._bodyBytes !== null && response._bodyBytes.byteLength > 0;
 
       if (hasStream) {
-        __nativeStreamHead(invId, headJson, true);
+        __nativeStreamHead(invId, headJson, true, reportJson);
         const reader = response._bodyStream.getReader();
         invState.streamReader = reader;
         try {
@@ -1130,11 +1175,11 @@
           try { reader.releaseLock(); } catch {}
         }
       } else if (hasStaticBytes) {
-        __nativeStreamHead(invId, headJson, false);
+        __nativeStreamHead(invId, headJson, false, reportJson);
         __nativeStreamChunk(invId, response._bodyBytes, 0);
         __nativeStreamEnd(invId);
       } else {
-        __nativeStreamHead(invId, headJson, false);
+        __nativeStreamHead(invId, headJson, false, reportJson);
         __nativeStreamEnd(invId);
       }
 
@@ -1147,6 +1192,8 @@
       const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       __nativeInvocationDone(invId, false, msg);
     } finally {
+      remainingEvents = 0;
+      reports = undefined;
       settlePendingStreamWrites(invState, false);
       __nativeSetAsyncCtx(prevAsyncCtx);
       _activeInvocations.delete(invId);

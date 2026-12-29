@@ -310,3 +310,263 @@ async fn reconnects_to_replaced_socket_without_tcp_fallback() {
             .is_err()
     );
 }
+
+fn delegated_request(operation: &str, project: &str) -> (CallScope, HttpRequest) {
+    let props = serde_json::json!({
+        "binding": {"palette":"@mosetta/telemetry","projectId":project},
+        "destinations":[{"origin":"https://app.test","paths":[{
+            "path":"/__mosetta__/bindings/collector/","prefix":true,"methods":["GET","POST"]
+        }]}],
+        "credential":null,"expiresAtMs":null
+    });
+    let descriptor = serde_json::json!({
+        "target":"sys:platform","service":"CallerOutbound","__mosettaCap":"fetcher","props":props
+    });
+    let parent = CallScope {
+        quota: Some("site".into()),
+        initiator_project_id: Some(Arc::from("other")),
+        delegations: vec![descriptor].into(),
+        ..Default::default()
+    };
+    let mut req = HttpRequest::get("https://cap.internal/__mosetta_rt_cap__/fetcher");
+    if operation == "query" {
+        req.method = "POST".into();
+        req.body = br#"{"q":"name=test"}"#.to_vec();
+    }
+    req.headers = vec![
+        ("X-Mosetta-Cap-Kind".into(), "CallerOutbound".into()),
+        (
+            "x-mosetta-cap-orig-url".into(),
+            format!("https://app.test/__mosetta__/bindings/collector/{operation}"),
+        ),
+        ("x-mosetta-cap-props".into(), props.to_string()),
+    ];
+    (parent, req)
+}
+
+#[test]
+fn read_requires_a_matching_grant_and_destination_on_the_direct_parent() {
+    let can = |parent: &CallScope, req: &HttpRequest| {
+        TelemetryIngest::delegated_read(parent, "sys:platform", req).is_some()
+    };
+    for op in [
+        "schema",
+        "pipeline",
+        "pipeline?from=2026-09-20&q=test",
+        "query",
+    ] {
+        let (parent, req) = delegated_request(op, "site");
+        assert!(can(&parent, &req));
+        assert!(TelemetryIngest::delegated_read(&parent, "sys:api", &req).is_none());
+        for pair in &req.headers {
+            let mut dup = req.clone();
+            dup.headers
+                .push((pair.0.to_ascii_uppercase(), pair.1.clone()));
+            assert!(!can(&parent, &dup));
+        }
+        for i in 0..3 {
+            let mut changed = req.clone();
+            changed.headers[i].1 = match i {
+                0 => "Unauthenticated".into(),
+                1 => changed.headers[1].1.replace("app.test", "other.test"),
+                _ => changed.headers[2].1.replace("site", "other"),
+            };
+            assert!(!can(&parent, &changed));
+        }
+        let mut wrong = req.clone();
+        wrong.method = "DELETE".into();
+        assert!(!can(&parent, &wrong));
+        let mut other = parent.clone();
+        other.system = true;
+        assert!(!can(&other, &req));
+        other = parent.clone();
+        other.delegations = Arc::default();
+        assert!(!can(&other, &req));
+        parent.cancel.cancel();
+        assert!(!can(&parent, &req));
+    }
+    for op in [
+        "server",
+        "schema/",
+        "pipeline?projectId=other",
+        "schema?q=a",
+        "query?x=1",
+        "pipeline#fragment",
+    ] {
+        let (p, r) = delegated_request(op, "site");
+        assert!(!can(&p, &r));
+    }
+    let (p, r) = delegated_request("schema", "other");
+    assert!(!can(&p, &r));
+    let (p, mut r) = delegated_request("query", "site");
+    r.body = vec![0; 96 * 1024 + 1];
+    assert!(!can(&p, &r));
+}
+
+fn read_scope(request: &HttpRequest, parent: &CallScope) -> CallScope {
+    CallScope {
+        system: true,
+        depth: 2,
+        has_project_ancestor: true,
+        collector_read: Some(
+            TelemetryIngest::delegated_read(parent, "sys:platform", request).unwrap(),
+        ),
+        ..Default::default()
+    }
+}
+
+fn read_packet(origin: &str, op: &str, body: Vec<u8>) -> HttpRequest {
+    let mut request = packet(&format!("{origin}/v1/palette/{op}"));
+    request
+        .headers
+        .push(("x-mosetta-project-id".into(), "site".into()));
+    request.method = if op == "query" { "POST" } else { "GET" }.into();
+    request.body = body;
+    request
+}
+
+#[tokio::test]
+async fn rejects_rebound_reads_and_stale_credentials_before_opening_a_connection() {
+    let dir = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let host = setup(&dir, &origin);
+    host.set_secret("sys:platform", KEY, TEST_KEY);
+    let (parent, request) = delegated_request("query", "site");
+    let clean = read_packet(&origin, "query", request.body.clone());
+    for mut scope in [
+        CallScope {
+            system: true,
+            ..Default::default()
+        },
+        CallScope {
+            depth: 0,
+            ..read_scope(&request, &parent)
+        },
+        CallScope {
+            system: false,
+            ..read_scope(&request, &parent)
+        },
+        CallScope {
+            has_project_ancestor: false,
+            ..read_scope(&request, &parent)
+        },
+    ] {
+        scope.initiator_project_id = Some(Arc::from("site"));
+        let grant = InvocationGrant::scoped(platform(), scope);
+        assert!(host.invoke(&grant, fetch(clean.clone())).await.is_err());
+    }
+    let mut wrong = clean.clone();
+    wrong.headers[1].1 = "other".into();
+    let mut duplicate = clean.clone();
+    duplicate
+        .headers
+        .push(("X-Mosetta-Project-Id".into(), "site".into()));
+    let mut method = clean.clone();
+    method.method = "GET".into();
+    for req in [
+        wrong,
+        duplicate,
+        method,
+        read_packet(&origin, "schema", vec![]),
+        read_packet(&origin, "query", br#"{"q":"other"}"#.to_vec()),
+        packet(&format!("{origin}/v1/server")),
+    ] {
+        let grant = InvocationGrant::scoped(platform(), read_scope(&request, &parent));
+        assert!(host.invoke(&grant, fetch(req)).await.is_err());
+    }
+    let mut injected = request.clone();
+    injected.body = br#"{"projectId":"other","q":"name=test"}"#.to_vec();
+    let grant = InvocationGrant::scoped(platform(), read_scope(&injected, &parent));
+    assert!(
+        host.invoke(&grant, fetch(read_packet(&origin, "query", injected.body)))
+            .await
+            .is_err()
+    );
+    let grant = InvocationGrant::scoped(platform(), read_scope(&request, &parent));
+    host.set_secret("sys:platform", KEY, "rotated");
+    assert!(host.invoke(&grant, fetch(clean)).await.is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(60), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn delegated_read_is_single_use_filters_headers_and_honors_streaming_limits() {
+    let dir = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let sql = SqlEngine::open_primary(SqlEngineConfig::new(dir.path().join("sql"))).unwrap();
+    let storage = ObjectStore::open(ObjectStoreConfig::new(dir.path().join("store"))).unwrap();
+    let host = RealHostOps::new(
+        sql,
+        storage,
+        RealHostOpsConfig {
+            telemetry_ingest: TelemetryIngest::loopback(&origin).unwrap(),
+            max_fetch_response_bytes: 4,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    host.set_secret("sys:platform", KEY, TEST_KEY);
+    for (op, status, body, expected) in [
+        ("schema", 200, "{}", true),
+        ("query", 200, "null", true),
+        ("pipeline?q=demo", 200, "false", false),
+        ("schema", 307, "{}", false),
+    ] {
+        let (parent, request) = delegated_request(op, "site");
+        let grant = InvocationGrant::scoped(platform(), read_scope(&request, &parent));
+        let mut req = read_packet(&origin, op, request.body.clone());
+        req.headers.push(("cookie".into(), "unrelated".into()));
+        let reply = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = vec![];
+            loop {
+                let n = socket.read_buf(&mut bytes).await.unwrap();
+                assert!(n > 0 && bytes.len() < 4096);
+                if bytes.windows(4).any(|x| x == b"\r\n\r\n") && bytes.ends_with(&request.body) {
+                    break;
+                }
+            }
+            let text = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
+            assert!(text.starts_with(&format!(
+                "{} /v1/palette/{op} http/1.1",
+                request.method.to_ascii_lowercase()
+            )));
+            assert!(text.contains("x-mosetta-project-id: site"));
+            assert!(text.contains(&format!("x-mosetta-ingest-secret: {TEST_KEY}")));
+            assert!(!text.contains("unrelated"));
+            socket.write_all(format!("HTTP/1.1 {status} Reply\r\nLocation: {origin}/other\r\nX-Private: hidden\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\n{}\r\n{:x}\r\n{}\r\n0\r\n\r\n",&body[..1],body.len()-1,&body[1..]).as_bytes()).await.unwrap();
+        };
+        let (out, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(host.invoke(&grant, fetch(req.clone())), reply)
+        })
+        .await
+        .unwrap();
+        if expected {
+            let HostOpResponse::Http(res) = out.unwrap() else {
+                panic!("expected response")
+            };
+            assert_eq!(res.body, body.as_bytes());
+            assert_eq!(
+                res.headers,
+                vec![
+                    ("content-type".to_owned(), "application/json".to_owned()),
+                    ("cache-control".to_owned(), "no-store".to_owned())
+                ]
+            );
+        } else {
+            assert!(out.is_err());
+        }
+        assert!(host.invoke(&grant, fetch(req)).await.is_err());
+        assert_eq!(grant.subrequests_used(), 2);
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(60), listener.accept())
+            .await
+            .is_err()
+    );
+}

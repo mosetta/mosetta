@@ -250,7 +250,9 @@ export function hostExecutionOf(
     const url = new URL(request.url);
     const palette = parseTileId(target.moduleId)?.pkg;
     if (palette === COLLECTOR.palette) {
-      return serviceExecution(config, { request, target, ctx, caller, palette, projectId: config.projectId, evaluation: evaluated });
+      return serviceExecution(config, {
+        request, target, ctx, caller, palette, projectId: config.projectId, evaluation: evaluated, ...dbPart,
+      });
     }
     const grants = await resolveExecutionGrants(identity, config, {
       origin: url.origin,

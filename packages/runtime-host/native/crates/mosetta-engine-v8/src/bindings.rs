@@ -628,11 +628,19 @@ fn cb_stream_head(
     let explicit_inv_id = args.get(0).number_value(scope).unwrap_or(0.0) as u64;
     let head_json = args.get(1).to_rust_string_lossy(scope);
     let is_stream = args.get(2).boolean_value(scope);
+    // Never coerce guest objects to strings while the active invocation is borrowed.
+    let events = v8::Local::<v8::String>::try_from(args.get(3))
+        .ok()
+        .filter(|s| s.length() <= 64 * 1024)
+        .map(|s| s.to_rust_string_lossy(scope));
     if let Ok(head) = serde_json::from_str::<HttpResponseHead>(&head_json)
         && let Some(state) = get_state(scope)
         && let Some(inv_id) = state.resolve_inv_id(explicit_inv_id)
         && let Some(active) = state.active.borrow().get(&inv_id)
     {
+        if let Some(events) = events {
+            active.grant.report_events(events);
+        }
         let _ = active.cmd_tx.send(LoopCommand::StreamHead {
             inv_id,
             head,

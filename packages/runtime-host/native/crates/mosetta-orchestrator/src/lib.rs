@@ -66,6 +66,8 @@ pub struct OrchestratedInvocation {
     initiator_project_id: Option<String>,
     parent: Option<CallScope>,
     pub delegations: mosetta_host_api::Delegations,
+    /// Reissued at dispatch only. A child never inherits its parent's authority.
+    pub collector_read: Option<Arc<mosetta_host_api::CollectorRead>>,
     pub module: Arc<ModuleGraph>,
     pub request: HttpRequest,
     pub grant_spec: GrantSpec,
@@ -98,6 +100,7 @@ impl OrchestratedInvocation {
             initiator_project_id: None,
             parent: None,
             delegations: Arc::default(),
+            collector_read: None,
             module,
             request,
             grant_spec,
@@ -433,6 +436,7 @@ impl Orchestrator {
         }
         let mut scope = CallScope {
             delegations: inv.delegations,
+            collector_read: inv.collector_read,
             cache_scope: inv
                 .grant_spec
                 .allowed_bindings

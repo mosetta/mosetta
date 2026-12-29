@@ -87,18 +87,38 @@ impl Reservation {
                 check_size(bytes.len(), limit)?;
                 (String::new(), bytes)
             }
-            HostOpResponse::Http(response) => {
+            reply @ (HostOpResponse::Http(_) | HostOpResponse::Loaded { .. }) => {
+                let (response, events) = match reply {
+                    HostOpResponse::Http(r) => (r, None),
+                    HostOpResponse::Loaded { response, events } => (response, Some(events)),
+                    _ => unreachable!(),
+                };
                 check_size(response.body.len(), limit)?;
                 #[derive(Serialize)]
                 struct Metadata<'a> {
                     status: u16,
                     headers: &'a [(String, String)],
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    events: Option<&'a str>,
                 }
                 let meta = Metadata {
                     status: response.status,
                     headers: &response.headers,
+                    events: events.as_deref(),
                 };
-                let encoded = encode_json(&meta, available - response.body.len())?;
+                let remaining = available - response.body.len();
+                // The optional envelope shares the completion budget. Lose
+                // diagnostics before failing an otherwise deliverable response.
+                let encoded = match encode_json(&meta, remaining) {
+                    Err(_) if meta.events.is_some() => encode_json(
+                        &Metadata {
+                            events: None,
+                            ..meta
+                        },
+                        remaining,
+                    )?,
+                    result => result?,
+                };
                 (encoded, response.body)
             }
             HostOpResponse::Ok => (String::new(), Vec::new()),
@@ -144,6 +164,34 @@ fn encode_json<T: Serialize>(value: &T, limit: usize) -> Result<String, EngineEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_guest_reports_never_displace_the_actual_reply() {
+        let limits = ExecutionLimits {
+            max_array_buffer_mb: 1,
+            ..Default::default()
+        };
+        let budget = HostBudget::new(&limits, &InvocationGrant::for_project("site", 1));
+        for available in [64usize, 512] {
+            let hold = budget.reserve((1 << 20) - available).unwrap();
+            let mut current = budget.reserve(1).unwrap();
+            let out = current
+                .prepare(HostOpResponse::Loaded {
+                    response: mosetta_host_api::HttpResponseData {
+                        status: 200,
+                        body: b"result".to_vec(),
+                        headers: vec![],
+                    },
+                    events: "x".repeat(100),
+                })
+                .unwrap();
+            assert_eq!(out.body, b"result");
+            assert_eq!(out.json.contains("events"), available > 64);
+            assert!(out.json.len() + out.body.len() <= available);
+            drop(hold);
+        }
+        assert_eq!(budget.bytes.get(), 0);
+    }
 
     #[test]
     fn request_and_result_reservations_release_on_every_drop_path() {

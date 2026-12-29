@@ -323,3 +323,37 @@ describe('host execution callback authority', () => {
     expect(f.sourceReads).toHaveBeenCalledTimes(reads);
   });
 });
+
+it('keeps the admitted database mode on telemetry actions with a caller fetcher', async () => {
+  const f = await fixture();
+  const query = vi.fn(() => Promise.resolve({ rows: [] }));
+  const migrate = vi.fn(() => Promise.resolve([]));
+  const databaseGrant = vi.fn(() => () => ({ query, migrate }));
+  const execute = hostExecutionOf(f.identityPort, {
+    ...f.config, databaseGrant,
+    paletteService: {
+      palette: '@mosetta/telemetry', alias: 'collector', endpoint: 'https://sink.test/v1/palette',
+      header: 'x-test', secret: 'fixture',
+    },
+  }, f.ctx);
+  const action = async (capabilities: IExecutionTarget['capabilities']) => {
+    const result = await execute(f.admitted(), {
+      ...TARGET, moduleId: '@mosetta/telemetry@0.1.4/telemetryWorkspace/server', capabilities,
+    });
+    if (result instanceof Response) throw new Error('Expected a telemetry execution');
+    expect(result.callerOutbound).toBeTruthy();
+    return result;
+  };
+  const read = await action(['actions.invoke', 'database.read']);
+  const db = read.database?.() as { query(sql: string): Promise<unknown>; migrate(items: unknown[]): Promise<unknown> };
+  await db.query('SELECT 1');
+  await expect(db.query('DELETE FROM records')).rejects.toMatchObject({ appErrorType: 'DATABASE_READ_ONLY' });
+  await expect(db.migrate([])).rejects.toMatchObject({ appErrorType: 'DATABASE_READ_ONLY' });
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(migrate).not.toHaveBeenCalled();
+  expect((await action(['actions.invoke'])).database).toBeNull();
+  expect(databaseGrant).toHaveBeenCalledTimes(1);
+  const write = await action(['actions.invoke', 'database.write']);
+  expect(write.database?.()).toMatchObject({ query, migrate });
+  expect(databaseGrant).toHaveBeenCalledTimes(2);
+});

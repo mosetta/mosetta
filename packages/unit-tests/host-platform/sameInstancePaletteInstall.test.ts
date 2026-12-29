@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { IRequestExecution } from '../../server/src/FactoryGate';
 import { SqlRegistry } from '../../tenancy/src/tenancy';
 import { limitActionGrants, projectCapabilityAdmissionOf } from '../../host-platform/src/host/projectCapabilityAdmission';
-import { renderDisabledOf } from '../../host-platform/src/palettes/installedServices';
+import { collectorBinding, renderDisabledOf } from '../../host-platform/src/palettes/installedServices';
 import {
   resolveSameInstanceCapabilitySource,
   resolveSameInstancePaletteOwner,
@@ -388,6 +388,33 @@ describe('PM-0119 same-instance palette attachment via palette_attachments', () 
       endpoint: null,
     });
     expect(admitted instanceof Response).toBe(false);
+    // The installed 0.1.4 catalog still uses the original capability name.
+    // This mirrors bytes read from JSON, outside the current TypeScript union.
+    const legacy = async (version: string, provider: string, capabilities = ['host.outbound']) => admit({
+      moduleId: '@mosetta/telemetry@' + version + '/telemetryWorkspace/server',
+      actionName: 'query',
+      source: { store: 'provider-private', path: 'telemetryWorkspace.server.mjs', provider },
+      capabilities: capabilities as NonNullable<Parameters<typeof admit>[0]['capabilities']>,
+      endpoint: null,
+    });
+    expect(await legacy('0.1.4', 'telemetry')).toMatchObject({
+      controlled: true, evaluation: { needsOutbound: true, databaseMode: 'none', needsSecrets: false },
+    });
+    for (const rejected of [
+      await legacy('0.1.5', 'telemetry'),
+      await legacy('0.1.4', 'other'),
+      await legacy('0.1.4', 'telemetry', ['host.outbound', 'admin.api']),
+      await legacy('0.1.4', 'telemetry', ['host.outbound', 'unknown']),
+    ]) expect(rejected).toMatchObject({ status: 403 });
     expect((admitted as { external: boolean }).external).toBe(false);
+  });
+
+  it('uses the same collector for a base URL and a complete server ingestion URL', () => {
+    for (const suffix of ['', '/', '/v1/server', '/v1/server/']) {
+      const service = collectorBinding({
+        TELEMETRY_INGEST_URL: 'http://127.0.0.1:9100' + suffix, TELEMETRY_INGEST_SECRET: 'fixture',
+      });
+      expect(service?.endpoint).toBe('http://127.0.0.1:9100/v1/palette');
+    }
   });
 });

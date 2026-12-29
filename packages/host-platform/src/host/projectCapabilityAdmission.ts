@@ -1,3 +1,5 @@
+import { COLLECTOR } from '../palettes/installedServices';
+import { declaredCapabilities } from '../palettes/externalAction';
 import { requiresPaletteConsent } from './paletteMcp';
 import { parseTileId } from '@mosetta/core/naming';
 import type { IExecutionTarget, IRequestExecution, TRequestStoreGrant } from '@mosetta/server/factoryGate';
@@ -91,20 +93,36 @@ function paletteNotConnected(
     && missingConsent(target, { source, palette: parsed.pkg, stored, trustedSources });
 }
 
+function collectorTarget(
+  requested: IExecutionTarget,
+  parsed: ReturnType<typeof parseTileId>,
+  stored?: IPaletteCapabilityPolicy,
+): IExecutionTarget {
+  // Pre-transition collector releases still declare host.outbound in their
+  // catalog. Normalize the same way as the consent record, only for its
+  // exact approved release. Never mutate the shared descriptor.
+  const legacy = parsed?.pkg === COLLECTOR.palette && parsed.version === stored?.version
+    && requested.capabilities?.some((value: string) => value === 'host.outbound');
+  return legacy
+    ? { ...requested, capabilities: declaredCapabilities(requested.capabilities) ?? requested.capabilities }
+    : requested;
+}
+
 /** Enforces grants for the real routed module and source on the project's action snapshot. */
 export function projectCapabilityAdmissionOf(
   readProject: () => Promise<IProjectRecord | null>,
   options?: { readonly trustedServiceSources?: TTrustedServiceSources },
 ): TProjectCapabilityAdmission {
   const trustedSources = options?.trustedServiceSources;
-  return async (target) => {
+  return async (requested) => {
     const project = await readProject();
     if (!project || project.status !== 'active' || project.ready !== true) {
       return deny('PROJECT_UNAVAILABLE', 'This project is unavailable');
     }
-    const source = target.source.provider ?? PRIMARY_TILE_HOST;
-    const parsed = parseTileId(target.moduleId);
+    const source = requested.source.provider ?? PRIMARY_TILE_HOST;
+    const parsed = parseTileId(requested.moduleId);
     const stored = project.paletteCapabilities?.find((row) => row.source === source && row.palette === parsed?.pkg);
+    const target = collectorTarget(requested, parsed, stored);
     if (paletteNotConnected(project, target, { source, parsed, stored, trustedSources })) {
       return deny('PALETTE_NOT_CONNECTED', 'The palette is not enabled for this project');
     }

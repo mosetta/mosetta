@@ -3,7 +3,7 @@
 use mosetta_host_api::{HttpRequest, InvocationGrant};
 use serde_json::Value;
 
-fn header<'a>(req: &'a HttpRequest, key: &str) -> Option<&'a str> {
+pub(super) fn header<'a>(req: &'a HttpRequest, key: &str) -> Option<&'a str> {
     let mut values = req
         .headers
         .iter()
@@ -21,12 +21,17 @@ pub fn allows(grant: &InvocationGrant, target: &str, req: &HttpRequest) -> bool 
     {
         return true;
     }
-    let Some(kind) = req
+    matched(&grant.scope().delegations, target, req).is_some()
+}
+
+pub(super) fn matched<'a>(
+    issued: &'a [Value],
+    target: &str,
+    req: &HttpRequest,
+) -> Option<&'a Value> {
+    let kind = req
         .url
-        .strip_prefix("https://cap.internal/__mosetta_rt_cap__/")
-    else {
-        return false;
-    };
+        .strip_prefix("https://cap.internal/__mosetta_rt_cap__/")?;
     let read_json = |name| header(req, name).and_then(|s| serde_json::from_str::<Value>(s).ok());
     let payload = match kind {
         "store" if req.method == "POST" => read_json("x-mosetta-cap-grant"),
@@ -39,8 +44,8 @@ pub fn allows(grant: &InvocationGrant, target: &str, req: &HttpRequest) -> bool 
         }
         _ => None,
     };
-    let Some(props) = payload else { return false };
-    grant.scope().delegations.iter().any(|cap| {
+    let props = payload?;
+    issued.iter().find(|cap| {
         cap["target"] == target
             && cap["__mosettaCap"] == kind
             && match kind {

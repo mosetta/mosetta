@@ -20,7 +20,7 @@ pub use accounting::{
     SqlOpUsage, StorageOpUsage,
 };
 pub use error::EngineError;
-pub use grant::{CallScope, Delegations, GrantSpec, InvocationGrant};
+pub use grant::{CallScope, CollectorRead, Delegations, GrantSpec, InvocationGrant};
 pub use limits::{ContextPolicy, ExecutionLimits};
 pub use mock::{MockEngine, MockHandler, MockHostOps};
 pub use module::{ModuleEntry, ModuleFormat, ModuleGraph};

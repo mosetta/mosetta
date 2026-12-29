@@ -13,10 +13,56 @@ use tokio_util::sync::CancellationToken;
 /// Exact capability descriptors issued by the trusted loader, independent of the JS heap.
 pub type Delegations = Arc<[serde_json::Value]>;
 
+/// An operation selected by the host from the current project's issued fetcher.
+/// It is never deserialized from JS or forwarded to another invocation.
+pub struct CollectorRead {
+    project_id: String,
+    operation: String,
+    body: parking_lot::Mutex<Option<Vec<u8>>>,
+}
+
+impl std::fmt::Debug for CollectorRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CollectorRead").finish_non_exhaustive()
+    }
+}
+
+impl CollectorRead {
+    pub fn new(project_id: String, operation: String, body: Vec<u8>) -> Self {
+        Self {
+            project_id,
+            operation,
+            body: parking_lot::Mutex::new(Some(body)),
+        }
+    }
+
+    /// A callback can send only the request it was admitted for, once.
+    pub fn claim(&self, project: &str, operation: &str, body: &[u8]) -> Option<&str> {
+        if project != self.project_id || operation != self.operation {
+            return None;
+        }
+        let mut pending = self.body.lock();
+        if pending.as_deref()? != body {
+            return None;
+        }
+        pending.take();
+        Some(&self.project_id)
+    }
+}
+
+struct EventBatch(Box<str>);
+
+impl std::fmt::Debug for EventBatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EventBatch").finish_non_exhaustive()
+    }
+}
+
 /// Host-only metadata. No caller-selected string or serialized JS payload carries trust.
 #[derive(Clone, Debug)]
 pub struct CallScope {
     pub delegations: Delegations,
+    pub collector_read: Option<Arc<CollectorRead>>,
     pub cache_scope: Option<Arc<str>>,
     pub system: bool,
     pub builder: bool,
@@ -43,6 +89,7 @@ impl Default for CallScope {
         let max_response_bytes = crate::ExecutionLimits::default().max_response_bytes;
         Self {
             delegations: Arc::default(),
+            collector_read: None,
             cache_scope: None,
             system: false,
             builder: false,
@@ -108,6 +155,7 @@ pub struct InvocationGrant {
     turn_cpu_recorded: AtomicBool,
     turn_cpu_us: AtomicU64,
     revoked_reason: RwLock<Option<String>>,
+    returned_events: std::sync::OnceLock<EventBatch>,
 }
 
 impl InvocationGrant {
@@ -190,6 +238,27 @@ impl InvocationGrant {
             sink.record_buffer_bytes(bytes);
         }
     }
+    /// Only the current loader can collect guest events, never an HTTP client.
+    pub fn report_events(&self, events: String) {
+        if events.len() <= 64 * 1024
+            && !self.is_system()
+            && self.is_active()
+            && self
+                .scope
+                .delegations
+                .iter()
+                .any(|cap| cap["__mosettaCap"] == "telemetry" && cap["returnToLoader"] == true)
+        {
+            let _ = self
+                .returned_events
+                .set(EventBatch(events.into_boxed_str()));
+        }
+    }
+
+    pub fn returned_events(&self) -> Option<&str> {
+        self.returned_events.get().map(|batch| batch.0.as_ref())
+    }
+
     pub fn cancel_token(&self) -> CancellationToken {
         self.stop.clone()
     }
@@ -207,6 +276,7 @@ impl InvocationGrant {
             turn_cpu_recorded: AtomicBool::new(false),
             turn_cpu_us: AtomicU64::new(0),
             revoked_reason: RwLock::new(None),
+            returned_events: std::sync::OnceLock::new(),
         })
     }
 

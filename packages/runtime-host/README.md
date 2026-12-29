@@ -179,7 +179,7 @@ Keep the loopback URL above as the logical HTTP origin. The socket path
 stays outside guest bindings. Invalid socket configuration prevents startup.
 If the socket is unavailable, delivery fails without a TCP retry.
 
-The local transport accepts only `POST /v1/server` from a top-level
+Event ingestion accepts only `POST /v1/server` from a top-level
 `sys:platform` invocation with the matching secret. It accepts the literal
 loopback addresses `127.0.0.1` and `[::1]`. The configured URL can include
 the exact server endpoint. Project calls, nested invocations and other
@@ -192,6 +192,27 @@ and discards response headers and bodies. A refused batch does not fail
 the page. The platform flushes traces via `waitUntil` without a recurring
 timer. Confirm delivery by matching a page's `X-Mosetta-Trace-Id` to a
 stored event. Keeping the response header does not guarantee delivery.
+
+When the host supplies `TELEMETRY` to a dynamic worker, the guest's
+`emit` method returns events to that invocation's loader. The host assigns
+the project and trace identifiers. The channel closes at response headers,
+before streaming the response body or waiting for background work. Up to
+64 entries are examined and at most 64 KiB of event JSON can accompany one
+reply. Oversized or invalid entries and reports that do not fit the remaining
+completion budget can be dropped. No event metadata travels in HTTP headers.
+
+Reading from the installed telemetry palette requires a separate, live
+`CallerOutbound` grant issued by `sys:platform` to the owning project.
+The permitted operations are `GET /v1/palette/schema`,
+`GET /v1/palette/pipeline` (optional `from` and `q`), and
+`POST /v1/palette/query`. Each callback can forward its exact request once.
+It cannot change the project, operation or body, or pass the permission to
+another worker. A generic invocation grant does not authorize a collector read.
+The host supplies the project header and credential and rejects redirects.
+The query body is limited to 96 KiB. The response is limited to 4 MiB or
+the smaller host or invocation limit. The request timeout is 15 seconds,
+subject to the invocation deadline. Only the status and payload return
+to the caller with JSON and no-store headers.
 
 Updating the `sys:platform` ingest secret through the private control plane
 invalidates that module's warm contexts. Requests already running may lose

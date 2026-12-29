@@ -3,7 +3,7 @@ import type { IWorkerCode, IWorkerLoader, IWorkerStub } from '@mosetta/server/ty
 import type { TRuntimeContextPolicy } from '../../types/runtimeTypes';
 import { RuntimeHostError } from '../../errors/runtimeHostError';
 import { encodeBase64Bytes } from '../sqlAdapter';
-import type { INativeDynamicModuleInput, INativeLoaderBinding } from './nativeTypes';
+import type { INativeDynamicModuleInput, INativeLoaderBinding, INativeLoaderEvalOptions } from './nativeTypes';
 
 export interface ICapDescriptor {
   readonly __mosettaCap: 'database' | 'store' | 'secrets' | 'fetcher' | 'telemetry';
@@ -35,6 +35,7 @@ interface ISerializedProps {
   readonly dbNamespace: string | null;
   readonly dbReadOnly?: boolean;
   readonly ownerProjectId?: string;
+  readonly onTelemetry?: INativeLoaderEvalOptions['onTelemetry'];
 }
 
 function plainValue(value: unknown): unknown {
@@ -44,12 +45,38 @@ function plainValue(value: unknown): unknown {
   return value;
 }
 
+function collectorOwner(cap: ICapDescriptor | null): string | undefined {
+  if (cap?.__mosettaCap !== 'fetcher' || cap.service !== 'CallerOutbound' || cap.target !== 'sys:platform') return undefined;
+  const binding = (cap.props as { binding?: { palette?: string; projectId?: string } } | undefined)?.binding;
+  return binding?.palette === '@mosetta/telemetry' && typeof binding.projectId === 'string' ? binding.projectId : undefined;
+}
+
+function telemetryCallback(value: unknown): INativeLoaderEvalOptions['onTelemetry'] {
+  if (!value || typeof value !== 'object' || '__mosettaCap' in value || !('emit' in value) || typeof value.emit !== 'function') {
+    return undefined;
+  }
+  const binding = value as { emit(events: readonly unknown[]): void | Promise<void> };
+  return (events) => binding.emit(events);
+}
+
+function bindingOwner(scope: ReturnType<typeof paletteDatabaseScope>, callerOwner?: string): string | undefined {
+  if (scope && callerOwner && scope.projectId !== callerOwner) {
+    throw new RuntimeHostError('CAPABILITY_FORBIDDEN', 'Inconsistent project grants');
+  }
+  return scope?.projectId ?? callerOwner;
+}
+
+function databaseScope(value: unknown): ReturnType<typeof paletteDatabaseScope> {
+  return value && typeof value === 'object' ? paletteDatabaseScope(value) : undefined;
+}
+
 function serializeBindings(rawBindings: unknown): {
   readonly serialized: Record<string, unknown>;
   readonly projectId: string | null;
   readonly dbNamespace: string | null;
   readonly dbReadOnly?: boolean;
   readonly ownerProjectId?: string;
+  readonly onTelemetry?: INativeLoaderEvalOptions['onTelemetry'];
 } {
   const serialized: Record<string, unknown> = {};
   let projectId: string | null = null;
@@ -58,9 +85,12 @@ function serializeBindings(rawBindings: unknown): {
   if (!rawBindings || typeof rawBindings !== 'object' || Array.isArray(rawBindings)) {
     return { serialized, projectId, dbNamespace };
   }
-  for (const [key, value] of Object.entries(rawBindings as Record<string, unknown>)) {
+  const bindings = rawBindings as Record<string, unknown>;
+  const callerOwner = collectorOwner(getCapDescriptor(bindings.CALLER_OUTBOUND));
+  const onTelemetry = telemetryCallback(bindings.TELEMETRY);
+  for (const [key, value] of Object.entries(bindings)) {
     if (value === undefined) continue;
-    const db = value && typeof value === 'object' ? paletteDatabaseScope(value) : undefined;
+    const db = databaseScope(value);
     const cap: ICapDescriptor | null = db ? { __mosettaCap: 'database', project: db.databaseId } : getCapDescriptor(value);
     if (cap) {
       if (cap.__mosettaCap === 'database' && cap.project) {
@@ -70,11 +100,16 @@ function serializeBindings(rawBindings: unknown): {
         dbNamespace = `app_${cap.project}`;
       }
       serialized[key] = cap;
+    } else if (key === 'TELEMETRY' && onTelemetry) {
+      serialized[key] = { __mosettaCap: 'telemetry', returnToLoader: true };
     } else if (typeof value !== 'function') {
       serialized[key] = plainValue(value);
     }
   }
-  return { serialized, projectId, dbNamespace, ...(scope ? { dbReadOnly: scope.readOnly, ownerProjectId: scope.projectId } : {}) };
+  return {
+    serialized, projectId, dbNamespace, onTelemetry, ownerProjectId: bindingOwner(scope, callerOwner),
+    ...(scope ? { dbReadOnly: scope.readOnly } : {}),
+  };
 }
 
 function serializeProps(props: Record<string, unknown> | undefined): ISerializedProps {

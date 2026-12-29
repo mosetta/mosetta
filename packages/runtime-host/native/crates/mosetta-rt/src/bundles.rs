@@ -492,7 +492,8 @@ pub fn wire_eval_dynamic_handler(
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| call.parent.quota.clone())
                 .unwrap_or_else(|| derive_project_id_from_worker_name(&worker_name));
-            let owner = call.owner_project_id.unwrap_or_else(|| project_id.clone());
+            let issued_owner = call.owner_project_id.as_deref();
+            let owner = issued_owner.unwrap_or(&project_id).to_owned();
             // A palette DB and the project that owns it have distinct identifiers.
             let limits = resolver.project_limits(&owner, call.context_policy);
             if let Some(ns) = &call.db_namespace
@@ -606,9 +607,22 @@ pub fn wire_eval_dynamic_handler(
                 .and_then(|props| {
                     props.get("bindings")?.as_object().map(|bindings| {
                         bindings
-                            .values()
-                            .filter(|val| val.get("__mosettaCap").is_some())
-                            .cloned()
+                            .iter()
+                            .filter_map(|(key, value)| {
+                                value.get("__mosettaCap")?;
+                                // Only the host's registered action fetcher can bind a
+                                // collector. A quota fallback is not proof of ownership.
+                                if value["service"] == "CallerOutbound"
+                                    && value["props"]["binding"]["palette"] == "@mosetta/telemetry"
+                                    && (call.issuer != "sys:platform"
+                                        || key != "CALLER_OUTBOUND"
+                                        || issued_owner.is_none()
+                                        || value["props"]["binding"]["projectId"].as_str() != issued_owner)
+                                {
+                                    return None;
+                                }
+                                Some(value.clone())
+                            })
                             .collect::<Vec<_>>()
                     })
                 })
@@ -625,12 +639,17 @@ pub fn wire_eval_dynamic_handler(
                 .invoke(inv)
                 .await
                 .map_err(|e| EngineError::HostOpError(e.to_string()))?;
+            let grant = out.grant.clone();
             let (head, body) = out.into_buffered_response().await?;
-            Ok(HostOpResponse::Http(HttpResponseData {
+            let response = HttpResponseData {
                 status: head.status,
                 headers: head.headers,
                 body,
-            }))
+            };
+            Ok(match grant.returned_events() {
+                Some(events) => HostOpResponse::Loaded { response, events: events.to_owned() },
+                None => HostOpResponse::Http(response),
+            })
         })
     }));
     cache_handle

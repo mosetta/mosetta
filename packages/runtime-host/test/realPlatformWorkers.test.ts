@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { lazyPaletteDatabaseGrant } from '@mosetta/host-platform/platform';
 import { REGISTRY_MIGRATIONS } from '@mosetta/tenancy';
 import { describe, expect, it, vi } from 'vitest';
 import { PlatformBundleBuilder } from '../src/platform/platformBundles';
@@ -359,6 +360,51 @@ describe('Real production platform bundle helpers and workers (in-process unit c
     await expect(run('wrong')).rejects.toThrow('Unknown JS context policy');
     expect(observed).toEqual(['reusable', 'isolated', 'reusable']);
     expect(factory).toHaveBeenCalledTimes(1);
+  });
+
+  it('reissues telemetry callbacks and the registered collector owner even without a database', async () => {
+    const seen: Array<string | undefined> = [];
+    const loader = new NativeWorkerLoader({
+      async eval(opts) {
+        seen.push(opts.ownerProjectId);
+        if (opts.onTelemetry) {
+          const props = JSON.parse(opts.propsJson ?? '{}') as { bindings: { TELEMETRY: unknown } };
+          expect(props.bindings.TELEMETRY).toEqual({ __mosettaCap: 'telemetry', returnToLoader: true });
+          await opts.onTelemetry([{ name: 'query' }]);
+        }
+        return new Response('ok');
+      },
+    });
+    const stub = loader.get('one-worker', () => ({
+      mainModule: 'index.js', modules: { 'index.js': 'export default {}' },
+    }));
+    const run = (bindings: Record<string, unknown>) => stub.getEntrypoint(undefined, { props: { bindings } })
+      .fetch(new Request('https://test.invalid'));
+    const outbound = (projectId: string) => registerCapDescriptor({}, {
+      __mosettaCap: 'fetcher', service: 'CallerOutbound', target: 'sys:platform',
+      props: { binding: { projectId, palette: '@mosetta/telemetry' } },
+    });
+    const a = vi.fn();
+    const b = vi.fn();
+    await run({ CALLER_OUTBOUND: outbound('one'), TELEMETRY: { emit: a } });
+    await run({ CALLER_OUTBOUND: outbound('two'), TELEMETRY: { emit: b } });
+    await run({});
+    const db = await lazyPaletteDatabaseGrant({
+      projectId: 'one', palette: '@mosetta/telemetry', readOnly: false, databaseGrant: () => () => ({}),
+    });
+    expect(db).toBeTypeOf('function');
+    await run({ DATABASE: db?.(), CALLER_OUTBOUND: outbound('one') });
+    await expect(run({ DATABASE: db?.(), CALLER_OUTBOUND: outbound('other') })).rejects.toMatchObject({
+      code: 'CAPABILITY_FORBIDDEN',
+    });
+    expect(seen).toEqual(['one', 'two', undefined, 'one']);
+    for (const emit of [a, b]) expect(emit).toHaveBeenCalledExactlyOnceWith([{ name: 'query' }]);
+    await expect(run({ TELEMETRY: { __mosettaCap: 'telemetry', emit: a } })).rejects.toMatchObject({
+      code: 'CAPABILITY_FORBIDDEN',
+    });
+    await expect(run({ CALLER_OUTBOUND: { __mosettaCap: 'fetcher', props: {} } })).rejects.toMatchObject({
+      code: 'CAPABILITY_FORBIDDEN',
+    });
   });
 
   it('covers NativeWorkerLoader warm hit, cold cacheMiss fallback, WASM encoding, and capability descriptors', async () => {

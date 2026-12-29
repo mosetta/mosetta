@@ -63,6 +63,7 @@ export async function fetchPaletteService(
 }
 
 interface IServiceAction extends IPaletteInvocation {
+  readonly database?: IRequestExecution['database'];
   readonly request: Request;
   readonly target: IExecutionTarget;
   readonly ctx?: IHostContext;
@@ -70,16 +71,17 @@ interface IServiceAction extends IPaletteInvocation {
   readonly evaluation?: ICapabilityEvaluation;
 }
 
-export async function serviceExecution(
-  config: Pick<IHostConfig, 'databaseGrant' | 'paletteService'>,
+export function serviceExecution(
+  config: Pick<IHostConfig, 'paletteService'>,
   action: IServiceAction,
-): Promise<IRequestExecution> {
+): IRequestExecution {
   const { caller, ctx, request, projectId, palette, target, evaluation } = action;
   if (!caller?.current.may.some((grant) => grant.projectId === projectId) || target.source.provider?.startsWith('ext/')
     || !evaluation?.needsOutbound) throw new IdentityError('FORBIDDEN');
   const service = config.paletteService;
   const binding = { projectId, palette };
-  const database = config.databaseGrant?.(await paletteDatabaseId(binding), ctx) ?? null;
+  // Preserve the evaluated grant and its read-only wrapper across the callback.
+  const database = action.database ?? null;
   const callerOutbound = service?.palette === palette ? callerOutboundThrough(ctx, {
     binding, credential: null, expiresAtMs: null,
     destinations: [{ origin: new URL(request.url).origin, paths: [

@@ -24,7 +24,8 @@ export function collectorBinding(env: {
   const secret = env.TELEMETRY_INGEST_SECRET?.trim();
   if (!base || !secret) return undefined;
   const { palette, alias, header } = COLLECTOR;
-  return { palette, alias, header, endpoint: base.replace(/\/+$/, '') + '/v1/palette', secret };
+  const origin = base.replace(/\/+$/, '').replace(/\/v1\/server$/, '');
+  return { palette, alias, header, endpoint: origin + '/v1/palette', secret };
 }
 
 /** Consent is independent of the user's on/off switches. Until granted, omit service guests

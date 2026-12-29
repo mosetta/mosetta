@@ -130,6 +130,10 @@ pub enum HostOpResponse {
     Json(serde_json::Value),
     Bytes(Option<Vec<u8>>),
     Http(HttpResponseData),
+    Loaded {
+        response: HttpResponseData,
+        events: String,
+    },
     Ok,
 }
 

@@ -1471,3 +1471,193 @@ async fn only_platform_receives_collector_configuration() {
     }
     rt.shutdown().await;
 }
+
+#[tokio::test]
+async fn loader_returns_only_current_bounded_guest_events_without_affecting_the_response() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("bundles");
+    let platform = r#"
+const source = `
+  let saved;
+  export default { async fetch(req,env,ctx){
+    const emit = ctx.props.bindings.TELEMETRY?.emit;
+    const prior=!!saved;
+    if(saved) saved([{name:'stale'}]);
+    saved=emit;
+    if(emit) {
+      const cycle={};cycle.ref=cycle;
+      emit([cycle,{name:'я'.repeat(40000)}, {name:new URL(req.url).pathname}]);
+      emit(Array.from({length:200},(_,i)=>({name:String(i)})));
+      ctx.waitUntil(new Promise(resolve=>setTimeout(()=>{emit([{name:'late'}]);resolve()},20)));
+    }
+    return Response.json({prior, emitter:!!emit, secret:!!env.SECRETS});
+  }}
+`;
+export default { async fetch(req,env){
+  const path = new URL(req.url).pathname;
+  const events=[];
+  const bindings = path === '/revoked' ? {} : { TELEMETRY: {__mosettaCap:'telemetry',returnToLoader:true} };
+  const result = await env.LOADER.eval({
+    workerName:'reporting',entry:'main.js',projectId:'site',contextPolicy:'reusable',
+    modules:path==='/seed'?{'main.js':{kind:'esm',source}}:null,
+    propsJson:JSON.stringify({bindings}),
+    onTelemetry(batch) {
+      if(path==='/fail') throw Error('unavailable');
+      for(const event of batch) events.push(event.name);
+    },
+  },req);
+  return Response.json({events,body:await result.json()});
+}}"#;
+    write_verified_bundle_set(&dir, platform, platform, platform);
+    let rt = SpawnedRt::spawn(
+        tmp.path(),
+        &["--bundles-dir", dir.to_str().unwrap()],
+        &[
+            ("MOSETTA_RT_SYSTEM_THREADS", "3".into()),
+            ("MOSETTA_RT_CONTEXT_MODE", "warm".into()),
+        ],
+    );
+    let client = reqwest::Client::new();
+    for path in ["/seed", "/warm", "/fail", "/revoked", "/restored"] {
+        let res = client
+            .get(format!("http://{}{path}", rt.http_addr))
+            .header("host", "platform.mosetta.link")
+            .send()
+            .await
+            .unwrap();
+        let status = res.status();
+        let text = res.text().await.unwrap();
+        assert_eq!(status, 200, "{path} {text}");
+        let data: JsonValue = serde_json::from_str(&text).unwrap();
+        assert_eq!(data["body"]["secret"], false);
+        assert_eq!(data["body"]["emitter"], path != "/revoked");
+        if path == "/warm" {
+            assert_eq!(data["body"]["prior"], true);
+        }
+        let events = data["events"].as_array().unwrap();
+        if matches!(path, "/fail" | "/revoked") {
+            assert!(events.is_empty());
+        } else {
+            assert_eq!(events.len(), 62, "{path}: {events:?}");
+            assert_eq!(events[0], path);
+            assert_eq!(events[61], "60");
+        }
+    }
+    rt.shutdown().await;
+}
+#[tokio::test]
+async fn only_issued_platform_caller_reads_survive_one_callback_in_a_warm_graph() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("bundles");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sink = format!("http://{}", listener.local_addr().unwrap());
+    let app = r#"
+const service = 'https://site.test/__mosetta__/bindings/collector/schema';
+const props = {
+  binding:{palette:'@mosetta/telemetry',projectId:'site'},
+  destinations:[{origin:'https://site.test', paths:[{path:'/__mosetta__/bindings/collector/',prefix:true,methods:['GET','POST']}]}],
+  credential:null, expiresAtMs:null,
+};
+const descriptor = {__mosettaCap:'fetcher', service:'CallerOutbound', target:'sys:platform', props};
+const guest = `export default { async fetch(req,env,ctx){
+  const caller=ctx.props.bindings.CALLER_OUTBOUND;
+  const headers={'x-mosetta-target-worker':'sys:platform','x-mosetta-cap-kind':'CallerOutbound',
+    'x-mosetta-cap-orig-url':'${service}','x-mosetta-cap-props':${JSON.stringify(JSON.stringify(props))}};
+  if(caller) return caller.fetch('${service}',{headers:{'x-test':new URL(req.url).pathname}});
+  return env.INVOKE.fetch('https://cap.internal/__mosetta_rt_cap__/fetcher',{headers});
+}}`;
+export default {async fetch(req,env){
+  const url=new URL(req.url);
+  if(url.host==='cap.internal'){
+    if(req.headers.get('x-test')==='/forward'){
+      return env.INVOKE.fetch(req.url,{headers:{'x-mosetta-target-worker':'sys:platform'}});
+    }
+    const base=await env.SECRETS.get('TELEMETRY_INGEST_URL');
+    const secret=await env.SECRETS.get('TELEMETRY_INGEST_SECRET');
+    try{
+      return await fetch(base+'/v1/palette/schema',{headers:{
+        'x-mosetta-ingest-secret':secret,'x-mosetta-project-id':'site'
+      }});
+    }catch{return new Response('denied',{status:403});}
+  }
+  const key=url.pathname;
+  const bindings=key==='/absent'?{}:{[key==='/wrong-slot'?'OTHER':'CALLER_OUTBOUND']:descriptor};
+  const database=key==='/db';
+  return env.LOADER.eval({
+    workerName:'one-site',entry:'action.js',contextPolicy:'reusable',
+    modules:['/absent','/wrong-slot','/forward','/again'].includes(key)?null:{'action.js':{kind:'esm',source:guest}},
+    projectId:database?'palette-abc':'site', dbNamespace:database?'app_palette-abc':null,
+    ownerProjectId:key==='/missing'?null:key==='/other'?'other':'site',
+    invokeTargets:['sys:platform'],propsJson:JSON.stringify({bindings})
+  },req);
+}}"#;
+    write_verified_bundle_set(&dir, app, app, app);
+    let rt = SpawnedRt::spawn(
+        tmp.path(),
+        &["--bundles-dir", dir.to_str().unwrap()],
+        &[
+            ("TELEMETRY_INGEST_URL", sink),
+            ("TELEMETRY_INGEST_SECRET", "only-local".into()),
+            ("MOSETTA_RT_CONTEXT_MODE", "warm".into()),
+        ],
+    );
+    let client = reqwest::Client::new();
+    for (role, path, allowed) in [
+        ("platform", "ok", true),
+        ("platform", "absent", false),
+        ("platform", "wrong-slot", false),
+        ("platform", "forward", false),
+        ("platform", "missing", false),
+        ("platform", "other", false),
+        ("api", "ok", false),
+        ("platform", "db", true),
+        ("platform", "again", true),
+    ] {
+        let send = client
+            .get(format!("http://{}/{path}", rt.http_addr))
+            .header("host", format!("{role}.mosetta.link"))
+            .send();
+        if allowed {
+            let accept = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = vec![];
+                while !bytes.ends_with(b"\r\n\r\n") {
+                    let n = socket.read_buf(&mut bytes).await.unwrap();
+                    assert!(n > 0 && bytes.len() < 4096);
+                }
+                let text = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
+                assert!(text.starts_with("get /v1/palette/schema http/1.1"));
+                assert!(text.contains("x-mosetta-project-id: site"));
+                assert!(text.contains("x-mosetta-ingest-secret: only-local"));
+                socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    )
+                    .await
+                    .unwrap();
+            };
+            let (out, ()) =
+                tokio::time::timeout(Duration::from_secs(6), async { tokio::join!(send, accept) })
+                    .await
+                    .expect(path);
+            let response = out.unwrap();
+            assert_eq!(response.status(), 200, "{role}/{path}");
+            assert_eq!(response.text().await.unwrap(), "{}");
+        } else {
+            let response = tokio::time::timeout(Duration::from_secs(4), send)
+                .await
+                .expect(path)
+                .unwrap();
+            let status = response.status();
+            let text = response.text().await.unwrap();
+            assert_eq!(status, 403, "{role}/{path}: {text}");
+            assert_eq!(text, "denied");
+            assert!(
+                tokio::time::timeout(Duration::from_millis(45), listener.accept())
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    rt.shutdown().await;
+}

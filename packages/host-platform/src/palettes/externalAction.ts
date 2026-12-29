@@ -1,7 +1,7 @@
 import { ACTION_CAPABILITIES } from '@mosetta/server-action/core';
 import type { IDescribedAction, TActionCapability } from '@mosetta/server-action/core';
 
-function declaredCapabilities(value: unknown): readonly TActionCapability[] | null {
+export function declaredCapabilities(value: unknown): readonly TActionCapability[] | null {
   if (!Array.isArray(value)) return null;
   // Compat shim for un-rebuilt stage external manifests still listing legacy `host.outbound`.
   const normalized = (value as readonly unknown[]).map((cap) => (cap === 'host.outbound' ? 'actions.invoke' : cap));

@@ -790,10 +790,12 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
                         "worker target not deployed: {target}"
                     )));
                 };
-                let inv = OrchestratedInvocation::new(resolved.tenant, resolved.module, http_req)
+                let read = mosetta_host_ops::TelemetryIngest::delegated_read(&parent, &target, &http_req);
+                let mut inv = OrchestratedInvocation::new(resolved.tenant, resolved.module, http_req)
                     .with_grant_spec(resolved.grant_spec)
                     .with_limits(resolved.limits)
                     .with_parent(parent);
+                inv.collector_read = read;
                 let out = orch
                     .invoke(inv)
                     .await

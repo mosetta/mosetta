@@ -18,6 +18,8 @@ export interface INativeDynamicModuleInput {
 }
 
 export interface INativeLoaderEvalOptions {
+  /** Local callback only. Never passed to the guest or retained with the module. */
+  readonly onTelemetry?: (events: readonly unknown[]) => void | Promise<void>;
   readonly contextPolicy?: TRuntimeContextPolicy;
   readonly workerName: string;
   readonly entry: string;
