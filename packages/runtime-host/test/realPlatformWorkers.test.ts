@@ -408,6 +408,66 @@ describe('Real production platform bundle helpers and workers (in-process unit c
     });
   });
 
+  it('keeps the selected managed and preview readers across a native loader round trip', async () => {
+    const storeFetch = vi.fn();
+    const resourceReadInvocation = vi.fn(async (req: Request, _props: unknown) => (
+      req.url.endsWith('/list') ? Response.json([]) : Response.json(await req.json())
+    ));
+    const previewRead = vi.fn(() => Promise.resolve(new Response('preview')));
+    const host = {
+      storeFetch, resourceReadInvocation, previewRead, projectDatabase: vi.fn(),
+      secrets: () => null, cabinetProjectId: () => undefined,
+    };
+    const entries = createNativeHostContext(host).exports as Record<string, (o: { props: unknown }) => unknown>;
+    const props = { projectId: 'site', invocationId: 'request-one' };
+    const managedRead = entries.ResourceReadInvocation({ props });
+    const reader = entries.PreviewRead({ props: { claims: { projectId: 'site' } } });
+    const grant = {
+      provider: {
+        name: 'content', store: 'content', intent: 'read',
+        connector: { transport: 'web', url: 'https://content.invalid/site/' },
+      },
+      mode: 'read', view: 'action', managedRead, previewKey: 'draft.json',
+      previewRead: { reader, isolationKey: 'draft' },
+    };
+    const wire = (input: unknown) => getCapDescriptor(entries.StoreCapability({ props: input }))?.grant;
+    const cap = entries.StoreCapability({ props: grant });
+    let encoded = '';
+    const loader = new NativeWorkerLoader({
+      eval(opts) {
+        encoded = JSON.stringify(JSON.parse(opts.propsJson!).bindings.CONTENT.grant);
+        return Promise.resolve(new Response('ok'));
+      },
+    });
+    const stub = loader.get('site:read', () => ({ mainModule: 'index.js', modules: { 'index.js': 'export default {}' } }));
+    await stub.getEntrypoint(undefined, { props: { bindings: { CONTENT: cap } } }).fetch(new Request('https://site.test'));
+    const invoke = (method: string, key: string, value = encoded) => handleNativeCapabilityRequest(
+      new Request('https://cap.internal/__mosetta_rt_cap__/store', {
+        method: 'POST',
+        headers: { 'x-mosetta-cap-grant': value, 'x-mosetta-cap-key': key, 'x-mosetta-cap-method': method, 'x-mosetta-cap-etag': 'v1' },
+      }), host,
+    );
+    const reply = await invoke('conditionalGet', '_workbench/pages.json');
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toMatchObject({ key: '_workbench/pages.json', etag: 'v1' });
+    expect(resourceReadInvocation).toHaveBeenCalledWith(expect.any(Request), props);
+    expect(await (await invoke('get', 'draft.json')).text()).toBe('preview');
+    expect(await (await invoke('list', '_workbench/')).json()).toEqual([]);
+    expect(previewRead).toHaveBeenCalledTimes(1);
+    expect(() => wire({ ...grant, managedRead: reader })).toThrow();
+    expect(() => wire({ ...grant, managedRead: { fetch: vi.fn() } })).toThrow();
+    expect(wire({ ...grant, view: 'public' })).not.toHaveProperty('managedRead');
+    expect(wire({ ...grant, published: true })).not.toHaveProperty('previewRead');
+    const forged = JSON.parse(encoded);
+    forged.managedRead = forged.previewRead.reader;
+    expect((await invoke('get', 'private', JSON.stringify(forged))).status).toBe(403);
+    const wrongTarget = JSON.parse(encoded);
+    wrongTarget.managedRead.target = 'sys:auth';
+    expect((await invoke('get', 'private', JSON.stringify(wrongTarget))).status).toBe(403);
+    expect(previewRead).toHaveBeenCalledTimes(1);
+    expect(storeFetch).not.toHaveBeenCalled();
+  });
+
   it('covers NativeWorkerLoader warm hit, cold cacheMiss fallback, WASM encoding, and capability descriptors', async () => {
     const evalCalls: Array<{ modules: unknown; propsJson?: string | null; dbNamespace?: string | null }> = [];
     let warmHit = false;

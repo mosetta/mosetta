@@ -21,6 +21,7 @@ import { NATIVE_STORE_ENDPOINT } from '../nativeSchema';
 import { createNativeInvokeFetcher, createNativeStoreFetch, decodeBase64Bytes } from '../sqlAdapter';
 import type { INativeInvokeBinding, INativeStoreBinding } from '../sqlAdapter';
 import { registerCapDescriptor } from './nativeLoader';
+import { decodeStoreGrant, encodeStoreGrant } from './nativeStoreGrant';
 import type { INativeRealConfig } from './nativeTypes';
 
 export interface INativeHostExportsOptions {
@@ -168,7 +169,7 @@ export function createNativeHostContext(
   const exportsObj: Record<string, unknown> = {
     StoreCapability: ({ props }: { readonly props: IHostStoreGrant }): IStoreCapability => registerCapDescriptor(
       createStoreCapability(props, options.storeFetch),
-      { __mosettaCap: 'store', target: targetWorker, grant: props },
+      { __mosettaCap: 'store', target: targetWorker, grant: encodeStoreGrant(props, targetWorker) },
     ),
     DatabaseCapability: ({ props }: { readonly props: { readonly project: string } }): IDatabaseRpc => registerCapDescriptor(
       options.projectDatabase(props.project),
@@ -209,7 +210,7 @@ export function createNativeHostContext(
 async function handleStoreCap(request: Request, options: INativeHostExportsOptions): Promise<Response> {
   const method = request.headers.get('x-mosetta-cap-method') ?? '';
   const key = request.headers.get('x-mosetta-cap-key') ?? '';
-  const grant = JSON.parse(request.headers.get('x-mosetta-cap-grant') ?? 'null') as IHostStoreGrant;
+  const grant = decodeStoreGrant(JSON.parse(request.headers.get('x-mosetta-cap-grant') ?? 'null'), options);
   const cap = createStoreCapability(grant, options.storeFetch);
   if (method === 'get') return cap.get(key);
   if (method === 'conditionalGet') return cap.conditionalGet(key, request.headers.get('x-mosetta-cap-etag'));
@@ -277,6 +278,9 @@ export async function handleNativeCapabilityRequest(
     if (subpath === 'fetcher') return await handleFetcherCap(request, options);
     return Response.json({ error: `Unknown capability endpoint: ${subpath}` }, { status: 404 });
   } catch (caught) {
+    if (caught instanceof RuntimeHostError && caught.code === 'CAPABILITY_FORBIDDEN') {
+      return Response.json({ error: 'Forbidden' }, { status: 403 });
+    }
     return Response.json({ error: Errors.toError(caught).message }, { status: 500 });
   }
 }
