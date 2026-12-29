@@ -174,3 +174,50 @@ with tempfile.TemporaryDirectory() as d:
 assert events == [dict(restored=True), dict(restored=True)]
 `, monitor], { input: JSON.stringify(hostsFor(origins.slice(0, 2))) });
 });
+
+test('a measurement holds the stage lock through route cleanup and refuses unfinished switches', () => {
+  const monitor = fileURLToPath(new URL('../runner/monitor.py', import.meta.url));
+  execFileSync('python3', ['-IB', '-c', `
+import fcntl, importlib.util, sys, tempfile
+from pathlib import Path
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location('monitor', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+def refuse(root, error):
+    try:
+        with m.stage_lease(root):
+            raise AssertionError('Should not have reached the monitor')
+    except error:
+        return
+    raise AssertionError('Expected rejection')
+
+with tempfile.TemporaryDirectory() as tmp, patch.object(m, 'detect_runtime', return_value=False) as detect:
+    root = Path(tmp)
+    lock = root / '.stage-node-deploy.lock'
+    with lock.open('a') as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        refuse(root, BlockingIOError)
+    for marker in ['.stage-legacy-rollout', '.stage-legacy-pending', '.stage-rt-starting',
+                   '.stage-worker-resume-pending', '.stage-primary-resume-pending']:
+        (root / marker).touch()
+        refuse(root, RuntimeError)
+        (root / marker).unlink()
+    detect.assert_not_called()
+    with m.stage_lease(root) as native:
+        assert not native
+        refuse(root, BlockingIOError)
+    (root / '.stage-rt-active').touch()
+    refuse(root, RuntimeError)
+    detect.return_value = True
+    try:
+        with m.stage_lease(root) as native:
+            assert native
+            raise TimeoutError('probe failed')
+    except TimeoutError:
+        pass
+    with lock.open('a') as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+`, monitor]);
+});

@@ -7,6 +7,7 @@ import select
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from urllib.request import urlopen
@@ -214,21 +215,37 @@ def hold_lease(hosts):
         emit(restored=True)
 
 
+@contextmanager
+def stage_lease(root=Path('/opt/mosetta/deploy/vps')):
+    # This monitor runs over SSH. GitHub concurrency alone cannot exclude a
+    # manual runtime switch while a temporary Caddy route is being removed.
+    with (root / '.stage-node-deploy.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for marker in ('.stage-legacy-rollout', '.stage-legacy-pending', '.stage-rt-starting',
+                       '.stage-primary-resume-pending', '.stage-worker-resume-pending'):
+            if os.path.lexists(root / marker):
+                raise RuntimeError(f'Stage transition in progress ({marker})')
+        selected = detect_runtime()
+        if (root / '.stage-rt-active').is_file() != selected:
+            raise RuntimeError('Stage ownership marker disagrees with the running primary')
+        yield selected
+
+
 if __name__ == '__main__':
-    ticks_per_second = os.sysconf('SC_CLK_TCK')
-    native = detect_runtime()
-    edge = 'vps-mosetta-rt-1' if native else 'vps-edge-runtime-1'
-    pid = inspect(edge, '{{.State.Pid}}')
-    revision = inspect(edge, '{{index .Config.Labels "org.opencontainers.image.revision"}}')
-    if native and revision in ('', '<no value>'):
-        # Local RT images can lack an OCI revision. Pin the immutable image ID.
-        revision = inspect(edge, '{{.Image}}')
-    if not native:
-        address = inspect(edge, '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
-        caddy = inspect('vps-caddy-1', '{{.State.Pid}}')
-    group = Path('/sys/fs/cgroup' + Path('/proc/' + pid + '/cgroup').read_text().strip().split('::')[1])
-    health()
-    if sys.argv[1:] == ['check']:
-        emit(version=revision, runtime='mosetta-rt' if native else 'edge-runtime')
-    else:
-        hold_lease(sys.argv[1:])
+    with stage_lease() as native:
+        ticks_per_second = os.sysconf('SC_CLK_TCK')
+        edge = 'vps-mosetta-rt-1' if native else 'vps-edge-runtime-1'
+        pid = inspect(edge, '{{.State.Pid}}')
+        revision = inspect(edge, '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+        if native and revision in ('', '<no value>'):
+            # Local RT images can lack an OCI revision. Pin the immutable image ID.
+            revision = inspect(edge, '{{.Image}}')
+        if not native:
+            address = inspect(edge, '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
+            caddy = inspect('vps-caddy-1', '{{.State.Pid}}')
+        group = Path('/sys/fs/cgroup' + Path('/proc/' + pid + '/cgroup').read_text().strip().split('::')[1])
+        health()
+        if sys.argv[1:] == ['check']:
+            emit(version=revision, runtime='mosetta-rt' if native else 'edge-runtime')
+        else:
+            hold_lease(sys.argv[1:])
