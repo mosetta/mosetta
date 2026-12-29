@@ -285,8 +285,11 @@ async fn single_project_lane_1_to_1_expensive_vs_cheap_real_v8_cpu() {
 
     let heavy_mod = esm("prj:heavy:main", CPU_SPIN_JS);
     let cheap_mod = esm("prj:cheap:main", CPU_SPIN_JS);
-    // Single calibration with a shared base so both modules have a strict 5x work ratio.
-    let cheap_iters = calibrate_iters(&engine, &cheap_mod, 2_000).await;
+    // Keep five times as much JS work on the heavy side. At 2 ms, fixed
+    // invocation costs can dominate the cheap loop, particularly on Windows
+    // where a 15.625 ms CPU tick spans several turns. Measure the same pair
+    // for longer so both queues contribute many independently charged turns.
+    let cheap_iters = calibrate_iters(&engine, &cheap_mod, 8_000).await;
     let heavy_iters = cheap_iters.saturating_mul(5);
 
     // Warm up both contexts before measuring steady-state CPU shares.
@@ -368,7 +371,7 @@ async fn single_project_lane_1_to_1_expensive_vs_cheap_real_v8_cpu() {
 
     start.wait().await;
     let window_start = Instant::now();
-    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
     stop.store(true, Ordering::Relaxed);
     let window_ms = window_start.elapsed().as_millis();
     for h in handles {
@@ -394,7 +397,8 @@ async fn single_project_lane_1_to_1_expensive_vs_cheap_real_v8_cpu() {
     );
     let heavy_share = h_cpu as f64 / total;
     let cheap_share = c_cpu as f64 / total;
-    // Without weighted CPU fairness, 5x cost ratio gives heavy ~83% / cheap ~17%.
+    eprintln!("equal CPU weights: {diag}");
+    // Without weighted CPU fairness, a 5x cost ratio gives heavy ~83% / cheap ~17%.
     assert!(
         (0.35..=0.65).contains(&heavy_share),
         "1:1 CPU share out of CI band: heavy={heavy_share:.3} cheap={cheap_share:.3}; {diag}",
