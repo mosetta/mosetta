@@ -34,7 +34,7 @@ export interface IPortableServiceManagementOptions {
   readonly projectId: string;
   readonly host: IServicesHost;
   readonly scheme?: 'http' | 'https';
-  readonly platform: () => Pick<IPortablePlatformConfig, 'secrets' | 'storeTemplate' | 'projectsDomain' | 'registry'>;
+  readonly platform: () => Pick<IPortablePlatformConfig, 'secrets' | 'storeTemplate' | 'projectsDomain' | 'registry' | 'permissionCatalogues'>;
   readonly database: () => ISqlDatabase | null;
   readonly internal: (projectId: string) => IDatabaseRpc | null;
   readonly verifier: () => AccessPassVerifier;
@@ -158,7 +158,7 @@ export function portableServiceManagementOf(options: IPortableServiceManagementO
       verifier: options.verifier(),
       ttlMs,
       providers: (project) => providersFor(platform.storeTemplate, project),
-      permissions: new ProjectPermissionCatalogues(fetch, Date.now, ttlMs),
+      permissions: platform.permissionCatalogues ?? new ProjectPermissionCatalogues(fetch, Date.now, ttlMs),
       publisher: async (origin) => {
         const subdomain = parseSharedOriginSubdomain(origin, platform.projectsDomain, scheme);
         if (subdomain === null) return null;

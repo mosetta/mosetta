@@ -1,3 +1,4 @@
+import { ProjectPermissionCatalogues } from '@mosetta/host-platform/permissions';
 import { IdentityError } from '@mosetta/identity';
 import { HOST_HELD_SCOPE } from '@mosetta/server/secrets';
 import type { ISecretEntry, ISecretsStore } from '@mosetta/server/secrets';
@@ -5,6 +6,7 @@ import type { IProjectIoOperation, IProjectRecord, ISqlDatabase, SqlProjectIo } 
 import { describe, expect, it, vi } from 'vitest';
 import { createPlatformServiceHostRuntime, portableServiceInstallationsOf, portableServiceManagementOf, portableServiceTechnicalOf } from '../src/platformServices';
 import type { IInstallation, IServiceConnection, IServicesHost } from '../src/protocolEntry';
+import * as management from '../src/serviceManagementIo';
 import { GuardedServiceComposition } from '../src/serviceCompositionIo';
 import { GuardedServiceInstallations } from '../src/serviceInstallationsIo';
 import { GuardedServiceSecrets } from '../src/serviceSecretsIo';
@@ -250,6 +252,32 @@ describe('RootServiceTechnical & portable platform builders', () => {
       status: 'active',
       createdAt: 'now',
     })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('uses host permission catalogues for default service installation', async () => {
+    const permissionCatalogues = new ProjectPermissionCatalogues(vi.fn());
+    const defaults = vi.fn().mockRejectedValue(new IdentityError('FORBIDDEN'));
+    const factory = vi.spyOn(management, 'serviceManagementOf').mockReturnValue({ defaults, human: vi.fn() });
+    try {
+      const service = portableServiceManagementOf({
+        identity: { bindInvocation: vi.fn() },
+        projectId: 'p_1',
+        host: {} as IServicesHost,
+        platform: () => ({
+          permissionCatalogues, secrets: {} as never, storeTemplate: [], projectsDomain: 'sites.test', registry: {} as never,
+        }),
+        database: () => stubSql({}),
+        internal: () => ({} as never),
+        verifier: () => ({} as never),
+        ttlMs: () => 5000,
+      });
+      const wanted = { brand: '@example/chat', publisher: 'https://chat.sites.test' };
+      await expect(service.defaults(wanted)).rejects.toThrow(IdentityError);
+      expect(defaults).toHaveBeenCalledWith(wanted);
+      expect(factory.mock.calls[0]?.[1].permissions).toBe(permissionCatalogues);
+    } finally {
+      factory.mockRestore();
+    }
   });
 
   it('guards missing bindings in portable builders and routes platform runtime requests', async () => {

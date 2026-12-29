@@ -221,7 +221,7 @@ export async function handleRealApiRequest(request: Request, env: INativeRealEnv
     identityDiscovery: (req) => apiIdentityDiscovery(req, apiIdentitySettingsOf(apiEnv, { allowHttpLocal: cfg.allowInsecure }).issuer),
     migrationTarget: () => portableApiMigrationTargetOf(apiEnv, () => registryRpc),
     createIdentity: (req, domain) => new IdentityApiAccess(req, identityConsumerEnv, { projectsDomain: domain }),
-    readyOf: () => createApiReady(apiConfig, codeIoConfigOf, McpSiteCaller.latestEditorContent),
+    readyOf: () => createApiReady(apiConfig, codeIoConfigOf, (base) => McpSiteCaller.latestEditorContent(base, loopbackFetch)),
     mcpPath: MCP_PATH,
     serveMcp: (...args) => serveApiMcp(cfg, loopbackFetch, args),
   });
