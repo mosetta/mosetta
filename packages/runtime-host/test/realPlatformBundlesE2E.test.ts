@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import http2 from 'node:http2';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -83,7 +84,34 @@ function httpsRequest(
   });
 }
 
-async function login(port: number, secret: string, site: string): Promise<string> {
+// Chromium can split Cookie across HTTP/2 fields. A comma join hides the
+// opaque login cookie from the callback even if the code and state are valid.
+function splitCookieCallback(port: number, url: URL, attempt: string): Promise<IHttpResult> {
+  return new Promise((resolve, reject) => {
+    const client = http2.connect('https://127.0.0.1:' + port, { servername: url.hostname, rejectUnauthorized: false });
+    const fail = (error: Error) => {
+      client.destroy();
+      reject(error);
+    };
+    client.on('error', fail);
+    client.setTimeout(15_000, () => fail(new Error('HTTP/2 callback timeout')));
+    const req = client.request({
+      ':authority': url.host, ':path': url.pathname + url.search, accept: 'text/html',
+      cookie: ['theme=dark', attempt, 'view=compact'],
+    });
+    req.on('error', fail);
+    req.on('response', (headers) => {
+      req.on('end', () => {
+        client.close();
+        resolve({ status: headers[':status'] ?? 0, headers, text: '' });
+      });
+      req.resume();
+    });
+    req.end();
+  });
+}
+
+async function login(port: number, secret: string, site: string, splitCookies = false): Promise<string> {
   const cookies = new Map<string, Map<string, string>>();
   const ingest = (host: string, res: IHttpResult) => {
     const jar = cookies.get(host) ?? new Map<string, string>();
@@ -103,7 +131,9 @@ async function login(port: number, secret: string, site: string): Promise<string
   let url = new URL('https://' + site + '/__mosetta__/identity/start?return=%2F');
   for (let i = 0; i < 10; i++) {
     expect([site, auth]).toContain(url.host);
-    const result = await httpsRequest(port, url.host, url.pathname + url.search, { cookie: read(url.host), accept: 'text/html' });
+    const result = splitCookies && url.host === site && url.pathname === '/__mosetta__/identity/callback'
+      ? await splitCookieCallback(port, url, read(site))
+      : await httpsRequest(port, url.host, url.pathname + url.search, { cookie: read(url.host), accept: 'text/html' });
     ingest(url.host, result);
     if (result.status < 300 || result.status >= 400 || !result.headers.location) break;
     url = new URL(result.headers.location, url);
@@ -863,7 +893,8 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     expect(docsRes.status, `docs.mosetta.link/ failed: ${docsRes.text}\nstderr:\n${stderr}`).toBe(200);
     expect(docsRes.text).toContain('<h1>Mosetta Docs</h1>');
     expect(docsRes.text).toContain('no-database');
-    const session = await login(httpsPort, signInSecret, 'docs.mosetta.link');
+    await login(httpsPort, signInSecret, 'docs.mosetta.link');
+    const session = await login(httpsPort, signInSecret, 'docs.mosetta.link', true);
     const article = await httpsRequest(httpsPort, 'docs.mosetta.link', '/api/server-action/@mosetta/editor@1.0.0/articles/server/read', { cookie: session, 'x-check-policy': '1' }, true);
     expect(article.status, article.text + stderr.slice(-1400)).toBe(200);
     expect(JSON.parse(article.text)).toEqual({ title: 'Zero-Caddy Mosetta Runtime', denied: true });
