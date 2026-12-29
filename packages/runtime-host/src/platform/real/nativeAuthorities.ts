@@ -142,9 +142,9 @@ export class NativePlatformAuthorities {
         cacheBinding: this.opts.registryDb,
         cacheScopeKey: 'mosetta-rt',
         scheme: this.opts.config.scheme,
-        // Native V8 timers belong to an invocation. Flush traces via waitUntil
-        // so a periodic timer cannot retain state or retire a warm realm.
-        telemetryFlushIntervalMs: 0,
+        // A new authority is created for each invocation, even in a warm realm.
+        // Its waitUntil must own both the queue and the fetch that drains it.
+        telemetryInvocation: this,
       },
       options,
     )

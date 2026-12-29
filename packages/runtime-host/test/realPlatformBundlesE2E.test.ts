@@ -512,7 +512,7 @@ async function verifyRuntimePreferences(port: number, cookie: string): Promise<v
 async function startTraceReceiver() {
   const secret = crypto.randomBytes(32).toString('hex');
   const completed = new Map<string, number[]>();
-  const mode = { status: 204, secret };
+  const mode = { status: 204, secret, hold: undefined as Promise<void> | undefined };
   const server = http.createServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/server' || req.headers['x-mosetta-ingest-secret'] !== mode.secret) {
       req.resume();
@@ -534,7 +534,12 @@ async function startTraceReceiver() {
             completed.set(event.traceId, [...completed.get(event.traceId) ?? [], mode.status]);
           }
         }
-        res.writeHead(mode.status).end();
+        const status = mode.status;
+        const acknowledge = () => {
+          res.writeHead(status).end();
+        };
+        if (mode.hold) void mode.hold.then(acknowledge);
+        else acknowledge();
       } catch {
         res.writeHead(400).end();
       }
@@ -822,6 +827,36 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     const apiRes = await httpsRequest(httpsPort, 'api.mosetta.link', '/.well-known/oauth-protected-resource');
     expect(apiRes.status, `api discovery failed: ${apiRes.text}`).toBe(200);
     expect(apiRes.text).toContain('https://auth.mosetta.link');
+
+    // Each native fetch must start its own delivery, even while earlier responses
+    // are outstanding in the same warm system realm.
+    if (receiver) {
+      const { mode, completed } = receiver;
+      const hold = Promise.withResolvers<void>();
+      mode.hold = hold.promise;
+      try {
+        const ids = new Set<string>();
+        for (let wave = 0; wave < 2; wave++) {
+          const pages = await Promise.all(Array.from({ length: 4 }, (_, i) => (
+            httpsRequest(httpsPort, 'docs.mosetta.link', '/?parallel=' + (wave * 4 + i))
+          )));
+          for (const page of pages) {
+            expect(page.status).toBe(200);
+            expect(page.text).toContain('<h1>Mosetta Docs</h1>');
+            const trace = page.headers['x-mosetta-trace-id'];
+            expect(typeof trace === 'string' && trace.length > 0).toBe(true);
+            ids.add(String(trace));
+          }
+        }
+        expect(ids.size).toBe(8);
+        await expect.poll(() => [...ids].map(id => completed.get(id)), {
+          timeout: 4000, message: 'A pending telemetry response must not block a sibling invocation',
+        }).toEqual(Array.from(ids, () => [204]));
+      } finally {
+        mode.hold = undefined;
+        hold.resolve();
+      }
+    }
 
     // 10. Verify real `docs.mosetta.link/` -> FactoryGate -> NativeWorkerLoader -> EvalDynamic -> child V8 isolate + SQLite!
     const docsRes = await httpsRequest(httpsPort, 'docs.mosetta.link', '/');

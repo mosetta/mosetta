@@ -124,16 +124,32 @@ export interface IHostRequestTraceSession {
 }
 
 const sinkCache = new Map<string, HttpTelemetrySink>();
+const invocationSinks = new WeakMap<object, { url: string; secret: string; sink: HttpTelemetrySink }>();
+
+interface ITelemetryOptions {
+  readonly flushIntervalMs?: number;
+  /** Fetches and timers belong to this invocation. Never share a flush chain across owners. */
+  readonly invocation?: object;
+}
+
 /** Build portable host telemetry bindings from env (returns null when TELEMETRY_INGEST_URL/SECRET are unset). */
-export function hostTelemetryOf(env: ITelemetryEnv, options: { readonly flushIntervalMs?: number } = {}): IHostTelemetry | null {
+export function hostTelemetryOf(env: ITelemetryEnv, options: ITelemetryOptions = {}): IHostTelemetry | null {
   const ingestUrl = env.TELEMETRY_INGEST_URL?.trim() ?? '';
   const secret = env.TELEMETRY_INGEST_SECRET?.trim() ?? '';
   if (!ingestUrl || !secret) return null;
-  const cacheKey = `${ingestUrl}|${secret}|${options.flushIntervalMs ?? 0}`;
+  if (options.invocation) {
+    const current = invocationSinks.get(options.invocation);
+    if (current?.url === ingestUrl && current.secret === secret) return { sink: current.sink, tokenSecret: secret };
+    const sink = new HttpTelemetrySink({ ingestUrl, secret, flushIntervalMs: 0 });
+    invocationSinks.set(options.invocation, { url: ingestUrl, secret, sink });
+    return { sink, tokenSecret: secret };
+  }
+  const interval = options.flushIntervalMs ?? 0;
+  const cacheKey = `${ingestUrl}|${secret}|${interval}`;
   let sink = sinkCache.get(cacheKey);
   if (!sink) {
-    sink = new HttpTelemetrySink({ ingestUrl, secret, flushIntervalMs: options.flushIntervalMs ?? 0 });
-    groupHostTraces(sink, options.flushIntervalMs ?? 0);
+    sink = new HttpTelemetrySink({ ingestUrl, secret, flushIntervalMs: interval });
+    groupHostTraces(sink, interval);
     sinkCache.set(cacheKey, sink);
   }
   return { sink, tokenSecret: secret };

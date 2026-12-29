@@ -99,3 +99,39 @@ describe('trace delivery on long-lived hosts', () => {
     expect(sent).toHaveLength(3);
   });
 });
+
+it('isolates immediate sends across overlapping invocations and refreshes a rotated credential', async () => {
+  vi.useFakeTimers();
+  const pending = Promise.withResolvers<Response>();
+  const sent: string[] = [];
+  vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => {
+    sent.push(new Headers(init.headers).get('x-mosetta-ingest-secret') ?? '');
+    return sent.length === 1 ? pending.promise : Promise.resolve(new Response(null, { status: 202 }));
+  }));
+  const env = { TELEMETRY_INGEST_URL: 'http://127.0.0.1:9100', TELEMETRY_INGEST_SECRET: 'first' };
+  const one = {}, two = {};
+  const open = (invocation: object) => hostTelemetryOf(env, { invocation })!.sink;
+  const submit = (transport: ITelemetrySink) => {
+    transport.emit([{ projectId: 'demo' }] as Parameters<ITelemetrySink['emit']>[0]);
+    return flushHostTrace(transport)!;
+  };
+  const first = open(one);
+  expect(open(one)).toBe(first);
+  const waiting = submit(first);
+  await vi.advanceTimersByTimeAsync(0);
+  const second = open(two);
+  expect(second).not.toBe(first);
+  const delivered = submit(second);
+  await vi.advanceTimersByTimeAsync(1);
+  await delivered;
+  env.TELEMETRY_INGEST_SECRET = 'rotated';
+  const next = open(two);
+  expect(next).not.toBe(second);
+  const rotated = submit(next);
+  await vi.advanceTimersByTimeAsync(1);
+  await rotated;
+  expect(sent).toEqual(['first', 'first', 'rotated']);
+  pending.resolve(new Response(null, { status: 503 }));
+  await waiting;
+  expect(vi.getTimerCount()).toBe(0);
+});

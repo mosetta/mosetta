@@ -124,6 +124,8 @@ export interface IPlatformPorts {
   /** Public URL scheme for derived origins (default: `'https'`). */
   readonly scheme?: 'http' | 'https';
   readonly telemetryFlushIntervalMs?: number;
+  /** Scope in-flight telemetry to one invocation when the host cannot share async work. */
+  readonly telemetryInvocation?: object;
   readonly sitePortabilityFor?: (project: IProjectRecord) => ISitePortabilityHere | null;
 }
 
@@ -239,7 +241,10 @@ export function portablePlatformConfigOf(
     apiOrigin: normalizedOrigin(env.API_ORIGIN),
     githubApp: githubAppOf(env),
     paletteService: collectorBinding(env),
-    telemetry: hostTelemetryOf(env, { flushIntervalMs: ports.telemetryFlushIntervalMs }),
+    telemetry: hostTelemetryOf(env, {
+      flushIntervalMs: ports.telemetryFlushIntervalMs,
+      invocation: ports.telemetryInvocation,
+    }),
     sitePortabilityFor: ports.sitePortabilityFor,
     trustedServiceSources: parseTrustedServiceSources(env.TRUSTED_SERVICE_SOURCES),
   };
