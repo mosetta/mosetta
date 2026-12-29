@@ -266,8 +266,12 @@ describe('PM-0176 reproducible SSR, server action, and browser JS bundles', () =
       ['deps/example@1.0.0', 'packages/core/src/errors/appError.ts'],
     ] as const) {
       const resolvedFile = fs.realpathSync(path.join(repoRoot, file));
+      // Compare a symlinked entry against the canonical package directory.
+      const linked = file.startsWith('packages/build/node_modules/')
+        ? path.join(a.realDir, path.relative('packages/build', file))
+        : resolvedFile;
       const emit = (fixture: typeof a) => buildDependency(nodeFS, {
-        full, resolvedFile, sourceBase: fixture.realDir, resolver: fixture.resolver, engine, mode: 'development',
+        full, resolvedFile: fixture === a ? linked : resolvedFile, sourceBase: fixture.realDir, resolver: fixture.resolver, engine, mode: 'development',
       });
       const [left, right] = await Promise.all([emit(a), emit(b)]);
       expect(sha256Sri(left.jsCode), full).toBe(sha256Sri(right.jsCode));

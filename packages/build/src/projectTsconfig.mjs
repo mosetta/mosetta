@@ -105,6 +105,15 @@ export function projectTsconfig(fileSystem, root, entry, watched, resolver) {
   let dir = path.dirname(entry);
   if (relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     root = packageDirOf(fileSystem, entry) ?? dir;
+  } else {
+    // Installed palettes own their configuration even when nested in the
+    // consumer's checkout. Explicit extends still resolves from its author.
+    const parts = relative.split(path.sep);
+    const modules = parts.lastIndexOf('node_modules');
+    if (modules >= 0) {
+      const end = modules + (parts[modules + 1]?.startsWith('@') ? 3 : 2);
+      root = end < parts.length ? path.join(root, ...parts.slice(0, end)) : dir;
+    }
   }
   for (;;) {
     for (const name of ['tsconfig.json', 'jsconfig.json']) {

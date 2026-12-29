@@ -8,12 +8,12 @@ import { NodeFileSystem } from '../../build/src/node.mjs';
 import { PackagesResolver } from '../../build/src/packagesResolver.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 
-async function buildPage(root: string, fileSystem: NodeFileSystem | MemoryFileSystem) {
+async function buildPage(root: string, fileSystem: NodeFileSystem | MemoryFileSystem, sourceBase = root) {
   const resolver = new PackagesResolver({ fileSystem, catalog: { edges: {}, framework: {} } });
   return buildSsrModule(fileSystem, {
     file: path.join(root, 'page.component.tsx'), name: 'page', packageDir: root, namespace: 'demo', version: '1.0.0',
   }, {
-    sourceBase: root, frameworkDir: root, engine: await createEsbuildEngine(), resolver, mode: 'production',
+    sourceBase, frameworkDir: root, engine: await createEsbuildEngine(), resolver, mode: 'production',
   });
 }
 
@@ -127,3 +127,28 @@ it('uses the external palette config for an entry in another package', async () 
   });
   expect(result.watchFiles).toContain(path.join(root, 'tsconfig.json'));
 });
+
+it.each(['node_modules/palette', 'node_modules/@team/palette', 'node_modules/.pnpm/pkg/node_modules/@team/palette'])(
+  'isolates SSR configuration of %s from the consuming app',
+  async (location) => {
+    const root = '/virtual/shop';
+    const packageDir = path.join(root, location);
+    const fsPort = new MemoryFileSystem();
+    const write = (dir: string, name: string, text: string) => fsPort.set(path.join(dir, name), new TextEncoder().encode(text));
+    const compile = () => buildPage(packageDir, fsPort, root);
+    write(root, 'package.json', '{}');
+    write(packageDir, 'package.json', '{}');
+    write(packageDir, 'page.ssr.tsx', 'export default class Box { value = 42; }');
+    const initial = await compile();
+    write(root, 'tsconfig.json', '{"compilerOptions":{"useDefineForClassFields":false}}');
+    const consumer = await compile();
+    expect(consumer.jsCode).toBe(initial.jsCode);
+    expect(consumer.watchFiles).not.toContain(path.join(root, 'tsconfig.json'));
+    expect(consumer.watchFiles).toContain(path.join(packageDir, 'tsconfig.json'));
+    write(packageDir, 'tsconfig.json', '{"extends":"./base"}');
+    write(packageDir, 'base.json', '{"compilerOptions":{"useDefineForClassFields":false}}');
+    const configured = await compile();
+    expect(configured.jsCode).not.toBe(initial.jsCode);
+    expect(configured.watchFiles).toContain(path.join(packageDir, 'base.json'));
+  },
+);
