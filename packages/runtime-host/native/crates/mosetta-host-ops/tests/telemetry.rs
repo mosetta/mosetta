@@ -34,13 +34,20 @@ fn fetch(request: HttpRequest) -> HostOpRequest {
 }
 
 fn setup(dir: &TempDir, base: &str) -> Arc<RealHostOps> {
+    setup_with_transport(dir, TelemetryIngest::loopback(base).unwrap())
+}
+
+fn setup_with_transport(
+    dir: &TempDir,
+    telemetry_ingest: Option<TelemetryIngest>,
+) -> Arc<RealHostOps> {
     let sql = SqlEngine::open_primary(SqlEngineConfig::new(dir.path().join("sql"))).unwrap();
     let storage = ObjectStore::open(ObjectStoreConfig::new(dir.path().join("store"))).unwrap();
     RealHostOps::new(
         sql,
         storage,
         RealHostOpsConfig {
-            telemetry_ingest: TelemetryIngest::loopback(base).unwrap(),
+            telemetry_ingest,
             ..Default::default()
         },
     )
@@ -220,6 +227,85 @@ async fn send_only_events_and_credentials_and_never_follow_redirects() {
     }
     assert!(
         tokio::time::timeout(Duration::from_millis(50), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[test]
+fn an_explicit_socket_requires_a_local_url_and_a_dedicated_path() {
+    use std::path::Path;
+    let base = "http://127.0.0.1:9100";
+    for path in [
+        "",
+        "events.sock",
+        "/var/run/docker.sock",
+        "/tmp/../events.sock",
+    ] {
+        assert!(TelemetryIngest::configured(base, Some(Path::new(path))).is_err());
+    }
+    let valid = Some(Path::new("/run/ingest/events.sock"));
+    for other in ["", "https://example.com", "http://127.0.0.1:9100/other"] {
+        assert!(TelemetryIngest::configured(other, valid).is_err());
+    }
+    #[cfg(not(unix))]
+    assert!(TelemetryIngest::configured(base, valid).is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reconnects_to_replaced_socket_without_tcp_fallback() {
+    use tokio::net::UnixListener;
+    let dir = TempDir::new().unwrap();
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1/server", tcp.local_addr().unwrap());
+    let socket = dir.path().join("events.sock");
+    let host = setup_with_transport(
+        &dir,
+        TelemetryIngest::configured(&endpoint, Some(&socket)).unwrap(),
+    );
+    host.set_secret("sys:platform", KEY, TEST_KEY);
+    let grant = InvocationGrant::new_system(platform());
+    for _ in 0..2 {
+        assert!(host.invoke(&grant, fetch(packet(&endpoint))).await.is_err());
+        let listener = UnixListener::bind(&socket).unwrap();
+        let project = InvocationGrant::new(platform());
+        assert!(
+            host.invoke(&project, fetch(packet(&endpoint)))
+                .await
+                .is_err()
+        );
+        let reply = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = vec![];
+            while !bytes.ends_with(br#"{"events":[]}"#) {
+                let n = stream.read_buf(&mut bytes).await.unwrap();
+                assert!(n > 0 && bytes.len() < 4096);
+            }
+            let headers = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
+            assert!(headers.starts_with("post /v1/server http/1.1"));
+            assert!(headers.contains(&format!("x-mosetta-ingest-secret: {TEST_KEY}")));
+            stream
+                .write_all(
+                    b"HTTP/1.1 202 Accepted\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        };
+        let (out, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(host.invoke(&grant, fetch(packet(&endpoint))), reply)
+        })
+        .await
+        .unwrap();
+        let HostOpResponse::Http(response) = out.unwrap() else {
+            panic!("expected HTTP response")
+        };
+        assert_eq!(response.status, 202);
+        drop(listener);
+        std::fs::remove_file(&socket).unwrap();
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), tcp.accept())
             .await
             .is_err()
     );

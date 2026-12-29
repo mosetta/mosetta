@@ -163,11 +163,21 @@ and routing to another node can cause misses at any time.
 
 ## Local server telemetry
 
-A host can send site traces to an existing collector on the same network
-namespace. Set `TELEMETRY_INGEST_URL` to a loopback HTTP origin with an
+A host can send site traces to a local collector. By default both processes
+share a network namespace. Set `TELEMETRY_INGEST_URL` to a loopback HTTP origin with an
 explicit non-default port, such as `http://127.0.0.1:9100`, and supply
 `TELEMETRY_INGEST_SECRET` through the host's private environment. The
 collector must already be running. The binary does not start a listener for it.
+
+On Unix, containers with separate networks can use a Unix domain socket.
+Set `MOSETTA_RT_TELEMETRY_SOCKET` on the host to an absolute path such as
+`/run/ingest/events.sock`. The filename must be `events.sock`. Give the
+collector its own private directory, mount that directory read-only in the
+runtime and grant its user permission to connect. Mounting the directory
+lets the runtime see a replacement socket after a collector restart.
+Keep the loopback URL above as the logical HTTP origin. The socket path
+stays outside guest bindings. Invalid socket configuration prevents startup.
+If the socket is unavailable, delivery fails without a TCP retry.
 
 The local transport accepts only `POST /v1/server` from a top-level
 `sys:platform` invocation with the matching secret. It accepts the literal

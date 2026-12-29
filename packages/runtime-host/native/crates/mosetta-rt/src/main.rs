@@ -623,10 +623,10 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         projects_bucket: projects_bucket.clone(),
         trusted_internal_rewrites: opts.upstream_routes.clone(),
         trusted_internal_origins,
-        telemetry_ingest: match env_nonempty("TELEMETRY_INGEST_URL") {
-            Some(base) => mosetta_host_ops::TelemetryIngest::loopback(&base)?,
-            None => None,
-        },
+        telemetry_ingest: mosetta_host_ops::TelemetryIngest::configured(
+            &env_nonempty("TELEMETRY_INGEST_URL").unwrap_or_default(),
+            std::env::var_os("MOSETTA_RT_TELEMETRY_SOCKET").as_deref().map(std::path::Path::new),
+        )?,
         trusted_builder_origins,
         trusted_builder_fetch_timeout: Duration::from_secs(builder_timeout_secs),
         trusted_builder_max_response_bytes: api_bundle_limits.max_response_bytes,
