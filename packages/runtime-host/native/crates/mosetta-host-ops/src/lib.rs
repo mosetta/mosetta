@@ -8,6 +8,8 @@
 //! Strictly zero dependencies on `v8`.
 
 mod cache;
+mod telemetry;
+pub use telemetry::TelemetryIngest;
 mod primary_objects;
 pub use primary_objects::PrimaryObjects;
 mod delegations;
@@ -98,6 +100,8 @@ pub struct RealHostOpsConfig {
     /// Explicit private origin prefixes allowed strictly for trusted `sys:*` roles
     /// (e.g. `http://clickhouse:8123`). Never honored for guest project isolates.
     pub trusted_internal_origins: Vec<String>,
+    /// Optional write-only collector for the platform request handler.
+    pub telemetry_ingest: Option<TelemetryIngest>,
     /// Explicit build-broker origin prefixes allowed strictly for trusted `sys:api` builds
     /// with extended wall/body limits (`trusted_builder_fetch_timeout`,
     /// `trusted_builder_max_response_bytes`). Never honored for guest project isolates.
@@ -125,6 +129,7 @@ impl Default for RealHostOpsConfig {
             projects_bucket: "projects".to_string(),
             trusted_internal_rewrites: BTreeMap::new(),
             trusted_internal_origins: Vec::new(),
+            telemetry_ingest: None,
             trusted_builder_origins: Vec::new(),
             trusted_builder_fetch_timeout: Duration::from_secs(600),
             trusted_builder_max_response_bytes: 64 * 1024 * 1024,
@@ -349,6 +354,11 @@ impl RealHostOps {
         req: HttpRequest,
         grant: &InvocationGrant,
     ) -> Result<HttpResponseData, EngineError> {
+        if let Some(sink) = self.config.telemetry_ingest.as_ref()
+            && sink.matches(&req)
+        {
+            return sink.send(req, grant, self).await;
+        }
         let (target_url, client, max_resp_bytes, override_host, validation_host) =
             if let Some((rewritten, host_hdr, is_builder)) =
                 self.resolve_trusted_internal_fetch(grant, &req.url)

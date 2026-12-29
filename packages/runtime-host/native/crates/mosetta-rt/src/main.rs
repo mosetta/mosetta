@@ -623,6 +623,10 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         projects_bucket: projects_bucket.clone(),
         trusted_internal_rewrites: opts.upstream_routes.clone(),
         trusted_internal_origins,
+        telemetry_ingest: match env_nonempty("TELEMETRY_INGEST_URL") {
+            Some(base) => mosetta_host_ops::TelemetryIngest::loopback(&base)?,
+            None => None,
+        },
         trusted_builder_origins,
         trusted_builder_fetch_timeout: Duration::from_secs(builder_timeout_secs),
         trusted_builder_max_response_bytes: api_bundle_limits.max_response_bytes,
@@ -832,6 +836,8 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     )?;
 
     let secret_ops = real_host_ops.clone();
+    let secret_resolver = resolver.clone();
+    let secret_orchestrator = Arc::downgrade(&orchestrator);
     let backup_metrics_fn: Option<mosetta_ingress::BackupMetricsFn> =
         backup_scheduler.as_ref().map(|sched| {
             let s = sched.clone();
@@ -849,6 +855,16 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         data_dir: Some(opts.data_dir.display().to_string()),
         secret_setter: Some(Arc::new(move |project_id, name, value| {
             secret_ops.set_secret(project_id, name, value);
+            // A warm platform caches its sink and credential. Invalidate only
+            // that module after replacing the key. Already running requests
+            // retain their own state and the transport rejects stale tokens.
+            if project_id == "sys:platform"
+                && name == "TELEMETRY_INGEST_SECRET"
+                && let Some(module) = secret_resolver.resolve_by_worker_name(project_id)
+                && let Some(orch) = secret_orchestrator.upgrade()
+            {
+                orch.invalidate_module(&module.module.id, None);
+            }
         })),
         backup_metrics: backup_metrics_fn,
         project_weight_setter,

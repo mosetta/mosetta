@@ -397,6 +397,14 @@ pub fn seed_system_secrets_from_env(
         set_all("SECRETS_KEK", v);
     }
 
+    // Only the platform host produces site traces and verifies beacon tokens.
+    // The other system roles have no need for the collector credential.
+    for key in ["TELEMETRY_INGEST_URL", "TELEMETRY_INGEST_SECRET"] {
+        if let Some(value) = env_var(key) {
+            host_ops.set_secret("sys:platform", key, &value);
+        }
+    }
+
     let passthrough_vars = [
         "IDENTITY_AUDIENCE",
         "IDENTITY_SIGNING_KEYS",
@@ -444,8 +452,6 @@ pub fn seed_system_secrets_from_env(
         "PALETTE_FRAMEWORK_VERSION",
         "SOURCE_MAP_TOKEN",
         "TELEMETRY_TOKEN_SECRET",
-        "TELEMETRY_INGEST_URL",
-        "TELEMETRY_INGEST_SECRET",
         "GITHUB_APP_ID",
         "GITHUB_APP_PRIVATE_KEY",
         "SCREENSHOT_SERVICE_URL",

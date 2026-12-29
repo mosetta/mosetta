@@ -509,11 +509,56 @@ async function verifyRuntimePreferences(port: number, cookie: string): Promise<v
   }
 }
 
+async function startTraceReceiver() {
+  const secret = crypto.randomBytes(32).toString('hex');
+  const completed = new Map<string, number[]>();
+  const mode = { status: 204, secret };
+  const server = http.createServer((req, res) => {
+    if (req.method !== 'POST' || req.url !== '/v1/server' || req.headers['x-mosetta-ingest-secret'] !== mode.secret) {
+      req.resume();
+      res.writeHead(403).end();
+      return;
+    }
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => {
+      body += chunk;
+    });
+    req.on('end', () => {
+      try {
+        const { events } = JSON.parse(body);
+        if (!Array.isArray(events)) throw new Error('Expected telemetry events');
+        for (const event of events) {
+          if (event?.projectId === 'proj-docs' && event.name === 'request.end' && event.stage === 'edge' && event.statusCode === 200
+            && event.host === 'docs.mosetta.link' && event.path === '/' && typeof event.traceId === 'string') {
+            completed.set(event.traceId, [...completed.get(event.traceId) ?? [], mode.status]);
+          }
+        }
+        res.writeHead(mode.status).end();
+      } catch {
+        res.writeHead(400).end();
+      }
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = server.address() as { port: number };
+  return {
+    server,
+    completed,
+    mode,
+    env: { TELEMETRY_INGEST_URL: `http://127.0.0.1:${port}`, TELEMETRY_INGEST_SECRET: secret },
+  };
+}
+
 const HAS_RT_BIN = Boolean(resolveRtBinary());
 
 describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/ACME + upstream proxy E2E', () => {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-pm0165-real-e2e-'));
   let mockIdpServer: http.Server | null = null;
+  let receiver: Awaited<ReturnType<typeof startTraceReceiver>> | undefined;
   let rtProc: ReturnType<typeof spawn> | null = null;
   let intPort = 0;
   let controlToken = '';
@@ -531,6 +576,10 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
           resolve();
         });
       });
+    }
+    if (receiver) {
+      const { server } = receiver;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
     if (mockIdpServer) {
       await new Promise<void>((resolve) => mockIdpServer!.close(() => resolve()));
@@ -572,6 +621,8 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     });
     await new Promise<void>((resolve) => mockIdpServer!.listen(0, '127.0.0.1', resolve));
     const mockIdpPort = (mockIdpServer.address() as { port: number }).port;
+
+    if (!loadFile) receiver = await startTraceReceiver();
 
     // 3. Seed registry.sqlite + normalized app_proj-docs.sqlite
     const sqlDir = path.join(workDir, 'sql');
@@ -618,6 +669,7 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
           PLATFORM_DOMAIN: 'mosetta.link',
           PROJECTS_DOMAIN: 'mosetta.link',
           ...(!loadFile ? { SOURCE_MAP_TOKEN: mapToken } : {}),
+          ...receiver?.env,
           E2E_SIGN_IN_SECRET: signInSecret,
           E2E_SIGN_IN_ALLOWLIST: 'runtime@example.test',
           IDENTITY_ISSUER: 'https://auth.mosetta.link',
@@ -813,5 +865,39 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     const cabRes = await httpsRequest(httpsPort, 'platform.mosetta.link', '/');
     expect(cabRes.status, `platform.mosetta.link/ failed: ${cabRes.text}`).toBe(200);
     expect(cabRes.text).toContain('<h1>Mosetta Cabinet</h1>');
+
+    // The native platform delivers the SSR trace in waitUntil after returning the page.
+    if (receiver) {
+      const { completed, mode } = receiver;
+      const expected = new Map<string, number[]>();
+      const verifyTrace = async (response: IHttpResult, status: number) => {
+        const traceId = String(response.headers['x-mosetta-trace-id'] ?? '');
+        expect(traceId).toMatch(/^.+$/);
+        expect(expected.has(traceId)).toBe(false);
+        expected.set(traceId, [status]);
+        await expect.poll(() => completed.get(traceId), {
+          timeout: 5_000,
+          message: 'Expected one authenticated POST /v1/server with the completed docs SSR trace',
+        }).toEqual([status]);
+      };
+      await verifyTrace(docsRes, 204);
+      // A refused batch must not fail the page or suppress subsequent delivery.
+      for (const status of [503, 204]) {
+        mode.status = status;
+        const page = await httpsRequest(httpsPort, 'docs.mosetta.link', '/?delivery=' + status);
+        expect(page.status).toBe(200);
+        expect(page.text).toContain('<h1>Mosetta Docs</h1>');
+        await verifyTrace(page, status);
+      }
+      mode.secret = crypto.randomBytes(32).toString('hex');
+      const rotate = await httpPostJson(intPort, '/__mosetta_rt_control__/secrets/set', {
+        projectId: 'sys:platform', name: 'TELEMETRY_INGEST_SECRET', value: mode.secret,
+      }, controlToken);
+      expect(rotate.status).toBe(200);
+      const rotated = await httpsRequest(httpsPort, 'docs.mosetta.link', '/?delivery=rotated');
+      expect(rotated.status).toBe(200);
+      await verifyTrace(rotated, 204);
+      for (const [traceId, statuses] of expected) expect(completed.get(traceId)).toEqual(statuses);
+    }
   }, loadFile ? (rounds > 1 ? 172_800_000 : 1_800_000) : 60_000);
 });

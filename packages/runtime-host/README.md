@@ -161,6 +161,33 @@ TTL is capped at one day, entries at 2 MiB including metadata, scopes at 8 MiB a
 the process cache at 32 MiB of accounted data or 4096 entries. Eviction, restart
 and routing to another node can cause misses at any time.
 
+## Local server telemetry
+
+A host can send site traces to an existing collector on the same network
+namespace. Set `TELEMETRY_INGEST_URL` to a loopback HTTP origin with an
+explicit non-default port, such as `http://127.0.0.1:9100`, and supply
+`TELEMETRY_INGEST_SECRET` through the host's private environment. The
+collector must already be running. The binary does not start a listener for it.
+
+The local transport accepts only `POST /v1/server` from a top-level
+`sys:platform` invocation with the matching secret. It accepts the literal
+loopback addresses `127.0.0.1` and `[::1]`. The configured URL can include
+the exact server endpoint. Project calls, nested invocations and other
+system roles do not receive this permission. Other destinations retain
+the normal fetch policy.
+
+Each batch is limited to 512 KiB and two seconds. Only JSON and the
+ingest credential are sent. The transport ignores proxies, rejects redirects
+and discards response headers and bodies. A refused batch does not fail
+the page. The platform flushes traces via `waitUntil` without a recurring
+timer. Confirm delivery by matching a page's `X-Mosetta-Trace-Id` to a
+stored event. Keeping the response header does not guarantee delivery.
+
+Updating the `sys:platform` ingest secret through the private control plane
+invalidates that module's warm contexts. Requests already running may lose
+a batch that still carries the old credential. Keep the persisted environment
+in sync for restarts. Changing the destination requires a restart.
+
 ## Peer admission and shutdown
 
 For a primary with configured `MOSETTA_BALANCER_PEERS`, set

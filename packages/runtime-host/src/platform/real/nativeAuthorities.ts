@@ -142,7 +142,9 @@ export class NativePlatformAuthorities {
         cacheBinding: this.opts.registryDb,
         cacheScopeKey: 'mosetta-rt',
         scheme: this.opts.config.scheme,
-        telemetryFlushIntervalMs: 1500,
+        // Native V8 timers belong to an invocation. Flush traces via waitUntil
+        // so a periodic timer cannot retain state or retire a warm realm.
+        telemetryFlushIntervalMs: 0,
       },
       options,
     )

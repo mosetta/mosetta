@@ -1427,3 +1427,47 @@ async fn peer_routing_starts_paused_until_explicitly_opened() {
         rt.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn only_platform_receives_collector_configuration() {
+    let tmp = TempDir::new().unwrap();
+    let bundles = tmp.path().join("bundles");
+    let source = r#"export default {
+        async fetch(_request, env) {
+            return Response.json({
+                address: Boolean(await env.SECRETS.get('TELEMETRY_INGEST_URL')),
+                credential: Boolean(await env.SECRETS.get('TELEMETRY_INGEST_SECRET')),
+            });
+        }
+    }"#;
+    write_verified_bundle_set(&bundles, source, source, source);
+    let rt = SpawnedRt::spawn(
+        &tmp.path().join("data"),
+        &["--bundles-dir", bundles.to_str().unwrap()],
+        &[
+            (
+                "TELEMETRY_INGEST_URL",
+                format!("http://127.0.0.1:{}", free_port()),
+            ),
+            ("TELEMETRY_INGEST_SECRET", "fixture-key".into()),
+        ],
+    );
+    let client = reqwest::Client::new();
+    for role in ["platform", "api", "auth"] {
+        let response = client
+            .get(format!("http://{}/", rt.http_addr))
+            .header("host", format!("{role}.mosetta.link"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let body: JsonValue = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+        let permitted = role == "platform";
+        assert_eq!(
+            body,
+            serde_json::json!({"credential": permitted, "address": permitted}),
+            "{role}"
+        );
+    }
+    rt.shutdown().await;
+}
