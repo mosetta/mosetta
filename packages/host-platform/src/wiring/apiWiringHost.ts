@@ -58,22 +58,14 @@ async function paletteTargetOf(
   return project ? paletteTarget(palettes.template, brand, project.subdomain) : null;
 }
 
-async function releasedIn(target: IPublishTarget): Promise<string[]> {
+async function releasedFor(target: IPublishTarget, sites: IPortableSitesConfig | null, storeFetch?: typeof fetch): Promise<string[]> {
   const store = target.providers.find((p) => p.store === 'public-code');
-  return store ? readStoreReleasedIds(new ConnectorHandle(store)) : [];
+  const own = store ? await readStoreReleasedIds(new ConnectorHandle(store, storeFetch)) : [];
+  return target.palette && sites ? [...own, ...await fetchUrlReleasedIds(sites.platformCode, storeFetch)] : own;
 }
 
-async function platformReleased(platformCode: string): Promise<string[]> {
-  return fetchUrlReleasedIds(platformCode);
-}
-
-async function releasedFor(target: IPublishTarget, sites: IPortableSitesConfig | null): Promise<string[]> {
-  const own = await releasedIn(target);
-  return target.palette && sites ? [...own, ...await platformReleased(sites.platformCode)] : own;
-}
-
-async function templateFor(sites: IPortableSitesConfig, brand: string): Promise<Record<string, string> | null> {
-  const ids = await platformReleased(sites.platformCode);
+async function templateFor(sites: IPortableSitesConfig, brand: string, storeFetch?: typeof fetch): Promise<Record<string, string> | null> {
+  const ids = await fetchUrlReleasedIds(sites.platformCode, storeFetch);
   // A host built from source may also serve an unreleased editor SDK. Only pin a
   // published authoring SDK when the exact dependency is in this host's catalog.
   const pin = sites.paletteFrameworkVersion;
@@ -223,7 +215,7 @@ export function createApiHost(
       const session = new CodeIoSession(port);
       return Object.assign(session.private, { finish: () => session.finish(), abandon: () => session.abandon() });
     },
-    templateOf: ready.sites ? (brand) => templateFor(ready.sites!, brand) : null,
+    templateOf: ready.sites ? (brand) => templateFor(ready.sites!, brand, ready.storeFetch) : null,
     build: ready.builder ? async (...buildArgs: Parameters<NonNullable<IApiHost['build']>>) => {
       const [name, build, permission, projectHint] = buildArgs;
       const target = name.startsWith('palettes/') && ready.palettes ? await paletteTargetOf(ready.palettes, name.slice(9), projectHint, isOperator) : ready.targets.get(name);
@@ -231,7 +223,7 @@ export function createApiHost(
       const { port, caller } = await apiCodeIoPort(ready.codeIo(), identity, target, permission === 'code.release' ? 'builder.release' : 'builder.edit', '0'.repeat(64));
       return runBuildRequest(ready.builder!.coordinator(caller.current.projectId, ready.builder!.version), ready.builder!.version, build, port);
     } : null,
-    releasedOf: (target) => releasedFor(target, ready.sites),
+    releasedOf: (target) => releasedFor(target, ready.sites, ready.storeFetch),
     lookLink: ready.palettes && ready.sites
       ? (...lookArgs: Parameters<NonNullable<IApiHost['lookLink']>>) => {
         const [brand, override, request, projectHint] = lookArgs;

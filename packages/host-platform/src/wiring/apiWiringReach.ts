@@ -10,6 +10,7 @@ import type { IProjectConfig } from '../platform/project';
 import type { IPortableApiBuilder, IPortableApiConfig, IPortableSitesConfig } from './apiWiringConfig';
 
 export interface IPortableApiReady {
+  readonly storeFetch?: typeof fetch;
   readonly config: IProjectConfig;
   readonly codeIo: () => IApiCodeIoConfig;
   readonly runner: FactoryGate;
@@ -67,6 +68,7 @@ export function createApiReady(
   let codeIo: IApiCodeIoConfig | null = null;
   return {
     config: configured.project,
+    storeFetch: configured.storeFetch,
     codeIo: () => codeIo ??= codeIoFactory(),
     runner,
     targets: configured.targets,

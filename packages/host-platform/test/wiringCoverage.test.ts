@@ -74,7 +74,7 @@ const pubS3Provider: IStoreConnector = {
   intent: 'read-write',
   connector: {
     transport: 's3',
-    endpoint: 'https://s3.test',
+    endpoint: 'https://s3.test/',
     bucket: 'pub-bucket',
     prefix: 'pub/',
     accessKeyId: 'ak',
@@ -89,7 +89,7 @@ const privCodeProvider: IStoreConnector = {
   intent: 'read-write',
   connector: {
     transport: 's3',
-    endpoint: 'https://s3.test',
+    endpoint: 'https://s3.test/',
     bucket: 'code-bucket',
     prefix: 'priv/',
     accessKeyId: 'ak',
@@ -644,8 +644,14 @@ describe('apiWiringReach and apiWiringHost', () => {
       project: sampleProjectConfig,
       registryDb: null,
     });
+    const catalogueReads: string[] = [];
+    const storeFetch: typeof fetch = (input) => {
+      catalogueReads.push(new Request(input).url);
+      return Promise.resolve(new Response(null, { status: 404 }));
+    };
     const configuredWithReg = {
       ...configured,
+      storeFetch,
       projectRegistry: registry,
       palettes: {
         template: [
@@ -681,6 +687,14 @@ describe('apiWiringReach and apiWiringHost', () => {
     // paletteTarget resolves
     const pt = await host.paletteTarget?.('brand-a');
     expect(pt?.name).toBe('palettes/brand-a');
+
+    // Both the template and the build must use the host's store transport.
+    await host.templateOf?.('brand-a');
+    expect(catalogueReads.sort()).toEqual(['https://cdn.test/deps/index.json', 'https://cdn.test/index.json']);
+    catalogueReads.length = 0;
+    if (!pt) throw new Error('Expected a palette target');
+    await host.releasedOf?.(pt);
+    expect(catalogueReads.map((url) => new URL(url).hostname).sort()).toEqual(['cdn.test', 'cdn.test', 's3.test', 's3.test']);
 
     // lookLink succeeds then returns null on non-ok
     const req = new Request('https://api.test/mcp', { headers: { 'cf-connecting-ip': '1.2.3.4' } });
