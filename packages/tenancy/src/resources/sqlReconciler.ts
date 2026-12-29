@@ -5,6 +5,9 @@ import { RESOURCE_SQL_NOW } from './reserveSql';
 export const DEFAULT_ABANDONED_CREATION_MS = 5 * 60_000;
 export const DEFAULT_PRE_CATALOGUE_UNCERTAIN_STALE_MS = 15 * 60_000;
 
+// Maximum lifetime admitted by RootServiceTechnical for an installation proof.
+const SERVICE_INSTALL_PROOF_MS = 5 * 60_000;
+
 /**
  * SQL predicate for pre-catalogue operations safe to settle: either the credential lease elapsed
  * (`uncertain`/`active`), or an `uncertain` operation (which can never claim another step) has
@@ -68,38 +71,66 @@ export class SqlResourceReconciler {
     }
   }
 
-  /** Settles expired `uncertain` service handshake attempts and service I/O operations after their proofs have died. */
+  /** A terminated worker may leave both leases active. Expiry closes the lease without replaying the request. */
   async reconcileExpiredServiceAttempts(options: {
     readonly projectId?: string;
     readonly nowMs?: number;
   } = {}): Promise<{ readonly technicalAttempts: number; readonly serviceOperations: number }> {
-    const useClock = options.nowMs === undefined;
-    const nowExpr = useClock ? RESOURCE_SQL_NOW : '?';
-    const techWhere = ['state = \'uncertain\'', `expires_at_ms <= ${nowExpr}`];
-    const techBindings: unknown[] = useClock ? [] : [options.nowMs];
+    const nowExpr = options.nowMs === undefined ? RESOURCE_SQL_NOW : `MIN(${RESOURCE_SQL_NOW}, ?)`;
+    const techWhere = ['state IN (\'active\', \'uncertain\')', `expires_at_ms <= ${nowExpr}`];
+    const techBindings: unknown[] = options.nowMs === undefined ? [] : [options.nowMs];
+    const opBindings = [...techBindings, ...techBindings, ...techBindings];
     if (options.projectId !== undefined) {
       techWhere.push('(consumer_project_id = ? OR publisher_project_id = ?)');
       techBindings.push(options.projectId, options.projectId);
     }
-    const opWhere = ['target_name = \'services\'', 'state = \'uncertain\'', `credential_end_ms <= ${nowExpr}`];
-    const opBindings: unknown[] = useClock ? [] : [options.nowMs];
+    // Only the first default connection step can be an interrupted install. Require an
+    // expired local proof covering it and no live handshake. A later DELETE or an
+    // arbitrary management call has no such fence and must stay pending for review.
+    const opWhere = [
+      'o.target_name = \'services\'',
+      'o.permission IN (\'services.defaults\', \'services.manage\')',
+      `o.credential_end_ms <= ${nowExpr}`,
+      'NOT EXISTS (SELECT 1 FROM project_io_catalogues c WHERE c.operation_id = o.operation_id)',
+      `(o.state = 'uncertain' OR (o.state = 'active' AND (
+        NOT EXISTS (SELECT 1 FROM project_io_steps s WHERE s.operation_id = o.operation_id AND s.state <> 'confirmed')
+        OR (o.permission = 'services.defaults'
+          AND (SELECT COUNT(*) FROM project_io_steps s WHERE s.operation_id = o.operation_id) = 1
+          AND EXISTS (SELECT 1 FROM project_io_steps s JOIN service_technical_attempts t
+            ON t.consumer_project_id = o.project_id AND t.consumer_source_key = o.source_key
+              AND t.consumer_generation = o.source_generation AND t.publisher_project_id IS NOT NULL
+            WHERE s.operation_id = o.operation_id AND s.result_status IS NULL
+              AND s.started_at_ms >= o.created_at_ms AND s.started_at_ms < o.credential_end_ms
+              AND t.publisher_state <> 'none' AND t.expires_at_ms <= ${nowExpr}
+              AND t.expires_at_ms > s.started_at_ms AND t.expires_at_ms <= s.started_at_ms + ${SERVICE_INSTALL_PROOF_MS})
+          AND NOT EXISTS (SELECT 1 FROM service_technical_attempts t
+            WHERE t.consumer_project_id = o.project_id AND t.state <> 'completed' AND t.expires_at_ms > ${nowExpr})
+        )
+      )))`,
+    ];
     if (options.projectId !== undefined) {
-      opWhere.push('project_id = ?');
+      opWhere.push('o.project_id = ?');
       opBindings.push(options.projectId);
     }
+    const eligible = opWhere.join(' AND ');
     try {
       const [techResult, opRows] = await Promise.all([
         this.db.prepare(
-          `UPDATE service_technical_attempts SET publisher_state = CASE WHEN publisher_state = 'uncertain' THEN 'completed' ELSE publisher_state END, state = 'completed' WHERE ${techWhere.join(' AND ')}`,
+          `UPDATE service_technical_attempts SET publisher_state = CASE WHEN publisher_state IN ('claimed', 'uncertain')
+           THEN 'completed' ELSE publisher_state END, state = 'completed' WHERE ${techWhere.join(' AND ')}`,
         ).bind(...techBindings).run(),
-        this.db.prepare(`SELECT operation_id FROM project_io_operations WHERE ${opWhere.join(' AND ')} LIMIT 50`)
+        this.db.prepare(`SELECT o.operation_id FROM project_io_operations o WHERE ${eligible} LIMIT 50`)
           .bind(...opBindings).all<{ operation_id: string }>(),
       ]);
       const technicalAttempts = techResult.meta.changes ?? 0;
       if (!opRows.results.length) return { technicalAttempts, serviceOperations: 0 };
       const stmts = opRows.results.flatMap(({ operation_id: id }) => [
-        this.db.prepare('UPDATE project_io_steps SET state = \'confirmed\' WHERE operation_id = ? AND state = \'uncertain\'').bind(id),
-        this.db.prepare('UPDATE project_io_operations SET state = \'completed\' WHERE operation_id = ? AND state = \'uncertain\'').bind(id),
+        // A lost reply proves neither success nor failure. Keep the unknown outcome and any real receipts.
+        this.db.prepare(`UPDATE project_io_steps SET state = 'uncertain' WHERE operation_id = ? AND state = 'claimed'
+          AND EXISTS (SELECT 1 FROM project_io_operations o WHERE o.operation_id = project_io_steps.operation_id AND ${eligible})`)
+          .bind(id, ...opBindings),
+        this.db.prepare(`UPDATE project_io_operations AS o SET state = 'completed' WHERE o.operation_id = ? AND ${eligible}`)
+          .bind(id, ...opBindings),
       ]);
       const results = await this.db.batch(stmts);
       let serviceOperations = 0;

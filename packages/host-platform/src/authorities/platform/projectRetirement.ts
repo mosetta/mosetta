@@ -87,15 +87,6 @@ export class RootProjectRetirement {
     logTelemetry('warn', 'project.retirement.busy', { projectId: project.id, ready: project.ready, ...(reasons ?? {}) });
   }
 
-  private async abandonStaleCreations(projectId: string): Promise<number> {
-    try {
-      return await this.#actor.io(() => new SqlResourceReconciler(this.config.database).abandonStaleCreations({ projectId }));
-    } catch {
-      // fallback: stale creation cleanup failure falls through to standard BUSY check
-      return 0;
-    }
-  }
-
   private async authorizeRetirementCheck(project: IProjectRecord, proof: IAccessProof): Promise<IResourceAuthorityCheck> {
     const send: typeof fetch = async (input, init) => {
       const response = await this.#actor.io(() => this.config.fetch(input, init));
@@ -129,14 +120,20 @@ export class RootProjectRetirement {
     }
   }
 
-  private async ensureProjectIdle(project: IProjectRecord): Promise<void> {
+  private async ensureProjectIdle(project: IProjectRecord, proof: IAccessProof): Promise<void> {
     if (project.ready !== true) {
       await this.logBusy(project);
       throw new PlatformControlFailure('BUSY');
     }
     if (!await this.#actor.io(() => this.#store.busy(project.id))) return;
-    const healed = await this.abandonStaleCreations(project.id);
-    if (healed === 0 || await this.#actor.io(() => this.#store.busy(project.id))) {
+    // Membership alone cannot authorize recovery. Retirement obtains a fresh check after it.
+    await this.authorizeRetirementCheck(project, proof);
+    const reconciler = new SqlResourceReconciler(this.config.database);
+    const scope = { projectId: project.id };
+    // Cleanup is best effort. Only the complete idle guard can clear a BUSY refusal.
+    await this.#actor.io(() => reconciler.abandonStaleCreations(scope).catch(() => 0));
+    await this.#actor.io(() => reconciler.reconcileExpiredServiceAttempts(scope).catch(() => null));
+    if (await this.#actor.io(() => this.#store.busy(project.id))) {
       await this.logBusy(project);
       throw new PlatformControlFailure('BUSY');
     }
@@ -154,7 +151,7 @@ export class RootProjectRetirement {
     if (isProtectedProject(project, this.config) || project.id === template.id) throw new PlatformControlFailure('PROJECT_PROTECTED');
     if (this.confirm.trim().toLowerCase() !== project.subdomain) throw new PlatformControlFailure('CONFIRMATION_MISMATCH');
     await this.pendingPreflight(selected.proof);
-    await this.ensureProjectIdle(project);
+    await this.ensureProjectIdle(project, selected.proof);
     const check = await this.authorizeRetirementCheck(project, selected.proof);
     const credentialKey = await this.#key;
     const digest = await ProjectCataloguePolicy.hash(JSON.stringify([project.id, project.subdomain]));

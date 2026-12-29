@@ -387,6 +387,75 @@ describe('RootProjectRetirement', () => {
       VALUES ('dep-1', 'platform', ?, 'mod-1', 'p.js', NULL, 'sha256-x', 'https://src.test/p.js', 1)`).run(HEX64_A);
   }
 
+  function busyServiceFixture(permission = 'site.remove', expiresAt = Date.now() - 60_000) {
+    const { db, sql } = createMigratedSqlDb();
+    seedLiveSession(db);
+    insertProject(db, { id: 'tmpl-1', subdomain: 'template' });
+    insertProject(db, { id: 'publisher', subdomain: 'publisher' });
+    // A terminated worker never marks its claimed installation step uncertain.
+    const startedAt = Date.now() - 100_000;
+    for (const id of ['alpha', 'other']) {
+      insertProject(db, { id, subdomain: id });
+      db.prepare('UPDATE project_resource_catalogues SET source_key=? WHERE project_id=?').run(HEX64_C, id);
+      db.prepare(`INSERT INTO project_io_operations
+        (operation_id, nonce, capability_hash, project_id, target_name, permission, source_key, source_generation,
+         provider_generation, payload_digest, credential_key, original_proof, credential_end_ms, state, created_at_ms)
+        VALUES (?, ?, ?, ?, 'services', 'services.defaults', ?, 1, ?, ?, ?, ?, ?, 'active', ?)`)
+        .run(id, id, HEX64_A, id, HEX64_C, HEX64_C, HEX64_C, HEX64_A, JSON.stringify(proof), expiresAt, startedAt - 1000);
+      db.prepare(`INSERT INTO project_io_steps (operation_id, step_id, nonce, request_digest, state, started_at_ms)
+        VALUES (?, 'install', ?, ?, 'claimed', ?)`).run(id, id, HEX64_C, startedAt);
+      db.prepare(`INSERT INTO service_technical_attempts
+        (proof_digest, consumer_project_id, consumer_source_key, consumer_generation, consumer_origin,
+         publisher_project_id, publisher_source_key, publisher_generation, publisher_origin, brand, version,
+         grant_json, expires_at_ms, state, publisher_state)
+        VALUES (?, ?, ?, 1, ?, 'publisher', ?, 1, 'https://publisher.test', 'assistant', '1.0.0', '[]', ?, 'active', 'claimed')`)
+        .run(id, id, HEX64_C, `https://${id}.test`, HEX64_A, expiresAt);
+    }
+    db.prepare('INSERT INTO project_access_versions (project_id, revision) VALUES (?, 1)').run('alpha');
+    db.prepare(`INSERT INTO project_roles (project_id, id, title, allowances, includes)
+      VALUES ('alpha', 'member', 'Member', ?, '[]')`).run(JSON.stringify([{ permission, scopeId: '*' }]));
+    db.prepare('INSERT INTO grants (project_id, user_id, role_id) VALUES (?, ?, ?)').run('alpha', 'person-1', 'member');
+    const config: IRootProjectRetirementRuntime = {
+      ...makeRetirementConfig(sql),
+      providers: () => [{ name: 'platform', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/' } }],
+      fetch: () => Promise.resolve(Response.json({ version: 1, palettes: {} })),
+    };
+    return {
+      db,
+      retire: () => new RootProjectRetirement('pass-1', 'alpha', 'alpha', config, source).retire(),
+      states: (id: string) => db.prepare(`SELECT io.state AS operation, t.state AS attempt
+        FROM project_io_operations io JOIN service_technical_attempts t ON t.consumer_project_id=io.project_id
+        WHERE io.project_id=?`).get(id),
+    };
+  }
+
+  it('settles expired service work only for the authorized project and retires it immediately', async () => {
+    const f = busyServiceFixture();
+    await expect(f.retire()).resolves.toMatchObject({ projectId: 'alpha', repeated: false });
+    expect(f.states('alpha')).toEqual({ operation: 'completed', attempt: 'completed' });
+    expect(f.states('other')).toEqual({ operation: 'active', attempt: 'active' });
+  });
+
+  it('keeps unexpired service attempts busy', async () => {
+    const f = busyServiceFixture('site.remove', Date.now() + 60_000);
+    await expect(f.retire()).rejects.toMatchObject({ code: 'BUSY' });
+    expect(f.states('alpha')).toEqual({ operation: 'active', attempt: 'active' });
+  });
+
+  it('does not reconcile expired work for a member without site.remove', async () => {
+    const f = busyServiceFixture('content.read');
+    await expect(f.retire()).rejects.toMatchObject({ code: 'BUSY' });
+    expect(f.states('alpha')).toEqual({ operation: 'active', attempt: 'active' });
+  });
+
+  it('rechecks removal permission after reconciliation', async () => {
+    const f = busyServiceFixture();
+    f.db.exec(`CREATE TRIGGER revoke_after_recovery AFTER UPDATE OF state ON project_io_operations
+      WHEN NEW.state='completed' BEGIN DELETE FROM grants WHERE project_id=NEW.project_id; END;`);
+    await expect(f.retire()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(f.states('alpha')).toEqual({ operation: 'completed', attempt: 'completed' });
+  });
+
   it('validates constructor arguments and config', () => {
     const { sql } = createMigratedSqlDb();
     const cfg = makeRetirementConfig(sql);
@@ -485,7 +554,7 @@ describe('RootProjectRetirement', () => {
       readSpy.mockRestore();
     }
 
-    // Ready project with busy=true -> tries abandonStaleCreations and throws BUSY
+    // A busy project with an unavailable catalogue must stay busy.
     insertProject(db, { id: 'p-busy', subdomain: 'busy-site', ready: 1 });
     db.prepare('INSERT OR IGNORE INTO project_access_versions (project_id, revision) VALUES (\'p-busy\', 1)').run();
     db.prepare('INSERT INTO project_roles (project_id, id, title, allowances, includes) VALUES (\'p-busy\', \'owner\', \'Owner\', \'[{"permission":"site.remove","scopeId":"*"}]\', \'[]\')').run();
