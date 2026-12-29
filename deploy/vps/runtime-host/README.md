@@ -26,3 +26,22 @@ docker buildx build \
   -f deploy/vps/runtime-host/Dockerfile \
   -t mosetta-rt:local .
 ```
+
+The final stage runs as UID 1000 on Debian trixie. The binary and platform
+bundles are root-owned. Mount writable SQL and storage paths for UID 1000.
+The build checks the binary digest and invokes the executable as the runtime
+user. Linux CI binaries refer to GLIBC_2.39, so check the version and linker
+diagnostics before reusing a different base image.
+
+To compare the generated release files independently of the Linux binary,
+export the `bundles` stage from the repository root. This target needs no
+native artifact. The Dockerfile-specific ignore rules exclude local Cargo
+targets, installed packages and build outputs.
+
+```sh
+out="$(mktemp -d)"
+docker buildx build --target bundles --output "type=local,dest=$out/container" \
+  -f deploy/vps/runtime-host/Dockerfile .
+node packages/runtime-host/scripts/buildPlatformBundles.mjs --out "$out/local" --minify
+diff -qr "$out/container/opt/mosetta/bundles" "$out/local"
+```

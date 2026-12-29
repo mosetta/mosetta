@@ -1,0 +1,15 @@
+# Limit context to the sources needed for the platform bundle stage.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/
+!packages/**
+**/node_modules
+**/dist
+**/target
+**/.env
+**/.env.*
+**/.mosetta
+**/.npmrc
+**/.git

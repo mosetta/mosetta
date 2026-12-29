@@ -5,7 +5,7 @@
 # Builds standalone production platform bundles (`platform.mjs`, `api.mjs`, `auth.mjs`,
 # `bundles-manifest.json` with SHA-256 digests) into `/opt/mosetta/bundles` so `mosetta-rt serve`
 # runs directly without an external bootstrap process.
-FROM node:22-bookworm-slim AS bundles
+FROM node:22-bookworm-slim AS bundle-builder
 
 WORKDIR /src
 RUN corepack enable
@@ -18,7 +18,13 @@ RUN pnpm install --frozen-lockfile --ignore-scripts \
   && test -f /opt/mosetta/bundles/api.mjs \
   && test -f /opt/mosetta/bundles/auth.mjs
 
-FROM debian:bookworm-slim
+# Export only the five release files for byte comparison on another builder.
+FROM scratch AS bundles
+COPY --from=bundle-builder /opt/mosetta/bundles /opt/mosetta/bundles
+
+# CI Linux binaries refer to GLIBC_2.39. Keep the final runtime compatible
+# even when using prebuilt binaries and an older Node toolchain for bundling.
+FROM debian:trixie-slim
 
 ARG TARGETARCH
 
@@ -27,19 +33,26 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && useradd --uid 1000 --create-home --shell /usr/sbin/nologin mosetta \
   && mkdir -p /opt/mosetta/bundles /data/sql /data/storage /run/sql-tls \
-  && chown -R 1000:1000 /opt/mosetta /data
+  && chown -R 1000:1000 /data
 
 COPY --from=rt-native ${TARGETARCH}/mosetta-rt /opt/mosetta/mosetta-rt
 COPY --from=rt-native ${TARGETARCH}/mosetta-rt.sha256 /opt/mosetta/mosetta-rt.sha256
-COPY --from=bundles --chown=1000:1000 /opt/mosetta/bundles /opt/mosetta/bundles
+COPY --from=bundles --chown=0:0 /opt/mosetta/bundles /opt/mosetta/bundles
 
 RUN cd /opt/mosetta \
   && sha256sum --check mosetta-rt.sha256 \
-  && chmod 0755 /opt/mosetta/mosetta-rt \
-  && /opt/mosetta/mosetta-rt version
+  && chmod 0755 mosetta-rt bundles \
+  && chmod 0644 mosetta-rt.sha256 bundles/*
 
 USER 1000:1000
 WORKDIR /data
+
+# Fail the build if an unprivileged host could replace code or cannot read it.
+RUN test -w /data/sql && test -w /data/storage \
+  && test ! -w /opt/mosetta && test ! -w /opt/mosetta/bundles \
+  && test ! -w /opt/mosetta/mosetta-rt \
+  && test -r /opt/mosetta/bundles/bundles-manifest.json \
+  && /opt/mosetta/mosetta-rt version
 
 EXPOSE 8080 8443 9000 9001 5001
 
