@@ -345,6 +345,14 @@ async function seedRealPlatformSite(
   const actionCode = `let seen = 0; export default {
     async fetch(req, env) {
       if (!env.DATABASE) return Response.json({ error: 'missing database' }, { status: 403 });
+      if (req.headers.get('x-check-outbound')) {
+        try {
+          await fetch('https://s3.native.internal/code/index.json');
+          return Response.json({ blocked: false });
+        } catch (error) {
+          return Response.json({ blocked: String(error).includes('blocked by SSRF policy') });
+        }
+      }
       const data = await env.DATABASE.query('SELECT title FROM docs_articles WHERE id = ?', [1]);
       if (req.headers.get('x-count-context')) {
         globalThis.calls = (globalThis.calls || 0) + 1;
@@ -898,6 +906,12 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     const article = await httpsRequest(httpsPort, 'docs.mosetta.link', '/api/server-action/@mosetta/editor@1.0.0/articles/server/read', { cookie: session, 'x-check-policy': '1' }, true);
     expect(article.status, article.text + stderr.slice(-1400)).toBe(200);
     expect(JSON.parse(article.text)).toEqual({ title: 'Zero-Caddy Mosetta Runtime', denied: true });
+
+    // An ordinary action reaches the public network policy, never the private storage binding.
+    const network = await httpsRequest(httpsPort, 'docs.mosetta.link',
+      '/api/server-action/@mosetta/editor@1.0.0/articles/server/read', { cookie: session, 'x-check-outbound': '1' }, true);
+    expect(network.status).toBe(200);
+    expect(JSON.parse(network.text)).toEqual({ blocked: true });
 
     // Independent state even when the loader knows the graph and requests overlap.
     for (let wave = 0; wave < 2; wave++) {

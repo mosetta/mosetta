@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cabinetProjectsActionUrl, checkCreatedSite, LatencyProfiler, waitForRetiredSite } from './apiSmoke.mjs';
+import { cabinetProjectsActionUrl, checkCreatedSite, createMcpClient, LatencyProfiler, waitForRetiredSite } from './apiSmoke.mjs';
 
 test('Cabinet action URLs keep canonical separators and support legacy module IDs at the configured origin', () => {
   const origin = 'https://platform.example';
@@ -48,6 +48,86 @@ test('Cabinet success keeps the response payload and a successful timing record'
   const account = { ok: true, account: { owned: 0, limit: 1 } };
   t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json(account)));
   assert.deepEqual(await profiler.cabinetAction('cabinet.myAccount', 'https://platform.example/myAccount', { expectedStatus: 200 }), account);
+  assert.equal(profiler.summary('fixture', true).failedCount, 0);
+});
+
+function mcpFixture(t, reply) {
+  const profiler = new LatencyProfiler();
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => reply(JSON.parse(body)));
+  return { profiler, client: createMcpClient(profiler, 'https://api.example', 'fixture-secret') };
+}
+
+for (const transport of ['json', 'sse']) {
+  for (const kind of ['tool', 'rpc']) {
+    test(`MCP ${kind} error over ${transport} marks the HTTP 200 record failed without leaking payloads`, async (t) => {
+      const { profiler, client } = mcpFixture(t, ({ id }) => {
+        const failure = kind === 'tool'
+          ? { result: { isError: true, content: [{ type: 'text', text: 'private detail: fixture-secret' }] } }
+          : { error: { code: -32602, message: 'private detail', data: { token: 'fixture-secret' } } };
+        const envelope = { jsonrpc: '2.0', id, ...failure };
+        const headers = { 'cf-ray': 'fixture-ray' };
+        if (transport === 'json') return Response.json(envelope, { headers });
+        const data = JSON.stringify(envelope, null, 2).split('\n').map((line) => `data: ${line}`).join('\r\n');
+        return new Response(`data: {"method":"notifications/progress"}\r\n\r\n${data}\r\n\r\n`, {
+          headers: { ...headers, 'content-type': 'text/event-stream' },
+        });
+      });
+      const code = kind === 'tool' ? 'MCP_TOOL_ERROR' : 'MCP_JSON_RPC_ERROR';
+      const call = kind === 'tool' ? client.callTool('mcp.probe', 'read_page') : client.rpc('mcp.probe', 'initialize');
+      await assert.rejects(call, (error) => {
+        const report = profiler.summary('fixture', false, error.message);
+        assert.equal(report.totalCalls, 1);
+        assert.equal(report.failedCount, 1);
+        const [record] = report.records;
+        assert.equal(record.ok, false);
+        assert.equal(record.status, 200);
+        assert.equal(record.applicationCode, code);
+        assert.equal(record.cfRay, 'fixture-ray');
+        assert.ok(error.message.includes(code));
+        if (kind === 'rpc') assert.match(error.message, /-32602/);
+        assert.doesNotMatch(JSON.stringify(report), /private detail|fixture-secret/);
+        return true;
+      });
+    });
+  }
+}
+
+test('MCP treats malformed data and unexpected HTTP failures as private', async (t) => {
+  const { profiler, client } = mcpFixture(t, ({ id }) => {
+    if (id === 1) return Response.json({ error: { code: 'fixture-secret', message: 'fixture-secret' } });
+    if (id === 2) return new Response('data: fixture-secret\n\n');
+    if (id === 3) return new Response('fixture-secret', { status: 503 });
+    throw new Error('fixture-secret');
+  });
+  for (const code of ['MCP_JSON_RPC_ERROR', 'MCP_INVALID_RESPONSE', 'HTTP 503', 'Request failed']) {
+    await assert.rejects(client.rpc('mcp.probe', 'initialize'), (error) => {
+      assert.ok(error.message.includes(code));
+      assert.doesNotMatch(JSON.stringify(profiler.summary('fixture', false, error.message)), /fixture-secret/);
+      return true;
+    });
+  }
+  assert.equal(profiler.summary('fixture', false).failedCount, 4);
+});
+
+test('MCP matches the response to the active request on both transports', async (t) => {
+  const { profiler, client } = mcpFixture(t, ({ id }) => {
+    const stale = { jsonrpc: '2.0', id: id + 1, result: { ok: false } };
+    if (id === 1) return Response.json(stale);
+    const current = { jsonrpc: '2.0', id, result: { ok: true } };
+    return new Response([stale, current, stale].map((reply) => 'data: ' + JSON.stringify(reply)).join('\n\n'));
+  });
+  await assert.rejects(client.rpc('mcp.wrong', 'initialize'), /MCP_INVALID_RESPONSE/);
+  assert.deepEqual(await client.rpc('mcp.right', 'initialize'), { ok: true });
+  assert.equal(profiler.summary('fixture', false).failedCount, 1);
+});
+
+test('MCP keeps successful RPC, JSON and plain text tool results unchanged', async (t) => {
+  const plain = { content: [{ type: 'text', text: 'ready' }] };
+  const replies = [{ tools: [] }, { content: [{ type: 'text', text: '{"ok":true}' }] }, plain];
+  const { profiler, client } = mcpFixture(t, ({ id }) => Response.json({ jsonrpc: '2.0', id, result: replies[id - 1] }));
+  assert.deepEqual(await client.rpc('mcp.list', 'tools/list'), { tools: [] });
+  assert.deepEqual(await client.callTool('mcp.read', 'read_page'), { ok: true });
+  assert.deepEqual(await client.callTool('mcp.plain', 'list_pages'), { raw: 'ready', result: plain });
   assert.equal(profiler.summary('fixture', true).failedCount, 0);
 });
 

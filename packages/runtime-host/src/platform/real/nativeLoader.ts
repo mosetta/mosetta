@@ -208,7 +208,9 @@ export class NativeWorkerLoader implements IWorkerLoader {
           const code = await factory();
           const entry = code.mainModule || 'index.js';
           const staticEnvJson = JSON.stringify(code.env ?? {});
-          const allowOutboundFetch = Boolean(code.globalOutbound);
+          // The loader contract reserves null for network-free jobs (e.g. migrations).
+          // An omitted service uses Rust public egress with its own SSRF checks and limits.
+          const allowOutboundFetch = code.globalOutbound === undefined || Boolean(code.globalOutbound);
           this.remember(name, { entry, staticEnvJson, allowOutboundFetch });
 
           const coldResult = await this.loader.eval(

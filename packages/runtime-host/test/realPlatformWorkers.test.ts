@@ -468,6 +468,26 @@ describe('Real production platform bundle helpers and workers (in-process unit c
     expect(storeFetch).not.toHaveBeenCalled();
   });
 
+  it('preserves the default network policy and explicit denial on cold and warm calls', async () => {
+    const calls: Array<[string, boolean, boolean | undefined]> = [];
+    const loader = new NativeWorkerLoader({
+      eval(opts) {
+        calls.push([opts.workerName, opts.modules === null, opts.allowOutboundFetch]);
+        return Promise.resolve(new Response('ok'));
+      },
+    });
+    const code = { mainModule: 'index.js', modules: { 'index.js': 'export default {}' } };
+    const normal = loader.get('site', () => code).getEntrypoint();
+    const migration = loader.get('migration', () => ({ ...code, globalOutbound: null })).getEntrypoint();
+    for (const entry of [normal, migration, migration, normal]) {
+      await entry.fetch(new Request('https://site.test/'));
+    }
+    expect(calls).toEqual([
+      ['site', false, true], ['migration', false, false],
+      ['migration', true, false], ['site', true, true],
+    ]);
+  });
+
   it('covers NativeWorkerLoader warm hit, cold cacheMiss fallback, WASM encoding, and capability descriptors', async () => {
     const evalCalls: Array<{ modules: unknown; propsJson?: string | null; dbNamespace?: string | null }> = [];
     let warmHit = false;

@@ -200,22 +200,25 @@ export class LatencyProfiler {
       }
     }
 
+    const redact = reqHeaders.has('authorization') || step === 'api.mcp.unauth'
+      || step === 'auth.e2eSignIn' || step === 'auth.program.callback';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error(`Timeout after ${maxMs}ms`)), maxMs);
     const start = performance.now();
     let res;
-    let errorMessage = null;
+    let text;
     try {
       res = await fetch(url, { method, headers: reqHeaders, body, redirect, signal: controller.signal });
+      text = await res.text();
     } catch (err) {
       const durationMs = Math.round(performance.now() - start);
-      errorMessage = err instanceof Error ? err.message : String(err);
+      const errorMessage = redact ? 'Request failed' : err instanceof Error ? err.message : String(err);
       this.records.push({
         step,
         ...(options.requestId ? { requestId: options.requestId } : {}),
         method,
         endpoint: sanitizeUrlForReport(url),
-        status: 0,
+        status: res?.status ?? 0,
         durationMs,
         serverTiming: '',
         cfRay: '',
@@ -230,7 +233,6 @@ export class LatencyProfiler {
       clearTimeout(timer);
     }
 
-    const text = await res.text();
     const durationMs = Math.round(performance.now() - start);
     if (jar) jar.ingestResponse(url, res);
 
@@ -264,7 +266,7 @@ export class LatencyProfiler {
     if (!statusOk) {
       throw new Error(
         `[${step}] ${method} ${sanitizeUrlForReport(url)} returned HTTP ${res.status} `
-        + `(expected ${JSON.stringify(expectedStatus)}) in ${durationMs}ms (cf-ray=${cfRay || 'none'}): ${step === 'auth.e2eSignIn' ? '[redacted]' : text.slice(0, 500)}`,
+        + `(expected ${JSON.stringify(expectedStatus)}) in ${durationMs}ms (cf-ray=${cfRay || 'none'}): ${redact ? '[redacted]' : text.slice(0, 500)}`,
       );
     }
     if (!timingOk) {
@@ -320,7 +322,7 @@ function parseJsonSafe(text, context) {
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error(`[${context}] Invalid JSON response: ${text.slice(0, 400)}`);
+    throw new Error(`[${context}] Invalid JSON response`);
   }
 }
 
@@ -553,13 +555,34 @@ async function revokeProgramTokenHttp(profiler, jar, authOrigin, label) {
 // ---------------------------------------------------------------------------
 // MCP JSON-RPC helper
 // ---------------------------------------------------------------------------
-function createMcpClient(profiler, apiOrigin, accessToken) {
+function failMcp(record, applicationCode, rpcCode) {
+  // Neither tool text nor JSON-RPC messages/data are safe to include in a report.
+  record.ok = false;
+  record.applicationCode = applicationCode;
+  const standardCode = Number.isInteger(rpcCode) && rpcCode >= -32768 && rpcCode <= -32000;
+  record.error = standardCode ? `${applicationCode} (${rpcCode})` : applicationCode;
+  throw new Error(`[${record.step}] ${record.error} (HTTP ${record.status}, cf-ray=${record.cfRay || 'none'})`);
+}
+
+function readMcpReply(text, id) {
+  if (text.trimStart().startsWith('{')) return JSON.parse(text);
+  // One response stream can also carry progress notifications.
+  for (const event of text.split(/\r?\n\r?\n/)) {
+    const data = event.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5)).join('\n');
+    if (!data.trim()) continue;
+    const message = JSON.parse(data);
+    if (message?.id === id || (message?.error && message.id == null)) return message;
+  }
+  return null;
+}
+
+export function createMcpClient(profiler, apiOrigin, accessToken) {
   let nextId = 1;
   const mcpUrl = `${apiOrigin}/mcp`;
 
   async function rpc(step, method, params = {}, opts = {}) {
     const id = nextId++;
-    const { text } = await profiler.fetch(step, mcpUrl, {
+    const { text, record } = await profiler.fetch(step, mcpUrl, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${accessToken}`,
@@ -572,24 +595,19 @@ function createMcpClient(profiler, apiOrigin, accessToken) {
       maxMs: opts.maxMs ?? 45_000,
     });
     let parsed;
-    if (text.trim().startsWith('{')) {
-      parsed = parseJsonSafe(text, step);
-    } else {
-      const dataLine = text.split('\n').filter((line) => line.startsWith('data:')).pop();
-      if (!dataLine) throw new Error(`[${step}] Unreadable MCP SSE body: ${text.slice(0, 400)}`);
-      parsed = parseJsonSafe(dataLine.slice(5).trim(), step);
+    try {
+      parsed = readMcpReply(text, id);
+    } catch {
+      failMcp(record, 'MCP_INVALID_RESPONSE');
     }
-    if (parsed.error) {
-      throw new Error(`[${step}] MCP JSON-RPC error: ${JSON.stringify(parsed.error)}`);
-    }
+    if (parsed?.error) failMcp(record, 'MCP_JSON_RPC_ERROR', parsed.error.code);
+    if (parsed?.result?.isError) failMcp(record, 'MCP_TOOL_ERROR');
+    if (parsed?.jsonrpc !== '2.0' || parsed.id !== id || parsed.result === undefined) failMcp(record, 'MCP_INVALID_RESPONSE');
     return parsed.result;
   }
 
   async function callTool(step, name, args = {}, opts = {}) {
     const result = await rpc(step, 'tools/call', { name, arguments: args }, opts);
-    if (result?.isError) {
-      throw new Error(`[${step}] MCP tool "${name}" returned isError: ${JSON.stringify(result).slice(0, 600)}`);
-    }
     const textChunk = result?.content?.find((c) => c?.type === 'text')?.text ?? '';
     try {
       return textChunk ? JSON.parse(textChunk) : result;
@@ -1185,7 +1203,7 @@ async function main() {
       fields: [{ node: 'cardTitle', setting: 'text', label: 'Card title' }],
     });
     if (!prefab?.draftId || !prefab?.target || !prefab?.reference) {
-      throw new Error(`create_prefab returned incomplete payload: ${JSON.stringify(prefab).slice(0, 400)}`);
+      throw new Error('create_prefab returned incomplete payload');
     }
     await mcp.callTool('mcp.prefab.publish', 'publish_page', {
       site: subdomain,
@@ -1209,7 +1227,7 @@ async function main() {
       ],
     });
     if (!createdPage?.draftId || !createdPage?.target) {
-      throw new Error(`create_page returned incomplete payload: ${JSON.stringify(createdPage).slice(0, 400)}`);
+      throw new Error('create_page returned incomplete payload');
     }
 
     const editedPage = await mcp.callTool('mcp.page.edit_draft', 'edit_draft', {
@@ -1224,7 +1242,7 @@ async function main() {
       ],
     });
     if ((editedPage?.seq ?? 0) < 2) {
-      throw new Error(`edit_draft did not increment seq: ${JSON.stringify(editedPage).slice(0, 300)}`);
+      throw new Error('edit_draft did not increment seq');
     }
 
     const shared = await mcp.callTool('mcp.page.share_preview', 'share_preview', {
@@ -1310,7 +1328,7 @@ async function main() {
       sha256: pngSha,
     });
     if (!ticket?.ticket || !ticket?.upload?.url) {
-      throw new Error(`media_upload_url returned incomplete ticket: ${JSON.stringify(ticket).slice(0, 300)}`);
+      throw new Error('media_upload_url returned incomplete ticket');
     }
     await profiler.fetch('media.r2.put', ticket.upload.url, {
       method: ticket.upload.method || 'PUT',
