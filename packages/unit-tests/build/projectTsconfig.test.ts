@@ -152,3 +152,32 @@ it.each(['node_modules/palette', 'node_modules/@team/palette', 'node_modules/.pn
     expect(configured.watchFiles).toContain(path.join(packageDir, 'base.json'));
   },
 );
+
+it('keeps external SSR imports, watched files and source labels bound to their real origins', async () => {
+  const fsPort = new MemoryFileSystem();
+  const palette = '/checkout/packages/palette';
+  const vendor = '/checkout/node_modules/dep';
+  const write = (file: string, text: string) => fsPort.set(file, new TextEncoder().encode(text));
+  write(palette + '/package.json', '{"name":"palette"}');
+  write(palette + '/page.ssr.tsx', 'import value from "dep"; export default value;');
+  write(vendor + '/package.json', '{"name":"dep","main":"index.js"}');
+  write(vendor + '/index.js', 'module.exports = "before";');
+  const resolver = new PackagesResolver({
+    fileSystem: fsPort, catalog: { edges: { [palette]: { dep: vendor } }, framework: {} },
+  });
+  const engine = await createEsbuildEngine();
+  const compile = (sourceBase: string) => buildSsrModule(fsPort, {
+    file: palette + '/page.component.tsx', name: 'page', packageDir: palette, namespace: 'demo', version: '1.0.0',
+  }, { sourceBase, frameworkDir: '/checkout/packages/build', engine, resolver, mode: 'development' });
+  const a = await compile('/sites/app');
+  const b = await compile('/sites/deeper/other');
+  expect(a.jsCode).toBe(b.jsCode);
+  expect(a.jsCode).toContain('before');
+  expect(a.jsCode).not.toContain('/checkout/');
+  expect(a.map).toBe(b.map);
+  expect(JSON.parse(a.map).sources).toEqual(expect.arrayContaining(['packages/palette/page.ssr.tsx', 'node_modules/dep/index.js']));
+  expect(a.directImports).toContain('dep');
+  expect(a.watchFiles).toContain(vendor + '/index.js');
+  write(vendor + '/index.js', 'module.exports = "after";');
+  expect((await compile('/sites/app')).jsCode).toContain('after');
+});

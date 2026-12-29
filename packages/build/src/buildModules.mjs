@@ -10,6 +10,10 @@ import { resolveSpecifier } from './specifiers.mjs';
 import { applyEsbuildOptions, assertFactoryArtifact, userPluginsFor } from './buildConfig.mjs';
 import { normalizeSourcemap } from './sourcemap.mjs';
 
+function useLocalPaths(mode, config) {
+  return mode === 'development' && !config?.plugins && !config?.esbuildOptions;
+}
+
 const CLIENT_TARGET = 'es2020';
 const CLIENT_TSCONFIG = { compilerOptions: { experimentalDecorators: true } };
 
@@ -51,8 +55,10 @@ export async function generateFactory({
   // In unminified CJS, esbuild embeds paths relative to its working directory
   // in both comments and function names. Keep map paths relative to the app
   // through outdir. Custom hooks retain the application's working directory.
-  const localDependency = target === 'dependency' && mode === 'development'
-    && sourceBase && !buildConfig?.plugins && !buildConfig?.esbuildOptions;
+  const localFactory = sourceBase && useLocalPaths(mode, buildConfig);
+  const localRoot = localFactory && target === 'module'
+    ? packageDirOf(fileSystem, fileSystem.realPath(input)) ?? sourceBase
+    : baseDir;
   const banner = `(globalThis.__mosetta__=globalThis.__mosetta__||{})[${JSON.stringify(name)}]=[function(require,exports,module,__meta){`;
 
   const options = await applyEsbuildOptions(buildConfig, {
@@ -67,8 +73,8 @@ export async function generateFactory({
     minify: minified,
     sourcemap: wantSourcemap ? 'external' : false,
     sourcesContent: wantSourcemap,
-    outdir: localDependency ? sourceBase : '.',
-    ...(sourceBase ? { absWorkingDir: localDependency ? baseDir : sourceBase } : {}),
+    outdir: localFactory ? sourceBase : '.',
+    ...(sourceBase ? { absWorkingDir: localFactory ? localRoot : sourceBase } : {}),
     define: {
       'process.env.NODE_ENV': JSON.stringify(nodeEnv),
       'import.meta.url': '__meta.url',
@@ -315,7 +321,7 @@ export async function buildLoader(fileSystem, { resolver, mode = 'development', 
     target: CLIENT_TARGET,
     tsconfigRaw: CLIENT_TSCONFIG,
     minify: mode === 'production',
-    ...(sourceBase ? { absWorkingDir: sourceBase } : {}),
+    ...(sourceBase ? { absWorkingDir: useLocalPaths(mode, buildConfig) ? baseDir : sourceBase } : {}),
     define: { 'process.env.NODE_ENV': JSON.stringify(nodeEnv) },
     plugins: [
       ...userPluginsFor(buildConfig, 'loader', mode),

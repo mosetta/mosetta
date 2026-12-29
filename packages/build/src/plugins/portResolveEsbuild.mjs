@@ -81,7 +81,7 @@ function aliasTargets(options, id) {
   return [...(targets ?? []), ...(base ? [path.resolve(base, id)] : [])];
 }
 
-export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, watched = null) {
+export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, watched = null, paths = null) {
   const conditionsFor = (kind) => (REQUIRE_KINDS.has(kind)
     ? conditions.map((c) => (c === 'import' ? 'require' : c))
     : conditions);
@@ -133,14 +133,27 @@ export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, wa
       dir = parent;
     }
   };
+  // esbuild prints file names even in JS comments and CommonJS keys. Give
+  // framework files outside the app a stable identity inside this bundle.
+  // Keep the full relative path, including pnpm's version and peer folders.
+  const anchor = paths && baseDir
+    ? (baseDir.match(/^(.*?[\\/])node_modules[\\/]/) ?? baseDir.match(/^(.*[\\/])packages[\\/][^\\/]+$/))?.[1]
+    : null;
+  let app = null;
   const resolved = (file) => {
     const target = seen(canonical(file));
-    return resolveSideEffects(target) === false ? { path: target, sideEffects: false } : { path: target };
+    const item = resolveSideEffects(target) === false ? { path: target, sideEffects: false } : { path: target };
+    if (!app || target.startsWith(app) || !target.startsWith(anchor)) return item;
+    const label = target.slice(anchor.length).split(path.sep).join('/');
+    if (!label.startsWith('packages/') && !label.startsWith('node_modules/')) return item;
+    paths.set('mosetta-workspace:' + label, target);
+    return { ...item, path: label, namespace: 'mosetta-workspace' };
   };
 
   return {
     name: 'mosetta-port-resolve-esbuild',
     setup(build) {
+      if (anchor && build.initialOptions.absWorkingDir) app = canonical(build.initialOptions.absWorkingDir) + path.sep;
       build.onResolve({ filter: /.*/ }, (args) => {
         const fromDir = args.resolveDir
           || (args.importer && path.isAbsolute(args.importer) ? path.dirname(args.importer) : baseDir);
@@ -167,11 +180,15 @@ export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, wa
       // esbuild has no `bundle.watchFiles` — only the one who reads the graph knows its
       // composition, i.e. us; the list is needed outside for mtime invalidation and dev-server
       // watching
-      build.onLoad({ filter: /.*/ }, (args) => (watched?.add(args.path), {
-        contents: inlineInputSourcemap(fileSystem, args.path, fileSystem.readFile(args.path, 'utf8'), watched),
-        loader: LOADER[path.extname(args.path)] ?? 'js',
-        resolveDir: path.dirname(args.path),
-      }));
+      build.onLoad({ filter: /.*/ }, (args) => {
+        const file = paths?.get(args.namespace + ':' + args.path) ?? args.path;
+        watched?.add(file);
+        return {
+          contents: inlineInputSourcemap(fileSystem, file, fileSystem.readFile(file, 'utf8'), watched),
+          loader: LOADER[path.extname(file)] ?? 'js',
+          resolveDir: path.dirname(file),
+        };
+      });
     },
   };
 }

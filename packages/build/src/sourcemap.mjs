@@ -104,7 +104,7 @@ function sourceLabel(source, basePath, index) {
 
 /** Preserve source indices, mappings and embedded text. Distinct copies of a dependency
  * can have the same package-relative name, so disambiguate them in source order. */
-export function normalizeSourcemap(mapText, sourceBase) {
+export function normalizeSourcemap(mapText, sourceBase, paths = null) {
   if (!mapText || typeof sourceBase !== 'string' || !sourceBase) return mapText;
   let parsed;
   try {
@@ -116,7 +116,7 @@ export function normalizeSourcemap(mapText, sourceBase) {
   const basePath = parsePath(unwrapFileUrl(sourceBase));
   const labels = new Set();
   parsed.sources = parsed.sources.map((source, index) => {
-    let label = sourceLabel(source, basePath, index);
+    let label = sourceLabel(paths?.get(source) ?? source, basePath, index);
     if (typeof label !== 'string') return label;
     while (labels.has(label)) label = `copies/${index}/${label}`;
     labels.add(label);

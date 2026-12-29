@@ -24,14 +24,22 @@ function stripPrivatePrefix(p) {
   return typeof p === 'string' && p.startsWith('/private/') ? p.slice('/private'.length) : p;
 }
 
-function directImportsPlugin(packageDir, collected) {
+// Only the built-in development resolver owns these labels. A user plugin
+// may depend on seeing the original importer, namespace and entry path.
+function developmentPaths(mode, config, sourceBase) {
+  return mode === 'development' && sourceBase && !config?.plugins && !config?.esbuildOptions
+    ? new Map()
+    : null;
+}
+
+function directImportsPlugin(packageDir, collected, paths) {
   if (!packageDir || !collected) return null;
   const normalizedRoot = stripPrivatePrefix(packageDir.endsWith('/') ? packageDir : `${packageDir}/`);
   return {
     name: 'mosetta-direct-imports-audit',
     setup(build) {
       build.onResolve({ filter: /^[^./]/ }, (args) => {
-        const importer = stripPrivatePrefix(args.importer || '');
+        const importer = stripPrivatePrefix(paths?.get(args.namespace + ':' + args.importer) ?? args.importer ?? '');
         if (importer.startsWith(normalizedRoot) && !importer.slice(normalizedRoot.length).includes('node_modules/')) {
           collected.add(args.path);
         }
@@ -41,7 +49,7 @@ function directImportsPlugin(packageDir, collected) {
   };
 }
 
-const portOptions = (fileSystem, resolver, sourceBase, frameworkDir, wasmAssets = null, watched = null, userPlugins = [], auditPlugin = null) => ({
+const portOptions = (fileSystem, resolver, sourceBase, frameworkDir, paths, wasmAssets = null, watched = null, userPlugins = [], auditPlugin = null) => ({
   plugins: [
     ...(auditPlugin ? [auditPlugin] : []),
     ...userPlugins,
@@ -49,7 +57,7 @@ const portOptions = (fileSystem, resolver, sourceBase, frameworkDir, wasmAssets 
     // workerd compatibility — BEFORE the port resolver: package substitutions and onLoad patches
     // must fire before the port resolves/reads the files itself
     monolithCompat(),
-    portResolveEsbuild(fileSystem, resolver, frameworkDir, MONOLITH_CONDITIONS, watched),
+    portResolveEsbuild(fileSystem, resolver, frameworkDir, MONOLITH_CONDITIONS, watched, paths),
   ],
   ...monolithCompatOptions(),
   ...(sourceBase ? { absWorkingDir: sourceBase } : {}),
@@ -85,10 +93,10 @@ function wasmAssetsPlugin(resolver, frameworkDir, collected) {
 // the map sits next to the module under its artifact path plus .map. esbuild with
 // write:false emits two virtual files — pick them apart. `outdir` only shapes the virtual paths.
 const SOURCEMAP = { sourcemap: 'external', outdir: '.' };
-const pickOutputs = (result, buildConfig, sourceBase) => ({
+const pickOutputs = (result, buildConfig, sourceBase, paths) => ({
   externalImports: emittedExternalImports(result, buildConfig),
   jsCode: result.outputFiles.find((f) => !f.path.endsWith('.map')).text,
-  map: normalizeSourcemap(result.outputFiles.find((f) => f.path.endsWith('.map'))?.text ?? null, sourceBase),
+  map: normalizeSourcemap(result.outputFiles.find((f) => f.path.endsWith('.map'))?.text ?? null, sourceBase, paths),
 });
 
 // Build a server-action module into a SELF-CONTAINED monolith. Unlike client modules
@@ -107,11 +115,12 @@ export async function buildServerModule(fileSystem, { file, name, type, namespac
   const wasmAssets = new Map(); // asset name -> absolute source file
   const watched = new Set(); // the monolith's source graph — for invalidation and watching
   const directImports = new Set();
-  const auditPlugin = directImportsPlugin(packageDir ?? sourceBase, directImports);
+  const paths = developmentPaths(mode, buildConfig, sourceBase);
+  const auditPlugin = directImportsPlugin(packageDir ?? sourceBase, directImports, paths);
   let result;
   try {
     result = await engine.bundle(await applyServerHook(buildConfig, {
-      ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, wasmAssets, watched, userPluginsFor(buildConfig, 'server', mode), auditPlugin),
+      ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, paths, wasmAssets, watched, userPluginsFor(buildConfig, 'server', mode), auditPlugin),
       entryPoints: [file],
       bundle: true,
       format: 'esm',
@@ -130,7 +139,7 @@ export async function buildServerModule(fileSystem, { file, name, type, namespac
   }
   // Parallel plugin callbacks can resolve imports in any order.
   const orderedWasm = new Map([...wasmAssets.keys()].sort().map((key) => [key, wasmAssets.get(key)]));
-  return { full, wasmAssets: orderedWasm, watchFiles: [...watched], directImports: [...directImports], ...pickOutputs(result, buildConfig, sourceBase) };
+  return { full, wasmAssets: orderedWasm, watchFiles: [...watched], directImports: [...directImports], ...pickOutputs(result, buildConfig, sourceBase, paths) };
 }
 
 // ---- ssr facet of app modules (the shell is a degenerate SSR case) --------------------------
@@ -167,9 +176,10 @@ async function compileSsr(fileSystem, grain, packageDir, {
   const custom = grain !== null;
   const watched = new Set();
   const directImports = new Set();
-  const auditPlugin = custom ? directImportsPlugin(packageDir ?? sourceBase, directImports) : null;
+  const paths = developmentPaths(mode, buildConfig, sourceBase);
+  const auditPlugin = custom ? directImportsPlugin(packageDir ?? sourceBase, directImports, paths) : null;
   const result = await engine.bundle(await applyServerHook(buildConfig, {
-    ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, null, watched, userPluginsFor(buildConfig, 'ssr', mode), auditPlugin),
+    ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, paths, null, watched, userPluginsFor(buildConfig, 'ssr', mode), auditPlugin),
     // The generated entry compiles framework code only. Tenant compiler
     // settings belong to the authored SSR facet.
     ...(custom
@@ -187,6 +197,6 @@ async function compileSsr(fileSystem, grain, packageDir, {
     // react packages branch on it; workerd has no `process`
     define: { ...monolithCompatOptions().define, 'process.env.NODE_ENV': JSON.stringify(mode) },
   }, 'ssr', mode));
-  const outputs = pickOutputs(result, buildConfig, sourceBase);
+  const outputs = pickOutputs(result, buildConfig, sourceBase, paths);
   return { ...outputs, watchFiles: [...watched], directImports: [...directImports] };
 }
