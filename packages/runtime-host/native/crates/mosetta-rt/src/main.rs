@@ -59,6 +59,7 @@ async fn main() -> Result<()> {
                         "v8": V8Engine::is_v8_enabled(),
                         "peerRouting": true,
                         "drainExitStatus": true,
+                        "trustedProxyIps": true,
                     })
                 );
                 return Ok(());
@@ -269,6 +270,26 @@ fn env_nonempty(name: &str) -> Option<String> {
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
+}
+
+fn trusted_proxy_ips(value: Option<String>) -> Result<Vec<std::net::IpAddr>> {
+    let Some(raw) = value else {
+        return Ok(Vec::new());
+    };
+    raw.split(',')
+        .map(|entry| {
+            let ip = entry
+                .trim()
+                .parse::<std::net::IpAddr>()
+                .context("Expected exact IP addresses in MOSETTA_RT_TRUSTED_PROXY_IPS")?
+                .to_canonical();
+            ensure!(
+                !ip.is_unspecified() && !ip.is_multicast(),
+                "Expected a unicast proxy address"
+            );
+            Ok(ip)
+        })
+        .collect()
 }
 
 struct ServeOptions {
@@ -503,6 +524,7 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
     use std::io::Write as _;
     use tokio_util::sync::CancellationToken;
 
+    let trusted_proxy_ips = trusted_proxy_ips(env_nonempty("MOSETTA_RT_TRUSTED_PROXY_IPS"))?;
     let drain_ms = env_nonempty("MOSETTA_RT_DRAIN_MS")
         .map(|value| value.parse::<u64>().context("Invalid MOSETTA_RT_DRAIN_MS"))
         .transpose()?
@@ -889,6 +911,7 @@ async fn run_serve(opts: ServeOptions) -> Result<()> {
         projects_bucket,
         s3_gateway: s3_gateway_config_from_env(),
         cluster: cluster_cfg,
+        trusted_proxy_ips,
         node_role: if opts.is_primary {
             "primary".to_string()
         } else {
@@ -2698,5 +2721,24 @@ mod fair_scheduling_tests {
         assert!(resolve_fair_scheduling(Some("1".into()), false, true, 1, None, true).is_err()); // <2 workers
         assert!(resolve_fair_scheduling(Some("1".into()), false, true, 4, Some(0), true).is_err()); // dynamic
         assert!(resolve_fair_scheduling(Some("1".into()), false, true, 4, None, false).is_err()); // no token
+    }
+}
+
+#[test]
+fn trusted_proxy_configuration_is_explicit_and_exact() {
+    assert!(trusted_proxy_ips(None).unwrap().is_empty());
+    let ips = trusted_proxy_ips(Some(" ::ffff:192.0.2.1,2001:db8::1 ".into())).unwrap();
+    assert_eq!(ips[0].to_string(), "192.0.2.1");
+    assert_eq!(ips[1].to_string(), "2001:db8::1");
+    for value in [
+        "proxy",
+        "*",
+        "0.0.0.0",
+        "::",
+        "ff02::1",
+        "192.0.2.0/24",
+        "127.0.0.1,",
+    ] {
+        assert!(trusted_proxy_ips(Some(value.into())).is_err());
     }
 }

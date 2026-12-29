@@ -39,8 +39,10 @@ pub struct IngressConfig {
     pub registry_positive_ttl: Duration,
     /// Negative cache TTL for unknown host registry lookups.
     pub registry_negative_ttl: Duration,
-    /// Trust `X-Real-IP` / `X-Forwarded-For` headers supplied by the fronting Caddy TLS terminator.
+    /// Master switch. Only peers in `trusted_proxy_ips` may supply forwarding headers.
     pub trust_proxy_headers: bool,
+    /// Exact socket peers that overwrite client IP headers. Empty by default.
+    pub trusted_proxy_ips: Vec<std::net::IpAddr>,
     /// Maximum incoming request body size accepted on the public HTTP listener (bytes).
     pub max_request_body_bytes: usize,
     /// Edge HTML cache configuration.
@@ -87,6 +89,7 @@ impl Default for IngressConfig {
             registry_positive_ttl: Duration::from_secs(5),
             registry_negative_ttl: Duration::from_secs(1),
             trust_proxy_headers: true,
+            trusted_proxy_ips: Vec::new(),
             max_request_body_bytes: 16 * 1024 * 1024,
             edge_cache: EdgeCacheConfig::default(),
             compression: CompressionConfig::default(),

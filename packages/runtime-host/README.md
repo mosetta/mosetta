@@ -219,6 +219,20 @@ invalidates that module's warm contexts. Requests already running may lose
 a batch that still carries the old credential. Keep the persisted environment
 in sync for restarts. Changing the destination requires a restart.
 
+## Client addresses
+
+Direct deployments use the socket address for rate limits, application
+requests and reverse proxying. Set `MOSETTA_RT_TRUSTED_PROXY_IPS` only when
+a trusted proxy removes both incoming client address fields and supplies its
+own verified address. Use a comma-separated
+list of exact immediate peer IP addresses. The default list is empty.
+A replica behind a primary should list the primary's private address.
+A trusted peer can supply one IP in `X-Real-IP` or `X-Forwarded-For`. When
+both are set, their IPs must match. Invalid, conflicting or repeated values
+return HTTP 400. Forwarded cluster requests from a trusted proxy require
+an address. The host supplies the
+same canonical IP in both headers for dynamic requests.
+
 ## Peer admission and shutdown
 
 For a primary with configured `MOSETTA_BALANCER_PEERS`, set
@@ -235,7 +249,7 @@ grants for background work before stopping it.
 default is 5000 ms. Allow the service manager more time for final cleanup.
 An incomplete drain returns a nonzero process exit code. Reconcile writes that
 lost their acknowledgement before retrying. `mosetta-rt version --json`
-reports the V8, peer routing and drain exit status features.
+reports V8, peer routing, drain exit status and trusted proxy IP support.
 
 ## Release paths and benchmarks
 

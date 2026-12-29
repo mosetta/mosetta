@@ -773,7 +773,7 @@ pub(crate) async fn handle_public_request_with_abort(
 
 async fn handle_public(
     state: Arc<IngressState>,
-    req: Request<Incoming>,
+    mut req: Request<Incoming>,
     peer_addr: SocketAddr,
     is_tls: bool,
     abort_token: Option<CancellationToken>,
@@ -810,7 +810,14 @@ async fn handle_public(
     };
 
     // 3. Built-in memory-bounded rate limiter (per route bucket + client IP)
-    let client_ip = extract_client_ip(req.headers(), peer_addr, state.config.trust_proxy_headers);
+    let trust_proxy = state.config.trust_proxy_headers
+        && state
+            .config
+            .trusted_proxy_ips
+            .contains(&peer_addr.ip().to_canonical());
+    let Some(client_ip) = extract_client_ip(req.headers(), peer_addr, trust_proxy) else {
+        return plain_response(StatusCode::BAD_REQUEST, "Invalid forwarded address", true);
+    };
     let rate_bucket = match &route {
         HostRoute::CodeStatic | HostRoute::CdnStatic => "static",
         HostRoute::S3Api => "s3",
@@ -877,6 +884,15 @@ async fn handle_public(
         None
     };
 
+    // Keep signed object requests intact. Rate limiting, proxying and guest code
+    // must all see the same identity, regardless of client-supplied aliases.
+    if matches!(
+        &route,
+        HostRoute::System(_) | HostRoute::Project(_) | HostRoute::Upstream { .. }
+    ) {
+        canonicalize_client_headers(req.headers_mut(), &client_ip, trust_proxy);
+    }
+
     let resp = match route {
         HostRoute::CodeStatic => {
             handle_static_host(&state, req, &state.config.code_bucket, CorsProfile::Code).await
@@ -896,7 +912,7 @@ async fn handle_public(
                 &raw_host,
                 &client_ip,
                 is_tls,
-                state.config.trust_proxy_headers,
+                trust_proxy,
                 state.config.max_request_body_bytes,
                 state.slow_client.clone(),
                 upstream_owner.clone(),
@@ -2661,22 +2677,59 @@ fn extract_host(req: &Request<Incoming>) -> String {
     String::new()
 }
 
-fn extract_client_ip(headers: &HeaderMap, peer_addr: SocketAddr, trust_proxy: bool) -> String {
-    if trust_proxy {
-        if let Some(val) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
-            }
-        }
-        if let Some(val) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
-            && let Some(first) = val.split(',').next().map(str::trim)
-            && !first.is_empty()
-        {
-            return first.to_string();
-        }
+fn extract_client_ip(
+    headers: &HeaderMap,
+    peer_addr: SocketAddr,
+    trust_proxy: bool,
+) -> Option<String> {
+    let peer = peer_addr.ip().to_canonical();
+    if !trust_proxy {
+        return Some(peer.to_string());
     }
-    peer_addr.ip().to_string()
+    // Never treat a malformed forwarded identity as the proxy's own address.
+    let mut client = None;
+    for name in ["x-real-ip", "x-forwarded-for"] {
+        let mut values = headers.get_all(name).iter();
+        let Some(value) = values.next() else { continue };
+        let ip = value
+            .to_str()
+            .ok()?
+            .trim()
+            .parse::<std::net::IpAddr>()
+            .ok()?
+            .to_canonical();
+        if values.next().is_some()
+            || ip.is_unspecified()
+            || ip.is_multicast()
+            || client.is_some_and(|previous| previous != ip)
+        {
+            return None;
+        }
+        client = Some(ip);
+    }
+    if client.is_none() && headers.contains_key(HEADER_PROXY_HOP) {
+        return None;
+    }
+    Some(client.unwrap_or(peer).to_string())
+}
+
+fn canonicalize_client_headers(headers: &mut HeaderMap, client_ip: &str, trust_proxy: bool) {
+    for key in [
+        "forwarded",
+        "cf-connecting-ip",
+        "true-client-ip",
+        "x-client-ip",
+        "x-forwarded-host",
+    ] {
+        headers.remove(key);
+    }
+    if !trust_proxy {
+        headers.remove("x-forwarded-proto");
+        headers.remove("x-forwarded-port");
+    }
+    let ip = HeaderValue::from_str(client_ip).expect("canonical IP address");
+    headers.insert("x-real-ip", ip.clone());
+    headers.insert("x-forwarded-for", ip);
 }
 
 fn is_routing_header(name: &str) -> bool {
@@ -3260,5 +3313,56 @@ mod routing_revision_resolve_tests {
         assert_eq!(rev.as_deref(), Some("rev-2"));
         assert_eq!(resolved.module.version, 2);
         assert_eq!(transient_missing.calls(), 2);
+    }
+}
+
+#[cfg(test)]
+mod client_identity_tests {
+    use super::*;
+
+    #[test]
+    fn proxy_requires_a_single_address_and_canonicalizes_ipv6() {
+        let peer = "[::ffff:192.0.2.10]:42000".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        assert_eq!(
+            extract_client_ip(&headers, peer, true).as_deref(),
+            Some("192.0.2.10")
+        );
+        headers.insert(HEADER_PROXY_HOP, HeaderValue::from_static("primary"));
+        assert_eq!(extract_client_ip(&headers, peer, true), None);
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("2001:0db8:0::1"),
+        );
+        assert_eq!(
+            extract_client_ip(&headers, peer, true).as_deref(),
+            Some("2001:db8::1")
+        );
+        assert_eq!(
+            extract_client_ip(&headers, peer, false).as_deref(),
+            Some("192.0.2.10")
+        );
+        headers.append("x-forwarded-for", HeaderValue::from_static("192.0.2.8"));
+        assert_eq!(extract_client_ip(&headers, peer, true), None);
+        for value in [
+            "192.0.2.8, 192.0.2.9",
+            "bad value",
+            "0.0.0.0",
+            "ff02::1",
+            "",
+        ] {
+            headers.insert("x-forwarded-for", HeaderValue::from_static(value));
+            assert_eq!(extract_client_ip(&headers, peer, true), None);
+        }
+        headers.insert("x-forwarded-for", HeaderValue::from_static("192.0.2.8"));
+        headers.insert("x-real-ip", HeaderValue::from_static("::ffff:192.0.2.9"));
+        assert_eq!(extract_client_ip(&headers, peer, true), None);
+        headers.insert("x-real-ip", HeaderValue::from_static("::ffff:192.0.2.8"));
+        assert_eq!(
+            extract_client_ip(&headers, peer, true).as_deref(),
+            Some("192.0.2.8")
+        );
+        headers.append("x-real-ip", HeaderValue::from_static("192.0.2.8"));
+        assert_eq!(extract_client_ip(&headers, peer, true), None);
     }
 }

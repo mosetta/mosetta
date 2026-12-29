@@ -190,11 +190,35 @@ async fn node(
         ..Default::default()
     };
     config.cluster.node_id = name.into();
+    config.trusted_proxy_ips.push("127.0.0.1".parse().unwrap());
     let engine = MockEngine::with_handler(Arc::new(move |req, _| {
         assert!(!req.request.headers.iter().any(|(k, _)| matches!(
             k.as_str(),
             "x-mosetta-route-revision" | "x-mosetta-node-state" | "x-mosetta-proxy-hop"
         )));
+        if req.request.url.ends_with("/client-address") {
+            for key in ["x-real-ip", "x-forwarded-for"] {
+                let values: Vec<_> = req
+                    .request
+                    .headers
+                    .iter()
+                    .filter(|(name, _)| name == key)
+                    .map(|(_, v)| v.as_str())
+                    .collect();
+                assert_eq!(values, ["192.0.2.41"]);
+            }
+            assert!(!req.request.headers.iter().any(|(key, _)| matches!(
+                key.as_str(),
+                "forwarded" | "cf-connecting-ip" | "true-client-ip"
+            )));
+            return Box::pin(async move {
+                Ok(HttpResponseData {
+                    status: 200,
+                    headers: vec![],
+                    body: name.as_bytes().to_vec(),
+                })
+            });
+        }
         let body = format!(
             "{}:{:?}:{}",
             name, req.limits.context_policy, req.module.version
@@ -265,6 +289,26 @@ async fn rolling_publication_lag_and_write_hints_are_checked_on_two_live_nodes()
         get().await.unwrap().text().await.unwrap(),
         "replica:Reusable:1"
     );
+    let identity = || {
+        client
+            .get(format!("{url}client-address"))
+            .header("host", "shop.test")
+            .header("x-real-ip", "::ffff:192.0.2.41")
+            .header("forwarded", "for=192.0.2.12")
+            .header("cf-connecting-ip", "192.0.2.12")
+    };
+    let routed = identity().send().await.unwrap();
+    assert_eq!(routed.text().await.unwrap(), "replica");
+    for rejected in [
+        identity().header("x-forwarded-for", "192.0.2.19"),
+        identity().header("x-real-ip", "192.0.2.41"),
+        client
+            .get(&url)
+            .header("host", "shop.test")
+            .header("x-mosetta-proxy-hop", "primary"),
+    ] {
+        assert_eq!(rejected.send().await.unwrap().status(), 400);
+    }
     let write = client
         .post(&url)
         .header("host", "shop.test")

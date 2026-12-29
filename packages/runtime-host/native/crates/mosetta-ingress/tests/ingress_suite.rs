@@ -925,6 +925,87 @@ async fn edge_html_cache_hits_bypasses_and_invalidates_via_cluster_bus() {
 }
 
 #[tokio::test]
+async fn direct_clients_and_dynamic_handlers_share_one_socket_identity() {
+    let dir = TempDir::new().unwrap();
+    let sql = SqlEngine::open_primary(SqlEngineConfig::new(dir.path().join("sql"))).unwrap();
+    let storage = ObjectStore::open(ObjectStoreConfig::new(dir.path().join("store"))).unwrap();
+    init_registry_schema(&sql).await;
+    let engine = MockEngine::with_handler(Arc::new(
+        |req: &InvocationRequest, _host: &Arc<dyn HostOps>| {
+            let headers = req.request.headers.clone();
+            Box::pin(async move {
+                let mut addresses = headers
+                    .iter()
+                    .filter(|(name, _)| {
+                        matches!(
+                            name.as_str(),
+                            "x-real-ip" | "x-forwarded-for" | "forwarded" | "cf-connecting-ip"
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                addresses.sort();
+                Ok(HttpResponseData {
+                    status: 200,
+                    headers: vec![],
+                    body: serde_json::to_vec(&addresses).unwrap(),
+                })
+            })
+        },
+    ));
+    let orch = Orchestrator::new(
+        Arc::new(engine),
+        MockHostOps::new(),
+        OrchestratorConfig::default(),
+    );
+    let resolver = StaticModuleResolver::new();
+    resolver.register_system(
+        SystemRole::Api,
+        Arc::new(ModuleGraph::single_esm(
+            "sys:api",
+            1,
+            "index.mjs",
+            "export default {}",
+        )),
+        ExecutionLimits::default(),
+    );
+    let mut cfg = test_ingress_config();
+    cfg.rate_limit.enabled = true;
+    cfg.rate_limit.default_limit.max_requests = 1;
+    let state = IngressState::new(cfg, sql.clone(), storage, orch.clone(), resolver);
+    let bind = "127.0.0.1:0".parse().unwrap();
+    let server = IngressServer::bind(bind, bind, state).await.unwrap();
+    let client = reqwest::Client::new();
+    let api = || {
+        client
+            .get(format!("http://{}/v1/ping", server.public_addr))
+            .header("host", "api.mosetta.link")
+    };
+    let first = api()
+        .header("x-real-ip", "192.0.2.1")
+        .header("x-forwarded-for", "192.0.2.2")
+        .header("cf-connecting-ip", "192.0.2.3")
+        .header("forwarded", "for=192.0.2.4")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(first.status(), 200);
+    let addresses: Vec<(String, String)> =
+        serde_json::from_slice(&first.bytes().await.unwrap()).unwrap();
+    let next = api().send().await.unwrap();
+    assert_eq!(next.status(), 429);
+    assert_eq!(
+        addresses,
+        [
+            ("x-forwarded-for".into(), "127.0.0.1".into()),
+            ("x-real-ip".into(), "127.0.0.1".into())
+        ]
+    );
+    server.shutdown().await;
+    orch.shutdown().await;
+    sql.shutdown();
+}
+
+#[tokio::test]
 async fn rate_limiter_enforces_429_with_retry_after() {
     let dir = TempDir::new().unwrap();
     let sql = SqlEngine::open_primary(SqlEngineConfig::new(dir.path().join("sql"))).unwrap();
@@ -956,6 +1037,7 @@ async fn rate_limiter_enforces_429_with_retry_after() {
     );
 
     let mut cfg = test_ingress_config();
+    cfg.trusted_proxy_ips.push("127.0.0.1".parse().unwrap());
     cfg.rate_limit = RateLimitConfig {
         enabled: true,
         default_limit: RouteRateLimit {
