@@ -214,6 +214,15 @@ function seedRegistryAndAppDb(sqlDir: string): void {
     }
   }
   if (!loadFile) {
+    // A single publisher can serve one palette remotely and supply another as local code.
+    insert.run('proj-maps', 'maps', 'projects/proj-maps/', now);
+    for (const name of ['served', 'local']) {
+      const brand = '@demo/' + name;
+      regDb.prepare('INSERT INTO tile_palettes(id,brand,project_id,created_at) VALUES(?,?,?,?)')
+        .run(name, brand, 'proj-landing', now);
+      regDb.prepare('INSERT INTO palette_attachments(project_id,brand,attached_at,served_by) VALUES(?,?,?,?)')
+        .run('proj-maps', brand, now, name === 'served' ? 'proj-landing' : null);
+    }
     // The single synthetic SSO account owns this temporary test site only.
     regDb.exec(`
       INSERT INTO project_roles (project_id, id, title, allowances, includes)
@@ -227,6 +236,25 @@ function seedRegistryAndAppDb(sqlDir: string): void {
   regDb.close();
 
   seedActionDatabase(sqlDir, 'proj-docs', 'Zero-Caddy Mosetta Runtime');
+}
+
+async function verifyPrivateMaps(intPort: number, httpsPort: number, controlToken: string, mapToken: string): Promise<void> {
+  for (const name of ['served', 'local']) {
+    const artifact = '@demo/' + name + '@1.0.0/card/card.ssr.mjs.map';
+    const put = await httpPostJson(intPort, '/__mosetta_rt_control__/storage/put', {
+      bucket: 'code-private',
+      key: 'projects/landing/' + artifact,
+      body: JSON.stringify({ version: 3, names: [name] }),
+      contentType: 'application/json',
+    }, controlToken);
+    expect(put.status).toBe(200);
+    const endpoint = '/v1/internal/source-map?' + new URLSearchParams({ projectId: 'proj-maps', artifact }).toString();
+    const getMap = (token: string) => httpsRequest(httpsPort, 'api.mosetta.link', endpoint, { authorization: 'Bearer ' + token });
+    expect((await getMap('invalid')).status).toBe(403);
+    const response = await getMap(mapToken);
+    expect(response.status).toBe(name === 'served' ? 404 : 200);
+    if (name === 'local') expect(JSON.parse(response.text)).toEqual({ version: 3, names: ['local'] });
+  }
 }
 
 async function seedRealPlatformSite(
@@ -555,6 +583,7 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     controlToken = crypto.randomBytes(24).toString('hex');
     const secretsKey = crypto.randomBytes(32).toString('base64');
     const internalSecret = crypto.randomBytes(32).toString('hex');
+    const mapToken = crypto.randomBytes(32).toString('hex');
     const signInSecret = crypto.randomBytes(32).toString('hex');
     const previewKey = crypto.randomBytes(32).toString('hex');
 
@@ -588,6 +617,7 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
           PUBLIC_SCHEME: 'https',
           PLATFORM_DOMAIN: 'mosetta.link',
           PROJECTS_DOMAIN: 'mosetta.link',
+          ...(!loadFile ? { SOURCE_MAP_TOKEN: mapToken } : {}),
           E2E_SIGN_IN_SECRET: signInSecret,
           E2E_SIGN_IN_ALLOWLIST: 'runtime@example.test',
           IDENTITY_ISSUER: 'https://auth.mosetta.link',
@@ -733,6 +763,8 @@ describe.skipIf(!HAS_RT_BIN)('PM-0165 real production bundles + no-Caddy HTTPS/A
     expect(jwksRes.status, `jwks failed: ${jwksRes.text}`).toBe(200);
     const jwks = JSON.parse(jwksRes.text) as { keys: Array<{ kid: string }> };
     expect(jwks.keys.some((k) => k.kid === kid)).toBe(true);
+
+    if (!loadFile) await verifyPrivateMaps(intPort, httpsPort, controlToken, mapToken);
 
     // 9. Verify real `sys:api` bundle (`serveApiGateway` OAuth protected resource discovery)
     const apiRes = await httpsRequest(httpsPort, 'api.mosetta.link', '/.well-known/oauth-protected-resource');
