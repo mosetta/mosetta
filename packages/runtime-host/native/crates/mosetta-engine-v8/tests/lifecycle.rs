@@ -1001,6 +1001,59 @@ fn wasm_request(
 }
 
 #[tokio::test]
+async fn wasm_loop_exhausts_cpu_and_the_next_invocation_gets_a_clean_instance() {
+    let engine = engine(1, 4, 4, Default::default());
+    let mut graph = ModuleGraph::single_esm(
+        "wasm-loop",
+        1,
+        "index.mjs",
+        r#"
+        import mod from './loop.wasm';
+        const { spin } = new WebAssembly.Instance(mod).exports;
+        export default { fetch(req) {
+            if (req.url.endsWith('/spin')) {
+                mod.marker = 42;
+                spin();
+            }
+            return Response.json(mod.marker ?? 0);
+        }};
+        "#,
+    );
+    // (module (func (export "spin") (loop (br 0)))) never calls back into JS.
+    let bytes = vec![
+        0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 7, 8, 1, 4, b's', b'p', b'i',
+        b'n', 0, 0, 10, 9, 1, 7, 0, 3, 64, 12, 0, 11, 11,
+    ];
+    graph
+        .modules
+        .insert("loop.wasm".into(), ModuleEntry::wasm(bytes));
+    let graph = Arc::new(graph);
+    let invoke = |path| {
+        let mut req = request(&graph, path).with_grant(scope("owner", false, 0));
+        req.limits.context_policy = ContextPolicy::Isolated;
+        req.limits.request_cpu_ms = 50;
+        req.limits.wall_timeout_ms = 3_000;
+        run(&engine, req)
+    };
+    let err = timeout(Duration::from_secs(5), invoke("spin"))
+        .await
+        .expect("the lane must interrupt WebAssembly")
+        .unwrap_err();
+    assert!(
+        matches!(err, EngineError::CpuLimitExceeded { .. }),
+        "{err:?}"
+    );
+    assert_eq!(engine.stats().wasm_cache_misses, 1);
+    assert_eq!(invoke("after").await.unwrap().0, "0");
+    assert_eq!(engine.stats().wasm_cache_hits, 1);
+    for _ in 0..2 {
+        let req = wasm_request("state", 1, "neighbor", 7, 0);
+        assert_eq!(run(&engine, req).await.unwrap().0, "[0,7,0]");
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn wasm_cache_resets_js_and_memory_checks_bytes_owner_version_and_revocation() {
     let engine = engine(1, 4, 4, Default::default());
     let get = |version, owner, value| run(&engine, wasm_request("entry", version, owner, value, 0));
