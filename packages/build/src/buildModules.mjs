@@ -9,7 +9,6 @@ import { processCss } from './css.mjs';
 import { resolveSpecifier } from './specifiers.mjs';
 import { applyEsbuildOptions, assertFactoryArtifact, userPluginsFor } from './buildConfig.mjs';
 import { normalizeSourcemap } from './sourcemap.mjs';
-import { mtimeStamp } from './artifactCache.mjs';
 
 const CLIENT_TARGET = 'es2020';
 const CLIENT_TSCONFIG = { compilerOptions: { experimentalDecorators: true } };
@@ -196,7 +195,7 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
       type: mod.type,
       version: mod.version,
     },
-    assets: [...(css ? [cssFilename] : []), ...allAssets.keys()],
+    assets: [...(css ? [cssFilename] : []), ...[...allAssets.keys()].sort()],
     dependencies: imports, // version-qualified full-ids (eager dependencies)
     ...(lazyImports.length ? { lazyDependencies: lazyImports } : {}),
     ...(ROOT_DEFINER_RE.test(code) ? { isRoot: true } : {}),
@@ -211,9 +210,6 @@ const ROOT_DEFINER_RE = /\.defineRootComponentSide\b/;
 /** …and `markInternalTile(...)` — a block the picker leaves out */
 const INTERNAL_MARK_RE = /\.markInternalTile\b/;
 
-// identical across modules, roots and rebuilds — built once per mode, validated by source mtimes
-let loaderCache = null; // { mode, configStamp, jsCode, watchFiles, stamp }
-
 /**
  * The self-contained page LOADER (`loader.js`) co-located with every script facet: installs the
  * factory module loader (`@mosetta/runtime/loader`) from `#pageContent`, boots all
@@ -221,10 +217,6 @@ let loaderCache = null; // { mode, configStamp, jsCode, watchFiles, stamp }
  * + error overlay companion. Replaces `system.js + named-register.js + prolog`.
  */
 export async function buildLoader(fileSystem, { resolver, mode = 'development', buildConfig = null, engine, sourceBase } = {}) {
-  if (loaderCache && loaderCache.mode === mode
-    && loaderCache.configStamp === (buildConfig?.stamp ?? 'none')
-    && mtimeStamp(fileSystem, loaderCache.watchFiles) === loaderCache.stamp) return loaderCache;
-
   const livereloadSnippet = mode === 'development'
     ? 'try {\n'
       + '  if (!globalThis.__mosettaReload) {\n'
@@ -332,12 +324,5 @@ export async function buildLoader(fileSystem, { resolver, mode = 'development', 
 
   const watchFiles = [...watched];
   if (import.meta.url.startsWith('file:')) watchFiles.push(new URL(import.meta.url).pathname);
-  loaderCache = {
-    mode,
-    configStamp: buildConfig?.stamp ?? 'none',
-    jsCode: result.outputFiles[0].text,
-    watchFiles,
-    stamp: mtimeStamp(fileSystem, watchFiles),
-  };
-  return loaderCache;
+  return { jsCode: result.outputFiles[0].text, watchFiles };
 }

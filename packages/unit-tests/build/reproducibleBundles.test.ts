@@ -254,6 +254,58 @@ const TARGET_ARTIFACTS = [
 const LOADER_KEY = 'public/repro-demo@1.0.0/page/loader.js';
 
 describe('PM-0176 reproducible SSR, server action, and browser JS bundles', () => {
+  it('keeps generated loader and default SSR hooks local to a build even with matching stamps', async () => {
+    const outputs = [];
+    for (const label of ['FIRST_BUILD', 'SECOND_BUILD']) {
+      const fixture = makeFixture({ prefix: 'repro-hooks-', subpath: ['app'] });
+      fs.unlinkSync(path.join(fixture.dir, 'tiles/page/page.ssr.tsx'));
+      const result = await build(fixture.dir, {
+        mode: 'production', fileSystem: nodeFS, resolver: fixture.resolver, engine: await enginePromise,
+        frameworkDir, evaluate: evaluateModule, log: () => undefined,
+        buildConfig: {
+          stamp: 'same-stamp',
+          esbuildOptions(options: { banner?: { js?: string } }, { target }: { target: string }) {
+            if (target !== 'loader' && target !== 'ssr') return options;
+            return { ...options, banner: { js: `/* ${label} */\n${options.banner?.js ?? ''}` } };
+          },
+        },
+      });
+      const ssr = artifactKeyOf('repro-demo@1.0.0/page/ssr');
+      outputs.push([LOADER_KEY, `private/${ssr}`].map((key) => asBytes(result.fs.get(key)).toString('utf8').slice(0, 24)));
+    }
+    expect(outputs[0].every((text) => text.includes('FIRST_BUILD'))).toBe(true);
+    expect(outputs[1].every((text) => text.includes('SECOND_BUILD')), JSON.stringify(outputs)).toBe(true);
+  });
+
+  it('ignores ambient TypeScript options but respects explicit project inheritance in SSR', async () => {
+    const render = async (legacy: boolean, extend: boolean) => {
+      const fixture = makeFixture({
+        prefix: 'repro-ts-', subpath: ['app'],
+        overrides: {
+          'tiles/page/page.ssr.tsx': `
+            import { Label } from './ssrLabel.js';
+            export default { render() { return new Label().value; } };
+          `,
+          'tiles/page/ssrLabel.ts': `
+            function mark() {}
+            @mark
+            export class Label { value = 'hello'; }
+          `,
+        },
+      });
+      fs.writeFileSync(path.join(fixture.tempRoot, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { experimentalDecorators: legacy, useDefineForClassFields: !legacy },
+      }));
+      if (extend) fs.writeFileSync(path.join(fixture.dir, 'tsconfig.json'), '{"extends":"../tsconfig.json"}');
+      const result = await buildFixture(fixture);
+      const target = TARGET_ARTIFACTS.find((entry) => entry.label === 'SSR monolith')!;
+      return sha256Sri(result.fs.get(target.jsKey));
+    };
+    const ambient = await render(false, false);
+    expect(await render(true, false)).toBe(ambient);
+    expect(await render(true, true)).not.toBe(await render(false, true));
+  });
+
   it('produces byte-identical JS, SRI, and manifests without path leaks or sourceMappingURL across different absolute directories and creation orders', async () => {
     const fixtureA = makeFixture({
       prefix: 'mosetta-repro-a-',

@@ -7,6 +7,20 @@ closure, the tile host descriptor (`modules.json`) — and holds the release rul
 runs. Environment-agnostic: the file system and the bundling engine are supplied from outside, so
 the same build runs in node (`@mosetta/cli`), in CI or in a platform's build container.
 
+## Reproducible builds
+
+Keep build inputs inside the project. Native SSR and settings builds ignore
+ambient TypeScript options above the project root when no project configuration
+is present. If your workspace relies on a parent for TypeScript path aliases,
+add a project `tsconfig.json` with an explicit `extends` and include the referenced
+configuration in the build environment. Portable builds require the dependencies
+to be available to the package resolver.
+
+Private source maps are stored alongside the corresponding artifact path in
+private storage. Public scripts contain no generated map URL. Telemetry uses the
+artifact path and release to select a map. Treat changes to maps and asset lists
+as release changes and publish a new version for previously released packages.
+
 ## Entry points
 
 | Entry | What it holds |

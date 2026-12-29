@@ -231,7 +231,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   // attaches SSE livereload + error overlay.
   let loaderJs = null;
   if (mods.some((m) => m.type === 'script')) {
-    const builtLoader = await buildLoader(fileSystem, { resolver, mode, buildConfig, engine, sourceBase: root });
+    const builtLoader = await memo('page-loader', () => buildLoader(fileSystem, { resolver, mode, buildConfig, engine, sourceBase: root }));
     addWatch(builtLoader.watchFiles);
     loaderJs = builtLoader.jsCode;
   }
@@ -585,7 +585,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       id: cssFull,
       // type 'css' (not 'package'): the entity has no JS facet — preloader/linking tell these apart
       reference: { type: 'css', specifier: s.specifier, version: s.version },
-      assets: [path.posix.basename(cssKey), ...cssAssets.keys()],
+      assets: [path.posix.basename(cssKey), ...[...cssAssets.keys()].sort()],
       dependencies: [],
       integrity: sriOf(`${PUB}/${cssKey}`),
     };
@@ -784,8 +784,10 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   let ssrCount = 0;
   const scriptTiles = new Set(mods.filter((m) => m.type === 'script').map((m) => `${m.namespace}::${m.name}`));
   const ssrRoots = mods.filter((m) => m.type === 'component' && scriptTiles.has(`${m.namespace}::${m.name}`));
+  // Share one in-flight compilation within this build. Only the caller's artifact cache spans builds.
+  const defaults = {};
   const builtSsrRoots = await mapLimit(ssrRoots, concurrency, (am) => memo(`ssr:${fullTileName(am)}`,
-    () => buildSsrModule(fileSystem, am, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir })));
+    () => buildSsrModule(fileSystem, am, { defaults, resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir })));
   for (let i = 0; i < ssrRoots.length; i++) {
     const am = ssrRoots[i];
     const s = builtSsrRoots[i];

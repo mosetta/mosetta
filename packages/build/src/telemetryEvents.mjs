@@ -1,3 +1,4 @@
+import { projectTsconfig } from './projectTsconfig.mjs';
 import { path } from './nodeApi.mjs';
 import { portResolveEsbuild } from './plugins/portResolveEsbuild.mjs';
 import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.mjs';
@@ -51,6 +52,7 @@ function normalizeEventSchemas(raw, file) {
 export async function describeTelemetryEvents(fileSystem, file, { resolver, engine, evaluate, frameworkDir, sourceBase }) {
   const watched = new Set([file]);
   const result = await engine.bundle({
+    ...projectTsconfig(fileSystem, sourceBase, file, watched),
     stdin: { contents: ENTRY(file), resolveDir: path.dirname(file), sourcefile: 'telemetryEvents.entry.ts', loader: 'ts' },
     bundle: true,
     format: 'esm',

@@ -1,3 +1,4 @@
+import { projectTsconfig } from './projectTsconfig.mjs';
 import { path } from './nodeApi.mjs';
 import { portResolveEsbuild } from './plugins/portResolveEsbuild.mjs';
 import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.mjs';
@@ -147,6 +148,7 @@ export const defineMigrations = (m) => m;
 async function bundleMigrationsArtifact(fileSystem, file, { resolver, engine, frameworkDir, sourceBase, mode, full, watched }) {
   const result = await engine.bundle({
     metafile: true,
+    ...projectTsconfig(fileSystem, sourceBase, file, watched),
     stdin: { contents: MIGRATIONS_ENTRY(file), resolveDir: path.dirname(file), sourcefile: 'migrations.entry.ts', loader: 'ts' },
     bundle: true,
     treeShaking: true,
@@ -186,6 +188,7 @@ export async function describeSettings(fileSystem, file, {
   let result;
   try {
     result = await engine.bundle({
+      ...projectTsconfig(fileSystem, sourceBase, file, watched),
       stdin: { contents: ENTRY(file, settingsImport), resolveDir: path.dirname(file), sourcefile: 'settings.entry.ts', loader: 'ts' },
       bundle: true,
       format: 'esm',

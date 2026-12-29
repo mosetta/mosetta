@@ -259,6 +259,33 @@ async function materializeToRuntimeIdentity(
 }
 
 describe('PM-0176 Wasm, binary asset, and private server module identity from build to runtime hash', () => {
+  it('orders binary references independently of import order without moving private maps', async () => {
+    const fixture = createFixtureRoot({ wasmBytes: makeMinimalWasm(1), pngBytes: makeMinimalPng(1) });
+    const tile = path.join(fixture.dir, 'tiles/calc');
+    for (const name of ['zeta', 'alpha', 'beta']) {
+      fs.writeFileSync(path.join(tile, name + '.wasm'), makeMinimalWasm(name.length));
+      fs.writeFileSync(path.join(tile, name + '.png'), makeMinimalPng(name.length));
+    }
+    for (const [entry, ext] of [['calc.component.tsx', 'png'], ['calc.server.ts', 'wasm']]) {
+      const file = path.join(tile, entry);
+      const imports = ['zeta', 'alpha', 'beta'].map((name) => `import './${name}.${ext}';`);
+      fs.writeFileSync(file, [...imports, fs.readFileSync(file, 'utf8')].join('\n'));
+    }
+    const snapshot = await build(fixture.dir, {
+      mode: 'production', fileSystem: nodeFS, resolver: fixture.resolver,
+      engine: await enginePromise, frameworkDir, log: () => undefined,
+    });
+    const assets = (key: string): string[] => {
+      const text = Buffer.from(asUint8(snapshot.fs.get(key))).toString('utf8');
+      return (JSON.parse(text) as { assets: string[] }).assets;
+    };
+    expect(assets(`private/${CALC_SERVER_JSON}`)).toEqual([
+      'alpha.wasm', 'beta.wasm', 'calc.wasm', 'zeta.wasm', 'calc.server.mjs.map',
+    ]);
+    expect(assets(`public/${CALC_COMPONENT_JSON}`).map((file) => file.split('_')[0]))
+      .toEqual(['alpha', 'badge', 'beta', 'zeta']);
+  });
+
   it('produces identical build bytes and runtime hashes across different build directories and path depths', async () => {
     const wasmV1 = makeMinimalWasm(0x01);
     const pngV1 = makeMinimalPng(0x11);

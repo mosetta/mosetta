@@ -1,10 +1,10 @@
+import { projectTsconfig } from './projectTsconfig.mjs';
 import { path } from './nodeApi.mjs';
 import { normalizeSourcemap } from './sourcemap.mjs';
 import { fullTileName } from './moduleName.mjs';
 import { portResolveEsbuild } from './plugins/portResolveEsbuild.mjs';
 import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.mjs';
 import { MONOLITH_CONDITIONS } from './conditions.mjs';
-import { mtimeStamp } from './artifactCache.mjs';
 import { applyEsbuildOptions, userPluginsFor } from './buildConfig.mjs';
 import { emittedExternalImports } from './serverImports.mjs';
 import { checkForbiddenHostImports } from './preflight.mjs';
@@ -128,7 +128,9 @@ export async function buildServerModule(fileSystem, { file, name, type, namespac
     checkForbiddenHostImports({ full, facet: 'server', imports: [...directImports], internalPalette });
     throw err;
   }
-  return { full, wasmAssets, watchFiles: [...watched], directImports: [...directImports], ...pickOutputs(result, buildConfig, sourceBase) };
+  // Parallel plugin callbacks can resolve imports in any order.
+  const orderedWasm = new Map([...wasmAssets.keys()].sort().map((key) => [key, wasmAssets.get(key)]));
+  return { full, wasmAssets: orderedWasm, watchFiles: [...watched], directImports: [...directImports], ...pickOutputs(result, buildConfig, sourceBase) };
 }
 
 // ---- ssr facet of app modules (the shell is a degenerate SSR case) --------------------------
@@ -145,31 +147,28 @@ const DEFAULT_SSR_SOURCE = `import { defineSsrSide } from '@mosetta/react/ssr';
 export default defineSsrSide();
 `;
 
-// the default bundles react-dom/server — identical across app modules and rebuilds, so memoize
-// (keyed by the build-config stamp too: a serverEsbuild hook edit must not serve a stale default).
-// VALIDATED by its graph's mtime, like the prolog: the dev server lives long, and the default
-// facet is built from the FRAMEWORK's sources — in the monorepo they are hand-edited and must
-// be picked up.
-let defaultSsrCache = null; // { mode, configStamp, jsCode, map, watchFiles, stamp }
-
-export async function buildSsrModule(fileSystem, { file, name, namespace, version, ssrFile = null, packageDir }, { resolver, mode = 'development', buildConfig = null, engine, sourceBase, frameworkDir } = {}) {
+export async function buildSsrModule(fileSystem, { file, name, namespace, version, ssrFile = null, packageDir }, options = {}) {
   const full = fullTileName({ namespace, type: 'ssr', name, version });
   const grain = ssrFile ?? path.join(path.dirname(file), `${name}.ssr.tsx`);
   const custom = Boolean(grain && fileSystem.exists(grain));
 
-  const configStamp = buildConfig?.stamp ?? 'none';
-  if (!custom && defaultSsrCache && defaultSsrCache.mode === mode && defaultSsrCache.configStamp === configStamp
-    && mtimeStamp(fileSystem, defaultSsrCache.watchFiles) === defaultSsrCache.stamp) {
-    return {
-      full, custom, jsCode: defaultSsrCache.jsCode, map: defaultSsrCache.map, externalImports: defaultSsrCache.externalImports,
-      watchFiles: defaultSsrCache.watchFiles, watchFile: null, directImports: [],
-    };
-  }
+  const { defaults = {} } = options;
+  const compiled = custom
+    ? await compileSsr(fileSystem, grain, packageDir, options)
+    : await (defaults.ssr ??= compileSsr(fileSystem, null, null, options));
+  return { full, custom, ...compiled, watchFile: custom ? grain : null };
+}
+
+async function compileSsr(fileSystem, grain, packageDir, {
+  resolver, mode = 'development', buildConfig = null, engine, sourceBase, frameworkDir,
+}) {
+  const custom = grain !== null;
   const watched = new Set();
   const directImports = new Set();
   const auditPlugin = custom ? directImportsPlugin(packageDir ?? sourceBase, directImports) : null;
   const result = await engine.bundle(await applyServerHook(buildConfig, {
     ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, null, watched, userPluginsFor(buildConfig, 'ssr', mode), auditPlugin),
+    ...projectTsconfig(fileSystem, sourceBase, grain ?? path.join(sourceBase ?? frameworkDir ?? '.', 'default.ssr.ts'), watched),
     ...(custom
       ? { entryPoints: [grain] }
       : { stdin: { contents: DEFAULT_SSR_SOURCE, resolveDir: sourceBase ?? frameworkDir, sourcefile: 'default.ssr.ts', loader: 'ts' } }),
@@ -186,9 +185,5 @@ export async function buildSsrModule(fileSystem, { file, name, namespace, versio
     define: { ...monolithCompatOptions().define, 'process.env.NODE_ENV': JSON.stringify(mode) },
   }, 'ssr', mode));
   const outputs = pickOutputs(result, buildConfig, sourceBase);
-  const watchFiles = [...watched];
-  if (!custom) {
-    defaultSsrCache = { mode, configStamp, ...outputs, watchFiles, stamp: mtimeStamp(fileSystem, watchFiles) };
-  }
-  return { full, custom, ...outputs, watchFiles, watchFile: custom ? grain : null, directImports: [...directImports] };
+  return { ...outputs, watchFiles: [...watched], directImports: [...directImports] };
 }

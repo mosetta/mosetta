@@ -1,3 +1,4 @@
+import { projectTsconfig } from './projectTsconfig.mjs';
 import { path } from './nodeApi.mjs';
 import { portResolveEsbuild } from './plugins/portResolveEsbuild.mjs';
 import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.mjs';
@@ -22,6 +23,7 @@ export const CONFIG_MODULE = 'mosetta.config.js';
 export async function bundleBuildConfig(fileSystem, resolver, { engine, root, frameworkDir }) {
   const file = path.join(root, 'mosetta.build.mjs');
   const result = await engine.bundle({
+    ...projectTsconfig(fileSystem, root, file),
     entryPoints: [file],
     bundle: true,
     format: 'esm',
