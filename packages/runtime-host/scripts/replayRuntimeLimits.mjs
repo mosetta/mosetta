@@ -178,6 +178,9 @@ export function replayRecords(records, overrides = {}) {
     const replicaReturned = prevRepCount !== null && obs.replicaReadyCount !== null && obs.replicaReadyCount > prevRepCount;
     const metricsMissing = obs.metricsMissingFlag || badTimestamp || !isFin(s.rssPeakMiB) || !isFin(s.p95Ms) || !isFin(s.contextCacheMisses) || !isFin(s.cpuMs) || !isFin(s.sent);
     const errorElevated = isFin(s.errorRatePct) && s.errorRatePct >= cfg.rollbackOnErrorRatePct;
+    // A complete outage has no successful latency percentile. The known
+    // failure rate still requires the same rollback as a partial outage.
+    const allFailed = errorElevated && isFin(s.sent) && s.sent >= cfg.minSamples && s.failed === s.sent;
     let concDec; let cacheDec;
     if (obs.operatorRollback || restarted) {
       if (restarted) restartsDetected += 1;
@@ -186,17 +189,19 @@ export function replayRecords(records, overrides = {}) {
       concDec = resetKnob(conc, cfg.projectConcurrency.fixed, reason);
       cacheDec = resetKnob(cache, cfg.cacheContextsPerThread.fixed, reason);
       memPressured = false; missingStreak = 0;
-    } else if (metricsMissing) {
+    } else if (metricsMissing && !allFailed) {
       metricDropouts += 1; missingStreak += 1; clearStreaks();
       const rb = missingStreak >= cfg.maxMissingBeforeRollback;
       concDec = rb ? resetKnob(conc, cfg.projectConcurrency.fixed, 'metric_dropout_rollback') : { action: 'hold', value: conc.value, reason: 'metrics_missing' };
       cacheDec = rb ? resetKnob(cache, cfg.cacheContextsPerThread.fixed, 'metric_dropout_rollback') : { action: 'hold', value: cache.value, reason: 'metrics_missing' };
-    } else if (replicaReturned || s.sent < cfg.minSamples) {
+    } else if ((replicaReturned && !allFailed) || s.sent < cfg.minSamples) {
       if (replicaReturned) replicaReturns += 1;
       missingStreak = 0; clearStreaks();
       const reason = replicaReturned ? 'replica_return_stabilize' : 'insufficient_data';
       concDec = { action: 'hold', value: conc.value, reason }; cacheDec = { action: 'hold', value: cache.value, reason };
     } else if (errorElevated) {
+      if (metricsMissing) metricDropouts += 1;
+      if (replicaReturned) replicaReturns += 1;
       missingStreak = 0; memPressured = false;
       const diverged = conc.value !== cfg.projectConcurrency.fixed || cache.value !== cfg.cacheContextsPerThread.fixed;
       if (diverged) {

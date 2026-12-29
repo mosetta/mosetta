@@ -240,6 +240,22 @@ describe('PM-0187 Stage 1 offline shadow replay (replayRuntimeLimits)', () => {
     expect(genuineHeadroom.decisions[1].projectConcurrency).toEqual({ action: 'up', value: 68, reason: 'pressure_step_up' });
   });
 
+  it('rolls back immediately when all requests fail and there is no latency percentile', () => {
+    const busy = { cpuUtilPct: 60, sysInvocations: 0, admissionQueueWaitUs: 300_000 };
+    const result = replayRecords([
+      makeWindow(busy, 0), makeWindow(busy, 1),
+      makeWindow({ ok: 0, failed: 100, errorRatePct: 100, p95Ms: null }, 2),
+    ], {
+      projectConcurrency: { fixed: 64, min: 32, max: 80, step: 4 },
+      cacheContextsPerThread: { fixed: 32, min: 16, max: 64, step: 4 },
+      rssLimitMiB: 256, confirmWindows: 2, cooldownMs: 0,
+    });
+    expect(result.decisions[1].projectConcurrency.value).toBe(68);
+    expect(result.decisions[2].metricsMissing).toBe(true);
+    expect(result.aggregates.metricDropouts).toBe(1);
+    expect(result.decisions[2].projectConcurrency).toEqual({ action: 'rollback', value: 64, reason: 'error_rate_rollback' });
+  });
+
   it('never recommends growth on 503 without substantial queue, on nodeNotReady, on high errorRate, on tiny queue, or on single-project 429', () => {
     const cfg = {
       projectConcurrency: { fixed: 64, min: 32, max: 80, step: 4 },
