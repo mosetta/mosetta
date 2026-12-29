@@ -40,6 +40,8 @@ fn ephemeral() -> SocketAddr {
 struct NodeGates {
     reads: AtomicUsize,
     writes_started: AtomicUsize,
+    inserted: AtomicUsize,
+    dropped_keyed_ack: AtomicBool,
     long_write_started: CancellationToken,
     release_long_write: CancellationToken,
     committed: CancellationToken,
@@ -142,22 +144,29 @@ impl JsEngine for VersionedEngine {
                 } else {
                     "INSERT INTO receipts (key, ver) VALUES (?, ?)"
                 };
-                sql.query_prepared(
-                    "registry",
-                    PreparedSql::new(
-                        stmt,
-                        vec![
-                            SqlValue::Text(key.clone()),
-                            SqlValue::Text(version_tag.into()),
-                        ],
-                    ),
-                    QueryPriority::High,
-                )
-                .await
-                .map_err(|e| EngineError::HostOpError(e.to_string()))?;
+                let result = sql
+                    .query_prepared(
+                        "registry",
+                        PreparedSql::new(
+                            stmt,
+                            vec![
+                                SqlValue::Text(key.clone()),
+                                SqlValue::Text(version_tag.into()),
+                            ],
+                        ),
+                        QueryPriority::High,
+                    )
+                    .await
+                    .map_err(|e| EngineError::HostOpError(e.to_string()))?;
+                gates
+                    .inserted
+                    .fetch_add(result.changes as usize, Ordering::AcqRel);
                 gates.committed.cancel();
 
-                if path == "/lost-ack" {
+                if path == "/lost-ack"
+                    || (path == "/drop-first-ack"
+                        && !gates.dropped_keyed_ack.swap(true, Ordering::AcqRel))
+                {
                     // Simulate response ack stall/drop AFTER SQLite commit.
                     std::future::pending::<()>().await;
                 }
@@ -967,7 +976,9 @@ async fn single_writer_and_interrupted_write_no_blind_retry_or_duplicate_on_idem
         "v1",
         4,
         edge_peers,
-        Duration::from_millis(200),
+        // Match the peer deadline. Timeout is forced by a pending post-commit
+        // acknowledgement, never by requiring a cold disk to finish in 200 ms.
+        Duration::from_secs(2),
         ephemeral(),
         ephemeral(),
     )
@@ -996,6 +1007,7 @@ async fn single_writer_and_interrupted_write_no_blind_retry_or_duplicate_on_idem
     // promotes worker; reads through edge also fail closed (502) because edge cannot validate
     // worker LSN against an unreachable primary.
     assert!(stop_node_clean(primary, WAIT).await);
+    assert_eq!(p_gates.inserted.load(Ordering::Acquire), 1);
     edge_bal.poll_heartbeats_once().await;
     let no_writer = client
         .post(format!("http://{}/write", edge.public_addr))
@@ -1041,9 +1053,16 @@ async fn single_writer_and_interrupted_write_no_blind_retry_or_duplicate_on_idem
     tokio::time::sleep(Duration::from_millis(180)).await;
     edge_bal.poll_heartbeats_once().await;
 
-    for key in ["lost-ack-1", "idem-order-99", "idem-order-99"] {
+    // The first request warms the HTTP/2 connection. Stall the next acknowledgement
+    // after the insert to force a retry with the same key on a fresh connection.
+    for (key, path, inserted) in [
+        ("lost-ack-1", "write", 0),
+        ("idem-order-99", "drop-first-ack", 1),
+        ("idem-order-99", "write", 1),
+    ] {
+        let before = p2_gates.writes_started.load(Ordering::Acquire);
         let idem = client
-            .post(format!("http://{}/write", edge.public_addr))
+            .post(format!("http://{}/{path}", edge.public_addr))
             .header("host", HOST)
             .header("idempotency-key", key)
             .send()
@@ -1051,8 +1070,16 @@ async fn single_writer_and_interrupted_write_no_blind_retry_or_duplicate_on_idem
             .unwrap();
         assert_eq!(idem.status(), 200);
         assert_eq!(idem.text().await.unwrap(), format!("ok:primary:v1:{key}"));
+        let attempts = p2_gates.writes_started.load(Ordering::Acquire) - before;
+        // A cached sender can retry once after a transport failure for a keyed
+        // request. Count actual SQLite changes separately from dispatch attempts.
+        let drop_ack = path == "drop-first-ack";
+        assert_eq!(attempts, if drop_ack { 2 } else { 1 }, "{path}");
+        if drop_ack {
+            assert!(p2_gates.dropped_keyed_ack.load(Ordering::Acquire));
+        }
+        assert_eq!(p2_gates.inserted.load(Ordering::Acquire), inserted, "{path}");
     }
-    assert_eq!(p2_gates.writes_started.load(Ordering::Acquire), 3);
     assert_eq!(w_gates.writes_started.load(Ordering::Acquire), 0);
 
     assert!(stop_node_clean(edge, WAIT).await);
