@@ -975,7 +975,7 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
   });
 
   it('keeps diamond excludeLibraries discovery order-invariant, cycle-safe, and promotes isDev correctly', () => {
-    const makeDiamondFs = (appDeps: Record<string, string>) => makeMemFs({
+    const makeDiamondFs = (appDeps: Record<string, string>, excludeFirst = false) => makeMemFs({
       '/repo/pnpm-lock.yaml': [
         'lockfileVersion: \'9.0\'',
         'importers:',
@@ -1012,13 +1012,13 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
         name: 'kit-b',
         version: '1.0.0',
         dependencies: { 'kit-x': 'workspace:*' },
-        mosetta: { title: 'Kit B', excludeLibraries: ['kit-d'] },
+        mosetta: { title: 'Kit B', excludeLibraries: excludeFirst ? [] : ['kit-d'] },
       }),
       '/repo/packages/kit-a2/package.json': JSON.stringify({
         name: 'kit-a2',
         version: '1.0.0',
         dependencies: { 'kit-x': 'workspace:*' },
-        mosetta: { title: 'Kit A2' },
+        mosetta: { title: 'Kit A2', excludeLibraries: excludeFirst ? ['kit-d'] : [] },
       }),
       '/repo/packages/kit-x/package.json': JSON.stringify({
         name: 'kit-x',
@@ -1044,13 +1044,22 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
     const bRoots = discoverRoots(bFirstFs, '/repo/apps/app-a', {
       resolver: new PackagesResolver({ fileSystem: bFirstFs, catalog: bCat }),
       includeDev: false,
-    }).map((r: { namespace: string }) => r.namespace).sort();
+    }).map((r: { namespace: string }) => r.namespace);
     const a2Roots = discoverRoots(a2FirstFs, '/repo/apps/app-a', {
       resolver: new PackagesResolver({ fileSystem: a2FirstFs, catalog: a2Cat }),
       includeDev: false,
-    }).map((r: { namespace: string }) => r.namespace).sort();
-    expect(bRoots).toEqual(['app-a', 'kit-a2', 'kit-b', 'kit-d', 'kit-x']);
+    }).map((r: { namespace: string }) => r.namespace);
+    // Compare the actual traversal. Sorting the result would hide which alias wins on first use.
+    expect(bRoots).toEqual(['app-a', 'kit-a2', 'kit-x', 'kit-d', 'kit-b']);
     expect(a2Roots).toEqual(bRoots);
+
+    // Visit a restrictive path first as well. The second path must still add kit-d.
+    const restricted = makeDiamondFs({ 'kit-a2': 'workspace:*', 'kit-b': 'workspace:*' }, true);
+    const catalog = scanCatalog({ fileSystem: restricted, root: '/repo/apps/app-a', frameworkDir: '/repo/packages/core', includeDev: false });
+    expect(discoverRoots(restricted, '/repo/apps/app-a', {
+      resolver: new PackagesResolver({ fileSystem: restricted, catalog }),
+      includeDev: false,
+    }).map((r: { namespace: string }) => r.namespace)).toEqual(['app-a', 'kit-a2', 'kit-x', 'kit-b', 'kit-d']);
 
     // Cycle safety with excludeLibraries
     const cycleFs = makeMemFs({

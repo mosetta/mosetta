@@ -453,7 +453,9 @@ export function discoverRoots(fileSystem, root, { resolver, includeDev = true, l
       : [[Object.keys(pkgObj.dependencies ?? {}), false]];
 
     for (const [depNames, isDevFlag] of depSets) {
-      for (const lib of depNames) {
+      // First discovery can select an artifact alias. Preserve production precedence
+      // and make each group independent of package.json key order and host locale.
+      for (const lib of depNames.sort()) {
         if (inheritedExcludes.has(lib)) continue;
         let dir = null;
         try {
