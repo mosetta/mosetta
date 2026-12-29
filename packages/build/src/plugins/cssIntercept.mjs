@@ -12,6 +12,10 @@ export function cssIntercept(collected, resolver, baseDir, watched) {
   return {
     name: 'mosetta-css-intercept',
     setup(build) {
+      // onResolve can finish in any order. Recover the cascade from the
+      // ordered import edges, including styles reached through sibling JS files.
+      build.initialOptions.metafile = true;
+      const styles = new Map();
       build.onResolve({ filter: /\.css$/ }, (args) => {
         const fromDir = args.resolveDir || baseDir;
         const isPathLike = args.path.startsWith('.') || path.isAbsolute(args.path);
@@ -21,10 +25,43 @@ export function cssIntercept(collected, resolver, baseDir, watched) {
         } else {
           resolved = resolver.resolve(args.path, fromDir, CLIENT_CONDITIONS);
         }
-        collected.push(resolved);
         watched?.add(resolved);
         const rel = isPathLike ? path.relative(baseDir, resolved).split(path.sep).join('/') : args.path;
+        const key = `mosetta-css:${rel}`;
+        const refs = styles.get(key) ?? new Map();
+        refs.set(args.importer, resolved);
+        styles.set(key, refs);
         return { path: rel, namespace: 'mosetta-css' };
+      });
+
+      build.onEnd(({ metafile, errors }) => {
+        if (errors.length || !styles.size) return;
+        if (!metafile) throw new Error('CSS import order requires esbuild metafile output');
+        const visited = new Set();
+        const ordered = new Set();
+        const pending = Object.values(metafile.outputs).filter((out) => out.entryPoint)
+          .map((out) => ({ file: out.entryPoint })).reverse();
+        while (pending.length) {
+          const { file, importer } = pending.pop();
+          const refs = styles.get(file);
+          if (refs) {
+            // A bare specifier can resolve to different package versions in
+            // different importers. The virtual module name alone is ambiguous.
+            const ref = refs.size === 1 ? refs.values().next().value
+              : refs.get(path.resolve(build.initialOptions.absWorkingDir ?? baseDir, importer));
+            if (!ref) throw new Error(`Ambiguous CSS import ${file} from ${importer}`);
+            ordered.add(ref);
+            continue;
+          }
+          if (visited.has(file)) continue;
+          visited.add(file);
+          const imports = metafile.inputs[file]?.imports ?? [];
+          for (let i = imports.length - 1; i >= 0; i--) {
+            const edge = imports[i];
+            if (!edge.external) pending.push({ file: edge.path, importer: file });
+          }
+        }
+        collected.push(...ordered);
       });
 
       build.onLoad({ filter: /.*/, namespace: 'mosetta-css' }, () => ({
