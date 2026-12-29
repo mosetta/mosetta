@@ -2,118 +2,129 @@
 import type { IDatabaseRpc, IDatabaseStatement } from '@mosetta/server-action/server';
 import type { TDatabaseGrant } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
+import { tokenizeSql } from '../database/databaseSqlLexer';
+import type { ISqlToken } from '../database/databaseSqlLexer';
 import { HostPlatformError } from '../errors';
 import { paletteDatabaseId } from '../host/paletteService';
 
-const READ_ONLY_FIRST_WORDS = new Set(['select', 'explain', 'values']);
-const SAFE_READ_PRAGMAS = new Set([
-  'table_info',
-  'table_xinfo',
-  'table_list',
-  'index_list',
-  'index_info',
-  'index_xinfo',
-  'foreign_key_list',
-  'database_list',
-  'compile_options',
-  'integrity_check',
-  'quick_check',
-  'encoding',
-  'user_version',
-  'schema_version',
-  'data_version',
-  'journal_mode',
-  'page_size',
-  'page_count',
-  'freelist_count',
+// Scalar/settings PRAGMAs that are strictly read-only ONLY with zero arguments.
+// Passing `PRAGMA <name>(<value>)` in SQLite is equivalent to `PRAGMA <name> = <value>` and mutates the DB.
+const NO_ARG_READ_PRAGMAS = new Set([
+  'DATABASE_LIST',
+  'COMPILE_OPTIONS',
+  'ENCODING',
+  'USER_VERSION',
+  'SCHEMA_VERSION',
+  'DATA_VERSION',
+  'JOURNAL_MODE',
+  'PAGE_SIZE',
+  'PAGE_COUNT',
+  'FREELIST_COUNT',
 ]);
-const WRITE_KEYWORD_RE = /\b(?:insert|update|delete|replace|create|alter|drop|attach|detach|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/i;
 
-function stripLeadingCommentsAndSpace(sql: string): string {
-  let i = 0;
-  const len = sql.length;
-  while (i < len) {
-    while (i < len && /\s/.test(sql[i])) i += 1;
-    if (sql[i] === '-' && sql[i + 1] === '-') {
-      const nl = sql.indexOf('\n', i + 2);
-      i = nl === -1 ? len : nl + 1;
-      continue;
-    }
-    if (sql[i] === '/' && sql[i + 1] === '*') {
-      const end = sql.indexOf('*/', i + 2);
-      if (end === -1) return '';
-      i = end + 2;
-      continue;
-    }
-    break;
+// Inspection PRAGMAs whose parenthesized argument only scopes read-only metadata or integrity checks.
+const INSPECTION_ARG_READ_PRAGMAS = new Set([
+  'TABLE_INFO',
+  'TABLE_XINFO',
+  'TABLE_LIST',
+  'INDEX_LIST',
+  'INDEX_INFO',
+  'INDEX_XINFO',
+  'FOREIGN_KEY_LIST',
+  'INTEGRITY_CHECK',
+  'QUICK_CHECK',
+]);
+
+const CHECK_PRAGMAS = new Set(['INTEGRITY_CHECK', 'QUICK_CHECK']);
+
+const FORBIDDEN_WRITE_KEYWORDS = new Set([
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'REPLACE',
+  'CREATE',
+  'ALTER',
+  'DROP',
+  'ATTACH',
+  'DETACH',
+  'VACUUM',
+  'REINDEX',
+  'ANALYZE',
+  'BEGIN',
+  'COMMIT',
+  'ROLLBACK',
+  'SAVEPOINT',
+  'RELEASE',
+  'TRANSACTION',
+  'UPSERT',
+  'RETURNING',
+  'LOAD_EXTENSION',
+  'PRAGMA',
+]);
+
+function isUnsignedIntegerTokens(tokens: readonly ISqlToken[]): boolean {
+  return tokens.length > 0 && tokens.every((tok) => tok.kind === 'other' && tok.text >= '0' && tok.text <= '9');
+}
+
+function isValidInspectionPragmaArg(pragma: string, rest: readonly ISqlToken[]): boolean {
+  if (rest.length === 0) return true;
+  if (rest.length < 3) return false;
+  if (rest[0].kind !== 'punct' || rest[0].text !== '(') return false;
+  const last = rest[rest.length - 1];
+  if (last.kind !== 'punct' || last.text !== ')') return false;
+  const inner = rest.slice(1, -1);
+  if (inner.length === 1 && (inner[0].kind === 'word' || inner[0].kind === 'quoted-ident' || inner[0].kind === 'string')) {
+    return true;
   }
-  return sql.slice(i).trim();
+  return CHECK_PRAGMAS.has(pragma) && isUnsignedIntegerTokens(inner);
 }
 
-function stripQuotedAndComments(sql: string): string {
-  let out = '';
-  let i = 0;
-  while (i < sql.length) {
-    const ch = sql[i];
-    if (ch === '\'' || ch === '"' || ch === '`') {
-      const quote = ch;
-      i += 1;
-      while (i < sql.length) {
-        if (sql[i] === quote && sql[i + 1] === quote) {
-          i += 2;
-          continue;
-        }
-        if (sql[i] === quote) {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
-      out += ' ';
-      continue;
-    }
-    if (ch === '-' && sql[i + 1] === '-') {
-      const nl = sql.indexOf('\n', i + 2);
-      i = nl === -1 ? sql.length : nl + 1;
-      out += ' ';
-      continue;
-    }
-    if (ch === '/' && sql[i + 1] === '*') {
-      const end = sql.indexOf('*/', i + 2);
-      if (end === -1) return '';
-      i = end + 2;
-      out += ' ';
-      continue;
-    }
-    out += ch;
-    i += 1;
+function isSafeReadPragma(tokens: readonly ISqlToken[]): boolean {
+  let idx = 1;
+  if (tokens[idx]?.kind === 'word' && tokens[idx + 1]?.kind === 'punct' && tokens[idx + 1].text === '.') {
+    idx += 2;
   }
-  return out;
+  const name = tokens[idx];
+  if (!name || name.kind !== 'word') return false;
+  const rest = tokens.slice(idx + 1);
+  if (NO_ARG_READ_PRAGMAS.has(name.upper)) return rest.length === 0;
+  if (INSPECTION_ARG_READ_PRAGMAS.has(name.upper)) return isValidInspectionPragmaArg(name.upper, rest);
+  return false;
 }
 
-function hasMultipleStatements(stripped: string): boolean {
-  const withoutTrailingSemi = stripped.replace(/;+\s*$/, '');
-  return withoutTrailingSemi.includes(';');
+function hasQueryTerminator(tokens: readonly ISqlToken[]): boolean {
+  return tokens.some((tok) => tok.kind === 'word' && (tok.upper === 'SELECT' || tok.upper === 'VALUES'));
 }
 
-function isSafeReadPragma(clean: string): boolean {
-  const match = /^pragma\s+(?:[a-z0-9_]+\.)?([a-z0-9_]+)\s*(?:\([^)]*\))?\s*;?\s*$/i.exec(clean);
-  if (!match) return false;
-  return SAFE_READ_PRAGMAS.has(match[1].toLowerCase());
+function isSafeExplain(tokens: readonly ISqlToken[]): boolean {
+  let idx = 1;
+  if (tokens[idx]?.kind === 'word' && tokens[idx].upper === 'QUERY'
+    && tokens[idx + 1]?.kind === 'word' && tokens[idx + 1].upper === 'PLAN') {
+    idx += 2;
+  }
+  const target = tokens[idx];
+  if (!target || target.kind !== 'word') return false;
+  if (target.upper === 'SELECT' || target.upper === 'VALUES') return true;
+  if (target.upper === 'WITH') return hasQueryTerminator(tokens.slice(idx + 1));
+  return false;
 }
 
 /** Returns true strictly for single-statement read-only SQLite queries (`SELECT`, `WITH ... SELECT`, `EXPLAIN`, safe `PRAGMA`). */
 export function isReadOnlySql(sql: string): boolean {
   if (typeof sql !== 'string') return false;
-  const trimmed = stripLeadingCommentsAndSpace(sql);
-  if (!trimmed) return false;
-  const stripped = stripQuotedAndComments(trimmed).trim();
-  if (!stripped || hasMultipleStatements(stripped)) return false;
-  const firstWord = /^([a-z]+)/i.exec(stripped)?.[1]?.toLowerCase() ?? '';
-  if (firstWord === 'pragma') return isSafeReadPragma(stripped);
-  if (WRITE_KEYWORD_RE.test(stripped)) return false;
-  if (READ_ONLY_FIRST_WORDS.has(firstWord)) return true;
-  if (firstWord === 'with') return /\bselect\b/i.test(stripped);
+  const lexed = tokenizeSql(sql);
+  if (!lexed.ok || lexed.tokens.length === 0) return false;
+  const { tokens } = lexed;
+  const semiIdx = tokens.findIndex((tok) => tok.kind === 'semicolon');
+  if (semiIdx >= 0 && semiIdx < tokens.length - 1) return false;
+  const body = semiIdx === tokens.length - 1 ? tokens.slice(0, -1) : tokens;
+  if (body.length === 0 || body[0].kind !== 'word') return false;
+  const first = body[0].upper;
+  if (first === 'PRAGMA') return isSafeReadPragma(body);
+  if (body.some((tok) => tok.kind === 'word' && FORBIDDEN_WRITE_KEYWORDS.has(tok.upper))) return false;
+  if (first === 'SELECT' || first === 'VALUES') return true;
+  if (first === 'WITH') return hasQueryTerminator(body.slice(1));
+  if (first === 'EXPLAIN') return isSafeExplain(body);
   return false;
 }
 
