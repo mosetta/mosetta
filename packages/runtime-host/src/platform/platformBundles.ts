@@ -68,11 +68,23 @@ function defaultRepoRoot(): string {
   return path.resolve(defaultPackageRoot(), '../..');
 }
 
+function canonicalDir(dir: string): string {
+  const resolved = path.resolve(dir);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    // safe: fall back to the resolved path when the target does not exist yet
+    return resolved;
+  }
+}
+
 function createWorkspaceResolvePlugin(repoRoot: string): EsbuildTypes.Plugin {
   const packagesDir = path.join(repoRoot, 'packages');
   const exportMap = new Map<string, string>();
   if (fs.existsSync(packagesDir)) {
-    for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+    const entries = fs.readdirSync(packagesDir, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const pkgJsonPath = path.join(packagesDir, entry.name, 'package.json');
       if (!fs.existsSync(pkgJsonPath)) continue;
@@ -115,12 +127,14 @@ function createWorkspaceResolvePlugin(repoRoot: string): EsbuildTypes.Plugin {
  */
 export class PlatformBundleBuilder {
   static async bundleEntry(entryPath: string, options: IBundleEntryOptions = {}): Promise<string> {
-    const repoRoot = options.repoRoot ?? defaultRepoRoot();
+    const repoRoot = canonicalDir(options.repoRoot ?? defaultRepoRoot());
+    const resolvedEntry = canonicalDir(entryPath);
     const esbuild = loadEsbuild();
     const platform = options.platform ?? 'neutral';
     try {
       const result = await esbuild.build({
-        entryPoints: [path.resolve(entryPath)],
+        absWorkingDir: repoRoot,
+        entryPoints: [resolvedEntry],
         bundle: true,
         format: 'esm',
         platform,
@@ -178,7 +192,7 @@ export class PlatformBundleBuilder {
     outDir: string,
     options: IBundleEntryOptions = {},
   ): Promise<IProductionBundlesResult> {
-    const repoRoot = options.repoRoot ?? defaultRepoRoot();
+    const repoRoot = canonicalDir(options.repoRoot ?? defaultRepoRoot());
     const scriptPath = path.join(defaultPackageRoot(), 'scripts', 'buildPlatformBundles.mjs');
     try {
       const mod = (await import(pathToFileURL(scriptPath).href)) as IBuildScriptModule;

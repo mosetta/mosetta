@@ -47,11 +47,22 @@ export const PRODUCTION_BUNDLE_TARGETS = Object.freeze([
   },
 ]);
 
+function canonicalDir(dir) {
+  const resolved = path.resolve(dir);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 export function createWorkspaceResolvePlugin(repoRoot) {
   const packagesDir = path.join(repoRoot, 'packages');
   const exportMap = new Map();
   if (fs.existsSync(packagesDir)) {
-    for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+    const entries = fs.readdirSync(packagesDir, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const pkgJsonPath = path.join(packagesDir, entry.name, 'package.json');
       if (!fs.existsSync(pkgJsonPath)) continue;
@@ -84,7 +95,7 @@ export function createWorkspaceResolvePlugin(repoRoot) {
 }
 
 export async function buildProductionPlatformBundles(options = {}) {
-  const repoRoot = path.resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
+  const repoRoot = canonicalDir(options.repoRoot ?? DEFAULT_REPO_ROOT);
   const pkgRoot = path.join(repoRoot, 'packages', 'runtime-host');
   const outDir = path.resolve(options.outDir ?? path.join(pkgRoot, 'dist', 'bundles'));
   const minify = Boolean(options.minify ?? false);
@@ -105,6 +116,7 @@ export async function buildProductionPlatformBundles(options = {}) {
       ...PRODUCTION_ESBUILD_OPTIONS,
       conditions: [...PRODUCTION_ESBUILD_OPTIONS.conditions],
       mainFields: [...PRODUCTION_ESBUILD_OPTIONS.mainFields],
+      absWorkingDir: repoRoot,
       entryPoints: [srcPath],
       minify,
       write: false,
