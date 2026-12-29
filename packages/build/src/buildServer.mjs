@@ -156,7 +156,9 @@ export async function buildSsrModule(fileSystem, { file, name, namespace, versio
   const compiled = custom
     ? await compileSsr(fileSystem, grain, packageDir, options)
     : await (defaults.ssr ??= compileSsr(fileSystem, null, null, options));
-  return { full, custom, ...compiled, watchFile: custom ? grain : null };
+  // A new sibling replaces the default even if no previously read file changed.
+  const watchFiles = custom ? compiled.watchFiles : [...compiled.watchFiles, grain];
+  return { full, custom, ...compiled, watchFiles, watchFile: custom ? grain : null };
 }
 
 async function compileSsr(fileSystem, grain, packageDir, {
@@ -168,10 +170,11 @@ async function compileSsr(fileSystem, grain, packageDir, {
   const auditPlugin = custom ? directImportsPlugin(packageDir ?? sourceBase, directImports) : null;
   const result = await engine.bundle(await applyServerHook(buildConfig, {
     ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, null, watched, userPluginsFor(buildConfig, 'ssr', mode), auditPlugin),
-    ...projectTsconfig(fileSystem, sourceBase, grain ?? path.join(sourceBase ?? frameworkDir ?? '.', 'default.ssr.ts'), watched),
+    // The generated entry compiles framework code only. Tenant compiler
+    // settings belong to the authored SSR facet.
     ...(custom
-      ? { entryPoints: [grain] }
-      : { stdin: { contents: DEFAULT_SSR_SOURCE, resolveDir: sourceBase ?? frameworkDir, sourcefile: 'default.ssr.ts', loader: 'ts' } }),
+      ? { entryPoints: [grain], ...projectTsconfig(fileSystem, sourceBase, grain, watched, resolver) }
+      : { tsconfigRaw: {}, stdin: { contents: DEFAULT_SSR_SOURCE, resolveDir: sourceBase ?? frameworkDir, sourcefile: 'default.ssr.ts', loader: 'ts' } }),
     bundle: true,
     format: 'esm',
     platform: 'neutral',

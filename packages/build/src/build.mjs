@@ -177,8 +177,9 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   // Pair every map by artifact path in the private store. In particular, identical SSR
   // modules must not acquire different source text just because their map filenames differ.
   const MAP_ZONES = [['public/', 'private/'], ['content-public/', 'content-private/']];
-  // Bundlers may stamp their own chunk-named comment before emission.
-  const stripMapComment = (code) => code.replace(/\n?\/\/# sourceMappingURL=\S*\s*$/, '\n');
+  // Bundlers may stamp a final directive on its own line. Matching inside
+  // application strings can truncate an otherwise valid minified script.
+  const stripMapComment = (code) => code.replace(/(?:^|\r?\n)[ \t]*\/\/[#@][ \t]+sourceMappingURL=[^\s'"`*]+\s*$/, '\n');
   const writeJs = (rel, code, map) => {
     if (!map) {
       out.set(rel, code);
@@ -786,7 +787,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   const ssrRoots = mods.filter((m) => m.type === 'component' && scriptTiles.has(`${m.namespace}::${m.name}`));
   // Share one in-flight compilation within this build. Only the caller's artifact cache spans builds.
   const defaults = {};
-  const builtSsrRoots = await mapLimit(ssrRoots, concurrency, (am) => memo(`ssr:${fullTileName(am)}`,
+  const builtSsrRoots = await mapLimit(ssrRoots, concurrency, (am) => memo(`ssr:${fullTileName(am)}:${am.ssrFile ?? ''}`,
     () => buildSsrModule(fileSystem, am, { defaults, resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir })));
   for (let i = 0; i < ssrRoots.length; i++) {
     const am = ssrRoots[i];

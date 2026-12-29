@@ -10,7 +10,7 @@ const LOADER = { '.ts': 'ts', '.tsx': 'tsx', '.js': 'js', '.mjs': 'js', '.cjs': 
 // @pnpm/crypto.polyfill: 252 `sources` entries vs 240). So we pull the map THROUGH THE PORT and
 // inline it; if it is missing, we strip the reference so the engine has nowhere to go. The
 // environment stops influencing the bytes.
-const MAP_URL_RE = /\n?\/\/# sourceMappingURL=([^\s'"]+)[ \t]*\n?$/;
+const MAP_URL_RE = /(?:\r?\n)?\/\/[#@][ \t]+sourceMappingURL=([^\s'"`]+)\s*$/;
 
 const toBase64 = (bytes) => {
   let binary = '';
@@ -20,14 +20,17 @@ const toBase64 = (bytes) => {
   return btoa(binary);
 };
 
-export function inlineInputSourcemap(fileSystem, file, contents) {
+export function inlineInputSourcemap(fileSystem, file, contents, watched = null) {
   const hit = MAP_URL_RE.exec(contents);
   if (!hit) return contents;
   const url = hit[1];
-  if (url.startsWith('data:')) return contents; // already inline — nowhere for the engine to go
+  if (url.includes('*/') || url.startsWith('data:')) return contents; // already inline — nowhere for the engine to go
   const stripped = contents.slice(0, hit.index);
   try {
-    const map = fileSystem.readFile(path.resolve(path.dirname(file), decodeURIComponent(url)));
+    // A map appearing or changing on disk invalidates its private sidecar.
+    const mapFile = path.resolve(path.dirname(file), decodeURIComponent(url));
+    watched?.add(mapFile);
+    const map = fileSystem.readFile(mapFile);
     const bytes = typeof map === 'string' ? new TextEncoder().encode(map) : map;
     return `${stripped}\n//# sourceMappingURL=data:application/json;base64,${toBase64(bytes)}\n`;
   } catch {
@@ -53,6 +56,30 @@ export function inlineInputSourcemap(fileSystem, file, contents) {
 // index.cjs), so the import/require axis cannot be a policy constant — it depends on each
 // individual reference.
 const REQUIRE_KINDS = new Set(['require-call', 'require-resolve']);
+
+// Native esbuild can fall back to paths on disk. A virtual checkout needs
+// the same fallback through its file port. Exact aliases beat wildcards,
+// then the longest matching prefix wins.
+function aliasTargets(options, id) {
+  const paths = options?.paths ?? {};
+  const base = options?.baseUrl;
+  let targets;
+  if (Object.hasOwn(paths, id)) {
+    targets = paths[id];
+  } else {
+    let longest = -1;
+    for (const [pattern, values] of Object.entries(paths)) {
+      const i = pattern.indexOf('*');
+      if (i <= longest || id.length < pattern.length - 1) continue;
+      const suffix = pattern.slice(i + 1);
+      if (!id.startsWith(pattern.slice(0, i)) || !id.endsWith(suffix)) continue;
+      const match = id.slice(i, id.length - suffix.length);
+      targets = values.map((value) => value.replace('*', () => match));
+      longest = i;
+    }
+  }
+  return [...(targets ?? []), ...(base ? [path.resolve(base, id)] : [])];
+}
 
 export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, watched = null) {
   const conditionsFor = (kind) => (REQUIRE_KINDS.has(kind)
@@ -86,6 +113,7 @@ export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, wa
       }
       visited.push(dir);
       const pkgPath = path.join(dir, 'package.json');
+      watched?.add(pkgPath);
       if (fileSystem.exists(pkgPath)) {
         let value;
         try {
@@ -118,13 +146,21 @@ export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, wa
           || (args.importer && path.isAbsolute(args.importer) ? path.dirname(args.importer) : baseDir);
         if (path.isAbsolute(args.path) || args.path.startsWith('.')) {
           const found = probeFile(fileSystem, path.resolve(fromDir, args.path),
-            { directoryOnly: isDirectoryRequest(args.path) });
+            { directoryOnly: isDirectoryRequest(args.path), watched });
           return found ? resolved(found) : null;
         }
         try {
           return resolved(resolver.resolve(args.path, fromDir, conditionsFor(args.kind)));
-        } catch {
-          return null; // let esbuild report it itself — its message is clear
+        } catch (err) {
+          const options = build.initialOptions?.tsconfigRaw?.compilerOptions;
+          if (options && err?.code !== 'DEV_DEPENDENCY') {
+            for (const target of aliasTargets(options, args.path)) {
+              if (!path.isAbsolute(target)) continue;
+              const file = probeFile(fileSystem, target, { watched });
+              if (file) return resolved(file);
+            }
+          }
+          return null;
         }
       });
 
@@ -132,7 +168,7 @@ export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, wa
       // composition, i.e. us; the list is needed outside for mtime invalidation and dev-server
       // watching
       build.onLoad({ filter: /.*/ }, (args) => (watched?.add(args.path), {
-        contents: inlineInputSourcemap(fileSystem, args.path, fileSystem.readFile(args.path, 'utf8')),
+        contents: inlineInputSourcemap(fileSystem, args.path, fileSystem.readFile(args.path, 'utf8'), watched),
         loader: LOADER[path.extname(args.path)] ?? 'js',
         resolveDir: path.dirname(args.path),
       }));

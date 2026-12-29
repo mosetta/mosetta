@@ -23,7 +23,7 @@ export const CONFIG_MODULE = 'mosetta.config.js';
 export async function bundleBuildConfig(fileSystem, resolver, { engine, root, frameworkDir }) {
   const file = path.join(root, 'mosetta.build.mjs');
   const result = await engine.bundle({
-    ...projectTsconfig(fileSystem, root, file),
+    ...projectTsconfig(fileSystem, root, file, null, resolver),
     entryPoints: [file],
     bundle: true,
     format: 'esm',

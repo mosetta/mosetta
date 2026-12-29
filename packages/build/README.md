@@ -13,11 +13,15 @@ Keep build inputs inside the project. Native SSR and settings builds ignore
 ambient TypeScript options above the project root when no project configuration
 is present. If your workspace relies on a parent for TypeScript path aliases,
 add a project `tsconfig.json` with an explicit `extends` and include the referenced
-configuration in the build environment. Portable builds require the dependencies
-to be available to the package resolver.
+configuration in the build environment. Custom SSR and settings read their
+configuration through the build filesystem. The generated default SSR uses
+framework settings. Portable builds require the referenced configurations
+and dependencies to be available to the package resolver.
 
 Private source maps are stored alongside the corresponding artifact path in
-private storage. Public scripts contain no generated map URL. Telemetry uses the
+private storage. Public scripts contain no generated map URL. A build hook
+requesting linked or inline maps via `esbuildOptions` gets external maps where
+supported. The page loader always builds without a map. Telemetry uses the
 artifact path and release to select a map. Treat changes to maps and asset lists
 as release changes and publish a new version for previously released packages.
 

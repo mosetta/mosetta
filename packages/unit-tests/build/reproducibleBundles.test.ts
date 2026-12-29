@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ArtifactCache } from '../../build/src/artifactCache.mjs';
 import { build } from '../../build/src/build.mjs';
 import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { NodeFileSystem } from '../../build/src/node.mjs';
@@ -254,6 +255,46 @@ const TARGET_ARTIFACTS = [
 const LOADER_KEY = 'public/repro-demo@1.0.0/page/loader.js';
 
 describe('PM-0176 reproducible SSR, server action, and browser JS bundles', () => {
+  it('keeps private source maps out of the loader and factories when hooks request linked or inline maps', async () => {
+    const fixture = makeFixture({ prefix: 'repro-maps-', subpath: ['app'] });
+    const base = await buildFixture(fixture);
+    for (const setting of ['plugin', 'inline', 'both', true]) {
+      const { fs: files } = await build(fixture.dir, {
+        mode: 'production', fileSystem: nodeFS, resolver: fixture.resolver, engine: await enginePromise,
+        frameworkDir, evaluate: evaluateModule, log: () => undefined,
+        buildConfig: {
+          stamp: 'map-hook',
+          plugins: () => setting === 'plugin' ? [{
+            name: 'map-setting',
+            setup({ initialOptions }: { initialOptions: { sourcemap?: string } }) {
+              initialOptions.sourcemap = 'inline';
+            },
+          }] : [],
+          esbuildOptions(options: { sourcemap?: string | boolean; outdir?: string }) {
+            if (setting === 'plugin') return options;
+            if (setting === 'inline') delete options.outdir;
+            if (setting === true) return { ...options, sourcemap: setting };
+            options.sourcemap = setting;
+          },
+        },
+      });
+      for (const key of [LOADER_KEY, ...TARGET_ARTIFACTS.flatMap(({ jsKey, mapKey }) => [jsKey, mapKey])]) {
+        expect(asBytes(files.get(key)).equals(asBytes(base.fs.get(key))), key).toBe(true);
+      }
+    }
+  });
+
+  it('preserves application strings that resemble map directives at the end of generated JS', async () => {
+    const literal = '//# sourceMappingURL=example.map';
+    const fixture = makeFixture({
+      prefix: 'repro-map-literal-', subpath: ['app'],
+      overrides: { 'tiles/page/page.ssr.tsx': 'globalThis.label = "' + literal + '";' },
+    });
+    const result = await buildFixture(fixture);
+    const js = asBytes(result.fs.get(TARGET_ARTIFACTS[4].jsKey)).toString();
+    expect(js).toContain(literal);
+  });
+
   it('keeps generated loader and default SSR hooks local to a build even with matching stamps', async () => {
     const outputs = [];
     for (const label of ['FIRST_BUILD', 'SECOND_BUILD']) {
@@ -275,6 +316,55 @@ describe('PM-0176 reproducible SSR, server action, and browser JS bundles', () =
     }
     expect(outputs[0].every((text) => text.includes('FIRST_BUILD'))).toBe(true);
     expect(outputs[1].every((text) => text.includes('SECOND_BUILD')), JSON.stringify(outputs)).toBe(true);
+  });
+
+  it('refreshes default SSR when a custom grain appears and tracks its inherited config', async () => {
+    const fixture = makeFixture({ prefix: 'ssr-edit-', subpath: ['app'] });
+    const page = path.join(fixture.dir, 'tiles/page/page.ssr.tsx');
+    fs.unlinkSync(page);
+    const cache = new ArtifactCache(nodeFS);
+    const readSsr = async (store: ArtifactCache) => {
+      const result = await build(fixture.dir, {
+        mode: 'production', fileSystem: nodeFS, resolver: fixture.resolver, engine: await enginePromise,
+        frameworkDir, evaluate: evaluateModule, cache: store, log: () => undefined,
+      });
+      return sha256Sri(result.fs.get(TARGET_ARTIFACTS[4].jsKey));
+    };
+    const inherited = path.join(fixture.tempRoot, 'options.json');
+    fs.writeFileSync(path.join(fixture.dir, 'tsconfig.json'), '{"extends":"../options.json"}');
+    fs.writeFileSync(inherited, '{"compilerOptions":{"experimentalDecorators": true}}');
+    const base = await readSsr(cache);
+    const otherExtension = page.replace(/tsx$/, 'ts');
+    fs.writeFileSync(otherExtension, 'export default { render(){ return "other-extension" } };');
+    const alternate = await readSsr(cache);
+    expect(alternate).not.toBe(base);
+    expect(alternate).toBe(await readSsr(new ArtifactCache(nodeFS)));
+    fs.unlinkSync(otherExtension);
+    fs.writeFileSync(page, `
+      import { Label } from './ssrLabel.js';
+      export default { render() { return new Label().value; } };
+    `);
+    fs.writeFileSync(path.join(fixture.dir, 'tiles/page/ssrLabel.ts'), `
+      function mark() {}
+      @mark
+      export class Label { value = 'hello'; }
+    `);
+    const first = await readSsr(cache);
+    expect(first).not.toBe(base);
+    expect(first).toBe(await readSsr(new ArtifactCache(nodeFS)));
+    fs.writeFileSync(inherited, '{"compilerOptions":{"experimentalDecorators": false}}');
+    fs.utimesSync(inherited, new Date(0), new Date(0));
+    const second = await readSsr(cache);
+    expect(second).not.toBe(first);
+    expect(second).toBe(await readSsr(new ArtifactCache(nodeFS)));
+    const direct = path.join(fixture.dir, 'tiles/page/ssrLabel.js');
+    fs.writeFileSync(direct, 'export class Label { value = "direct-js"; }');
+    const preferred = await readSsr(cache);
+    expect(preferred).not.toBe(second);
+    expect(preferred).toBe(await readSsr(new ArtifactCache(nodeFS)));
+    fs.unlinkSync(page);
+    expect(await readSsr(cache)).toBe(base);
+    expect(await readSsr(new ArtifactCache(nodeFS))).toBe(base);
   });
 
   it('ignores ambient TypeScript options but respects explicit project inheritance in SSR', async () => {

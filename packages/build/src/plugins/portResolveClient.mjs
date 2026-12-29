@@ -47,7 +47,7 @@ export function portResolveClient(fileSystem, resolver, baseDir, {
 
         if (args.path.startsWith('.') || path.isAbsolute(args.path)) {
           const target = path.isAbsolute(args.path) ? args.path : path.resolve(fromDir, args.path);
-          const found = probeFile(fileSystem, target, { directoryOnly: isDirectoryRequest(args.path) });
+          const found = probeFile(fileSystem, target, { directoryOnly: isDirectoryRequest(args.path), watched });
           if (!found) return null;
           const mapped = applyBrowserField(fileSystem, canonical(found), CLIENT_CONDITIONS);
           if (mapped === BROWSER_EMPTY) return { path: BROWSER_EMPTY, namespace: 'mosetta-browser-empty' };
@@ -97,7 +97,7 @@ export function portResolveClient(fileSystem, resolver, baseDir, {
         watched?.add(args.path);
         const raw = fileSystem.readFile(args.path, 'utf8');
         return {
-          contents: inlineInputSourcemap(fileSystem, args.path, raw),
+          contents: inlineInputSourcemap(fileSystem, args.path, raw, watched),
           loader: LOADER[path.extname(args.path)] ?? 'js',
           resolveDir: path.dirname(args.path),
         };

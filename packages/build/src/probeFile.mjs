@@ -44,13 +44,24 @@ function directoryMain(fileSystem, dir) {
  *
  * Returns an absolute path or null.
  */
-export function probeFile(fileSystem, target, { directoryOnly = false, depth = 0 } = {}) {
+export function probeFile(fileSystem, target, { directoryOnly = false, depth = 0, watched = null } = {}) {
   if (!directoryOnly) {
     // a directory is not a file: `exists` does not know that, so we ask separately
     if (fileSystem.exists(target) && !fileSystem.isDirectory(target)) return target;
 
     const withExtension = PROBE_EXTENSIONS.map((e) => target + e).find((f) => fileSystem.exists(f));
     if (withExtension) return withExtension;
+    // TypeScript ESM sources commonly import the emitted .js name. Resolve
+    // through the supplied port before native esbuild can fall back to disk.
+    if (target.endsWith('.js')) {
+      // A subsequently emitted .js file supersedes the TypeScript fallback.
+      watched?.add(target);
+      const stem = target.slice(0, -3);
+      for (const file of [stem + '.ts', stem + '.tsx']) {
+        watched?.add(file);
+        if (fileSystem.exists(file) && !fileSystem.isDirectory(file)) return file;
+      }
+    }
   }
 
   if (!fileSystem.isDirectory(target)) return null;

@@ -15,7 +15,26 @@ export function userPluginsFor(buildConfig, target, mode) {
 
 /** User esbuild options escape hatch from `mosetta.build.mjs` (sync or async). */
 export async function applyEsbuildOptions(buildConfig, options, target, mode) {
-  return (await buildConfig?.esbuildOptions?.(options, { target, mode })) ?? options;
+  // Capture the artifact contract before a hook can mutate the input. Inlined
+  // sources or a linked map would become public and change the script's SRI.
+  const privateMap = options.sourcemap === 'external';
+  const outdir = options.outdir;
+  const result = (await buildConfig?.esbuildOptions?.(options, { target, mode })) ?? options;
+  if (!buildConfig?.plugins && !buildConfig?.esbuildOptions) return result;
+  // esbuild executes setup in plugin order. A plugin can still change the
+  // requested map mode after the options hook runs, before output is written.
+  const enforceMapMode = (opts) => {
+    if (!opts.sourcemap) return;
+    opts.sourcemap = privateMap ? 'external' : false;
+    if (privateMap && !opts.outfile && !opts.outdir) opts.outdir = outdir;
+  };
+  const guard = {
+    name: 'mosetta-private-maps',
+    setup(build) { enforceMapMode(build.initialOptions); },
+  };
+  const final = { ...result, plugins: [...(result.plugins ?? []), guard] };
+  enforceMapMode(final);
+  return final;
 }
 
 // The protocol invariant a user plugin must not break: a client artifact is a passive
