@@ -11,16 +11,36 @@ import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, I
 import type { IProjectScopesRegistry } from './scopes';
 import type { IProjectRolesRegistry } from './roleRegistry';
 
+export type THandlerRuntimeContextPolicy = 'inherit' | 'isolated' | 'reusable';
+
+export interface IRuntimeContextTarget {
+  readonly kind: 'ssr' | 'action';
+  readonly id: string;
+}
+
 export interface IProjectRuntimeContext {
   readonly policy: 'isolated' | 'reusable';
   /** Changes cut off previously cached JS state, including on a return to reusable. */
   readonly revision: number;
+  readonly handlerPolicy?: THandlerRuntimeContextPolicy;
+  readonly handlerRevision?: number;
+}
+
+export interface IHandlerRuntimeContext extends IProjectRuntimeContext {
+  readonly handlerPolicy: THandlerRuntimeContextPolicy;
+  readonly handlerRevision: number;
 }
 
 export interface IProjectRuntimeContexts {
   read(id: string): Promise<IProjectRuntimeContext>;
+  read(id: string, target: IRuntimeContextTarget): Promise<IHandlerRuntimeContext>;
+  read(id: string, target?: IRuntimeContextTarget): Promise<IProjectRuntimeContext>;
   /** Requires current ownership at admission and in the mutation itself. */
   set(id: string, actorId: string, policy: IProjectRuntimeContext['policy']): Promise<boolean>;
+  /** Requires current ownership at admission and in the mutation itself. */
+  setHandler(
+    ...args: [id: string, actorId: string, target: IRuntimeContextTarget, policy: THandlerRuntimeContextPolicy]
+  ): Promise<boolean>;
 }
 
 export interface IRegistryClock {
