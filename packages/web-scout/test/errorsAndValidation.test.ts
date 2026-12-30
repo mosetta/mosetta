@@ -79,17 +79,28 @@ describe('@mosetta/web-scout errors and SiteAddressValidator', () => {
       'localhost',
       'localhost:3000',
       'http://localhost./secret',
+      'http://sub.localhost/secret',
       'http://127.0.0.1/admin',
       'http://10.0.0.1/',
+      'http://100.64.0.1/',
+      'http://100.127.255.254/',
       'http://172.16.0.1/',
       'http://172.24.5.6/',
       'http://172.31.255.254/',
       'http://192.168.1.1/',
       'http://169.254.169.254/latest/meta-data/',
+      'http://224.0.0.1/',
+      'http://255.255.255.255/',
       'http://0.0.0.0/',
       'http://[::1]/',
+      'http://[::ffff:127.0.0.1]/',
       'http://service.local/',
       'http://metadata.internal/',
+      'http://metadata.google.internal/',
+      'http://host.localdomain/',
+      'http://router.home.arpa/',
+      'http://sqld:8080/',
+      'http://sqld./',
       'intranet',
     ];
     for (const host of privateHosts) {
@@ -100,6 +111,16 @@ describe('@mosetta/web-scout errors and SiteAddressValidator', () => {
         expect(AppError.isAppError<ScoutError>(caught, 'SCOUT_NON_PUBLIC_URL'), host).toBe(true);
       }
     }
+
+    expect(() => SiteAddressValidator.parse('https://user:pass@acme.example/')).toThrow(ScoutError);
+    expect(() => SiteAddressValidator.parse('https://public.example@127.0.0.1/')).toThrow(ScoutError);
+
+    expect(SiteAddressValidator.parseHttpUrl('https://100.63.0.1/ok').toString()).toBe('https://100.63.0.1/ok');
+    expect(SiteAddressValidator.parseHttpUrl('https://100.128.0.1/ok').toString()).toBe('https://100.128.0.1/ok');
+    expect(() => SiteAddressValidator.parseHttpUrl('acme.example')).toThrow(ScoutError);
+    expect(() => SiteAddressValidator.parseHttpUrl('http://')).toThrow(ScoutError);
+    expect(() => SiteAddressValidator.parseHttpUrl('file:///etc/passwd')).toThrow(ScoutError);
+    expect(() => SiteAddressValidator.parseHttpUrl('http://127.0.0.1:8080/internal-admin')).toThrow(ScoutError);
 
     expect(SiteAddressValidator.tryResolve('/about', new URL('https://acme.example/'))?.toString()).toBe('https://acme.example/about');
     expect(SiteAddressValidator.tryResolve('http://[bad', new URL('https://acme.example/'))).toBeNull();

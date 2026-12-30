@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IContentMutationTarget } from '../../content/src/mutations';
 import type { IMembership, IProjectRecord } from '../../tenancy/src/tenancy';
 import { apiIdentityFixture } from './apiIdentityFixture';
-import { MCP_PROTOCOL_VERSIONS, McpContentToolset, McpProtocolServer, McpSiteCaller, McpToolError, PICTURES } from '../../mcp/src/mcp';
+import { MCP_PROTOCOL_VERSIONS, McpContentToolset, McpMemoryToolset, McpProtocolServer, McpSiteCaller, McpToolError, PICTURES } from '../../mcp/src/mcp';
 import type { IMcpServer, IMcpTool, ISiteReach } from '../../mcp/src/mcp';
 import type { IBrowserBinding } from '../../web-scout/src/web-scout';
 import { bindable, settingsJsonSchema, z } from '../../settings/src/settings';
@@ -684,6 +684,134 @@ describe('looking at a page', () => {
     await expect(call(t, 'look_at_page', { site: 'shop', scopeId: 'common', url: '', name: 'home', draftId: '', path: null, device: 'desktop', screen: 1 })).rejects.toThrow('could not photograph https://shop.mosetta.app/');
     // no browser, no eyes
     expect(McpContentToolset.forReach(fakeSite('site-owner-pass').reach, owner, {}).tools().some((tool) => tool.name === 'look_at_page')).toBe(false);
+  });
+
+  it('blocks SSRF targets, invalid scopes, non-members, and read-only callers before browser capture or public media fetch', async () => {
+    let browserCalls = 0;
+    let publicFetchCalls = 0;
+    const browser: IBrowserBinding = {
+      quickAction: () => {
+        browserCalls += 1;
+        return Promise.resolve(new Response(JPEG, { headers: { 'content-type': 'image/jpeg' } }));
+      },
+    };
+    const base = fakeSite('site-owner-pass');
+    const reach: ISiteReach = {
+      ...base.reach,
+      browser,
+      publicFetch: () => {
+        publicFetchCalls += 1;
+        return Promise.resolve(new Response(new Uint8Array(16), { headers: { 'content-type': 'image/png' } }));
+      },
+    };
+    const ownerTools = McpContentToolset.forReach(reach, owner, { authorization: 'Bearer site-owner-pass' }).tools();
+
+    // Invalid scopeId must fail before any browser capture or public fetch.
+    await expect(call(ownerTools, 'look_at_page', {
+      site: 'shop',
+      scopeId: 'INVALID SPACE SCOPE!!',
+      url: 'https://blog.example/post',
+    })).rejects.toThrow(McpToolError);
+    await expect(call(ownerTools, 'upload_media_from_url', {
+      site: 'shop',
+      scopeId: 'INVALID SPACE SCOPE!!',
+      source: 'https://img.example/big.png',
+    })).rejects.toThrow(McpToolError);
+
+    // Internal / loopback / metadata / Docker SSRF URLs must fail before any browser capture or public fetch.
+    for (const ssrfUrl of [
+      'http://127.0.0.1:8080/internal-admin',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://10.0.0.1/secret',
+      'http://100.64.0.1/cgnat',
+      'http://[::1]:8080/',
+      'http://sqld:8080/',
+    ]) {
+      await expect(call(ownerTools, 'look_at_page', { site: 'shop', scopeId: 'common', url: ssrfUrl })).rejects.toThrow(McpToolError);
+      await expect(call(ownerTools, 'upload_media_from_url', { site: 'shop', scopeId: 'common', source: ssrfUrl })).rejects.toThrow(McpToolError);
+    }
+
+    // Non-member (403 on site) and nonexistent site (404) must fail before browser capture or public fetch.
+    const outsiderTools = McpContentToolset.forReach(reach, { id: 'u_eve', via: 'github', login: 'eve' }, { authorization: 'Bearer wrong' }).tools();
+    await expect(call(outsiderTools, 'look_at_page', { site: 'shop', scopeId: 'common', url: 'https://blog.example/post' })).rejects.toThrow(McpToolError);
+    await expect(call(outsiderTools, 'upload_media_from_url', { site: 'shop', scopeId: 'common', source: 'https://img.example/big.png' })).rejects.toThrow(McpToolError);
+    await expect(call(ownerTools, 'look_at_page', { site: 'nonexistent', scopeId: 'common', url: 'https://blog.example/post' })).rejects.toThrow(McpToolError);
+    await expect(call(ownerTools, 'upload_media_from_url', { site: 'nonexistent', scopeId: 'common', source: 'https://img.example/big.png' })).rejects.toThrow(McpToolError);
+
+    // Read-only member and editor of another scope must fail before browser capture or public fetch.
+    const scopedReach = (may: readonly { projectId: string; permission: string; scopeId: string }[]): ISiteReach => ({
+      ...reach,
+      fetch: (request) => {
+        if (new URL(request.url).pathname === '/__mosetta__/project') {
+          return Promise.resolve(Response.json({ editor: true, may, capabilities: {} }));
+        }
+        return reach.fetch(request);
+      },
+    });
+    const readerTools = McpContentToolset.forReach(
+      scopedReach([{ projectId: 'p-shop', permission: 'content.read', scopeId: 'common' }]),
+      owner,
+      { authorization: 'Bearer site-owner-pass' },
+    ).tools();
+    await expect(call(readerTools, 'look_at_page', { site: 'shop', scopeId: 'common', url: 'https://blog.example/post' })).rejects.toThrow('cannot edit content');
+    await expect(call(readerTools, 'upload_media_from_url', { site: 'shop', scopeId: 'common', source: 'https://img.example/big.png' })).rejects.toThrow('cannot edit content');
+
+    const otherScopeTools = McpContentToolset.forReach(
+      scopedReach([{ projectId: 'p-shop', permission: 'content.edit', scopeId: 'blog' }]),
+      owner,
+      { authorization: 'Bearer site-owner-pass' },
+    ).tools();
+    await expect(call(otherScopeTools, 'look_at_page', { site: 'shop', scopeId: 'common', url: 'https://blog.example/post' })).rejects.toThrow('cannot edit content');
+    await expect(call(otherScopeTools, 'upload_media_from_url', { site: 'shop', scopeId: 'common', source: 'https://img.example/big.png' })).rejects.toThrow('cannot edit content');
+
+    expect(browserCalls).toBe(0);
+    expect(publicFetchCalls).toBe(0);
+
+    // McpMemoryToolset backed by McpSiteCaller rejects path/query injection before any site request.
+    const memorySite = fakeSite('site-owner-pass');
+    const memoryTools = new McpMemoryToolset(
+      new McpSiteCaller(memorySite.reach, owner, { authorization: 'Bearer site-owner-pass' }).asCallback(),
+      memorySite.reach.contentModule,
+    ).tools();
+    await expect(call(memoryTools, 'read_notes', {
+      site: 'shop.mosetta.app/__mosetta__/preview/share?x=1#',
+    })).rejects.toThrow(McpToolError);
+    expect(memorySite.seen).toHaveLength(0);
+
+    // Redirects that resolve to internal addresses are rejected after fetchPublic too.
+    let bodyCanceled = false;
+    const redirectResponse = (finalUrl: string, contentType: string): Response => {
+      const res = new Response(new ReadableStream({
+        cancel() {
+          bodyCanceled = true;
+        },
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2, 3]));
+        },
+      }), { status: 200, headers: { 'content-type': contentType } });
+      Object.defineProperty(res, 'url', { value: finalUrl });
+      return res;
+    };
+    const redirectTools = McpContentToolset.forReach({
+      ...base.reach,
+      publicFetch: () => Promise.resolve(redirectResponse('http://127.0.0.1:8080/internal', 'image/png')),
+    }, owner, { authorization: 'Bearer site-owner-pass' }).tools();
+    await expect(call(redirectTools, 'upload_media_from_url', {
+      site: 'shop',
+      scopeId: 'common',
+      source: 'https://img.example/redirect.png',
+    })).rejects.toThrow(McpToolError);
+    expect(bodyCanceled).toBe(true);
+
+    bodyCanceled = false;
+    const redirectHtmlTools = McpContentToolset.forReach({
+      ...base.reach,
+      publicFetch: () => Promise.resolve(redirectResponse('http://169.254.169.254/latest/meta-data/', 'text/html')),
+    }, owner, { authorization: 'Bearer site-owner-pass' }).tools();
+    await expect(call(redirectHtmlTools, 'read_web_page', {
+      url: 'https://blog.example/redirect',
+    })).rejects.toThrow(McpToolError);
+    expect(bodyCanceled).toBe(true);
   });
 });
 

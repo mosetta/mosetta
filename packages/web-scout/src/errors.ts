@@ -64,7 +64,8 @@ export class ScoutError extends AppError {
 }
 
 export type TScreenshotErrorCode
-  = | 'SCREENSHOT_OPEN_FAILED'
+  = | 'SCREENSHOT_BLOCKED_URL'
+    | 'SCREENSHOT_OPEN_FAILED'
     | 'SCREENSHOT_HTTP_ERROR'
     | 'SCREENSHOT_EMPTY'
     | 'SCREENSHOT_TOO_LARGE'
@@ -92,6 +93,17 @@ export class ScreenshotError extends AppError {
       retryable: options.retryable,
       details: options.details,
       parentError: options.parentError,
+    });
+  }
+
+  static blockedUrl(url: string, parentError: Error): ScreenshotError {
+    return new ScreenshotError(`the browser refused ${url}: ${parentError.message}`, {
+      code: 'SCREENSHOT_BLOCKED_URL',
+      status: 400,
+      exposure: 'public',
+      retryable: false,
+      details: { url },
+      parentError,
     });
   }
 

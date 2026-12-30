@@ -1,9 +1,12 @@
+import { PROJECT_INFO_PATH } from '@mosetta/content/host';
 import { MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
+import { Errors } from '@mosetta/core';
+import { SiteAddressValidator } from '@mosetta/web-scout';
 import { McpToolError } from '../errors';
 import type { IMcpTool } from '../protocol/mcp';
 import { McpMediaReadToolset } from './mcpMediaReadToolset';
 import type { McpSiteCaller } from './mcpSiteCaller';
-import { HTTP_URL_RE, MCP_TOOL_SCHEMAS, McpToolArgs } from './mcpToolSchemas';
+import { MCP_TOOL_SCHEMAS, McpToolArgs } from './mcpToolSchemas';
 import type { TToolArgs } from './mcpToolSchemas';
 
 /** Maximum image size fetched by the platform directly; larger media use `media_upload_url`. */
@@ -22,6 +25,16 @@ export interface IKeepMediaOptions {
   readonly name: string;
   readonly type: string;
   readonly bytes: ArrayBuffer;
+}
+
+function grantsContentEdit(may: readonly unknown[], scopeId: string): boolean {
+  return may.some((entry) => {
+    if (!entry || typeof entry !== 'object') return false;
+    const { permission, scopeId: grantedScope } = entry as { permission?: unknown; scopeId?: unknown };
+    const permOk = permission === '*' || permission === 'content.edit';
+    const scopeOk = grantedScope === '*' || grantedScope === scopeId;
+    return permOk && scopeOk;
+  });
 }
 
 async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
@@ -75,6 +88,19 @@ export class McpMediaToolset {
       this.publishMediaTool(),
       this.uploadMediaFromUrlTool(),
     ];
+  }
+
+  /** Verifies site membership and `content.edit` permission in `scopeId` before external I/O. */
+  async assertCanEdit(site: string, scopeId: string): Promise<void> {
+    const info = await this.site.call({ site, path: PROJECT_INFO_PATH });
+    if (info.editor !== true) {
+      throw new McpToolError(`${this.site.caller.login} does not edit ${site}`);
+    }
+    if (info.may !== undefined) {
+      if (!Array.isArray(info.may) || !grantsContentEdit(info.may, scopeId)) {
+        throw new McpToolError(`${this.site.caller.login} cannot edit content in scope ${scopeId} on ${site}`);
+      }
+    }
   }
 
   /** Uploads bytes into private staging and finalizes them into a managed private media reference. */
@@ -189,8 +215,18 @@ export class McpMediaToolset {
 
   private async uploadMediaFromUrl(args: TToolArgs): Promise<unknown> {
     const site = McpToolArgs.site(args);
-    const source = McpToolArgs.stringArg(args, 'source', { pattern: HTTP_URL_RE, expected: 'an http(s) address' });
+    const scopeId = McpToolArgs.scope(args);
+    const source = McpToolArgs.publicHttpUrl(args, 'source');
+    await this.assertCanEdit(site, scopeId);
     const fetched = await this.site.fetchPublic(source, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+    if (fetched.url) {
+      try {
+        SiteAddressValidator.parseHttpUrl(fetched.url);
+      } catch (caught) {
+        await fetched.body?.cancel();
+        throw new McpToolError(`source: ${Errors.toError(caught).message}`);
+      }
+    }
     if (!fetched.ok) {
       await fetched.body?.cancel();
       throw new McpToolError(`${source} answered ${fetched.status}`);
@@ -205,7 +241,7 @@ export class McpMediaToolset {
     const name = typeof args.name === 'string' && args.name
       ? args.name.slice(0, 200)
       : decodeURIComponent(new URL(source).pathname.split('/').pop() || 'image');
-    const saved = await this.keepMedia({ site, scopeId: McpToolArgs.scope(args), name, type, bytes });
+    const saved = await this.keepMedia({ site, scopeId, name, type, bytes });
     return { ...saved, type, size: bytes.byteLength };
   }
 }
