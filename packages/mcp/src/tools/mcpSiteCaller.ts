@@ -127,7 +127,7 @@ export class McpSiteCaller {
   }
 
   origin(site: string): string {
-    return `https://${site}.${this.reach.projectsDomain}`;
+    return `https://${McpToolArgs.siteName(site)}.${this.reach.projectsDomain}`;
   }
 
   /** Sends an authenticated request to a site host and returns its parsed JSON response. */

@@ -1,6 +1,8 @@
 import type { IContentMutationTarget } from '@mosetta/content';
+import { Errors } from '@mosetta/core';
 import { ProjectAllowances } from '@mosetta/server-action/access';
 import { parsePreviewOverride } from '@mosetta/server/previewOverride';
+import { ScoutError, SiteAddressValidator } from '@mosetta/web-scout';
 import type { TDevice } from '@mosetta/web-scout';
 import { McpToolError } from '../errors';
 
@@ -91,11 +93,27 @@ export class McpToolArgs {
     return value;
   }
 
+  static siteName(site: unknown): string {
+    if (typeof site !== 'string' || !SITE_RE.test(site)) {
+      throw new McpToolError('site: a site name as list_sites gives it');
+    }
+    return site;
+  }
+
   static site(args: TToolArgs): string {
-    return McpToolArgs.stringArg(args, 'site', {
-      pattern: SITE_RE,
-      expected: 'a site name as list_sites gives it',
-    });
+    return McpToolArgs.siteName(args.site);
+  }
+
+  static publicHttpUrl(args: TToolArgs, key: string): string {
+    const value = McpToolArgs.stringArg(args, key, { pattern: HTTP_URL_RE, expected: 'an http(s) address' });
+    try {
+      return SiteAddressValidator.parseHttpUrl(value).toString();
+    } catch (caught) {
+      if (caught instanceof ScoutError) {
+        throw new McpToolError(`${key}: ${caught.message}`);
+      }
+      throw Errors.toError(caught);
+    }
   }
 
   static scope(args: TToolArgs): string {

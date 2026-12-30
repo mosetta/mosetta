@@ -1,5 +1,6 @@
 import { AppError, Errors } from '@mosetta/core';
 import { ScreenshotError } from '../errors';
+import { SiteAddressValidator } from '../scout/siteAddress';
 import { JpegInspector } from './jpegInspector';
 import { BrowserBindingPhotographer } from './screenshotProviders';
 import { PICTURE_SIDE_MAX } from './screenshotTypes';
@@ -58,6 +59,7 @@ export class PageScreenshotService {
    * when `screen > 1`.
    */
   async photograph(options: IPhotographOptions): Promise<IShot[]> {
+    const url = PageScreenshotService.validateTargetUrl(options.url);
     const device = options.device ?? 'desktop';
     const screen = options.screen ?? 1;
     const profile = screenProfileFor(device);
@@ -67,7 +69,7 @@ export class PageScreenshotService {
     if (screen > 1) {
       const top = (screen - 1) * profile.height;
       const shot = await this.shoot({
-        url: options.url,
+        url,
         viewport,
         quality: QUALITY,
         captureBeyondViewport: true,
@@ -78,7 +80,7 @@ export class PageScreenshotService {
     }
 
     const first = this.shoot({
-      url: options.url,
+      url,
       viewport,
       quality: QUALITY,
       loadMs: LOAD_MS,
@@ -88,19 +90,28 @@ export class PageScreenshotService {
       return [await first];
     }
 
-    const overview = this.captureOverview(options.url, profile, profile.overview);
+    const overview = this.captureOverview(url, profile, profile.overview);
     return Promise.all([first, overview]);
   }
 
   /** Captures a compact first-screen desktop preview suitable for showing to a person. */
   async firstScreen(url: string): Promise<IShot> {
+    const targetUrl = PageScreenshotService.validateTargetUrl(url);
     const profile = DESKTOP_SCREEN;
     return this.shoot({
-      url,
+      url: targetUrl,
       viewport: { width: profile.width, height: profile.height, deviceScaleFactor: 0.5 },
       quality: OVERVIEW_QUALITY,
       loadMs: FIRST_SCREEN_LOAD_MS,
     }, `the first screen (desktop, ${profile.width}×${profile.height}, small)`);
+  }
+
+  private static validateTargetUrl(url: string): string {
+    try {
+      return SiteAddressValidator.parseHttpUrl(url).toString();
+    } catch (caught) {
+      throw ScreenshotError.blockedUrl(url, Errors.toError(caught));
+    }
   }
 
   private async captureOverview(url: string, profile: IScreenProfile, scale: number): Promise<IShot> {

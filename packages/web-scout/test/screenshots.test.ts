@@ -295,4 +295,44 @@ describe('@mosetta/web-scout PageScreenshotService', () => {
       expect((caught as ScreenshotError).parentError).toBe(cause);
     }
   });
+
+  it('blocks loopback, RFC1918, metadata, CGNAT, internal Docker, credentialed, and non-HTTP URLs before invoking the photographer', async () => {
+    let calls = 0;
+    const spy: IPagePhotographer = {
+      captureJpeg: () => {
+        calls += 1;
+        return Promise.resolve(makeJpeg(1280, 800));
+      },
+    };
+    const service = new PageScreenshotService(spy);
+    const blockedUrls = [
+      'http://127.0.0.1:8080/internal-admin',
+      'http://localhost:3000/',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://10.0.0.1/secret',
+      'http://100.64.0.1/cgnat',
+      'http://172.16.0.5/internal',
+      'http://192.168.1.1/router',
+      'http://[::1]:8080/',
+      'http://sqld:8080/',
+      'http://sqld./',
+      'http://metadata.google.internal/',
+      'file:///etc/passwd',
+      'https://user:pass@acme.example/',
+    ];
+    for (const url of blockedUrls) {
+      for (const invoke of [() => service.photograph({ url, device: 'desktop' }), () => service.firstScreen(url)]) {
+        try {
+          await invoke();
+          expect.unreachable(`expected ${url} to be blocked`);
+        } catch (caught) {
+          expect(caught).toBeInstanceOf(ScreenshotError);
+          expect(AppError.isAppError<ScreenshotError>(caught, 'SCREENSHOT_BLOCKED_URL'), url).toBe(true);
+          expect((caught as ScreenshotError).status).toBe(400);
+          expect((caught as ScreenshotError).exposure).toBe('public');
+        }
+      }
+    }
+    expect(calls).toBe(0);
+  });
 });

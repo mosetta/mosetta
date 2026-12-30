@@ -126,6 +126,15 @@ describe('McpSiteCaller', () => {
 
     const noEditor = new McpSiteCaller({ ...reach, contentModule: () => Promise.resolve(null) }, ALICE, {});
     await expect(noEditor.content('shop', 'listPages', {})).rejects.toThrow('the editor is not deployed');
+
+    // Fail-closed site name validation prevents URL path/query/userinfo injection and raw TypeErrors.
+    const countBefore = requests.length;
+    for (const malicious of ['shop.mosetta.app/__mosetta__/preview/share?x=1#', 'shop/admin', 'bad site[]', '']) {
+      expect(() => caller.origin(malicious)).toThrow(McpToolError);
+      await expect(caller.call({ site: malicious, path: '/ok' })).rejects.toThrow(McpToolError);
+      expect(() => caller.fetchSite(malicious, '/ok')).toThrow(McpToolError);
+    }
+    expect(requests.length).toBe(countBefore);
   });
 });
 
@@ -297,7 +306,20 @@ describe('McpMemoryToolset', () => {
     });
     expect(calls[0].path).toBe('/api/server-action/@mosetta/editor@0.1.0/memory/server/readNotes');
 
-    await expect(byName('read_notes').call({ site: '' })).rejects.toThrow('Name the site');
+    await expect(byName('read_notes').call({ site: '' })).rejects.toThrow('a site name');
+    const callsBefore = calls.length;
+    for (const injected of [
+      'shop.mosetta.app/__mosetta__/preview/share?x=1#',
+      'shop/../../__mosetta__/preview/share',
+      'shop?x=1',
+      'bad site[]',
+    ]) {
+      await expect(byName('read_notes').call({ site: injected })).rejects.toThrow(McpToolError);
+      await expect(byName('list_resources').call({ site: injected })).rejects.toThrow(McpToolError);
+      await expect(byName('create_notes').call({ site: injected, scopeId: 'common', text: 'Hi' })).rejects.toThrow(McpToolError);
+      await expect(byName('edit_notes').call({ site: injected, target: TARGET, append: 'More' })).rejects.toThrow(McpToolError);
+    }
+    expect(calls.length).toBe(callsBefore);
     const noEditor = new McpMemoryToolset(onSite, () => Promise.resolve(null)).tools();
     await expect(noEditor[0].call({ site: 'shop' })).rejects.toThrow('the editor is not deployed');
   });

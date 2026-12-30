@@ -1,6 +1,6 @@
 import { Errors } from '@mosetta/core';
 import { PREVIEW_SHARE_PATH } from '@mosetta/host-platform/internal';
-import { HtmlContentExtractor, PageScreenshotService, ScreenshotError } from '@mosetta/web-scout';
+import { HtmlContentExtractor, PageScreenshotService, ScreenshotError, SiteAddressValidator } from '@mosetta/web-scout';
 import type { IBrowserBinding, IPagePhotographer, IShot } from '@mosetta/web-scout';
 import { McpToolError } from '../errors';
 import { PICTURES } from '../protocol/mcp';
@@ -8,7 +8,7 @@ import type { IMcpTool, IToolPicture } from '../protocol/mcp';
 import { McpMediaToolset } from './mcpMediaToolset';
 import { McpSiteCaller } from './mcpSiteCaller';
 import { PREVIEW_HOURS } from './mcpSiteModels';
-import { HTTP_URL_RE, MCP_TOOL_SCHEMAS, McpToolArgs, PATTERN_RE } from './mcpToolSchemas';
+import { MCP_TOOL_SCHEMAS, McpToolArgs, PATTERN_RE } from './mcpToolSchemas';
 import type { TToolArgs } from './mcpToolSchemas';
 
 /** A web page read for its words — larger is no article. */
@@ -95,7 +95,7 @@ export class McpScoutToolset {
   }
 
   private async readWebPage(args: TToolArgs): Promise<unknown> {
-    const url = McpToolArgs.stringArg(args, 'url', { pattern: HTTP_URL_RE, expected: 'an http(s) address' });
+    const url = McpToolArgs.publicHttpUrl(args, 'url');
     let res: Response;
     try {
       res = await this.site.fetchPublic(url, {
@@ -105,6 +105,14 @@ export class McpScoutToolset {
       });
     } catch (caught) {
       throw new McpToolError(`${url} could not be read: ${Errors.toError(caught).message}`);
+    }
+    if (res.url) {
+      try {
+        SiteAddressValidator.parseHttpUrl(res.url);
+      } catch (caught) {
+        await res.body?.cancel();
+        throw new McpToolError(`url: ${Errors.toError(caught).message}`);
+      }
     }
     if (!res.ok) throw new McpToolError(`${url} answered ${res.status}`);
     const type = res.headers.get('content-type') ?? '';
@@ -145,9 +153,9 @@ export class McpScoutToolset {
     if ((args.url === undefined) === (args.name === undefined)) {
       throw new McpToolError('name a page of this site (name) or of any site (url) — one of them');
     }
-    const url = args.url === undefined
-      ? null
-      : McpToolArgs.stringArg(args, 'url', { pattern: HTTP_URL_RE, expected: 'an http(s) address' });
+    const scopeId = McpToolArgs.scope(args);
+    const url = args.url === undefined ? null : McpToolArgs.publicHttpUrl(args, 'url');
+    await this.media.assertCanEdit(site, scopeId);
     const { link, shown } = url ? { link: url, shown: url } : await this.pageAddress(site, args);
     let shots: IShot[];
     try {
@@ -157,7 +165,6 @@ export class McpScoutToolset {
       throw Errors.toError(caught);
     }
     const mark = crypto.randomUUID().slice(0, 8);
-    const scopeId = McpToolArgs.scope(args);
     const pictures: IToolPicture[] = [];
     for (const [index, shot] of shots.entries()) {
       const saved = await this.media.keepMedia({
