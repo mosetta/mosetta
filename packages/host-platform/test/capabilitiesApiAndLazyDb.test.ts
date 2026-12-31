@@ -13,6 +13,11 @@ import {
   wrapReadOnlyDatabaseRpc,
 } from '../src/platform';
 import { evaluateCapabilities, hostExecutionOf, resolveActionDatabaseGrant } from '../src/host/hostExecution';
+import {
+  isReadOnlyViaChain,
+  normalizeReadOnlyVia,
+  resolveDownscopedReadOnlyCapabilities,
+} from '../src/capabilities/capabilitiesModel';
 import { serveProjectCapabilities } from '../src/capabilities/projectCapabilitiesRoute';
 import type { IProjectConfig } from '../src/platform/project';
 
@@ -243,13 +248,18 @@ describe('Unified Capabilities HTTP API and `token.scope ∩ RBAC`', () => {
     expect(snap.palettes.map((p) => p.palette)).toEqual(['@shop/catalog', '@shop/cart']);
     expect(snap.declaredSecrets).toEqual([{ scope: 'shop', name: 'STRIPE_KEY' }]);
 
-    // Downscope endpoint delegates read-only token via IdentityDelegation
+    // Downscope endpoint delegates read-only token via IdentityDelegation with enforced :read-only suffix
     const downRes = await handleCapabilitiesHttp(new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/downscope`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ via: 'cli:dev' }),
     }), port, { capabilities: ownerFull, readOnly: false, owner: true, canManageSecrets: true });
     expect(downRes.status).toBe(200);
-    expect(await downRes.json()).toMatchObject({ accessToken: 'downscoped.jwt.token', readOnly: true });
-    expect(delegateSpy).toHaveBeenCalledWith({ via: 'cli:dev', projects: [{ projectId: project.id, permissions: ['content.read'] }] });
+    expect(await downRes.json()).toEqual({
+      accessToken: 'downscoped.jwt.token',
+      expiresAt: 1_900_000_000,
+      readOnly: true,
+      capabilities: ['content.read', 'media.read', 'code.read', 'database.read', 'actions.invoke'],
+    });
+    expect(delegateSpy).toHaveBeenCalledWith({ via: 'cli:dev:read-only', projects: [{ projectId: project.id, permissions: ['content.read'] }] });
 
     // Per-palette database HTTP API: list, migrate, write, isolate, and enforce read-only
     const listDbRes = await handleCapabilitiesHttp(new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/database`), port, {
@@ -350,5 +360,167 @@ describe('Unified Capabilities HTTP API and `token.scope ∩ RBAC`', () => {
     });
     expect(roActionBlocked.status).toBe(403);
     expect(await roActionBlocked.json()).toMatchObject({ error: { code: 'READ_ONLY_MODE' } });
+  });
+
+  it('normalizes every downscope via label to a <=64-char :read-only marker', () => {
+    const cases: readonly [unknown, string][] = [
+      [undefined, 'capabilities:read-only'],
+      [null, 'capabilities:read-only'],
+      ['', 'capabilities:read-only'],
+      ['   ', 'capabilities:read-only'],
+      [':read-only', 'capabilities:read-only'],
+      ['  :read-only  ', 'capabilities:read-only'],
+      ['qa-cli', 'qa-cli:read-only'],
+      ['cli:dev', 'cli:dev:read-only'],
+      ['qa-cli:read-only', 'qa-cli:read-only'],
+      ['capabilities:read-only', 'capabilities:read-only'],
+      ['qa\ncli', 'capabilities:read-only'],
+      ['qa\0cli', 'capabilities:read-only'],
+      ['a'.repeat(100), `${'a'.repeat(54)}:read-only`],
+      [`${'b'.repeat(60)}:read-only`, `${'b'.repeat(54)}:read-only`],
+    ];
+    for (const [input, expected] of cases) {
+      const normalized = normalizeReadOnlyVia(input);
+      expect(normalized).toBe(expected);
+      expect(normalized.length).toBeLessThanOrEqual(64);
+      expect(isReadOnlyViaChain([normalized])).toBe(true);
+    }
+    expect(isReadOnlyViaChain(['qa-cli'])).toBe(false);
+    expect(isReadOnlyViaChain(undefined)).toBe(false);
+
+    const narrowed = resolveDownscopedReadOnlyCapabilities(project.id, new Set(['content.read', 'database.read', 'repositories.read']));
+    expect(narrowed).toEqual(['content.read', 'database.read']);
+  });
+
+  it('enforces readOnly on tokens issued by POST /downscope even when client passes custom via without :read-only', async () => {
+    const ownerMay = [{ projectId: project.id, permission: '*', scopeId: '*' }];
+    const delegatedMay = [{ projectId: project.id, permission: 'content.read', scopeId: 'common' }];
+    const basePort = createCapabilitiesPort({
+      project,
+      providers,
+      origin: 'https://shop.mosetta.dev',
+      publicOrigin: 'https://shop.mosetta.dev',
+      platformOrigin: 'https://platform.mosetta.dev',
+      apiOrigin: 'https://api.mosetta.dev',
+    });
+    const session = { sub: 'u1', via: 'oidc', login: 'owner', iat: 1, exp: 2_000_000_000 };
+
+    for (const bodyText of [
+      JSON.stringify({ via: 'qa-cli' }),
+      JSON.stringify({ via: 'x'.repeat(80) }),
+      JSON.stringify({ via: 'qa-cli:read-only' }),
+      'null',
+      '[]',
+    ]) {
+      let issuedVia = '';
+      const ownerConfig = {
+        projectId: project.id,
+        scopeIds: ['common'],
+        people: new Map([['u1', ownerMay]]),
+        capabilitiesApi: basePort,
+        identity: {
+          caller: () => Promise.resolve({ proof: { via: [] } }),
+          delegate: (selection: { readonly via: string }) => {
+            issuedVia = selection.via;
+            return Promise.resolve({ accessToken: 'delegated.token', expiresAt: 1_900_000_000 });
+          },
+        },
+      } as unknown as IProjectConfig;
+
+      const downRes = await serveProjectCapabilities({
+        request: new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/downscope`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: bodyText,
+        }),
+        config: ownerConfig,
+        session,
+        again: vi.fn(),
+      });
+      expect(downRes.status).toBe(200);
+      const downBody = await downRes.json() as { readonly readOnly: boolean; readonly capabilities: readonly string[] };
+      expect(downBody.readOnly).toBe(true);
+      expect(downBody.capabilities).toEqual(['content.read', 'media.read', 'code.read', 'database.read', 'actions.invoke']);
+      expect(downBody.capabilities).not.toContain('repositories.read');
+      expect(issuedVia.endsWith(':read-only')).toBe(true);
+      expect(issuedVia.length).toBeLessThanOrEqual(64);
+
+      // Present the issued delegated token back to serveProjectCapabilities without any read-only header.
+      const invokedPaths: string[] = [];
+      const again = vi.fn((req: Request) => {
+        const pathname = new URL(req.url).pathname;
+        invokedPaths.push(pathname);
+        if (pathname === '/api/server-action/') {
+          return Promise.resolve(Response.json({
+            modules: [{
+              module: '@shop/catalog@1.0.0/items/server',
+              actions: [
+                { name: 'list', readOnly: true },
+                { name: 'create', readOnly: false },
+              ],
+            }],
+          }));
+        }
+        return Promise.resolve(Response.json({ invoked: pathname }));
+      });
+      const delegatedConfig = {
+        projectId: project.id,
+        scopeIds: ['common'],
+        people: new Map([['u1', delegatedMay]]),
+        capabilitiesApi: basePort,
+        identity: { caller: () => Promise.resolve({ proof: { via: [issuedVia] } }) },
+      } as unknown as IProjectConfig;
+
+      const snapRes = await serveProjectCapabilities({
+        request: new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}`),
+        config: delegatedConfig,
+        session,
+        again,
+      });
+      expect(snapRes.status).toBe(200);
+      const snap = await snapRes.json() as { readonly readOnly: boolean; readonly capabilities: readonly string[] };
+      expect(snap.readOnly).toBe(true);
+      expect(snap.capabilities).toEqual(downBody.capabilities);
+      expect(snap.capabilities).not.toContain('previews.share');
+
+      const shareRes = await serveProjectCapabilities({
+        request: new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/previews/share`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path: '/', ttlHours: 1 }),
+        }),
+        config: delegatedConfig,
+        session,
+        again,
+      });
+      expect(shareRes.status).toBe(403);
+      expect(await shareRes.json()).toMatchObject({ error: { code: 'CAPABILITY_DENIED', capability: 'previews.share' } });
+
+      const mutatingRes = await serveProjectCapabilities({
+        request: new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/actions/@shop/catalog@1.0.0/items/server/create`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        }),
+        config: delegatedConfig,
+        session,
+        again,
+      });
+      expect(mutatingRes.status).toBe(403);
+      expect(await mutatingRes.json()).toMatchObject({ error: { code: 'READ_ONLY_MODE', capability: 'actions.invoke' } });
+      expect(invokedPaths).not.toContain('/api/server-action/@shop/catalog@1.0.0/items/server/create');
+
+      const readOnlyActionRes = await serveProjectCapabilities({
+        request: new Request(`https://shop.mosetta.dev${CAPABILITIES_API_PREFIX}/actions/@shop/catalog@1.0.0/items/server/list`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        }),
+        config: delegatedConfig,
+        session,
+        again,
+      });
+      expect(readOnlyActionRes.status).toBe(200);
+    }
   });
 });

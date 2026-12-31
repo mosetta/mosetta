@@ -11,6 +11,7 @@ import type { ICapabilitiesPort } from './capabilitiesHttp';
 import {
   CAPABILITIES_API_PREFIX,
   capabilityDeniedResponse,
+  isReadOnlyViaChain,
   parseRequestedCapabilitiesHeader,
   resolveEffectiveCapabilities,
 } from './capabilitiesModel';
@@ -113,7 +114,7 @@ export async function serveProjectCapabilities(options: {
   const { request, config, session, again } = options;
   const caller = await config.identity?.caller() ?? null;
   const tokenScopes = parseRequestedCapabilitiesHeader(request.headers.get('x-mosetta-capabilities'));
-  const viaReadOnly = caller?.proof.via?.some((v) => v === 'capabilities:read-only' || v.endsWith(':read-only')) ?? false;
+  const viaReadOnly = isReadOnlyViaChain(caller?.proof.via);
   const readOnly = request.headers.get('x-mosetta-capabilities-mode') === 'read-only' || viaReadOnly;
   const effective = resolveEffectiveCapabilities({
     projectId: config.projectId ?? 'site',

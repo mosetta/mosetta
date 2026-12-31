@@ -157,9 +157,58 @@ export function resolveEffectiveCapabilities(input: IEffectiveCapabilitiesInput)
   return narrowed;
 }
 
+const READ_ONLY_VIA_SUFFIX = ':read-only';
+const DEFAULT_READ_ONLY_VIA = 'capabilities:read-only';
+const MAX_DOWNSCOPE_VIA_LENGTH = 64;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** Normalizes a client-supplied downscope `via` label so the delegated token always carries the `:read-only` marker. */
+export function normalizeReadOnlyVia(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_READ_ONLY_VIA;
+  const trimmed = value.trim();
+  if (!trimmed || hasControlChar(trimmed)) return DEFAULT_READ_ONLY_VIA;
+  const maxPrefixLength = MAX_DOWNSCOPE_VIA_LENGTH - READ_ONLY_VIA_SUFFIX.length;
+  const withoutSuffix = trimmed.endsWith(READ_ONLY_VIA_SUFFIX)
+    ? trimmed.slice(0, -READ_ONLY_VIA_SUFFIX.length).trim()
+    : trimmed;
+  const prefix = withoutSuffix.slice(0, maxPrefixLength).trim();
+  return prefix ? `${prefix}${READ_ONLY_VIA_SUFFIX}` : DEFAULT_READ_ONLY_VIA;
+}
+
+/** True when a delegation `via` chain marks the caller token as read-only. */
+export function isReadOnlyViaChain(via: readonly string[] | undefined): boolean {
+  return via?.some((entry) => entry === DEFAULT_READ_ONLY_VIA || entry.endsWith(READ_ONLY_VIA_SUFFIX)) ?? false;
+}
+
 /** Returns the read-only RBAC permissions to request during `IdentityDelegation` downscope (`*.read`). */
 export function readOnlyDelegationPermissions(): readonly string[] {
   return ['content.read'];
+}
+
+/** Computes the effective capabilities a read-only downscoped token actually receives for a project. */
+export function resolveDownscopedReadOnlyCapabilities(
+  projectId: string,
+  callerCapabilities: ReadonlySet<TSiteResourceCapability>,
+): readonly TSiteResourceCapability[] {
+  const delegatedMay: readonly IProjectAllowance[] = readOnlyDelegationPermissions().map((permission) => ({
+    projectId,
+    permission,
+    scopeId: '*',
+  }));
+  const delegated = resolveEffectiveCapabilities({
+    projectId,
+    scopeIds: ['common'],
+    may: delegatedMay,
+    readOnly: true,
+  });
+  return READ_ONLY_SITE_CAPABILITIES.filter((cap) => delegated.has(cap) && callerCapabilities.has(cap));
 }
 
 /** Parses optional comma/space-separated capability scopes header (`x-mosetta-capabilities`). */
