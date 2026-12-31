@@ -3,8 +3,9 @@ import { handleCapabilitiesDatabase } from './capabilitiesDatabaseHttp';
 import {
   CAPABILITIES_API_PREFIX,
   capabilityDeniedResponse,
-  READ_ONLY_SITE_CAPABILITIES,
+  normalizeReadOnlyVia,
   readOnlyDelegationPermissions,
+  resolveDownscopedReadOnlyCapabilities,
 } from './capabilitiesModel';
 import type { ICapabilitiesActor, ICapabilitiesPort } from './capabilitiesPort';
 
@@ -37,13 +38,16 @@ function fail(status: number, code: string, message: string): Response {
 async function handleDownscope(request: Request, _subpath: string, ctx: IRouteContext): Promise<Response> {
   if (request.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'POST required');
   if (!ctx.port.delegate) return fail(501, 'DELEGATION_UNAVAILABLE', 'Token downscoping is unavailable on this host');
-  const body = await request.json().catch(() => ({})) as { readonly via?: unknown };
-  const via = typeof body.via === 'string' && body.via.trim() ? body.via.trim().slice(0, 64) : 'capabilities:read-only';
+  const rawBody: unknown = await request.json().catch(() => ({}));
+  const viaInput = rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
+    ? (rawBody as { readonly via?: unknown }).via
+    : undefined;
+  const via = normalizeReadOnlyVia(viaInput);
   const delegated = await ctx.port.delegate({
     via,
     projects: [{ projectId: ctx.port.projectId, permissions: [...readOnlyDelegationPermissions()] }],
   });
-  const grantedReadOnly = READ_ONLY_SITE_CAPABILITIES.filter((cap) => ctx.actor.capabilities.has(cap));
+  const grantedReadOnly = resolveDownscopedReadOnlyCapabilities(ctx.port.projectId, ctx.actor.capabilities);
   return json(200, {
     accessToken: delegated.accessToken,
     expiresAt: delegated.expiresAt,
