@@ -25,7 +25,7 @@
     "@mosetta/sql": "workspace:*",
     "@mosetta/telemetry-core": "workspace:*",
     "@types/jsdom": "^27.0.0",
-    "@types/node": ">=22.13.0",
+    "@types/node": ">=26.6.12",
     "jsdom": "^29.1.1"
   },
   "peerDependencies": {
