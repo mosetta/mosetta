@@ -1,4 +1,8 @@
-import { isDoorCallbackAuthorized } from '../src/serviceCallbackAuth';
+import {
+  effectiveServiceCapabilities,
+  isDatabaseReadOnlyCallback,
+  isDoorCallbackAuthorized,
+} from '../src/serviceCallbackAuth';
 import { describe, expect, it } from 'vitest';
 import {
   CODE_GRANT,
@@ -73,10 +77,180 @@ describe('ServiceProtocolCodec', () => {
       contentAllowed: true,
     })).toBe(true);
     expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/database/@shop%2Fcart/migrate',
+      method: 'POST',
+      grants: [['database.read']],
+      contentAllowed: true,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/database/@shop%2Fcart/batch',
+      method: 'POST',
+      grants: [['database.read']],
+      contentAllowed: true,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/database/@shop%2Fcart/migrate',
+      method: 'POST',
+      grants: [['database.write']],
+      contentAllowed: true,
+    })).toBe(true);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/database/@shop%2Fcart/batch',
+      method: 'POST',
+      grants: [['database.write']],
+      contentAllowed: true,
+    })).toBe(true);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/database',
+      method: 'GET',
+      grants: [['database.read']],
+      contentAllowed: false,
+    })).toBe(true);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/database',
+      method: 'POST',
+      grants: [['database.write']],
+      contentAllowed: true,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/database/%ZZ/query',
+      method: 'POST',
+      grants: [['database.write']],
+      contentAllowed: true,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/content/memory',
+      method: 'POST',
+      grants: [['content.write']],
+      contentAllowed: false,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/content/manifest.json',
+      method: 'GET',
+      grants: [['content.read']],
+      contentAllowed: false,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/content/memory',
+      method: 'POST',
+      grants: [['content.write']],
+      contentAllowed: true,
+    })).toBe(true);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/media/upload',
+      method: 'POST',
+      grants: [['media.write']],
+      contentAllowed: false,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/media/resource/id-1',
+      method: 'GET',
+      grants: [['media.read']],
+      contentAllowed: false,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
       pathname: '/__mosetta__/capabilities/media/upload',
       method: 'POST',
       grants: [['media.read']],
       contentAllowed: true,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/media/upload',
+      method: 'POST',
+      grants: [['media.write']],
+      contentAllowed: true,
+    })).toBe(true);
+    for (const action of ['listConversations', 'readConversation', 'keepConversation', 'removeConversation', 'takeTask']) {
+      expect(isDoorCallbackAuthorized({
+        pathname: `/__mosetta__/capabilities/actions/@mosetta/editor@1.0.0/memory/server/${action}`,
+        method: 'POST',
+        grants: [['actions.invoke']],
+        contentAllowed: true,
+      })).toBe(false);
+    }
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/actions/@mosetta/editor@1.0.0/content/server/read',
+      method: 'GET',
+      grants: [['actions.invoke']],
+      contentAllowed: true,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/actions/@mosetta/editor@1.0.0/content/server/read',
+      method: 'POST',
+      grants: [['actions.invoke']],
+      contentAllowed: true,
+    })).toBe(true);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/actions',
+      method: 'GET',
+      grants: [['actions.invoke']],
+      contentAllowed: false,
+    })).toBe(true);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities',
+      method: 'GET',
+      grants: [[]],
+      contentAllowed: false,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities',
+      method: 'GET',
+      grants: [['content.write']],
+      contentAllowed: false,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities',
+      method: 'GET',
+      grants: [['database.read']],
+      contentAllowed: false,
+    })).toBe(true);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/downscope',
+      method: 'POST',
+      grants: [unified!],
+      contentAllowed: true,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/previews/share',
+      method: 'POST',
+      grants: [['previews.share']],
+      contentAllowed: false,
+    })).toBe(true);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/previews/share',
+      method: 'GET',
+      grants: [['previews.share']],
+      contentAllowed: false,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/code/store/index.json',
+      method: 'GET',
+      grants: [['code.read']],
+      contentAllowed: false,
+    })).toBe(true);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/code/store/index.json',
+      method: 'POST',
+      grants: [['code.manage']],
+      contentAllowed: false,
+    })).toBe(false);
+    expect(isDoorCallbackAuthorized({
+      pathname: '/__mosetta__/capabilities/repositories',
+      method: 'GET',
+      grants: [['repositories.read']],
+      contentAllowed: false,
+    })).toBe(true);
+    expect(effectiveServiceCapabilities({
+      grants: [['database.read', 'content.write'], ['database.read', 'media.write']],
+      contentAllowed: false,
+    })).toEqual(['database.read']);
+    expect(isDatabaseReadOnlyCallback({
+      pathname: '/__mosetta__/capabilities/database/cart/query',
+      grants: [['database.read']],
+    })).toBe(true);
+    expect(isDatabaseReadOnlyCallback({
+      pathname: '/__mosetta__/capabilities/database/cart/query',
+      grants: [['database.write']],
     })).toBe(false);
     expect(isDoorCallbackAuthorized({
       pathname: '/__mosetta__/repositories',
@@ -88,9 +262,39 @@ describe('ServiceProtocolCodec', () => {
 
   it('validates origins, brands, versions, asked equivalence, and semver ordering', () => {
     expect(ServiceProtocolCodec.isValidOrigin('https://shop.mosetta.dev')).toBe(true);
-    expect(ServiceProtocolCodec.isValidOrigin('http://localhost:8080')).toBe(true);
-    expect(ServiceProtocolCodec.isValidOrigin('https://shop.mosetta.dev/path')).toBe(false);
-    expect(ServiceProtocolCodec.isValidOrigin('javascript:alert(1)')).toBe(false);
+    expect(ServiceProtocolCodec.isValidOrigin('http://localhost:8080')).toBe(false);
+    expect(ServiceProtocolCodec.isValidOrigin('http://localhost:8080', { allowLoopback: true })).toBe(true);
+    expect(ServiceProtocolCodec.isValidOrigin('http://127.0.0.1:8080', { allowLoopback: true })).toBe(true);
+    for (const bad of [
+      'http://169.254.169.254',
+      'https://169.254.169.254',
+      'http://127.0.0.1:8080',
+      'http://sqld:8080',
+      'https://sqld:8080',
+      'http://garage:3900',
+      'https://10.0.0.1',
+      'https://172.16.0.5',
+      'https://192.168.1.1',
+      'https://service.internal',
+      'https://host.local',
+      'http://example.com:99999',
+      'https://example.com:99999',
+      'http://shop.mosetta.dev',
+      'https://shop.mosetta.dev/path',
+      'javascript:alert(1)',
+    ]) {
+      expect(ServiceProtocolCodec.isValidOrigin(bad), `default rejects ${bad}`).toBe(false);
+    }
+    expect(ServiceProtocolCodec.isValidOrigin('http://169.254.169.254', { allowLoopback: true })).toBe(false);
+    expect(ServiceProtocolCodec.isValidOrigin('http://sqld:8080', { allowLoopback: true })).toBe(false);
+    expect(ServiceProtocolCodec.isValidOrigin('http://example.com:99999', { allowLoopback: true })).toBe(false);
+
+    expect(ServiceProtocolCodec.isValidProof('msp_valid.token-1_2')).toBe(true);
+    expect(ServiceProtocolCodec.isValidProof('msp_')).toBe(false);
+    expect(ServiceProtocolCodec.isValidProof('a'.repeat(50_000))).toBe(false);
+    expect(ServiceProtocolCodec.isValidProof(`msp_${'a'.repeat(10_000)}`)).toBe(false);
+    expect(ServiceProtocolCodec.isValidProof('msp_has space')).toBe(false);
+    expect(ServiceProtocolCodec.isValidProof('msp_bad/slash')).toBe(false);
 
     expect(ServiceProtocolCodec.isValidBrand('@mosetta/assistant')).toBe(true);
     expect(ServiceProtocolCodec.isValidBrand('.starts-with-dot')).toBe(false);
@@ -212,6 +416,8 @@ describe('ServiceProtocolCodec', () => {
         'x-mosetta-service-site': 'evil',
         'x-mosetta-service-code': 'evil',
         'x-mosetta-service-block': 'evil',
+        'x-mosetta-capabilities': 'database.write',
+        'x-mosetta-capabilities-mode': 'write',
         'x-custom-ok': 'kept',
       },
     });
@@ -220,6 +426,8 @@ describe('ServiceProtocolCodec', () => {
     expect(cleaned.headers.get('cookie')).toBeNull();
     expect(cleaned.headers.get('x-mosetta-identity')).toBeNull();
     expect(cleaned.headers.get('x-mosetta-service-person')).toBeNull();
+    expect(cleaned.headers.get('x-mosetta-capabilities')).toBeNull();
+    expect(cleaned.headers.get('x-mosetta-capabilities-mode')).toBeNull();
     expect(cleaned.headers.get('x-custom-ok')).toBe('kept');
 
     expect(assertValidServiceOrigin('https://ok.test')).toBe('https://ok.test');

@@ -14,6 +14,7 @@ import { edgeCache } from '../host/host';
 import type { IHostConfig } from '../host/hostConfigTypes';
 import type { TPeople } from '../host/people';
 import { EXTERNAL_CODE_PATH, externalCatalogFetch, serveExternalCode } from '../palettes/externalCodeStore';
+import { ExternalTileHostPolicy } from '../palettes/externalTileHostPolicy';
 import { serveProject } from '../platform/project';
 import type { IProjectConfig } from '../platform/project';
 import { palettesKeyOf } from '../platform/provisioning';
@@ -167,17 +168,38 @@ function loadPlatformConfigOrResponse(
   }
 }
 
+function blockedOutboundResponse(): Response {
+  return new Response(JSON.stringify({
+    error: { code: 'FORBIDDEN', message: 'Outbound fetch to internal or non-public host is blocked' },
+  }), {
+    status: 403,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
 function platformSiteFetch(platform: IPortablePlatformConfig, ports: {
   readonly scheme: 'http' | 'https';
   readonly internalSecret: string | undefined;
   readonly reenter: (request: Request) => Promise<Response>;
+  readonly allowApiInternal?: boolean;
 }): typeof fetch {
   return async (input, init) => {
     const asked = new Request(input, init);
     const url = new URL(asked.url);
     const api = apiOriginOf(platform, ports.scheme);
-    if (api && platform.api && url.origin === api) return platform.api.fetch(withApiInternalSecret(asked, ports.internalSecret));
-    return await isPlatformSite(platform, url.hostname, platform.projectsDomain) ? ports.reenter(asked) : fetch(asked);
+    if (api && url.origin === api) {
+      if (ports.allowApiInternal && platform.api && url.pathname.startsWith('/v1/') && asked.headers.has('authorization')) {
+        return platform.api.fetch(withApiInternalSecret(asked, ports.internalSecret));
+      }
+      return blockedOutboundResponse();
+    }
+    if (await isPlatformSite(platform, url.hostname, platform.projectsDomain)) {
+      return ports.reenter(ports.allowApiInternal ? asked : new Request(asked, { redirect: 'manual' }));
+    }
+    if (!ExternalTileHostPolicy.isAllowedOutboundUrl(url, { allowLoopback: ports.scheme === 'http' })) {
+      return blockedOutboundResponse();
+    }
+    return fetch(ports.allowApiInternal ? asked : new Request(asked, { redirect: 'manual' }));
   };
 }
 
@@ -204,8 +226,9 @@ async function serveResolvedProject(request: Request, options: IPlatformServeOpt
   readonly scheme: 'http' | 'https';
   readonly freshRegistry: boolean;
   readonly siteFetch: typeof fetch;
+  readonly serviceFetch: typeof fetch;
 }): Promise<Response> {
-  const { url, platform, project, host, timing, scheme, freshRegistry, siteFetch } = target;
+  const { url, platform, project, host, timing, scheme, freshRegistry, siteFetch, serviceFetch } = target;
   if (options.admitPreview && !await options.admitPreview(project.id)) return plainText(403, 'This preview is unavailable.');
   const contentFetch = options.contentFetch();
   const config: IProjectConfig = {
@@ -220,7 +243,7 @@ async function serveResolvedProject(request: Request, options: IPlatformServeOpt
   const browser = await identity?.handleBrowser();
   if (browser) return browser;
 
-  const eventConfig = await assemblePlatformEventConfig(request, options, { url, project, platform, config, siteFetch, identity, freshRegistry });
+  const eventConfig = await assemblePlatformEventConfig(request, options, { url, project, platform, config, siteFetch, serviceFetch, identity, freshRegistry });
   useCapabilityFetch(contentFetch);
   const runner = siteRunnerOf(options, config, { url, project, contentFetch });
   return withServerTiming(await serveProject(request, eventConfig, runner, options.ctx), timing);
@@ -241,6 +264,7 @@ export async function servePlatformProject(request: Request, options: IPlatformS
   if (target instanceof Response) return target;
 
   const reenter = (inner: Request): Promise<Response> => servePlatformProject(inner, { ...options, service: undefined, contentSource: undefined });
-  const siteFetch = platformSiteFetch(platform, { scheme, internalSecret: options.internalSecret, reenter });
-  return serveResolvedProject(request, options, { ...target, url, platform, timing, scheme, freshRegistry, siteFetch });
+  const siteFetch = platformSiteFetch(platform, { scheme, internalSecret: options.internalSecret, reenter, allowApiInternal: true });
+  const serviceFetch = platformSiteFetch(platform, { scheme, internalSecret: undefined, reenter, allowApiInternal: false });
+  return serveResolvedProject(request, options, { ...target, url, platform, timing, scheme, freshRegistry, siteFetch, serviceFetch });
 }

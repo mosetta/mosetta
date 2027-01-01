@@ -7,6 +7,7 @@ import {
   SITE_HEADER,
 } from '@mosetta/server-action/core';
 import { ServiceProtocolCodec } from './protocolCodec';
+import { isLoopbackOrigin } from './serviceOriginPolicy';
 import {
   INSTALL_ACTION,
   INSTALLATION_KEY_PREFIX,
@@ -39,6 +40,15 @@ interface IInstallBody {
   readonly proof?: unknown;
 }
 
+function decodeProofSegment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    // safe: malformed percent-encoding fails closed as unknown proof (404 NO_SUCH_PROOF)
+    return null;
+  }
+}
+
 /**
  * Handles the public `/.well-known/mosetta/installations` handshake endpoints
  * on both the consumer side (proof confirmation) and publisher side (install,
@@ -51,7 +61,9 @@ export class ServiceHandshakeController {
     const url = new URL(request.url);
     const tail = url.pathname.slice(INSTALLATIONS_PATH.length);
     if (request.method === 'GET' && tail.startsWith('/')) {
-      return this.confirmProof(decodeURIComponent(tail.slice(1)), url);
+      const proof = decodeProofSegment(tail.slice(1));
+      if (proof === null) return ServiceProtocolCodec.refusalResponse(404, 'NO_SUCH_PROOF');
+      return this.confirmProof(proof, url);
     }
     if (tail) return ServiceProtocolCodec.refusalResponse(404, 'NOT_FOUND');
     if (request.method === 'POST') return this.install(request, url);
@@ -61,7 +73,7 @@ export class ServiceHandshakeController {
   }
 
   private async confirmProof(proof: string, url: URL): Promise<Response> {
-    if (!this.host.secret || !proof.startsWith(PROOF_PREFIX)) {
+    if (!this.host.secret || !ServiceProtocolCodec.isValidProof(proof)) {
       return ServiceProtocolCodec.refusalResponse(404, 'NO_SUCH_PROOF');
     }
     const payload = await verifyToken(proof.slice(PROOF_PREFIX.length), this.host.secret);
@@ -126,14 +138,14 @@ export class ServiceHandshakeController {
     }
     const grant = ServiceProtocolCodec.grantOf(body.grant);
     const person = ServiceProtocolCodec.personOf(body.person);
-    if (!ServiceProtocolCodec.isValidOrigin(body.consumer) || body.consumer === url.origin) {
+    if (!ServiceProtocolCodec.isValidOrigin(body.consumer, { allowLoopback: isLoopbackOrigin(url) }) || body.consumer === url.origin) {
       return ServiceProtocolCodec.refusalResponse(400, 'BAD_REQUEST', 'consumer: the connecting site\'s origin');
     }
     if (
       !ServiceProtocolCodec.isValidBrand(body.brand)
       || !ServiceProtocolCodec.isValidVersion(body.version)
       || !grant
-      || typeof body.proof !== 'string'
+      || !ServiceProtocolCodec.isValidProof(body.proof)
     ) {
       return ServiceProtocolCodec.refusalResponse(400, 'BAD_REQUEST', 'brand, version, grant and proof');
     }
@@ -154,7 +166,11 @@ export class ServiceHandshakeController {
         redirect: 'manual',
         headers: { accept: 'application/json' },
       });
-      confirmed = res.ok ? await res.json() as Partial<IServiceAsked> & { expiresAtMs?: number } : null;
+      if (!res.ok) {
+        await res.body?.cancel();
+      } else {
+        confirmed = await res.json() as Partial<IServiceAsked> & { expiresAtMs?: number };
+      }
     } catch {
       // fallback: unreachable consumer confirmation endpoint fails closed
       confirmed = null;

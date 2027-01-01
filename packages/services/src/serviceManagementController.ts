@@ -10,6 +10,7 @@ import {
 import type { IServicesHost } from './protocolTypes';
 import { ServiceConnectionClient } from './serviceConnectionClient';
 import { forgetDefaultServiceState } from './serviceDefaultsCoordinator';
+import { isLoopbackOrigin } from './serviceOriginPolicy';
 
 export type { IServiceConnectContext } from './serviceConnectionClient';
 
@@ -43,7 +44,7 @@ export class ServiceManagementController {
     }
     if (request.method === 'GET') {
       const asked = url.searchParams.get('publisher');
-      return asked !== null ? this.offeredBy(asked) : this.listServices(url, auth.owner);
+      return asked !== null ? this.offeredBy(asked, url) : this.listServices(url, auth.owner);
     }
     if (!auth.owner) {
       return ServiceProtocolCodec.refusalResponse(403, 'OWNER_ONLY', 'the site\'s owner connects and ends services');
@@ -86,14 +87,21 @@ export class ServiceManagementController {
     return ServiceProtocolCodec.refusalResponse(405, 'METHOD');
   }
 
-  private async offeredBy(publisher: string): Promise<Response> {
-    if (!ServiceProtocolCodec.isValidOrigin(publisher)) {
+  private async offeredBy(publisher: string, url: URL): Promise<Response> {
+    if (!ServiceProtocolCodec.isValidOrigin(publisher, { allowLoopback: isLoopbackOrigin(url) })) {
       return ServiceProtocolCodec.refusalResponse(400, 'BAD_REQUEST', 'publisher: a site\'s origin, https://host');
     }
-    let listed: { services?: unknown } | null;
+    let listed: { services?: unknown } | null = null;
     try {
-      const res = await this.host.fetch(`${publisher}${LISTING_PATH}`, { headers: { accept: 'application/json' } });
-      listed = res.ok ? await res.json() as { services?: unknown } : null;
+      const res = await this.host.fetch(`${publisher}${LISTING_PATH}`, {
+        redirect: 'manual',
+        headers: { accept: 'application/json' },
+      });
+      if (!res.ok) {
+        await res.body?.cancel();
+      } else {
+        listed = await res.json() as { services?: unknown };
+      }
     } catch {
       // fallback: network failure maps to a 502 PUBLISHER_UNREACHABLE response below
       listed = null;
@@ -178,7 +186,7 @@ export class ServiceManagementController {
       return ServiceProtocolCodec.refusalResponse(400, 'BAD_REQUEST', 'a JSON body: {publisher, brand, version, grant}');
     }
     const grant = ServiceProtocolCodec.grantOf(body.grant ?? []);
-    if (!ServiceProtocolCodec.isValidOrigin(body.publisher)) {
+    if (!ServiceProtocolCodec.isValidOrigin(body.publisher, { allowLoopback: isLoopbackOrigin(url) })) {
       return ServiceProtocolCodec.refusalResponse(400, 'BAD_REQUEST', 'publisher: the publishing site\'s origin, https://host');
     }
     if (!ServiceProtocolCodec.isValidBrand(body.brand)) {

@@ -16,7 +16,14 @@ import {
   ServiceProtocolCodec,
 } from './protocol';
 import type { IServiceActionAddress } from './protocol';
-import { codeCallbackOperation, isDoorCallbackAuthorized } from './serviceCallbackAuth';
+import {
+  codeCallbackOperation,
+  effectiveServiceCapabilities,
+  isCapabilitiesCallbackPath,
+  isDatabaseReadOnlyCallback,
+  isDoorCallbackAuthorized,
+  isPersonalMemoryAction,
+} from './serviceCallbackAuth';
 import { assertValidServiceOrigin, stripServiceRequestHeaders } from './serviceInvocation';
 import type { IServiceInvocationPlan, IServicePublisherPorts, TServiceRun } from './serviceInvocation';
 
@@ -26,13 +33,6 @@ interface IFreshService {
 }
 
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,40})?$/;
-const PERSONAL_MEMORY_ACTIONS = new Set([
-  'listConversations',
-  'readConversation',
-  'keepConversation',
-  'removeConversation',
-  'takeTask',
-]);
 
 function validatePlan(plan: IServiceInvocationPlan): IServiceInvocationPlan {
   assertValidServiceOrigin(plan.consumerOrigin);
@@ -227,6 +227,20 @@ export class PublisherServiceInvocation {
     return null;
   }
 
+  private withCapabilitiesCallbackHeaders(request: Request, pathname: string, fresh: IFreshService): Request {
+    const effective = effectiveServiceCapabilities({
+      grants: fresh.grants,
+      contentAllowed: Boolean(this.ports.contentAllowed?.()),
+    });
+    if (!effective.length) throw new IdentityError('FORBIDDEN');
+    const headers = new Headers(request.headers);
+    headers.set('x-mosetta-capabilities', effective.join(','));
+    if (isDatabaseReadOnlyCallback({ pathname, grants: fresh.grants })) {
+      headers.set('x-mosetta-capabilities-mode', 'read-only');
+    }
+    return new Request(request, { headers, redirect: 'manual' });
+  }
+
   private async dispatchConsumerCallback(request: Request, url: URL, context: { readonly fresh: IFreshService; readonly send: ICallerFetch }): Promise<Response> {
     const { fresh, send } = context;
     if (url.pathname === PROJECT_MEMORY_PATH || url.pathname === CONTENT_COMMAND_PATH) {
@@ -245,7 +259,7 @@ export class PublisherServiceInvocation {
       const allowed = fresh.grants.every((grant) => ServiceProtocolCodec.grantAllows(grant, action.brand, action.tile));
       if (
         request.method !== 'POST'
-        || (action.tile === 'memory' && PERSONAL_MEMORY_ACTIONS.has(action.action))
+        || isPersonalMemoryAction(action)
         || !allowed
       ) {
         throw new IdentityError('FORBIDDEN');
@@ -253,7 +267,11 @@ export class PublisherServiceInvocation {
       return send.fetch(stripServiceRequestHeaders(request));
     }
     this.authorizeDoorCallback(request, url, fresh);
-    return send.fetch(stripServiceRequestHeaders(request));
+    const clean = stripServiceRequestHeaders(request);
+    if (isCapabilitiesCallbackPath(url.pathname)) {
+      return send.fetch(this.withCapabilitiesCallbackHeaders(clean, url.pathname, fresh));
+    }
+    return send.fetch(clean);
   }
 
   /** Install this guard inside the Root-owned callback WorkerEntrypoint; never serialize this class as a port. */

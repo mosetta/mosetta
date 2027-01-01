@@ -128,7 +128,10 @@ export class ServiceDefaultsCoordinator {
     if (kept && now - kept.at < OFFER_TTL_MS) return kept.offer;
     let offer: IServiceOffer | null = null;
     try {
-      const res = await this.host.fetch(`${wanted.publisher}${LISTING_PATH}`, { headers: { accept: 'application/json' } });
+      const res = await this.host.fetch(`${wanted.publisher}${LISTING_PATH}`, {
+        redirect: 'manual',
+        headers: { accept: 'application/json' },
+      });
       if (res.ok) {
         const listed = await res.json() as { services?: unknown };
         offer = ServiceProtocolCodec.offersIn(listed).find((entry) => entry.brand === wanted.brand) ?? null;

@@ -4,6 +4,8 @@ import { workbenchRolesOf } from '@mosetta/content/workbench';
 import type { IServiceConnection } from '@mosetta/host-platform/host';
 import { brandSecretSuffix } from './brandSecretKey';
 import { GRANT_MAX } from './protocolTypes';
+import { isValidServiceOrigin, isValidServiceProof } from './serviceOriginPolicy';
+import type { IServiceOriginValidationOptions } from './serviceOriginPolicy';
 import type {
   IInstallation,
   IServiceActionAddress,
@@ -12,7 +14,6 @@ import type {
   IServicePerson,
 } from './protocolTypes';
 
-const ORIGIN_RE = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,40})?$/;
 const LEGACY_SYSTEM_GRANTS = new Set(['@previews', '@media', '@code', '@repositories']);
 const CAPABILITY_GRANTS = new Set([
@@ -127,8 +128,12 @@ export class ServiceProtocolCodec {
     return [...new Set(value)];
   }
 
-  static isValidOrigin(value: unknown): value is string {
-    return typeof value === 'string' && ORIGIN_RE.test(value);
+  static isValidOrigin(value: unknown, options?: IServiceOriginValidationOptions): value is string {
+    return isValidServiceOrigin(value, options);
+  }
+
+  static isValidProof(value: unknown): value is string {
+    return isValidServiceProof(value);
   }
 
   static isValidBrand(value: unknown): value is string {

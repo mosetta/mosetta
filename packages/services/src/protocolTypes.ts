@@ -38,6 +38,7 @@ export const CODE_GRANT = '@code';
 export const SERVICE_CODE_HEADER = 'x-mosetta-service-code';
 
 export const PROOF_PREFIX = 'msp_';
+export const PROOF_MAX_LENGTH = 8_192;
 export const PROOF_TTL_SECONDS = 5 * 60;
 export const GRANT_MAX = 32;
 export const LISTING_PATH = '/api/server-action/';

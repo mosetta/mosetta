@@ -4,7 +4,10 @@ import { exportJWK, generateKeyPair } from 'jose';
 import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy, AccessPassVerifier, CurrentIdentity, CurrentProjectAccess,
   IdentityError, IdentityService, IdentitySessionManager, MemoryIdentitySessions } from '../../identity/src/identity';
 import type { IIdentityRequestCaller } from '../../identity/src/identity';
-import { hostCallbackDestinations } from '../../host-platform/src/host';
+import { callerOutboundRequest, hostCallbackDestinations } from '../../host-platform/src/host';
+import { serveProjectCapabilities } from '../../host-platform/src/capabilities/projectCapabilitiesRoute';
+import type { ICapabilitiesPort, ICapabilitiesSiteSnapshot } from '../../host-platform/src/capabilities/capabilitiesHttp';
+import type { IProjectConfig } from '../../host-platform/src/platform/project';
 import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
 import { ProjectAccess, PROJECT_ACCESS_HEADER } from '../../server-action/src/access/access';
 import type { IProjectAllowance } from '../../server-action/src/access/access';
@@ -402,6 +405,167 @@ describe('publisher delegated admission and per-operation bounds', () => {
     const send = { fetch: vi.fn(() => Promise.resolve(Response.json({ ok: true }))) };
     await expect(f.invocation.callback(new Request(url, { method, headers }), send)).rejects.toMatchObject({ status: 403 });
     expect(send.fetch).not.toHaveBeenCalled();
+  });
+
+  it('enforces Unified Capabilities API narrowing, read-only database mode, Source33, and personal-memory guards end-to-end', async () => {
+    const basePaths = hostCallbackDestinations(SHOP, null, { content: false })[0].paths.map((p) => p.path);
+    expect(basePaths).toContain('/__mosetta__/capabilities');
+    expect(basePaths).toContain('/__mosetta__/capabilities/database/');
+    expect(basePaths).toContain('/__mosetta__/capabilities/actions/');
+    expect(basePaths).not.toContain('/__mosetta__/capabilities/content');
+    expect(basePaths).not.toContain('/__mosetta__/capabilities/media');
+    expect(basePaths).not.toContain('/__mosetta__/capabilities/downscope');
+
+    const contentPaths = hostCallbackDestinations(SHOP, null, { content: true })[0].paths.map((p) => p.path);
+    expect(contentPaths).toContain('/__mosetta__/capabilities/content');
+    expect(contentPaths).toContain('/__mosetta__/capabilities/media');
+    expect(contentPaths).not.toContain('/__mosetta__/capabilities/downscope');
+
+    const dbQuery = vi.fn(() => Promise.resolve({ columns: ['n'], rows: [[1]], changes: 0, lastRowId: 0, rowsRead: 1, rowsWritten: 0 }));
+    const dbBatch = vi.fn(() => Promise.resolve([]));
+    const dbMigrate = vi.fn(() => Promise.resolve([]));
+    const capabilitiesPort: ICapabilitiesPort = {
+      projectId: PROJECT,
+      snapshot: (actor) => Promise.resolve({
+        version: 1,
+        site: { projectId: PROJECT, origin: SHOP, subdomain: 'shop', namespace: 'shop' },
+        readOnly: actor.readOnly,
+        owner: actor.owner,
+        capabilities: [...actor.capabilities],
+        palettes: [],
+        disabledDistributions: [],
+        disabledExtensions: [],
+        services: [],
+        secrets: [],
+        databases: [],
+      } as unknown as ICapabilitiesSiteSnapshot),
+      readCode: () => Promise.resolve(null),
+      readContent: () => Promise.resolve(null),
+      database: {
+        projectId: PROJECT,
+        listPalettes: () => Promise.resolve([{ palette: '@shop/cart', hasDatabase: true }]),
+        openDatabase: () => ({ query: dbQuery, batch: dbBatch, migrate: dbMigrate }),
+      },
+    };
+    const projectConfig = {
+      projectId: PROJECT,
+      scopeIds: ['common'],
+      people: new Map([['u_ann', [{ projectId: PROJECT, permission: '*', scopeId: '*' }]]]),
+      capabilitiesApi: capabilitiesPort,
+    } as unknown as IProjectConfig;
+
+    const destinations = hostCallbackDestinations(SHOP, null, { content: false });
+    const sendThroughCapabilities = {
+      fetch: async (clean: Request): Promise<Response> => {
+        const routed = callerOutboundRequest(clean, {
+          credential: 'aaa.bbb.ccc',
+          expiresAtMs: Date.now() + 60_000,
+          destinations,
+        }, Date.now());
+        if (routed instanceof Response) return routed;
+        return serveProjectCapabilities({
+          request: routed,
+          config: projectConfig,
+          session: { sub: 'u_ann', via: 'service', login: 'ann', iat: 0, exp: Math.floor(Date.now() / 1000) + 600, kind: 'delegated', sessionId: 's1', tokenId: 't1', through: ['service:installation_1'] },
+          again: () => Promise.resolve(Response.json({ ok: true })),
+        });
+      },
+    };
+
+    // Service granted ONLY database.read (while human caller is project Owner).
+    const basePlan: IServiceInvocationPlan = {
+      consumerOrigin: SHOP,
+      consumerProjectId: PROJECT,
+      publisherOrigin: PUBLISHER,
+      brand: BRAND,
+      version: VERSION,
+      installation: 'installation_1',
+      grant: ['database.read'],
+      block: null,
+    };
+    const makeDelegatedCaller = (): Promise<IIdentityRequestCaller> => Promise.resolve({
+      proof: { kind: 'delegated', issuer: 'https://root.test', audience: 'mosetta:services', personId: 'u_ann', sessionId: 's1', tokenId: 't1', issuedAt: 1, expiresAt: Math.floor(Date.now() / 1000) + 600, via: ['service:installation_1'], projectIds: [PROJECT] },
+      person: { id: 'u_ann', via: 'github', login: 'ann' },
+      current: { kind: 'delegated', audience: 'mosetta:services', accessRevision: 1, checkedAtMs: Date.now(), personId: 'u_ann', sessionId: 's1', tokenId: 't1', projectId: PROJECT, scopeIds: ['common'], cacheable: true, expiresAtMs: Date.now() + 60_000, may: [{ projectId: PROJECT, permission: 'content.edit', scopeId: 'common' }] },
+    });
+    const readOnlyInv = new PublisherServiceInvocation(basePlan, {
+      installations: { byId: () => Promise.resolve({ id: 'installation_1', keyHash: 'h', consumer: SHOP, brand: BRAND, version: VERSION, grant: ['database.read'], person: null, status: 'active', createdAt: '2026-01-01T00:00:00Z' }), create: vi.fn(), list: vi.fn(), setStatus: vi.fn() },
+      connection: () => Promise.resolve(connection(['database.read'])),
+      caller: makeDelegatedCaller,
+      contentAllowed: () => false,
+      callback: vi.fn(),
+    });
+
+    // 1. SELECT passes even if attacker forged x-mosetta-capabilities: database.write (header stripped & replaced).
+    const selectRes = await readOnlyInv.callback(
+      new Request(`${SHOP}/__mosetta__/capabilities/database/@shop%2Fcart/query`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-mosetta-capabilities': 'database.write' },
+        body: JSON.stringify({ sql: 'SELECT 1' }),
+      }),
+      sendThroughCapabilities,
+    );
+    expect(selectRes.status).toBe(200);
+    expect(dbQuery).toHaveBeenCalledTimes(1);
+
+    // 2. Mutating SQL on /query is blocked by serveProjectCapabilities (403 DATABASE_READ_ONLY).
+    const dropRes = await readOnlyInv.callback(
+      new Request(`${SHOP}/__mosetta__/capabilities/database/@shop%2Fcart/query`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-mosetta-capabilities': 'database.write' },
+        body: JSON.stringify({ sql: 'DROP TABLE items' }),
+      }),
+      sendThroughCapabilities,
+    );
+    expect(dropRes.status).toBe(403);
+    expect(await dropRes.json()).toMatchObject({ error: { code: 'DATABASE_READ_ONLY' } });
+    expect(dbQuery).toHaveBeenCalledTimes(1);
+
+    // 3. /migrate and /batch are blocked before forwarding.
+    await expect(readOnlyInv.callback(
+      new Request(`${SHOP}/__mosetta__/capabilities/database/@shop%2Fcart/migrate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ migrations: [{ name: 'm1', sql: 'CREATE TABLE x(id INT)' }] }),
+      }),
+      sendThroughCapabilities,
+    )).rejects.toMatchObject({ status: 403 });
+    await expect(readOnlyInv.callback(
+      new Request(`${SHOP}/__mosetta__/capabilities/database/@shop%2Fcart/batch`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ statements: [{ sql: 'INSERT INTO x VALUES (1)' }] }),
+      }),
+      sendThroughCapabilities,
+    )).rejects.toMatchObject({ status: 403 });
+    expect(dbMigrate).not.toHaveBeenCalled();
+    expect(dbBatch).not.toHaveBeenCalled();
+
+    // 4. GET /__mosetta__/capabilities snapshot only exposes database.read (never Owner's full RBAC).
+    const snapRes = await readOnlyInv.callback(new Request(`${SHOP}/__mosetta__/capabilities`), sendThroughCapabilities);
+    expect(snapRes.status).toBe(200);
+    expect(await snapRes.json()).toMatchObject({ capabilities: ['database.read'] });
+
+    // 5. Source33 (contentAllowed: false) blocks content/media capabilities and personal memory actions.
+    const noContentInv = new PublisherServiceInvocation({ ...basePlan, grant: ['content.write', 'media.write', 'actions.invoke'] }, {
+      installations: { byId: () => Promise.resolve({ id: 'installation_1', keyHash: 'h', consumer: SHOP, brand: BRAND, version: VERSION, grant: ['content.write', 'media.write', 'actions.invoke'], person: null, status: 'active', createdAt: '2026-01-01T00:00:00Z' }), create: vi.fn(), list: vi.fn(), setStatus: vi.fn() },
+      connection: () => Promise.resolve(connection(['content.write', 'media.write', 'actions.invoke'])),
+      caller: makeDelegatedCaller,
+      contentAllowed: () => false,
+      callback: vi.fn(),
+    });
+    await expect(noContentInv.callback(new Request(`${SHOP}/__mosetta__/capabilities/content/memory`, { method: 'POST' }), sendThroughCapabilities)).rejects.toMatchObject({ status: 403 });
+    await expect(noContentInv.callback(new Request(`${SHOP}/__mosetta__/capabilities/media/upload`, { method: 'POST' }), sendThroughCapabilities)).rejects.toMatchObject({ status: 403 });
+    await expect(noContentInv.callback(new Request(`${SHOP}/__mosetta__/capabilities/actions/${MEMORY}/listConversations`, { method: 'POST' }), sendThroughCapabilities)).rejects.toMatchObject({ status: 403 });
+    // 6. Empty grants cannot access GET /__mosetta__/capabilities.
+    const emptyGrantInv = new PublisherServiceInvocation({ ...basePlan, grant: [] }, {
+      installations: { byId: () => Promise.resolve({ id: 'installation_1', keyHash: 'h', consumer: SHOP, brand: BRAND, version: VERSION, grant: [], person: null, status: 'active', createdAt: '2026-01-01T00:00:00Z' }), create: vi.fn(), list: vi.fn(), setStatus: vi.fn() },
+      connection: () => Promise.resolve(connection([])),
+      caller: makeDelegatedCaller,
+      contentAllowed: () => true,
+      callback: vi.fn(),
+    });
+    await expect(emptyGrantInv.callback(new Request(`${SHOP}/__mosetta__/capabilities`), sendThroughCapabilities)).rejects.toMatchObject({ status: 403 });
   });
 });
 
