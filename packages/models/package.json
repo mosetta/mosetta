@@ -12,11 +12,11 @@
     "./client": "./src/client.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "4.0.108",
-    "@ai-sdk/openai": "4.0.123",
+    "@ai-sdk/anthropic": "4.0.128",
+    "@ai-sdk/openai": "4.0.144",
     "@mosetta/core": "workspace:*",
     "@openrouter/ai-sdk-provider": "3.1.0",
-    "ai": "7.0.184"
+    "ai": "7.1.20"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
