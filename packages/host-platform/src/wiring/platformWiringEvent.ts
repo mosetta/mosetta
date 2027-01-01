@@ -81,11 +81,12 @@ export async function assemblePlatformEventConfig(
     readonly platform: IPortablePlatformConfig;
     readonly config: IProjectConfig;
     readonly siteFetch: typeof fetch;
+    readonly serviceFetch?: typeof fetch;
     readonly identity: IStandaloneHostIdentity | null;
     readonly freshRegistry?: boolean;
   },
 ): Promise<IProjectConfig> {
-  const { url, project, platform, config, siteFetch, identity } = context;
+  const { url, project, platform, config, siteFetch, serviceFetch, identity } = context;
   // Anonymous GETs use the public project cache for renders. A routed endpoint is an action too,
   // so only then replace that snapshot with a strong record, memoized per event (O(1) SQL across batch providers).
   let strongProject: Promise<IProjectRecord | null> | null = null;
@@ -152,6 +153,6 @@ export async function assemblePlatformEventConfig(
     } : {}),
     serviceCall: options.service
       ? options.service.admit
-      : options.createServiceCall({ project, origin: url.origin, config, siteFetch, platform, identity, ctx: options.ctx }),
+      : options.createServiceCall({ project, origin: url.origin, config, siteFetch: serviceFetch ?? siteFetch, platform, identity, ctx: options.ctx }),
   };
 }

@@ -150,7 +150,10 @@ export class ServiceConnectionClient {
 
   private async offerOf(asked: Pick<IServiceAsked, 'publisher' | 'brand' | 'version'>): Promise<IServiceOffer | null> {
     try {
-      const res = await this.host.fetch(`${asked.publisher}${LISTING_PATH}`, { headers: { accept: 'application/json' } });
+      const res = await this.host.fetch(`${asked.publisher}${LISTING_PATH}`, {
+        redirect: 'manual',
+        headers: { accept: 'application/json' },
+      });
       if (!res.ok) {
         await res.body?.cancel();
         return null;

@@ -14,14 +14,23 @@ export type TCatalogProbeResult
   = | { readonly ok: true; readonly tileCount: number }
     | { readonly ok: false; readonly message: string };
 
-const PRIVATE_IPV4_RE = /^(0\.|10\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/;
-const PRIVATE_IPV6_RE = /^(fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|64:ff9b:|::ffff:)/;
+const PRIVATE_IPV4_RE = /^(0\.|10\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|198\.(18|19)\.|2(2[4-9]|[3-5]\d)\.)/;
+const PRIVATE_IPV6_RE = /^(fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|64:ff9b:|::ffff:|100::)/;
 const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.docker.internal'];
 const PROBE_TIMEOUT_MS = 6_000;
 const MAX_PROBE_BYTES = 2 * 1024 * 1024;
 
+function normalizeHostname(hostname: string): string {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const lower = normalizeHostname(hostname);
+  return lower === 'localhost' || lower.endsWith('.localhost') || lower === '127.0.0.1' || lower === '::1';
+}
+
 function isPrivateHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  const lower = normalizeHostname(hostname);
   if (!lower || lower === 'localhost' || lower === '::' || lower === '::1') return true;
   if (BLOCKED_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return true;
   if (lower.includes(':')) return PRIVATE_IPV6_RE.test(lower);
@@ -58,6 +67,32 @@ async function readBoundedBytes(response: Response, maxBytes: number): Promise<U
  * Validates, normalizes, and probes external HTTPS tile host URLs against SSRF targets.
  */
 export class ExternalTileHostPolicy {
+  /** True when `hostname` resolves syntactically to loopback, RFC 1918, link-local, metadata, or internal names. */
+  static isPrivateHost(hostname: string): boolean {
+    return isPrivateHost(hostname);
+  }
+
+  /** True when `hostname` is strictly a loopback host (`localhost`, `*.localhost`, `127.0.0.1`, `::1`). */
+  static isLoopbackHost(hostname: string): boolean {
+    return isLoopbackHost(hostname);
+  }
+
+  /** True when an outbound URL is safe to fetch (public HTTPS, or loopback HTTP only when `allowLoopback` is set). */
+  static isAllowedOutboundUrl(raw: string | URL, options?: { readonly allowLoopback?: boolean }): boolean {
+    let parsed: URL;
+    try {
+      parsed = typeof raw === 'string' ? new URL(raw) : raw;
+    } catch {
+      // safe: malformed URL is rejected by outbound SSRF policy
+      return false;
+    }
+    if (parsed.username || parsed.password) return false;
+    if (options?.allowLoopback === true && parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname)) {
+      return true;
+    }
+    return parsed.protocol === 'https:' && !isPrivateHost(parsed.hostname);
+  }
+
   /** Validates and normalizes an external tile host base URL (always ending with `/`). */
   static normalizeUrl(raw: string, options: IExternalTileHostUrlOptions = {}): TExternalTileHostUrlResult {
     const trimmed = raw.trim();

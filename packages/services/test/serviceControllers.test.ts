@@ -237,6 +237,10 @@ describe('ServiceHandshakeController', () => {
     const badPrefix = await controller.handleInstallations(new Request(`https://shop.test${INSTALLATIONS_PATH}/bad_token`));
     expect(badPrefix.status).toBe(404);
 
+    const malformedPercent = await controller.handleInstallations(new Request(`https://shop.test${INSTALLATIONS_PATH}/%ZZ`));
+    expect(malformedPercent.status).toBe(404);
+    expect(await malformedPercent.json()).toEqual({ error: { code: 'NO_SUCH_PROOF' } });
+
     const unknownTail = await controller.handleInstallations(new Request(`https://shop.test${INSTALLATIONS_PATH}/extra`, { method: 'POST' }));
     expect(unknownTail.status).toBe(404);
 
@@ -318,6 +322,126 @@ describe('ServiceHandshakeController', () => {
     }));
     expect(removed.status).toBe(200);
     expect((await installations.byId(installation))?.status).toBe('removed');
+  });
+
+  it('blocks SSRF origins, oversized/non-msp proofs, and 3xx redirects without outbound fetch or leaking bodies', async () => {
+    const installations = memoryInstallations();
+    const technical = memoryTechnical(installations);
+    const fetchSpy = vi.fn<typeof fetch>();
+    const handshake = new ServiceHandshakeController({
+      secret: 'pub-secret',
+      technical,
+      connections: null,
+      installations,
+      runAction: () => Promise.resolve(Response.json({ ok: true })),
+      fetch: fetchSpy,
+    });
+
+    const ssrfInstall = await handshake.handleInstallations(new Request(`https://pub.test${INSTALLATIONS_PATH}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        consumer: 'http://169.254.169.254',
+        brand: 'assistant',
+        version: '1.0.0',
+        grant: [],
+        proof: 'a'.repeat(50_000),
+      }),
+    }));
+    expect(ssrfInstall.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const badProof = await handshake.handleInstallations(new Request(`https://pub.test${INSTALLATIONS_PATH}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        consumer: 'https://shop.test',
+        brand: 'assistant',
+        version: '1.0.0',
+        grant: [],
+        proof: 'a'.repeat(50_000),
+      }),
+    }));
+    expect(badProof.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const canceledProofBody = vi.fn(() => Promise.resolve());
+    fetchSpy.mockResolvedValueOnce({
+      ok: false,
+      status: 302,
+      body: { cancel: canceledProofBody },
+    } as unknown as Response);
+    const redirectedProof = await handshake.handleInstallations(new Request(`https://pub.test${INSTALLATIONS_PATH}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        consumer: 'https://shop.test',
+        brand: 'assistant',
+        version: '1.0.0',
+        grant: [],
+        proof: 'msp_valid_token',
+      }),
+    }));
+    expect(redirectedProof.status).toBe(403);
+    expect(canceledProofBody).toHaveBeenCalledTimes(1);
+
+    const mgmtFetch = vi.fn<typeof fetch>();
+    const connections = new SealedServiceConnections({
+      values: memoryHeldValues(),
+      projectId: `ssrf-${crypto.randomUUID()}`,
+      cacheMs: 0,
+    });
+    const mgmt = new ServiceManagementController({
+      secret: 'sec',
+      connections,
+      installations: null,
+      runAction: null,
+      fetch: mgmtFetch,
+    });
+
+    const loopbackProbe = await mgmt.handleServices(
+      new Request(`https://shop.test${SERVICES_PATH}?publisher=${encodeURIComponent('http://127.0.0.1:8080')}`),
+      { session: SESSION, owner: false },
+    );
+    expect(loopbackProbe.status).toBe(400);
+    expect(mgmtFetch).not.toHaveBeenCalled();
+
+    const canceledOfferBody = vi.fn(() => Promise.resolve());
+    mgmtFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 302,
+      body: { cancel: canceledOfferBody },
+    } as unknown as Response);
+    const redirectOffer = await mgmt.handleServices(
+      new Request(`https://shop.test${SERVICES_PATH}?publisher=${encodeURIComponent('https://evil.test')}`),
+      { session: SESSION, owner: false },
+    );
+    expect(redirectOffer.status).toBe(502);
+    expect(mgmtFetch).toHaveBeenCalledWith('https://evil.test/api/server-action/', {
+      redirect: 'manual',
+      headers: { accept: 'application/json' },
+    });
+    expect(canceledOfferBody).toHaveBeenCalledTimes(1);
+
+    const defaultsFetch = vi.fn<typeof fetch>().mockResolvedValue({
+      ok: false,
+      status: 302,
+      body: { cancel: vi.fn(() => Promise.resolve()) },
+    } as unknown as Response);
+    const coordinator = new ServiceDefaultsCoordinator({
+      secret: 'sec',
+      connections,
+      installations: null,
+      runAction: null,
+      fetch: defaultsFetch,
+    });
+    await coordinator.connectDefaults({
+      url: new URL('https://shop-redir.test/__mosetta__/services'),
+      session: SESSION,
+      defaults: [{ publisher: 'https://redir-pub.test', brand: 'assistant' }],
+      now: 10_000,
+    });
+    expect(defaultsFetch).toHaveBeenCalledWith('https://redir-pub.test/api/server-action/', {
+      redirect: 'manual',
+      headers: { accept: 'application/json' },
+    });
   });
 });
 

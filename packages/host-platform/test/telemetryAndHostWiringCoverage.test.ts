@@ -280,6 +280,49 @@ describe('platformWiringConfig and platformWiringServe', () => {
       } as never),
     });
     expect(browserRes.status).toBe(302);
+
+    // Service siteFetch must never route to platform.api (leaking X-Mosetta-Internal-Secret) or private/internal hosts
+    let capturedServiceFetch: typeof fetch | null = null;
+    let capturedConfigSiteFetch: typeof fetch | null = null;
+    const apiFetchSpy = vi.fn(() => Promise.resolve(new Response('api-ok', { status: 200 })));
+    await servePlatformProject(new Request('https://alpha.sites.mosetta.test/'), {
+      ...baseOpts,
+      internalSecret: 'top-secret-internal',
+      platformConfig: () => ({ ...platformCfg, api: { fetch: apiFetchSpy } }),
+      createServiceCall: (arg) => {
+        capturedServiceFetch = arg.siteFetch;
+        capturedConfigSiteFetch = arg.config.siteFetch ?? null;
+        return () => Promise.resolve(new Response('handled', { status: 200 }));
+      },
+    }).catch(() => undefined);
+
+    expect(capturedServiceFetch).not.toBeNull();
+    const apiLeak = await capturedServiceFetch!('https://api.mosetta.test/.well-known/mosetta/installations/msp_1');
+    expect(apiLeak.status).toBe(403);
+    expect(apiFetchSpy).not.toHaveBeenCalled();
+
+    for (const ssrfTarget of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://127.0.0.1:8080/internal',
+      'http://sqld:8080/v2/pipeline',
+      'https://10.0.0.1/admin',
+    ]) {
+      const blocked = await capturedServiceFetch!(ssrfTarget);
+      expect(blocked.status, `serviceFetch blocks ${ssrfTarget}`).toBe(403);
+    }
+
+    // config.siteFetch blocks unauthenticated/non-/v1/ apiOrigin calls, but preserves authenticated /v1/ forge calls
+    expect(capturedConfigSiteFetch).not.toBeNull();
+    const unauthApi = await capturedConfigSiteFetch!('https://api.mosetta.test/.well-known/mosetta/installations/msp_1');
+    expect(unauthApi.status).toBe(403);
+    expect(apiFetchSpy).not.toHaveBeenCalled();
+
+    const forgeApi = await capturedConfigSiteFetch!('https://api.mosetta.test/v1/palettes/alpha/sources', {
+      headers: { authorization: 'Bearer delegated.jwt.token' },
+    });
+    expect(forgeApi.status).toBe(200);
+    expect(apiFetchSpy).toHaveBeenCalledTimes(1);
+    expect((apiFetchSpy.mock.calls[0] as unknown as [Request])[0].headers.get(INTERNAL_SECRET_HEADER)).toBe('top-secret-internal');
   });
 });
 

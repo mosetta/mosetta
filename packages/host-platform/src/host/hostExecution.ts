@@ -63,8 +63,26 @@ export function hostCallbackDestinations(
     { path: '/__mosetta__/invitations', methods: ['GET', 'POST'] },
     { path: '/__mosetta__/preview/share', methods: ['POST'] },
     { path: '/__mosetta__/preview/open', methods: ['GET'] },
+    { path: '/__mosetta__/capabilities', methods: ['GET', 'HEAD'] },
+    { path: '/__mosetta__/capabilities/', methods: ['GET', 'HEAD'] },
+    { path: '/__mosetta__/capabilities/code', prefix: true, methods: ['GET', 'HEAD'] },
+    { path: '/__mosetta__/capabilities/repositories', methods: ['GET'] },
+    { path: '/__mosetta__/capabilities/previews/share', methods: ['POST'] },
+    { path: '/__mosetta__/capabilities/database', methods: ['GET'] },
+    { path: '/__mosetta__/capabilities/database/', prefix: true, methods: ['POST'] },
+    { path: '/__mosetta__/capabilities/actions', methods: ['GET'] },
+    { path: '/__mosetta__/capabilities/actions/', prefix: true, methods: ['POST'] },
     ...(content && domainMethod ? [{ path: DOMAINS_PATH, methods: [domainMethod] }] : []),
-    ...(content ? [{ path: SETTINGS_MIGRATE_PATH, methods: ['POST'] }, { path: SITE_ICON_COMMAND_PATH, methods: ['POST'] }, { path: CONTENT_COMMAND_PATH, methods: ['POST'] }, { path: PROJECT_MEMORY_PATH, methods: ['POST'] }, ...['upload', 'complete', 'publish', 'share'].map((name) => ({ path: '/__mosetta__/media/' + name, methods: ['POST'] })), { path: '/__mosetta__/media/resource', prefix: true, methods: ['GET', 'HEAD'] }] : []),
+    ...(content ? [
+      { path: '/__mosetta__/capabilities/content', prefix: true, methods: ['GET', 'HEAD', 'POST'] },
+      { path: '/__mosetta__/capabilities/media', prefix: true, methods: ['GET', 'HEAD', 'POST'] },
+      { path: SETTINGS_MIGRATE_PATH, methods: ['POST'] },
+      { path: SITE_ICON_COMMAND_PATH, methods: ['POST'] },
+      { path: CONTENT_COMMAND_PATH, methods: ['POST'] },
+      { path: PROJECT_MEMORY_PATH, methods: ['POST'] },
+      ...['upload', 'complete', 'publish', 'share'].map((name) => ({ path: '/__mosetta__/media/' + name, methods: ['POST'] })),
+      { path: '/__mosetta__/media/resource', prefix: true, methods: ['GET', 'HEAD'] },
+    ] : []),
   ] }];
   if (code) {
     const paths = [

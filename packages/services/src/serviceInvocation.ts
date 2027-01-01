@@ -90,6 +90,8 @@ const STRIPPED_HEADERS = [
   'x-mosetta-service-site',
   'x-mosetta-service-code',
   'x-mosetta-service-block',
+  'x-mosetta-capabilities',
+  'x-mosetta-capabilities-mode',
 ];
 
 /** Validates an origin string strictly (scheme + host + optional port, no credentials). */
