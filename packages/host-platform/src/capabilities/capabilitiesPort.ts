@@ -191,11 +191,18 @@ export function createCapabilitiesPort(options: {
   const normalizedOrigin = origin.replace(/\/+$/, '');
   const stores = new StoreConnectors(providers, options.fetchImpl);
   const palettes = collectPalettes(project, providers);
+  const disabledDistributions = new Set(project.disabledDistributions ?? []);
   const privSources = new Set(
     providers.filter((p) => p.store === 'private-code').map((p) => tileHostOf(p)).filter((s) => Boolean(s) && !s.startsWith('ext/')),
   );
   const database: ICapabilitiesDatabasePort | null = options.openDatabase
-    ? { projectId: project.id, listPalettes: () => Promise.resolve(palettes.map((p) => ({ palette: p.palette, hasDatabase: true }))), openDatabase: options.openDatabase }
+    ? {
+      projectId: project.id,
+      listPalettes: () => Promise.resolve(
+        palettes.map((p) => ({ palette: p.palette, hasDatabase: !disabledDistributions.has(p.palette) && !p.external })),
+      ),
+      openDatabase: options.openDatabase,
+    }
     : null;
   return {
     projectId: project.id,
