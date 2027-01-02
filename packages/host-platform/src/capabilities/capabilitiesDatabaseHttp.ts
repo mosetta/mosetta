@@ -65,8 +65,19 @@ async function readBodyObject(request: Request): Promise<Record<string, unknown>
   }
 }
 
+function hasAnyDatabaseCapability(actor: ICapabilitiesDatabaseActor): boolean {
+  return actor.capabilities.has('database.read') || actor.capabilities.has('database.write');
+}
+
+async function isEligibleDatabasePalette(port: ICapabilitiesDatabasePort, palette: string): Promise<boolean> {
+  const palettes = await port.listPalettes();
+  return palettes.some((entry) => entry.palette === palette && entry.hasDatabase);
+}
+
+type TDatabaseOpener = () => Promise<IDatabaseRpc | null>;
+
 async function handleQuery(
-  rpc: IDatabaseRpc,
+  openRpc: TDatabaseOpener,
   body: Record<string, unknown>,
   actor: ICapabilitiesDatabaseActor,
 ): Promise<Response> {
@@ -75,18 +86,20 @@ async function handleQuery(
   if (!sql.trim()) return fail(400, 'INVALID_SQL', 'A non-empty SQL string is required');
   const readOnlyQuery = isReadOnlySql(sql);
   if (readOnlyQuery) {
-    if (!actor.capabilities.has('database.read') && !actor.capabilities.has('database.write')) {
+    if (!hasAnyDatabaseCapability(actor)) {
       return capabilityDeniedResponse('database.read');
     }
   } else if (actor.readOnly || !actor.capabilities.has('database.write')) {
     return readOnlyHintResponse('query');
   }
+  const rpc = await openRpc();
+  if (!rpc) return fail(501, 'DATABASE_UNAVAILABLE', 'Database runtime is unavailable for this site');
   const result = await rpc.query(sql, params);
   return json(200, result);
 }
 
 async function handleBatch(
-  rpc: IDatabaseRpc,
+  openRpc: TDatabaseOpener,
   body: Record<string, unknown>,
   actor: ICapabilitiesDatabaseActor,
 ): Promise<Response> {
@@ -104,18 +117,20 @@ async function handleBatch(
   }
   const allReadOnly = isStatementBatchReadOnly(statements);
   if (allReadOnly) {
-    if (!actor.capabilities.has('database.read') && !actor.capabilities.has('database.write')) {
+    if (!hasAnyDatabaseCapability(actor)) {
       return capabilityDeniedResponse('database.read');
     }
   } else if (actor.readOnly || !actor.capabilities.has('database.write')) {
     return readOnlyHintResponse('batch');
   }
+  const rpc = await openRpc();
+  if (!rpc) return fail(501, 'DATABASE_UNAVAILABLE', 'Database runtime is unavailable for this site');
   const results = await rpc.batch(statements);
   return json(200, { results });
 }
 
 async function handleMigrate(
-  rpc: IDatabaseRpc,
+  openRpc: TDatabaseOpener,
   body: Record<string, unknown>,
   actor: ICapabilitiesDatabaseActor,
 ): Promise<Response> {
@@ -135,13 +150,15 @@ async function handleMigrate(
     }
     migrations.push({ name: entry.name.trim(), sql: entry.sql });
   }
+  const rpc = await openRpc();
+  if (!rpc) return fail(501, 'DATABASE_UNAVAILABLE', 'Database runtime is unavailable for this site');
   const applied = await rpc.migrate(migrations);
   return json(200, { applied });
 }
 
 async function handleDatabaseList(request: Request, port: ICapabilitiesDatabasePort, actor: ICapabilitiesDatabaseActor): Promise<Response> {
   if (request.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED', 'GET required');
-  if (!actor.capabilities.has('database.read') && !actor.capabilities.has('database.write')) {
+  if (!hasAnyDatabaseCapability(actor)) {
     return capabilityDeniedResponse('database.read');
   }
   const palettes = await port.listPalettes();
@@ -149,14 +166,14 @@ async function handleDatabaseList(request: Request, port: ICapabilitiesDatabaseP
 }
 
 async function runDatabaseOperation(
-  rpc: IDatabaseRpc,
+  openRpc: TDatabaseOpener,
   op: 'query' | 'batch' | 'migrate',
   input: { readonly body: Record<string, unknown>; readonly actor: ICapabilitiesDatabaseActor },
 ): Promise<Response> {
   try {
-    if (op === 'query') return await handleQuery(rpc, input.body, input.actor);
-    if (op === 'batch') return await handleBatch(rpc, input.body, input.actor);
-    return await handleMigrate(rpc, input.body, input.actor);
+    if (op === 'query') return await handleQuery(openRpc, input.body, input.actor);
+    if (op === 'batch') return await handleBatch(openRpc, input.body, input.actor);
+    return await handleMigrate(openRpc, input.body, input.actor);
   } catch (caught) {
     // fallback: convert domain/SQL errors into structured HTTP JSON without leaking internals
     if (caught instanceof HostPlatformError) {
@@ -177,12 +194,14 @@ export async function handleCapabilitiesDatabase(
   if (!port) return fail(501, 'DATABASE_UNAVAILABLE', 'Per-palette database API is unavailable on this host');
   if (!subpath) return handleDatabaseList(request, port, actor);
   if (request.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED', 'POST required');
+  if (!hasAnyDatabaseCapability(actor)) return capabilityDeniedResponse('database.read');
   const route = parseDatabaseRoute(subpath);
   if (!route) return fail(400, 'INVALID_DATABASE_ROUTE', 'Expected /__mosetta__/capabilities/database/<palette>/(query|batch|migrate)');
   const body = await readBodyObject(request);
   if (!body) return fail(400, 'INVALID_JSON', 'Request body must be a JSON object');
-  const dbId = await paletteDatabaseId({ projectId: port.projectId, palette: route.palette });
-  const rpc = port.openDatabase(dbId);
-  if (!rpc) return fail(501, 'DATABASE_UNAVAILABLE', 'Database runtime is unavailable for this site');
-  return runDatabaseOperation(rpc, route.op, { body, actor });
+  if (!(await isEligibleDatabasePalette(port, route.palette))) {
+    return fail(404, 'PALETTE_NOT_FOUND', `Palette "${route.palette}" is not installed with database access on this site`);
+  }
+  const openRpc: TDatabaseOpener = async () => port.openDatabase(await paletteDatabaseId({ projectId: port.projectId, palette: route.palette }));
+  return runDatabaseOperation(openRpc, route.op, { body, actor });
 }
